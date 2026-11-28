@@ -318,6 +318,23 @@ namespace Factions
             _declineReason.Remove(nodeId);
         }
 
+        /// <summary>Node id whose standing station includes <paramref name="gridEntityId"/>: the
+        /// station grid itself, or any other grid its spawn produced (<see cref="RecordAssembly"/>).
+        /// A store or terminal on the station knows its own block's grid, and in an assembled
+        /// prefab that need not be the largest grid <see cref="NodeIdForStationGrid"/> keys on.</summary>
+        public string NodeIdForStationPart(long gridEntityId)
+        {
+            string node = NodeIdForStationGrid(gridEntityId);
+            if (node != null || gridEntityId == 0) return node;
+            foreach (var kv in _materialized)
+            {
+                long[] parts;
+                if (kv.Value.GridEntityId == 0 || !_assemblies.TryGetValue(kv.Value.GridEntityId, out parts)) continue;
+                if (Array.IndexOf(parts, gridEntityId) >= 0) return kv.Key;
+            }
+            return null;
+        }
+
         /// <summary>The live station grid for a node, or 0 when it is not materialised.</summary>
         public long StationGridEntityIdFor(string nodeId)
         {

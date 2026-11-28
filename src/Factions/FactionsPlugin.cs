@@ -2064,7 +2064,7 @@ namespace Factions
                 _agentCaptures = new AgentCaptures(this, _uplinkManager, () => _tuning, () => _agentHands);
                 // The antenna, the target and the locks are this server's; the order is the authority's.
                 _agentWing = new AgentWing(_uplinkManager);
-                _agentTerminalSurfaces = new AgentTerminalSurfaces(this, _uplinkManager);
+                _agentTerminalSurfaces = new AgentTerminalSurfaces(this, _uplinkManager, () => _agentHands);
                 AgentSiege.CombatSink = SendAgentCombatNotice;
                 _uplinkManager.Register();
                 _authorityOnline = false;

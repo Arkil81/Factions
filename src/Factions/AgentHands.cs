@@ -219,6 +219,13 @@ namespace Factions
             return _stations.NodeIdForStationGrid(gridEntityId);
         }
 
+        /// <summary>The node whose standing station has <paramref name="gridEntityId"/> among its
+        /// grids, the station grid itself included, or null.</summary>
+        public string NodeIdForStationPart(long gridEntityId)
+        {
+            return _stations.NodeIdForStationPart(gridEntityId);
+        }
+
         /// <summary>The authority's faction <paramref name="tag"/> as the snapshot carries it, or null.</summary>
         public FactionState FindFaction(string tag)
         {

@@ -17,6 +17,9 @@ namespace Factions
     /// block, and go to the authority unchanged, where the caller is resolved through
     /// <see cref="LinkedViewers"/>. The scan reads the station grid, which stands here, and goes
     /// to the authority as a capture (<see cref="AgentCaptures"/>), which answers it.</para>
+    ///
+    /// <para><b>Node stock.</b> A store block's stock request goes to the authority with its node
+    /// named here, from the station grids this server stands (<see cref="NodeStockRelay"/>).</para>
     /// </summary>
     internal sealed class AgentTerminalSurfaces
     {
@@ -25,13 +28,28 @@ namespace Factions
 
         private readonly FactionsPlugin _plugin;
         private readonly UplinkManager _uplink;
+        private readonly Func<AgentHands> _hands;
 
-        public AgentTerminalSurfaces(FactionsPlugin plugin, UplinkManager uplink)
+        public AgentTerminalSurfaces(FactionsPlugin plugin, UplinkManager uplink, Func<AgentHands> hands)
         {
             _plugin = plugin;
             _uplink = uplink;
+            _hands = hands;
             if (_uplink == null) return;
             _uplink.RegisterHandler(WireMessageKind.StationRefitCommandRequest, OnRefitCommand);
+            _uplink.RegisterHandler(WireMessageKind.NodeStockRequest, OnNodeStock);
+        }
+
+        /// <summary>A store block's stock request names its grid, which stands here and nowhere
+        /// else, so the node is named here before the authority answers it
+        /// (<see cref="NodeStockRelay"/>).</summary>
+        private void OnNodeStock(ulong steamId, byte[] data)
+        {
+            AgentHands hands = _hands != null ? _hands() : null;
+            byte[] forward = hands != null && hands.Stations != null
+                ? NodeStockRelay.NameNode(data, hands.NodeIdForStationPart)
+                : data;
+            _uplink.ForwardClientMessage(steamId, forward, WireMessageKind.NodeStockRequest.ToString());
         }
 
         private void OnRefitCommand(ulong steamId, byte[] data)
