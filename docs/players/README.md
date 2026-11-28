@@ -21,6 +21,9 @@ After that, read whichever topic you need:
 - [Chat commands](chat-commands.md): every command available to players, for those without the
   client plugin or who prefer typing.
 
+If the game crashes or drops you from the server, see
+[Reporting a game crash](../crash-logs.md) for the files to send to your server's admins.
+
 Most of this guide assumes you have the **Factions UI** client plugin installed, because much of
 Factions is only visible through it. Installing it takes a few minutes:
 [Installing Factions UI](../install-client.md). Where something can also be done by chat command,
