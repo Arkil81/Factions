@@ -49,6 +49,14 @@ internal static class StoreNodeTransferPatch
     /// latter, so both are values the server's node model may be carrying.</summary>
     private static long _stationId;
 
+    /// <summary>The view model whose screen has begun closing. SE keeps updating a screen while it
+    /// fades out (<c>MyScreenManager.Update</c> walks every screen still listed, closing ones
+    /// included), so the <see cref="Update"/> postfix runs again after <see cref="OnScreenClosing"/>
+    /// has cleared <see cref="ViewModel"/>. Without this it re-adopts the dead screen, and a Stock
+    /// window opened afterwards from the node window reads that screen's dropdown instead of the
+    /// seat the player is in (FAC-542).</summary>
+    private static object _closed;
+
     /// <summary>Set once on the first fault, because this runs every frame and a persistent one
     /// would fill the log faster than a player could read it.</summary>
     private static bool _disabled;
@@ -103,7 +111,7 @@ internal static class StoreNodeTransferPatch
     {
         private static void Postfix(MyStoreBlockViewModel __instance, MyStoreBlock ___m_storeBlock)
         {
-            if (_disabled) return;
+            if (_disabled || ReferenceEquals(__instance, _closed)) return;
             try
             {
                 if (!ReferenceEquals(ViewModel, __instance))
@@ -139,12 +147,19 @@ internal static class StoreNodeTransferPatch
     }
 
     /// <summary>The tabs and the recorded view model belong to one screen; the next store block
-    /// builds its own.</summary>
+    /// builds its own.
+    ///
+    /// <para><c>MyStoreBlockViewModel</c> does not override <c>OnScreenClosing</c>, so Harmony binds
+    /// this to <c>MyViewModelBase</c>'s and it runs for every MVVM screen that closes. Hence the
+    /// <c>object</c> instance and the type check: only a store screen closing ends the store's
+    /// state.</para></summary>
     [HarmonyPatch(typeof(MyStoreBlockViewModel), "OnScreenClosing")]
     internal static class OnScreenClosing
     {
-        private static void Postfix()
+        private static void Postfix(object __instance)
         {
+            if (!(__instance is MyStoreBlockViewModel)) return;
+            _closed = __instance;
             ViewModel = null;
             _withdrawTab = null;
             _depositTab = null;

@@ -1256,16 +1256,21 @@ namespace Factions.Core
             });
         }
 
-        /// <summary>Compute and store the trade-partner whitelist for TradeManager to consume: which
-        /// factions are non-hostile, un-embargoed and within reach. Accumulates
-        /// (reach × resourceValue × relFactor) per partner across their reachable nodes and sorts
-        /// descending, so the score only orders partners when several could serve one demand row --
-        /// it no longer multiplies anything, because there is no route to score. Called once per
-        /// Think() cycle; result lives on <see cref="FactionState.TradePriority"/>.
-        /// See docs/trade-haul-shaped.md.</summary>
-        /// <summary>Ranks the partners this faction could trade with, into
-        /// <see cref="FactionState.TradePriority"/>. Reach x resource value x relation, summed per
-        /// owner over the nodes this faction believes in.
+        /// <summary>Computes the trade-partner whitelist <see cref="TradeManager"/> reads, into
+        /// <see cref="FactionState.TradePriority"/>: every faction that owns at least one node this
+        /// faction believes in, is neither hostile nor embargoed, and is within
+        /// <see cref="FactionTuning.TradeReachThreshold"/> there. Called once per Think() cycle.
+        /// See docs/trade-haul-shaped.md.
+        ///
+        /// <para><b>Membership is reach, relation and embargo; the score only orders.</b> The score
+        /// is reach x resource value x relation, summed per owner over its reachable nodes, and it
+        /// orders partners when several could serve one demand row. It is never a gate. A partner
+        /// whose every node has zero resource value still belongs on the list: resource value is a
+        /// reason to buy FROM a partner, and the same list serves the sell direction, where the
+        /// partner is the customer. A single orbital station with no deposits, the usual first
+        /// station of a player faction, scored exactly 0 and was dropped by every NPC, so no NPC
+        /// sell pass ever read its demand (FAC-540). Ties, including every zero, fall back to summed
+        /// reach and then the tag, so the order does not depend on dictionary order.</para>
         ///
         /// <para><b>Reads no brain state, which is why a player faction can use it.</b> There is no
         /// personality parameter: the inputs are world influence, the faction's own
@@ -1287,6 +1292,7 @@ namespace Factions.Core
             if (world.Influence == null) return;
 
             var magnitudes = new Dictionary<string, double>();
+            var reachSums = new Dictionary<string, double>();
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
             {
                 SpatialNode n = belief.Node;
@@ -1313,13 +1319,19 @@ namespace Factions.Core
                 double contrib = reach * belief.ResourceValue * relFactor;
                 double cur;
                 magnitudes[owner] = magnitudes.TryGetValue(owner, out cur) ? cur + contrib : contrib;
+                reachSums[owner] = reachSums.TryGetValue(owner, out cur) ? cur + reach : reach;
             }
 
             foreach (var kv in magnitudes)
-                if (kv.Value > 0)
-                    s.TradePriority.Add(new TradePriorityEntry { PartnerTag = kv.Key, Score = kv.Value });
+                s.TradePriority.Add(new TradePriorityEntry { PartnerTag = kv.Key, Score = kv.Value });
 
-            s.TradePriority.Sort((a, b) => b.Score.CompareTo(a.Score));
+            s.TradePriority.Sort((a, b) =>
+            {
+                int cmp = b.Score.CompareTo(a.Score);
+                if (cmp != 0) return cmp;
+                cmp = reachSums[b.PartnerTag].CompareTo(reachSums[a.PartnerTag]);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.PartnerTag, b.PartnerTag);
+            });
         }
 
         /// <summary>Compute and store the ranked owned-node reinforcement list for FleetManager to

@@ -1978,7 +1978,9 @@ namespace Factions.Core
         /// <summary>Unnormalised desirability score (╬ú reach ├ù resourceValue ├ù relFactor across partner nodes).
         /// Higher = more attractive lane; list is sorted descending before TradeManager reads it.
         /// <para>It orders partners when several could serve one demand row, and nothing else --
-        /// no term of a dispatch decision is multiplied by it. See docs/trade-haul-shaped.md.</para></summary>
+        /// no term of a dispatch decision is multiplied by it, and it does not gate membership: a
+        /// reachable partner whose nodes have zero resource value is listed with 0 (FAC-540). See
+        /// docs/trade-haul-shaped.md.</para></summary>
         public double Score;
     }
 
