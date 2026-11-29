@@ -1,5 +1,9 @@
 # Chat commands
 
+> **In short:** every command starts with `!factions`, most act on your faction, and the ones marked
+> **leader** need a faction leader. Add `help` to any command to see its options. Leave out a node id
+> and the command uses the node you are standing at.
+
 Every command is typed in chat and starts with `!factions`. Most of them act on your **faction**, so
 you need to be in one. Commands marked **leader** can only be used by a leader or founder of your
 faction; any member can use the others.

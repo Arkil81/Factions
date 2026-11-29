@@ -1,5 +1,9 @@
 # Factions UI reference
 
+> **In short:** **M** opens the map, holding **Alt** shows contact names, and everything else is
+> reached from the two tabs the plugin adds to the terminal (**K**): **Assets** and **Events**.
+> Some keys start unset; set them in Pulsar's plugin settings (**Ctrl+Alt+/** in game).
+
 Factions UI is the client plugin that shows you what Factions is doing. To install it, see
 [Installing Factions UI](../install-client.md).
 

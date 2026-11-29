@@ -1,5 +1,10 @@
 # NPC factions and how they treat you
 
+> **In short:** what matters is your reputation with each NPC faction (Friends, Neutral or Enemies)
+> and whether you are in its space. Trading raises reputation; attacking it, or loitering where you
+> are unwelcome, lowers it. If a station tells you to turn back, leave, or its patrols will come for
+> you. Most NPC ships you meet are going about real business: convoys are harmless, raids are not.
+
 ## What an NPC faction is
 
 Each NPC faction runs its own small economy. It owns stations, outposts and resource sites, earns

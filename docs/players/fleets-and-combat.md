@@ -1,5 +1,10 @@
 # Fleets and combat
 
+> **In short:** a faction with a shipyard can build its own ships, which then trade, mine, patrol
+> and fight for you. Leaders send them to raid, conquer or defend from the map. You can also take a
+> station yourself: break its shield, do the damage, then accept the offer to claim it. Attacking
+> other players while their whole faction is offline is against the rules and is logged.
+
 ## Your faction's own ships
 
 A player faction that owns a station with a shipyard can build its own ships, which then fly for

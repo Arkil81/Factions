@@ -1,5 +1,9 @@
 # Diplomacy
 
+> **In short:** a player faction's leader can declare war, embargo, send gifts, offer peace and
+> propose pacts with each NPC faction, from the **Diplomacy…** button on the game's Factions tab or
+> with `!factions diplomacy`. Nothing changes on its own: your stance stays where your leader put it.
+
 A player faction has a diplomatic stance towards each NPC faction, just as NPC factions do towards
 each other. Every member can see it; only a **leader** can change it.
 

@@ -1,5 +1,10 @@
 # Trading
 
+> **In short:** Factions stations keep real stock, so prices move: a station pays most for what it
+> is short of, and selling a big load of one thing drives its price down. Hostile or embargoed
+> owners refuse to trade with you. The **market window** finds profitable routes for you, and
+> **contracts** pay you for work the faction genuinely needs done.
+
 ## Station stores
 
 The store blocks at Factions stations work like the game's own stores, with two differences.

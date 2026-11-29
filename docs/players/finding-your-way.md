@@ -1,5 +1,12 @@
 # Finding your way
 
+> **In short:** the scanner draws what you have detected on your HUD; the map (**M**) shows every
+> place you have found, and the fleets you can see now. The closer you get, the more you learn: first that something is
+> there, then what it is, then who owns it. Colour is always the owner: **blue** yours, **green**
+> friendly, **white** neutral, **red** enemy, **grey** unclaimed or unknown. Others detect you the
+> same way, and a big, armed, loaded ship is seen from far away.
+> For a picture of every map marker, see [Reading the map](reading-the-map.md).
+
 ## The scanner
 
 The scanner shows you the nodes and fleets that you have detected: stations, outposts, ore fields,
@@ -136,16 +143,17 @@ replaces it.
 
 The map icon shows how built-up a node is, around its ore icon:
 
-| Icon | Stage |
-|---|---|
-| The ore icon on its own | **Field**: nothing built |
-| Ore icon on a platform | **Outpost**: equipment, but no station |
-| Ore icon in a hexagon | **Settlement**: a station |
-| Hexagon with three docking arms | **Hub**: a large, well-equipped station |
-| Hub inside a ring | **Capital**: a faction's biggest hub; one per faction at most |
+| Icon | Unidentified | Stage |
+|---|---|---|
+| ![Rock on its own](../images/nodes/stage-field.png) | | **Field**: nothing built |
+| ![Rock on a platform](../images/nodes/stage-outpost.png) | ![Grey platform outline](../images/nodes/stage-outpost-unidentified.png) | **Outpost**: equipment, but no station |
+| ![Rock in a hexagon](../images/nodes/stage-settlement.png) | ![Grey hexagon outline](../images/nodes/stage-settlement-unidentified.png) | **Settlement**: a station |
+| ![Hexagon with three docking arms](../images/nodes/stage-hub.png) | ![Grey hub outline](../images/nodes/stage-hub-unidentified.png) | **Hub**: a large, well-equipped station |
+| ![Hub inside a ring](../images/nodes/stage-capital.png) | ![Grey capital outline](../images/nodes/stage-capital-unidentified.png) | **Capital**: a faction's biggest hub; one per faction at most |
 
 The icon is filled in the owner's colour once you know who owns it, and drawn as a grey outline
 until then. An unidentified station is labelled with its stage (*Hub*, *Capital*) instead of its name.
+Every marker, with what grey means, is on [Reading the map](reading-the-map.md).
 
 ### How well defended a place is
 
@@ -154,10 +162,10 @@ defended: its turrets and the warships parked there. The map draws up to three d
 
 | Dots | Defence |
 |---|---|
-| none, and the panel says *undefended* | nothing but the station itself |
-| one | light |
-| two | contested: a raid would have a fight |
-| three | fortress: beyond most raids |
+| ![No dots](../images/nodes/colour-enemy.png) none, and the panel says *undefended* | nothing but the station itself |
+| ![One dot](../images/nodes/defence-1.png) | light |
+| ![Two dots](../images/nodes/defence-2.png) | contested: a raid would have a fight |
+| ![Three dots](../images/nodes/defence-3.png) | fortress: beyond most raids |
 
 You keep the last reading. The station window shows it with its age (*light (1/3), 3 d ago*), and says
 *not scanned* until you have been close. A defence can change after you leave, so an old reading is a

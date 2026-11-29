@@ -1,5 +1,11 @@
 # Getting started
 
+> **In short:** fly to the trading station your GPS marker points at, trade there, and open the map
+> with **M** to see what is around you. Listen to traffic control: if a faction tells you to turn back,
+> do. Take contracts for money. When you are ready to own something, you will need a player faction.
+
+This is step 1 of [the path through Factions](README.md#your-path-through-factions).
+
 ## What Factions is
 
 On an ordinary Space Engineers server, the NPC factions are mostly scenery. Their stations sit in
@@ -81,9 +87,9 @@ plugin update itself.
 5. **Make or join a faction.** Owning stations, building fleets and diplomacy all happen at the level
    of a player faction. Create one or join one with the game's own Factions screen in the terminal
    (**K**, then the **Factions** tab).
-6. **Get your first node.** If you fly through an unclaimed site with your faction, you may be
-   offered it for free in chat. Reply `yes` to take it. You can also pay to create a new node where
-   you stand. See [Owning stations](owning-stations.md).
+6. **Look ahead to owning a node.** A node is a site or station your faction owns. It produces ore,
+   refines and builds for you, and is a free respawn point. See [Your first node](first-node.md) for
+   the three ways to get one.
 
 ## Messages you will receive
 
@@ -101,3 +107,5 @@ everyone near an event. The common ones:
 
 With the client plugin, many of these are also spoken by the traffic-control radio voice, and
 messages about convoys and station traffic are spoken instead of written.
+
+**Next:** [Making money](making-money.md).

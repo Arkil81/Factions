@@ -1,5 +1,10 @@
 # Owning stations
 
+> **In short:** this page is the reference for running nodes. If you have not got one yet, start with
+> the step-by-step [Your first node](first-node.md), then [Growing your estate](growing-your-estate.md).
+> The essentials: hold fades a couple of hours after your last visit, a founded station costs upkeep,
+> and a lost node passes to whoever claims it next.
+
 A player faction can own nodes, just as an NPC faction does: resource sites, outposts and full
 stations. Owning nodes is what lets your faction trade by convoy, build its own ships, respawn at
 its own stations and take part in the wider economy.
@@ -26,8 +31,10 @@ is free and that you need a faction to claim it.
 If your faction has more than one offer open, a plain `yes` answers none of them. You are told which
 sites are on offer, and you answer one at a time by naming it, for example `yes N123` or `no N123`.
 
-Sites become unclaimed when their owner loses them. An abandoned site stays claimable for several
-hours before it disappears.
+You are offered a site when you come within 5 km of it. Sites become unclaimed when their owner
+abandons them, lets their hold fall to zero, or runs out of money. They pass to **UNKN**, the
+placeholder for "nobody", and stay claimable for 8 hours before they disappear. On the map they are
+grey, and the panel says *Owner: unclaimed*: see [Reading the map](reading-the-map.md).
 
 ### Create a node where you stand (paid)
 
@@ -38,8 +45,9 @@ With the client plugin, set an **Expand** key and an **Expand commit** key in th
 (both are unset at first). Press the Expand key to show or hide a readout at the top of the screen:
 
 - *SITE CLEAR* means a node can be created here, and shows the cost.
-- *SITE OCCUPIED* means another node is too close. It does not say which one or where. Nodes in
-  deep space must be very far apart, so you may need to fly a long way before a site is clear.
+- *SITE OCCUPIED* means another node is too close. It does not say which one or where. A new node
+  must be 500 km from every other node in deep space, 50 km in an asteroid nest, 30 km in orbit, and
+  10 to 15 km on a planet's surface, so you may need to fly a long way before a site is clear.
 
 Press the Expand commit key to create the node. You are asked to confirm first.
 
@@ -55,9 +63,11 @@ Every node has a **hold** percentage, which shows how firmly your faction holds 
 hold falls to zero is lost.
 
 - **Being there builds hold.** While a member of your faction is within about 5 km of a node you
-  own, its hold rises. It takes about half an hour of presence to bring a node to full hold. Nearby
-  nodes of yours benefit too, a little less for each step away.
-- **Hold fades when nobody is there.** If no member visits for a long time, hold slowly falls.
+  own, its hold rises. It takes about half an hour of presence, in one visit or several, to bring a
+  node to full hold. Your nodes up to three steps away gain too, at half the rate per step.
+- **Hold fades when nobody is there.** Half an hour after the last visit, hold starts to fall, by
+  about a quarter of full hold every hour. A full node lasts about four hours after that; a newly
+  claimed one, which starts at about half, lasts about two.
 - **You can pay to keep hold up.** In the station window, **Hold…** (or `!factions station hold`)
   sets the faction to pay automatically for hold on chosen nodes. **Budget** settings
   (`!factions station budget`) limit how much it spends.
@@ -68,7 +78,12 @@ hold falls to zero is lost.
 
 A claimed node starts as a bare site. **Founding** it builds a station there, with a safe zone,
 stores and services. Founding costs 100,000 credits and gives you a choice of two styles,
-**standard** or **fortified**. The style cannot be changed later.
+**standard** (a civilian station with a store, contracts and a medical bay) or **fortified** (an armed
+station). The style cannot be changed later. The station is ready-made: you do not build it. It
+appears whenever a player is within about 15 km of the node, with a 500 m safe zone.
+
+Every founded station costs upkeep, about 30,000 credits an hour, from the faction's account. A site
+with no station costs nothing to hold.
 
 Open the node's station window and press **Found…**, or use `!factions station found`.
 
@@ -134,8 +149,8 @@ survival kit instead.
 ## Losing a node
 
 A node is lost if its hold falls to zero, or if your faction runs out of money and cannot pay its
-way. A lost node becomes unclaimed, and anyone can claim it for a few hours. Ships of yours based
-there move to your nearest other node.
+way. A lost node becomes unclaimed, and anyone can claim it for 8 hours, with its stock and upgrades
+still in it. Ships of yours based there move to your nearest other node.
 
 Another faction can also take a node from you by force. See
 [Fleets and combat](fleets-and-combat.md).
