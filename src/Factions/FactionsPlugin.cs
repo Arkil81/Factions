@@ -304,6 +304,9 @@ namespace Factions
                 // needs to know the consequence without going to look it up.
                 : "Feature rock: material control NOT bound (" + FeatureRockMaterialControl.InactiveReason
                   + ") -- rock will carry vanilla's global ore mix.");
+            if (FeatureRockMaterialControl.Active && !FeatureRockMaterialControl.DepositScopeActive)
+                Log.Warn("Feature rock: deposit scope NOT bound (" + FeatureRockMaterialControl.DepositScopeInactiveReason
+                         + ") -- rock is generated at the world's deposit settings.");
 
             CrewNavigationArea.TryPatch(_harmony);
             if (!CrewNavigationArea.Bound)

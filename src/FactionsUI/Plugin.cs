@@ -77,6 +77,9 @@ public class Plugin : IPlugin, IHandleInputPlugin
             ? "voxel material control ACTIVE"
             : "voxel material control INACTIVE (" + (Factions.FeatureRockMaterialControl.InactiveReason ?? "unknown")
               + ") -- this client will not derive its own rock; the server keeps sending it.");
+        if (Factions.FeatureRockMaterialControl.Active && !Factions.FeatureRockMaterialControl.DepositScopeActive)
+            Log("voxel deposit scope INACTIVE (" + (Factions.FeatureRockMaterialControl.DepositScopeInactiveReason ?? "unknown")
+                + ") -- rock is drawn at the world's deposit settings.");
 
         Log("initialised");
     }

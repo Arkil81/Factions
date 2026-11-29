@@ -8,7 +8,7 @@ using Sandbox.Engine.Voxels;            // MyStorageBase, MyOctreeStorage
 using Sandbox.Game.Entities;            // MyEntities, MyVoxelBase
 using Sandbox.Game.World;               // MyWorldGenerator, MySession
 using Sandbox.ModAPI;                   // MyAPIGateway
-using VRage.Game;                       // MyObjectBuilder_SessionSettings
+using VRage.Game;
 using VRage.Game.Components;
 using VRage.Game.Entity;                // MyEntity
 using VRage.Voxels;                     // IMyStorageDataProvider
@@ -283,7 +283,9 @@ public class RockComponent : MySessionComponentBase
             // covers this client's own generate call; the registration is what lets the ore be
             // re-imposed when SE regenerates the rock from the server's storage after the first
             // drill -- the path that has no scope of ours anywhere on the stack.
-            Factions.FeatureRockMaterialControl.Register(o.ShapeSeed, o.MaterialSubTypeId);
+            Factions.FeatureRockMaterialControl.Register(o.ShapeSeed, o.MaterialSubTypeId,
+                o.HasDepositCount ? o.DepositCountCoefficient : (double?)null,
+                o.HasDepositSize ? o.DepositSizeDenominator : (double?)null);
 
             if (_built.ContainsKey(name) || !_queued.Add(name)) continue;
             _pending.Enqueue(o);
@@ -651,40 +653,20 @@ public class RockComponent : MySessionComponentBase
             // material setup runs inside a PushSeed/Dispose pair that restores the RNG -- so the
             // geometry still comes from the seed alone, which is what makes this whole feature
             // possible. Cleared in a finally: a leaked value repaints the next rock.
-            // The authored ore VOLUME is imposed the same way the server imposes it: SE reads
-            // DepositsCountCoefficient and DepositSizeDenominator off the session while it builds
-            // the rock, so a per-material value is applied by scoping the session setting across
-            // this one call. Both ends must do it -- the server alone leaves the client generating
-            // against the world default, which builds the same seed into a rock holding a different
-            // amount of ore. Identity would agree while volume diverged, and it would be silent in
-            // exactly the way the identity divergence was.
-            MyObjectBuilder_SessionSettings settings = MySession.Static != null ? MySession.Static.Settings : null;
-            float countBefore = settings != null ? settings.DepositsCountCoefficient : 0f;
-            float sizeBefore = settings != null ? settings.DepositSizeDenominator : 0f;
-
+            // The authored ore VOLUME rides in the same scope, exactly as on the server: SE's reads of
+            // DepositsCountCoefficient/DepositSizeDenominator go through the plan in force, so the
+            // same seed builds the same amount of ore on both ends and no session setting is written.
             object shape;
-            Factions.FeatureRockMaterialControl.Want(o.MaterialSubTypeId);
+            Factions.FeatureRockMaterialControl.Want(o.MaterialSubTypeId,
+                o.HasDepositCount ? o.DepositCountCoefficient : (double?)null,
+                o.HasDepositSize ? o.DepositSizeDenominator : (double?)null);
             try
             {
-                if (settings != null)
-                {
-                    if (o.HasDepositCount) settings.DepositsCountCoefficient = (float)o.DepositCountCoefficient;
-                    if (o.HasDepositSize && o.DepositSizeDenominator > 0)
-                        settings.DepositSizeDenominator = (float)o.DepositSizeDenominator;
-                }
                 shape = CreateAsteroidShapeM.Invoke(
                     null, new object[] { o.ShapeSeed, (float)o.SizeM, 0, (int?)_generatorVersion });
             }
             finally
             {
-                // Restored unconditionally, for the server's reason and one of our own: a leaked
-                // setting here would retune every asteroid this CLIENT draws afterwards, including
-                // vanilla rock the server never told us about.
-                if (settings != null)
-                {
-                    settings.DepositsCountCoefficient = countBefore;
-                    settings.DepositSizeDenominator = sizeBefore;
-                }
                 Factions.FeatureRockMaterialControl.Clear();
             }
 

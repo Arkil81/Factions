@@ -35,6 +35,10 @@
     <!-- The landing probe's box snap and content checksum. SE-free, and the half of the probe whose
          failure - server and client snapping to different boxes - would read as terrain divergence. -->
     <Compile Include="..\..\src\Factions.Shared\LandingProbeMath.cs" LinkBase="Factions.Shared" />
+    <!-- Which rock plan is in force while SE generates an asteroid, and the field-read rewrite that
+         routes SE's deposit settings through it. SE-free; the half whose failure - a regenerated rock
+         falling back to the world's deposit settings - reads in game as ore turning to stone. -->
+    <Compile Include="..\..\src\Factions.Shared\RockPlanScope.cs" LinkBase="Factions.Shared" />
   </ItemGroup>
 
   <ItemGroup>

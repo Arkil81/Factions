@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
-using VRage.Game;                       // MyVoxelMaterialDefinition
+using VRage.Game;                       // MyVoxelMaterialDefinition, MyObjectBuilder_SessionSettings
 
 namespace Factions
 {
@@ -46,11 +46,6 @@ namespace Factions
         /// reading.</para></summary>
         public static long TimesApplied;
 
-        /// <summary>The MinedOre the rock currently being generated should be made of.
-        /// <para>Thread-static because SE may generate shapes off the update thread; a shared field
-        /// would let one rock's material leak into another's.</para></summary>
-        [ThreadStatic] private static string _wantedMinedOre;
-
         /// <summary>Ores SE actually accepted while building the rock currently in scope, and the
         /// count it withheld.
         /// <para>This exists because every diagnostic so far has reported what we <i>asked</i> for.
@@ -61,82 +56,40 @@ namespace Factions
         [ThreadStatic] private static List<string> _acceptedThisRock;
         [ThreadStatic] private static int _rejectedThisRock;
 
-        /// <summary>Scopes <paramref name="minedOre"/> over one shape construction. Always pair with
-        /// <see cref="Clear"/> in a finally — a leaked value would silently repaint later rock.</summary>
-        public static void Want(string minedOre)
+        /// <summary>Scopes one rock's plan over one shape construction: its ore and, when authored,
+        /// SE's two deposit knobs for it (null inherits the world's). Always pair with
+        /// <see cref="Clear"/> in a finally -- a leaked value would silently repaint later rock.</summary>
+        public static void Want(string minedOre, double? depositCount, double? depositSize)
         {
-            _wantedMinedOre = minedOre;
+            RockPlanScope.Want(RockPlan.Of(minedOre, depositCount, depositSize));
             if (_acceptedThisRock == null) _acceptedThisRock = new List<string>();
             _acceptedThisRock.Clear();
             _rejectedThisRock = 0;
         }
 
-        public static void Clear() { _wantedMinedOre = null; }
+        public static void Clear() { RockPlanScope.Clear(); }
 
-        // ---- Seed-keyed fallback -----------------------------------------------------------
-        //
-        // An explicit Want()/Clear() scope only covers generation WE initiate. It does not cover the
-        // one that matters most on a client: SE regenerating a rock from its replicated storage.
-        // A pristine rock's replicated "content" is a regeneration instruction, not voxels
-        // (FAC-092), so the first time anyone drills a rock the server replicates it and the client
-        // rebuilds the untouched regions itself -- through MyCompositeShapeProvider.ReadFrom ->
-        // InitFromState, with no scope of ours anywhere on the stack. Measured live 2026-08-25: a
-        // rock that rendered iron-only sprouted nickel spots on the first cut, while the server's
-        // own storage stayed Iron 1% / Stone 99% and mining the phantom nickel returned stone.
-        //
-        // The fix is to stop needing to know WHO is generating. Every path -- ours and SE's --
-        // funnels through MyCompositeShapes.ProceduralGenerator/CombinedGenerator, and both take the
-        // asteroid seed as a parameter. Registering seed -> ore when a rock is first planned means
-        // the scope can be re-established from the seed alone, whoever asks for it and whenever.
-
-        private static readonly Dictionary<int, string> _oreBySeed = new Dictionary<int, string>();
-        private static readonly object _seedLock = new object();
-
-        /// <summary>Bound on the seed map. A session sees thousands of rocks and each entry is tiny,
-        /// but it must not grow without limit across a long-running server. Oldest-cleared rather
-        /// than LRU: losing an entry costs one rock its narrowing until it is re-registered, which is
-        /// visible and self-correcting, and an LRU here would be machinery for no gain.</summary>
-        private const int MaxSeedEntries = 16384;
-
-        /// <summary>The seed currently being generated on this thread, set by the generator patch.
-        /// Zero when no generation is in flight.</summary>
-        [ThreadStatic] private static int _seedInFlight;
-        [ThreadStatic] private static bool _seedInFlightSet;
-
-        /// <summary>Records what ore a rock's seed should produce, so its material can be re-imposed
-        /// on any later regeneration -- including one SE starts on its own. Safe to call repeatedly
-        /// for the same seed.</summary>
-        public static void Register(int shapeSeed, string minedOre)
+        /// <summary>Records what a rock's seed should produce -- ore and deposit knobs -- so the plan
+        /// is re-imposed on any later regeneration, including SE rebuilding the rock from replicated
+        /// storage after its first edit, where nothing of ours is on the stack (FAC-092, FAC-543).
+        /// Every path funnels through <c>MyCompositeShapes</c>' constructor and generator bodies,
+        /// which take the seed, so the scope is re-established from the seed alone.</summary>
+        public static void Register(int shapeSeed, string minedOre, double? depositCount, double? depositSize)
         {
-            if (string.IsNullOrEmpty(minedOre)) return;
-            lock (_seedLock)
-            {
-                if (_oreBySeed.Count >= MaxSeedEntries && !_oreBySeed.ContainsKey(shapeSeed))
-                    _oreBySeed.Clear();
-                _oreBySeed[shapeSeed] = minedOre;
-            }
+            RockPlanScope.Register(shapeSeed, RockPlan.Of(minedOre, depositCount, depositSize));
         }
 
-        /// <summary>Live entry count, so a diagnostic can tell "no ore registered for this seed"
+        /// <summary>Live entry count, so a diagnostic can tell "no plan registered for this seed"
         /// apart from "the registry was never populated at all".</summary>
-        public static int RegisteredSeeds { get { lock (_seedLock) { return _oreBySeed.Count; } } }
+        public static int RegisteredSeeds { get { return RockPlanScope.RegisteredSeeds; } }
 
-        /// <summary>The ore in force: an explicit scope if one is open, otherwise whatever the seed
-        /// currently being generated was registered as. The explicit scope wins so a caller can
-        /// always override, and so the server's existing behaviour is unchanged.</summary>
-        private static string WantedOre()
-        {
-            string explicitScope = _wantedMinedOre;
-            if (explicitScope != null) return explicitScope;
-            if (!_seedInFlightSet) return null;
+        /// <summary>True once SE's two reads of the world's deposit settings in
+        /// <c>MyCompositeShapes.GenerateMaterials</c> go through the plan in force. False means every
+        /// rock is generated at the world's deposit settings, on whichever end failed to bind.</summary>
+        public static bool DepositScopeActive { get; private set; }
 
-            string ore;
-            lock (_seedLock)
-            {
-                if (!_oreBySeed.TryGetValue(_seedInFlight, out ore)) return null;
-            }
-            return ore;
-        }
+        /// <summary>Why the deposit scope is unavailable. Null when active.</summary>
+        public static string DepositScopeInactiveReason { get; private set; }
 
         /// <summary>What SE accepted, and how much was withheld, for the rock last built on this
         /// thread. Read after the shape call and before the next <see cref="Want"/>.</summary>
@@ -209,9 +162,10 @@ namespace Factions
                 harmony.Patch(ctor, prefix: new HarmonyMethod(enter), postfix: new HarmonyMethod(leave));
                 ScopedSites = 1;
 
-                // Also scoped over the generator bodies. Not where the materials are chosen, so this
-                // is not what makes the feature work -- it is here so that anything SE moves into
-                // those methods later still lands inside a scope rather than silently outside one.
+                // Also scoped over the generator bodies. Not where the ore is chosen, but where the
+                // deposits are: both call GenerateMaterials, which reads the deposit knobs, so the
+                // deposit scope below depends on these.
+                int generatorSites = 0;
                 foreach (string name in new[] { "ProceduralGenerator", "CombinedGenerator" })
                 {
                     MethodInfo gen = AccessTools.Method(shapes, name,
@@ -219,16 +173,73 @@ namespace Factions
                     if (gen == null) continue;
                     harmony.Patch(gen, prefix: new HarmonyMethod(enter), postfix: new HarmonyMethod(leave));
                     ScopedSites++;
+                    generatorSites++;
                 }
 
                 Active = true;
                 InactiveReason = null;
+
+                TryApplyDepositScope(harmony, shapes, generatorSites);
             }
             catch (Exception ex)
             {
                 Active = false;
                 InactiveReason = ex.Message;
             }
+        }
+
+        /// <summary>
+        /// Routes <c>GenerateMaterials</c>' two reads of the world's deposit settings through the plan
+        /// in force, so an authored pocket count and size reach every build of the rock -- including
+        /// SE's own regeneration after the first edit, which carries no deposit settings of its own
+        /// (FAC-543). Thread-local by construction: the session settings are never written, so a
+        /// vanilla asteroid generating at the same moment on another thread keeps the world's values.
+        ///
+        /// <para>Bound separately from the ore patch and fail-open: a miss leaves every rock at the
+        /// world's deposit settings, which is wrong in amount and never in identity.</para>
+        /// </summary>
+        private static void TryApplyDepositScope(Harmony harmony, Type shapes, int generatorSites)
+        {
+            DepositScopeActive = false;
+            try
+            {
+                if (generatorSites == 0)
+                {
+                    DepositScopeInactiveReason = "no generator body scoped";
+                    return;
+                }
+                MethodInfo target = AccessTools.Method(shapes, "GenerateMaterials");
+                if (target == null) { DepositScopeInactiveReason = "MyCompositeShapes.GenerateMaterials not found"; return; }
+                MethodInfo transpiler = typeof(FeatureRockMaterialControl)
+                    .GetMethod("RouteDepositReads", BindingFlags.NonPublic | BindingFlags.Static);
+                harmony.Patch(target, transpiler: new HarmonyMethod(transpiler));
+                DepositScopeActive = true;
+                DepositScopeInactiveReason = null;
+            }
+            catch (Exception ex)
+            {
+                DepositScopeInactiveReason = ex.Message;
+            }
+        }
+
+        /// <summary>Wraps the single load of each deposit field. Any other count means SE's body has
+        /// changed shape, and the patch is refused rather than applied somewhere unexpected.</summary>
+        private static IEnumerable<CodeInstruction> RouteDepositReads(IEnumerable<CodeInstruction> instructions)
+        {
+            FieldInfo count = AccessTools.Field(typeof(MyObjectBuilder_SessionSettings), "DepositsCountCoefficient");
+            FieldInfo size = AccessTools.Field(typeof(MyObjectBuilder_SessionSettings), "DepositSizeDenominator");
+            if (count == null || size == null)
+                throw new InvalidOperationException("session deposit settings fields not found");
+
+            int countSites, sizeSites;
+            List<CodeInstruction> code = RockPlanScope.FilterFieldReads(instructions, count,
+                AccessTools.Method(typeof(RockPlanScope), "DepositCount"), out countSites);
+            code = RockPlanScope.FilterFieldReads(code, size,
+                AccessTools.Method(typeof(RockPlanScope), "DepositSize"), out sizeSites);
+            if (countSites != 1 || sizeSites != 1)
+                throw new InvalidOperationException("GenerateMaterials deposit reads: count " + countSites
+                                                    + ", size " + sizeSites + ", expected 1 each");
+            return code;
         }
 
         /// <summary>Hides every ore but the authored one from SE's material fill.
@@ -251,17 +262,9 @@ namespace Factions
         /// a distinction that cost a live session.</summary>
         public static int ScopedSites { get; private set; }
 
-        /// <summary>Opens a seed scope for the rock SE is about to build. Nested generation does not
-        /// occur -- a generator call builds one asteroid and returns -- but the previous value is
-        /// still restored rather than cleared, so a future nesting cannot silently unscope a caller.</summary>
-        private struct SeedScope
-        {
-            public int Seed;
-            public bool Set;
-        }
-
         /// <summary>
-        /// Takes the seed POSITIONALLY, as <c>__1</c>, rather than by name.
+        /// Opens a seed scope for the rock SE is about to build. Takes the seed POSITIONALLY, as
+        /// <c>__1</c>, rather than by name.
         ///
         /// <para>The same patch serves the constructor <c>(generatorSeed, asteroidSeed, version)</c>
         /// and the generator bodies <c>(version, seed, size)</c>. The seed is the second argument of
@@ -269,17 +272,14 @@ namespace Factions
         /// by name would silently fail to bind on one of them -- and a scope that never opens is
         /// exactly the failure this whole mechanism exists to prevent.</para>
         /// </summary>
-        private static void EnterSeedScope(int __1, out SeedScope __state)
+        private static void EnterSeedScope(int __1, out RockPlanScope.SeedState __state)
         {
-            __state = new SeedScope { Seed = _seedInFlight, Set = _seedInFlightSet };
-            _seedInFlight = __1;
-            _seedInFlightSet = true;
+            __state = RockPlanScope.EnterSeed(__1);
         }
 
-        private static void LeaveSeedScope(SeedScope __state)
+        private static void LeaveSeedScope(RockPlanScope.SeedState __state)
         {
-            _seedInFlight = __state.Seed;
-            _seedInFlightSet = __state.Set;
+            RockPlanScope.LeaveSeed(__state);
         }
 
         private static void RejectUnwantedOre(MyVoxelMaterialDefinition material, ref bool __result)
@@ -287,7 +287,7 @@ namespace Factions
             // SE refused it on its own terms (SpawnsInAsteroids, Min/MaxVersion). Never widen -- but
             // DO record it, because "the wanted ore was rejected before we ever saw it" is one of the
             // two causes this diagnostic exists to separate.
-            string wanted = WantedOre();
+            string wanted = RockPlanScope.WantedOre();
             if (!__result)
             {
                 if (material != null && !string.IsNullOrEmpty(material.MinedOre)

@@ -1122,27 +1122,17 @@ namespace Factions
             // covers every LATER regeneration of the same rock -- SE rebuilding it from its own
             // storage after an edit or a reload, where nothing of ours is on the stack. Without it
             // the ore silently reverts to vanilla's mix on first drill (measured live 2026-08-25).
-            FeatureRockMaterialControl.Register(obj.ShapeSeed, obj.MaterialSubTypeId);
+            FeatureRockMaterialControl.Register(obj.ShapeSeed, obj.MaterialSubTypeId,
+                                                obj.DepositCountCoefficient, obj.DepositSizeDenominator);
 
             object shapeProvider;
             long appliedBefore = FeatureRockMaterialControl.TimesApplied;
-            FeatureRockMaterialControl.Want(obj.MaterialSubTypeId);
-
-            // SE reads DepositsCountCoefficient/DepositSizeDenominator straight off the session
-            // while it builds the rock, so an authored per-material value is applied by scoping the
-            // setting across that one call and restoring it afterwards. Safe because generation is
-            // eager and synchronous (MyCompositeShapeProvider.InitFromState invokes the generator
-            // delegate directly), and because ProceduralDensity is 0 on a feature world -- nothing
-            // else is generating asteroids to catch the altered value.
-            MyObjectBuilder_SessionSettings settings = MySession.Static.Settings;
-            float countBefore = settings.DepositsCountCoefficient;
-            float sizeBefore = settings.DepositSizeDenominator;
+            // The authored deposit knobs ride in the same scope: GenerateMaterials reads them
+            // through the plan in force rather than off the session, so nothing global is written.
+            FeatureRockMaterialControl.Want(obj.MaterialSubTypeId,
+                                            obj.DepositCountCoefficient, obj.DepositSizeDenominator);
             try
             {
-                if (obj.DepositCountCoefficient.HasValue)
-                    settings.DepositsCountCoefficient = (float)obj.DepositCountCoefficient.Value;
-                if (obj.DepositSizeDenominator.HasValue && obj.DepositSizeDenominator.Value > 0)
-                    settings.DepositSizeDenominator = (float)obj.DepositSizeDenominator.Value;
                 // The 4th argument is the generator VERSION, not an index. Passing 0 selected a
                 // pre-v3 generator whose MyCompositeShapes constructor returns before it builds any
                 // material list -- so FilterKindDuplicates was never called and material control,
@@ -1153,10 +1143,6 @@ namespace Factions
             }
             finally
             {
-                // Restored unconditionally: a leaked setting would silently retune every asteroid
-                // the world generates afterwards, including other features' rock.
-                settings.DepositsCountCoefficient = countBefore;
-                settings.DepositSizeDenominator = sizeBefore;
                 FeatureRockMaterialControl.Clear();
             }
 
