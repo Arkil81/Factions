@@ -44,7 +44,10 @@ namespace Factions
     ///   <item><b>GlobalEncounter/PlanetaryEncounter/Encounter are folder-fixed</b> (<see
     ///   cref="EncounterFolderRoles"/>) — encounter-table membership is spawn design intent, not a
     ///   scannable physical property. Added <i>on top of</i> the capability roles above, which every
-    ///   discovered prefab gets regardless of the folder that found it.</item>
+    ///   discovered prefab gets regardless of the folder that found it — except
+    ///   <c>RandomEncounters</c>, whose staged derelicts get no capability role at all, so no
+    ///   faction builds, flies or sells one (FAC-558). No encounter prefab of any folder is ever
+    ///   shelved (<c>StoreShelfPlan.IsEncounter</c>).</item>
     ///   <item><b>No store role.</b> <c>Economy/Sales</c> is a discovery folder like any other
     ///   now (FAC-060): its prefabs take the capability-derived roles above and nothing else. What
     ///   a faction shelves is decided at stocking time by <c>StoreShelfPlan</c>, not carried on the
@@ -65,6 +68,13 @@ namespace Factions
     /// </summary>
     public static class PrefabCatalogueScanner
     {
+        private static bool AnyRole(string[] roles, string role)
+        {
+            foreach (string r in roles)
+                if (string.Equals(r, role, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
         private static readonly Logger Log = LogManager.GetLogger(FactionsPlugin.PluginName);
 
         // Folders walked purely for discovery -- fleet-ship prefabs live here, but which of these two
@@ -79,7 +89,7 @@ namespace Factions
             {
                 ["GlobalEncounters"]    = new[] { "GlobalEncounter" },
                 ["PlanetaryEncounters"] = new[] { "PlanetaryEncounter" },
-                ["RandomEncounters"]    = new[] { "Encounter" },
+                ["RandomEncounters"]    = new[] { EncounterRoles.Random },
             };
 
         // Only Economy/Sales contains purchasable ships. Missions/ and Stations/ are out of scope.
@@ -218,7 +228,13 @@ namespace Factions
                         // through GetNamesForRole however well armed or capacious it is -- which is
                         // why FCTM flew a generic hauler with four Factorum warships in the
                         // catalogue.
-                        AssignCapabilityRoles(existing, tuning);
+                        //
+                        // Except a Random Encounter: that table is staged derelicts -- a wreck, a
+                        // corpse, a debris field -- authored as several grids, the first of which can
+                        // be the debris itself. Its hold and guns are set dressing, and capability
+                        // roles let ISBT build RE08_LostTradeRunner for its shelf (FAC-558).
+                        if (!AnyRole(folderPair.Value, EncounterRoles.Random))
+                            AssignCapabilityRoles(existing, tuning);
                         entries[name] = existing;
                     }
 

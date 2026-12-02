@@ -25,6 +25,10 @@ namespace Factions
     /// exactly what the CanBeGenerated fix intended: no physical grid means no terminal where any
     /// contract could ever be seen. <c>RefreshBoardOnSpawn</c> re-populates a board the moment its
     /// station materializes (StationEntityId is nonzero by then, so this prefix passes it).</para>
+    ///
+    /// <para><b>Since FAC-550 every type is wrapped</b>, so for an unspawned Factions station every
+    /// <c>CanBeGenerated</c> answers false and every weight is zero: the degenerate case above. This
+    /// prefix is what keeps that case from ever reaching the roulette, so it must stay.</para>
     /// </summary>
     [HarmonyPatch(typeof(MySessionComponentContractSystem), "CreateContractsForStation")]
     internal static class ContractGenerationGatePatch

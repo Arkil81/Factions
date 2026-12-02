@@ -28,6 +28,9 @@ namespace Factions.Core
         private struct Slot
         {
             public long AttackerGridId;
+            /// <summary>Who fired the slot's latest hit, resolved when it landed; 0 when nothing
+            /// resolved.</summary>
+            public long AttackerIdentity;
             public double Damage;     // decayed to LastUtc
             public DateTime LastUtc;
         }
@@ -52,6 +55,15 @@ namespace Factions.Core
         /// and a hull hitting itself are not recorded.</summary>
         public void Record(long hullId, long attackerGridId, double damage, DateTime utc)
         {
+            Record(hullId, attackerGridId, 0, damage, utc);
+        }
+
+        /// <summary><see cref="Record(long, long, double, DateTime)"/>, with the identity that fired
+        /// the hit: a weapon block's owner or a seated character, resolved when it landed, so a
+        /// shooter is still named after its grid has changed hands or gone. A zero identity keeps the
+        /// slot's earlier one.</summary>
+        public void Record(long hullId, long attackerGridId, long attackerIdentity, double damage, DateTime utc)
+        {
             if (hullId == 0 || attackerGridId == 0 || attackerGridId == hullId) return;
             HullRecord r;
             if (!_hulls.TryGetValue(hullId, out r))
@@ -71,6 +83,7 @@ namespace Factions.Core
                 {
                     r.Slots[i].Damage = Decayed(r.Slots[i], utc) + damage;
                     r.Slots[i].LastUtc = utc;
+                    if (attackerIdentity != 0) r.Slots[i].AttackerIdentity = attackerIdentity;
                     return;
                 }
                 if (r.Slots[i].AttackerGridId == 0) { if (free < 0) free = i; continue; }
@@ -78,7 +91,7 @@ namespace Factions.Core
                 if (d < weakestDmg) { weakestDmg = d; weakest = i; }
             }
             int k = free >= 0 ? free : weakest;
-            r.Slots[k] = new Slot { AttackerGridId = attackerGridId, Damage = damage, LastUtc = utc };
+            r.Slots[k] = new Slot { AttackerGridId = attackerGridId, AttackerIdentity = attackerIdentity, Damage = damage, LastUtc = utc };
         }
 
         /// <summary>The grid that last damaged <paramref name="hullId"/>, when that was inside
@@ -178,6 +191,16 @@ namespace Factions.Core
         /// windowed: the caller judges how recent is recent. False when none is on record.</summary>
         public bool TryLastHit(long hullId, Func<long, bool> excluded, out long attackerGridId, out DateTime hitUtc)
         {
+            long identity;
+            return TryLastHit(hullId, excluded, out attackerGridId, out identity, out hitUtc);
+        }
+
+        /// <summary><see cref="TryLastHit(long, Func{long, bool}, out long, out DateTime)"/>, and the
+        /// identity that fired it (0 when none resolved at the hit).</summary>
+        public bool TryLastHit(long hullId, Func<long, bool> excluded, out long attackerGridId,
+                               out long attackerIdentity, out DateTime hitUtc)
+        {
+            attackerIdentity = 0;
             attackerGridId = 0;
             hitUtc = DateTime.MinValue;
             HullRecord r;
@@ -188,9 +211,21 @@ namespace Factions.Core
                 if (s.AttackerGridId == 0 || s.LastUtc <= hitUtc) continue;
                 if (excluded != null && excluded(s.AttackerGridId)) continue;
                 attackerGridId = s.AttackerGridId;
+                attackerIdentity = s.AttackerIdentity;
                 hitUtc = s.LastUtc;
             }
             return attackerGridId != 0;
+        }
+
+        /// <summary>The identity behind the latest hit <paramref name="attackerGridId"/> landed on
+        /// <paramref name="hullId"/>, as resolved when it landed; 0 when none is on record.</summary>
+        public long AttackerIdentityOf(long hullId, long attackerGridId)
+        {
+            HullRecord r;
+            if (attackerGridId == 0 || !_hulls.TryGetValue(hullId, out r)) return 0;
+            for (int i = 0; i < SlotsPerHull; i++)
+                if (r.Slots[i].AttackerGridId == attackerGridId) return r.Slots[i].AttackerIdentity;
+            return 0;
         }
 
         /// <summary>Drops a hull that despawned.</summary>

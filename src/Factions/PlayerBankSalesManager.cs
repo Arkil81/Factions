@@ -111,7 +111,7 @@ namespace Factions
             }
 
             string message = Run(steamId, mode, target, keys);
-            _uplink.Send(steamId, FactionsWire.WriteBankSalesCommandResult(message != null, message ?? "No change."));
+            _uplink.Send(steamId, FactionsWire.WriteBankSalesCommandResult(message != null, UiText.GuiReply(message ?? "No change.")));
             if (_streaming.ContainsKey(steamId)) SendNow(steamId);
 
             if (UplinkManager.DebugTraffic)

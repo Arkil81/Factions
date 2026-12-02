@@ -30,6 +30,7 @@ namespace Factions
         public long StableStationId;     // MyFactionStation.Id
         public DateTime LeaveTime;       // MinValue = players present; set when last player left
         public bool SpawnPending;        // true while async SpawnPrefab is in flight
+        public Vector3D? SpawnedAt;      // where this process spawned it; null for an adopted grid
     }
 
     /// <summary>Summary returned by <see cref="StationMaterializer.FixNodeStationDrift"/>.
@@ -459,6 +460,9 @@ namespace Factions
         /// hand its protection back for free.</summary>
         public Func<string, bool> ZoneShouldStartEnabled;
 
+        /// <summary>Whispers to the players near a node. Unset sends nothing.</summary>
+        public Action<SpatialNode, string> TellObservers;
+
         /// <summary>Whether a station's turrets are fed from its node's stock rather than refilled
         /// for free by vanilla. Unset means vanilla's refill, the behaviour before FAC-441.</summary>
         public Func<bool> TurretsFromStock;
@@ -687,6 +691,7 @@ namespace Factions
                 if (exists && ms.SpawnPending) continue;
 
                 if (!exists || ms.GridEntityId == 0) { BeginSpawn(node); continue; }
+                if (StationOwnerRespawn.Due(ms.FactionTag, node.OwnerFactionTag) && CloseForNewOwner(node, ms, now)) continue;
 
                 if (ms.LeaveTime != DateTime.MinValue)
                 {
@@ -716,10 +721,14 @@ namespace Factions
                 MyCubeGrid grid;
                 if (!MyEntities.TryGetEntityById(ms.GridEntityId, out grid, false))
                 {
+                    Vanished verdict = OnVanished(nodeId, ms, now);
+                    if (verdict != Vanished.Gone) continue;
+                    _footprints.Remove(ms.GridEntityId);
                     CloseEntry(nodeId, ref ms);
                     _materialized.Remove(nodeId);
                     continue;
                 }
+                NoteFootprint(ms.GridEntityId, now);
 
                 if (_nearScratch.Contains(nodeId)) continue;   // pass 1 already cleared its timer
 
@@ -735,8 +744,248 @@ namespace Factions
                 }
             }
 
+            PruneFootprints();
             _nearScratch.Clear();
             _materializedScratch.Clear();
+        }
+
+        // ---- a station's grid replaced under a new entity id (FAC-581) -----------------------
+
+        private struct Part
+        {
+            public long EntityId;
+            public Vector3D Origin;
+            public BoundingBoxD Box;
+            public int Blocks;
+            public MyCubeSize Size;
+        }
+
+        /// <summary>What a standing station looked like a moment ago; all that is left of it once its
+        /// grid has vanished.</summary>
+        private sealed class Footprint
+        {
+            public DateTime NextRead;
+            public DateTime VanishedAt;      // MinValue while it stands
+            public readonly List<Part> Parts = new List<Part>();
+        }
+
+        private enum Vanished { Waiting, Replaced, Gone }
+
+        private static readonly TimeSpan FootprintInterval = TimeSpan.FromSeconds(1);
+
+        // By station grid id.
+        private readonly Dictionary<long, Footprint> _footprints = new Dictionary<long, Footprint>();
+        private readonly List<MyEntity> _replacementHits = new List<MyEntity>();
+        private readonly List<ReplacementCandidate> _replacements = new List<ReplacementCandidate>();
+
+        /// <summary>Reads where the station's grids stand, once per <see cref="FootprintInterval"/>.</summary>
+        private void NoteFootprint(long gridEntityId, DateTime now)
+        {
+            Footprint f;
+            if (!_footprints.TryGetValue(gridEntityId, out f))
+                _footprints[gridEntityId] = f = new Footprint { NextRead = DateTime.MinValue, VanishedAt = DateTime.MinValue };
+            if (now < f.NextRead) return;
+            // Closing this frame: the last reading is what its replacement is looked for by.
+            MyCubeGrid main;
+            if (!MyEntities.TryGetEntityById(gridEntityId, out main, false) || main == null || main.MarkedForClose) return;
+            f.NextRead = now + FootprintInterval;
+            f.Parts.Clear();
+            AddPart(f, gridEntityId);
+            long[] parts;
+            if (!_assemblies.TryGetValue(gridEntityId, out parts)) return;
+            for (int i = 0; i < parts.Length; i++)
+                if (parts[i] != gridEntityId) AddPart(f, parts[i]);
+        }
+
+        private static void AddPart(Footprint f, long entityId)
+        {
+            MyCubeGrid grid;
+            if (!MyEntities.TryGetEntityById(entityId, out grid, false) || grid == null || grid.MarkedForClose) return;
+            f.Parts.Add(new Part
+            {
+                EntityId = entityId,
+                Origin   = grid.PositionComp.GetPosition(),
+                Box      = grid.PositionComp.WorldAABB,
+                Blocks   = grid.BlocksCount,
+                Size     = grid.GridSizeEnum
+            });
+        }
+
+        /// <summary>Drops the footprint of every station that no longer stands.</summary>
+        private void PruneFootprints()
+        {
+            if (_footprints.Count <= _materialized.Count) return;
+            var keep = new HashSet<long>();
+            foreach (var kv in _materialized) keep.Add(kv.Value.GridEntityId);
+            var drop = new List<long>();
+            foreach (long id in _footprints.Keys) if (!keep.Contains(id)) drop.Add(id);
+            for (int i = 0; i < drop.Count; i++) _footprints.Remove(drop[i]);
+        }
+
+        /// <summary>A station's grid is gone and nothing here closed it: a cut and paste puts a copy in
+        /// its place under a new id. The copy is adopted; with none in
+        /// <see cref="StationReplacement.WaitSeconds"/> the station is gone.</summary>
+        private Vanished OnVanished(string nodeId, MaterializedStation ms, DateTime now)
+        {
+            Footprint f;
+            if (!_footprints.TryGetValue(ms.GridEntityId, out f) || f.Parts.Count == 0
+                || f.Parts[0].EntityId != ms.GridEntityId) return Vanished.Gone;
+            if (f.VanishedAt == DateTime.MinValue) f.VanishedAt = now;
+
+            MyCubeGrid grid = FindReplacement(f.Parts[0]);
+            if (grid == null)
+                return StationReplacement.Waiting((now - f.VanishedAt).TotalSeconds) ? Vanished.Waiting : Vanished.Gone;
+
+            _footprints.Remove(ms.GridEntityId);
+            AdoptReplacement(nodeId, ms, f, grid);
+            return Vanished.Replaced;
+        }
+
+        private MyCubeGrid FindReplacement(Part vanished)
+        {
+            _replacementHits.Clear();
+            _replacements.Clear();
+            BoundingBoxD box = vanished.Box;
+            MyGamePruningStructure.GetTopMostEntitiesInBox(ref box, _replacementHits);
+            for (int i = 0; i < _replacementHits.Count; i++)
+            {
+                MyCubeGrid g = _replacementHits[i] as MyCubeGrid;
+                if (g == null || g.Closed || g.MarkedForClose) continue;
+                _replacements.Add(new ReplacementCandidate
+                {
+                    EntityId     = g.EntityId,
+                    DistanceM    = Vector3D.Distance(g.PositionComp.GetPosition(), vanished.Origin),
+                    Blocks       = g.BlocksCount,
+                    SameGridSize = g.GridSizeEnum == vanished.Size,
+                    Static       = g.IsStatic,
+                    Tracked      = NodeIdForStationPart(g.EntityId) != null
+                });
+            }
+            _replacementHits.Clear();
+            MyCubeGrid found;
+            long id = StationReplacement.Pick(vanished.Blocks, _replacements);
+            return id != 0 && MyEntities.TryGetEntityById(id, out found, false) ? found : null;
+        }
+
+        /// <summary>Makes <paramref name="grid"/> the node's station: ephemeral, in the economy, and read
+        /// and closed with the node from now on. The safe zone and what is aboard stay.</summary>
+        private void AdoptReplacement(string nodeId, MaterializedStation ms, Footprint f, MyCubeGrid grid)
+        {
+            long oldId = ms.GridEntityId;
+            bool stockFed = StockFedGrids.Contains(oldId);
+            bool lootFed = LootFedGrids.Contains(oldId);
+
+            var standing = new List<MyCubeGrid> { grid };
+            for (int i = 1; i < f.Parts.Count; i++)
+            {
+                MyCubeGrid part;
+                if (!MyEntities.TryGetEntityById(f.Parts[i].EntityId, out part, false) || part == null || part.MarkedForClose)
+                    part = FindReplacement(f.Parts[i]);
+                if (part != null && !standing.Contains(part)) standing.Add(part);
+            }
+
+            // Reached by new ids from here on.
+            for (int i = 0; i < f.Parts.Count; i++)
+            {
+                StockFedGrids.Remove(f.Parts[i].EntityId);
+                LootFedGrids.Remove(f.Parts[i].EntityId);
+            }
+            _assemblies.Remove(oldId);
+            RecordAssembly(grid.EntityId, standing);
+            for (int i = 0; i < standing.Count; i++)
+            {
+                MyCubeGrid part = standing[i];
+                if (GridIsGeneratedSetter != null)
+                    GridIsGeneratedSetter.Invoke(part, new object[] { true });
+                part.Save = false;
+                if (stockFed) StockFedGrids.Add(part.EntityId);
+                if (lootFed) LootFedGrids.Add(part.EntityId);
+            }
+
+            MyFaction holder;
+            MyFactionStation concrete = StationFounder.FindStation(ms.StableStationId, out holder);
+            if (concrete != null)
+            {
+                concrete.StationEntityId = grid.EntityId;
+                StationTurretRefillPatch.ClearResourceCache(concrete);
+            }
+            MySessionComponentEconomy economy = MySession.Static.GetComponent<MySessionComponentEconomy>();
+            economy?.RemoveStationGrid(oldId);
+            economy?.AddStationGrid(grid.EntityId);
+
+            ms.GridEntityId = grid.EntityId;
+            _materialized[nodeId] = ms;
+            FactionsPlugin.Log.Info("STATION_GRID_REPLACED node=" + nodeId + " station=" + ms.StableStationId
+                + " from=" + oldId + " to=" + grid.EntityId + " grids=" + standing.Count);
+        }
+
+        private static readonly TimeSpan OwnerRespawnRetry = TimeSpan.FromSeconds(1);
+        private static readonly TimeSpan StoodAtLife = TimeSpan.FromMinutes(1);
+
+        private struct OwnerRespawnState
+        {
+            public DateTime NextTry;
+            public string HeldFor;       // the owner whose hold has been announced
+        }
+
+        private readonly Dictionary<string, OwnerRespawnState> _ownerRespawn =
+            new Dictionary<string, OwnerRespawnState>(StringComparer.Ordinal);
+
+        // Where a station closed for its new owner stood: its replacement goes back there, not through
+        // the obstruction probe, which would read a ship docked to it as an obstruction.
+        private readonly Dictionary<string, KeyValuePair<Vector3D, DateTime>> _stoodAt =
+            new Dictionary<string, KeyValuePair<Vector3D, DateTime>>(StringComparer.Ordinal);
+
+        /// <summary>Closes the station standing for a node's previous owner, so the next pass spawns it
+        /// as the new owner's (FAC-578). Waits while a player is aboard. True when it was closed.</summary>
+        private bool CloseForNewOwner(SpatialNode node, MaterializedStation ms, DateTime now)
+        {
+            OwnerRespawnState state;
+            _ownerRespawn.TryGetValue(node.Id, out state);
+            if (now < state.NextTry) return false;
+            state.NextTry = now + OwnerRespawnRetry;
+            _ownerRespawn[node.Id] = state;
+
+            MyCubeGrid grid;
+            if (!MyEntities.TryGetEntityById(ms.GridEntityId, out grid, false)) return false;
+            var grids = new List<MyCubeGrid>();
+            CollectStation(ms.GridEntityId, grids);
+            bool aboard = false;
+            for (int i = 0; i < grids.Count && !aboard; i++)
+                aboard = grids[i] != null && !grids[i].Closed && CrewPresence.HasPlayerAboard(grids[i]);
+
+            OwnerRespawn verdict = StationOwnerRespawn.Decide(ms.FactionTag, node.OwnerFactionTag, OwnerCanStand(node), aboard);
+            if (verdict == OwnerRespawn.Keep) return false;
+            if (verdict == OwnerRespawn.Hold)
+            {
+                if (string.Equals(state.HeldFor, node.OwnerFactionTag, StringComparison.Ordinal)) return false;
+                state.HeldFor = node.OwnerFactionTag;
+                _ownerRespawn[node.Id] = state;
+                FactionsPlugin.Log.Info("STATION_OWNER_RESPAWN_HELD node=" + node.Id + " from=" + ms.FactionTag
+                    + " to=" + node.OwnerFactionTag + " grid=" + ms.GridEntityId + " reason=player_aboard");
+                if (TellObservers != null)
+                    TellObservers(node, StationOwnerRespawn.HeldNotice(node.Id, node.OwnerFactionTag));
+                return false;
+            }
+
+            FactionsPlugin.Log.Info("STATION_OWNER_RESPAWN node=" + node.Id + " from=" + ms.FactionTag
+                + " to=" + node.OwnerFactionTag + " grid=" + ms.GridEntityId);
+            if (ms.SafeZoneEntityId != 0)
+                DespawnOrphanedCrew(ms.SafeZoneEntityId, ms.FactionTag, ms.StableStationId, node.Id);
+            if (ms.SpawnedAt.HasValue)
+                _stoodAt[node.Id] = new KeyValuePair<Vector3D, DateTime>(ms.SpawnedAt.Value, now);
+            CloseEntry(node.Id, ref ms, false);
+            _materialized.Remove(node.Id);
+            _declineReason.Remove(node.Id);
+            return true;
+        }
+
+        /// <summary>Whether <see cref="BeginSpawn"/> would get past its owner checks for this node.</summary>
+        private bool OwnerCanStand(SpatialNode node)
+        {
+            MyFaction faction = FindFaction(node.OwnerFactionTag);
+            if (faction == null || !(faction.GetStationById(node.StableStationId) is MyFactionStation)) return false;
+            return FactionsPlugin.IsEffectivelyNpc(faction) || (IsPlayerFactionLookup?.Invoke(node.OwnerFactionTag) ?? false);
         }
 
         private void BeginSpawn(SpatialNode node)
@@ -1036,7 +1285,11 @@ namespace Factions
                 //
                 // Both steps are skipped on the surface branch: IsShapePenetrating is unreliable
                 // against terrain, and the ring search would fight the embed lift computed above.
-                if (!surfaceSnapped)
+                KeyValuePair<Vector3D, DateTime> stood;
+                bool putBack = _stoodAt.TryGetValue(nodeId, out stood) && DateTime.UtcNow - stood.Value < StoodAtLife;
+                _stoodAt.Remove(nodeId);
+                if (!surfaceSnapped && putBack) stPos = stood.Key;
+                else if (!surfaceSnapped)
                 {
                     MatrixD spawnMatrix = MatrixD.CreateWorld(stPos, (Vector3D)stForward, (Vector3D)stUp);
                     string obstruction;
@@ -1367,7 +1620,8 @@ namespace Factions
                   SafeZoneEntityId = zone != null ? zone.EntityId : 0L,
                   FactionTag       = factionTag,
                   StableStationId  = stableId,
-                  LeaveTime        = DateTime.MinValue
+                  LeaveTime        = DateTime.MinValue,
+                  SpawnedAt        = stPos
               };
 
               // The zone's granted actions are appended because there is nowhere else to read
@@ -2287,15 +2541,15 @@ namespace Factions
             return found;
         }
 
-        private void CloseEntry(string nodeId, ref MaterializedStation ms)
+        private void CloseEntry(string nodeId, ref MaterializedStation ms, bool paced = true)
         {
+            _ownerRespawn.Remove(nodeId);
             // Clears the station's own grid/safe-zone pointers only. The _managedIds claim is not
             // released: the node still owns this station, so vanilla must stay out of it whether or
             // not a grid is standing.
-            MyFaction faction = FindFaction(ms.FactionTag);
-            MyFactionStation concrete = faction != null
-                ? faction.GetStationById(ms.StableStationId) as MyFactionStation
-                : null;
+            // Found by station, not by the tag it spawned for: a change of owner moves the record.
+            MyFaction holder;
+            MyFactionStation concrete = StationFounder.FindStation(ms.StableStationId, out holder);
             if (concrete != null)
             {
                 concrete.StationEntityId  = 0L;
@@ -2313,7 +2567,7 @@ namespace Factions
 
             var close = new StationGridClose();
             if (ms.GridEntityId != 0)
-                close = CloseStationGrid(nodeId, ms.GridEntityId, concrete, ms.StableStationId);
+                close = CloseStationGrid(nodeId, ms.GridEntityId, concrete, ms.StableStationId, paced);
 
             string despawnMsg = "Despawned " + ms.FactionTag + " station #" + ms.StableStationId
                 + " (gridId=" + ms.GridEntityId + ")"
@@ -2338,7 +2592,7 @@ namespace Factions
         /// new grid. A grid already gone reads as holding nothing. A close refused because a player is
         /// aboard changes nothing and reports nothing.</summary>
         private StationGridClose CloseStationGrid(string nodeId, long gridEntityId, MyFactionStation concrete,
-                                                  long stationId = 0)
+                                                  long stationId = 0, bool paced = true)
         {
             var result = new StationGridClose();
             if (stationId == 0 && concrete != null) stationId = concrete.Id;
@@ -2356,7 +2610,7 @@ namespace Factions
             var gridIds = new HashSet<long> { gridEntityId };
             for (int i = 0; i < grids.Count; i++) if (grids[i] != null) gridIds.Add(grids[i].EntityId);
 
-            int closed = GridAssembly.CloseCollected(grids);
+            int closed = GridAssembly.CloseCollected(grids, paced);
             if (grids.Count > 0 && closed == 0) return result;
             result.Closed = closed > 0;
             _assemblies.Remove(gridEntityId);

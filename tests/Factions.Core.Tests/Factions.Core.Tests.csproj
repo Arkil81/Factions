@@ -49,6 +49,33 @@
          half whose failure - RGG's members not resolving, or the sphere not being remade - leaves a
          gas giant drawn as its voxel core. -->
     <Compile Include="..\..\src\FactionsUI\GasGiants\RggRenderRebuild.cs" LinkBase="FactionsUI" />
+    <!-- The map's words and its legend tables, with the two SE-free tables the legend reads
+         (FleetIcons, NodeLabels). The legend is pinned against the rules that draw the markers, so
+         a marker change that the legend does not follow fails here rather than in a player's eyes. -->
+    <Compile Include="..\..\src\FactionsUI\FleetIcons.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\NodeLabels.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\Map\MapText.cs" LinkBase="FactionsUI\Map" />
+    <Compile Include="..\..\src\FactionsUI\Map\MapLegend.cs" LinkBase="FactionsUI\Map" />
+    <!-- The Events tab's "new since your last visit" mark: the read-up-to store and the boundary. -->
+    <Compile Include="..\..\src\FactionsUI\Events\EventsSeen.cs" LinkBase="FactionsUI" />
+    <!-- What a client window's status line says this frame, and the partial-trade and no-answer
+         texts. SE-free; the failure it guards - a refusal overwritten by the idle line on the next
+         frame - shows in game as a button that did nothing. -->
+    <Compile Include="..\..\src\FactionsUI\Feedback.cs" LinkBase="FactionsUI" />
+    <!-- The words of every client confirm and the station capability sentences. SE-free; a confirm
+         that names the wrong payer or drops the shortfall reads in game as a spend nobody warned of. -->
+    <Compile Include="..\..\src\FactionsUI\ConfirmText.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\Nodes\CapabilityText.cs" LinkBase="FactionsUI" />
+    <!-- The client's first-contact text and the small state machines behind it (FAC-569): the link
+         retry schedule, the welcome and failure notices, the Expand hints, the SIG expiry, the
+         respawn tooltips and the lenient keybind rule. All SE-free; the failure each guards - a
+         notice that never fires, or names a key the player has not got - is invisible until a
+         player meets it. -->
+    <Compile Include="..\..\src\FactionsUI\LinkWatch.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\FirstContactText.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\SignatureReading.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\Respawn\RespawnRowText.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\Settings\Tools\KeyChord.cs" LinkBase="FactionsUI" />
   </ItemGroup>
 
   <ItemGroup>

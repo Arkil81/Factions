@@ -152,7 +152,7 @@ namespace Factions
             // refused, so "ok" here means the command was dispatched at all, not that it changed
             // anything. The snapshot that follows is the authoritative answer either way.
             _uplink.Send(steamId, FactionsWire.WritePlayerShelfCommandResult(
-                message != null, message ?? "No such command."));
+                message != null, UiText.GuiReply(message ?? "No such command.")));
 
             // Without waiting out the cadence: the player clicked and is looking at the row.
             Tick();
@@ -221,7 +221,7 @@ namespace Factions
 
             string message = RunCreate(steamId, prefabId, targetCount);
             _uplink.Send(steamId, FactionsWire.WritePlayerShelfCommandResult(
-                message != null, message ?? "Could not add that line."));
+                message != null, UiText.GuiReply(message ?? "Could not add that line.")));
             Tick();
 
             if (UplinkManager.DebugTraffic)

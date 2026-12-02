@@ -53,7 +53,9 @@ namespace Factions.Core
             if (n.ZoneBreachedUtc != default(DateTime)) return ZoneFireCall.Push;
             if (n.SiegeStartedUtc == default(DateTime)) return ZoneFireCall.Start;
 
-            double regenRate = t.RaidZoneIntegrityRegenSeconds > 0 ? max / t.RaidZoneIntegrityRegenSeconds : 0;
+            // The node's own clock: a player station's shield refills far slower than a zone (FAC-563).
+            double regenSeconds = PlayerSiege.RegenSeconds(n, t);
+            double regenRate = regenSeconds > 0 ? max / regenSeconds : 0;
             if (attackerDps > regenRate && regenRate > 0)
             {
                 DateTime due = n.SiegeStartedUtc.AddSeconds(t.RaidZoneSiegeDwellSeconds);

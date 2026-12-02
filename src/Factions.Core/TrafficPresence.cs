@@ -146,6 +146,16 @@ namespace Factions.Core
             public double DistanceKm;
         }
 
+        /// <summary>How near a player must be to a station for it to run a queue: the world's sync
+        /// distance, never past <paramref name="observationRadiusKm"/>. Farther out, the station's
+        /// traffic is ordinary presence traffic, abstract and on schedule unless admitted.
+        /// A <paramref name="syncDistanceM"/> of 0 or less falls back to the observation radius.</summary>
+        public static double StationQueueRadiusKm(double syncDistanceM, double observationRadiusKm)
+        {
+            if (syncDistanceM <= 0) return observationRadiusKm;
+            return Math.Min(syncDistanceM / 1000.0, observationRadiusKm);
+        }
+
         public static Plan Compute(IList<Player> players, IList<Fleet> fleets, double budgetMs, Settings s)
         {
             return Compute(players, fleets, budgetMs, s, null, null, DateTime.MinValue);

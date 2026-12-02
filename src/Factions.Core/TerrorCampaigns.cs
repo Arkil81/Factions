@@ -222,6 +222,8 @@ namespace Factions.Core
             {
                 if (n.OwnerFactionTag == s.Tag) { owned.Add(n); continue; }
                 if (!IsRaidable(s, n, t, world.UtcNow)) continue;
+                // A node in its post-acquisition grace is not a reason to open a campaign (FAC-564).
+                if (NodeRaidGuard.InGrace(n, world.UtcNow, t)) continue;
                 NodeRegion region = NodeRegion.Of(n);
                 if (region.IsNone) continue;
                 List<SpatialNode> list;

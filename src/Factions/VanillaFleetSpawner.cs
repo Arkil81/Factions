@@ -354,7 +354,7 @@ namespace Factions
             double taken;
             _damageTaken.TryGetValue(eid, out taken);
             _damageTaken[eid] = taken + info.Amount;
-            _incomingFire.Record(eid, attackerGrid, info.Amount, now);
+            _incomingFire.Record(eid, attackerGrid, AttackerIdentityOf(info), info.Amount, now);
         }
 
         // Weapon subgrids already reported by LogMount; debug only.
@@ -520,6 +520,24 @@ namespace Factions
             Func<long, bool> own = g => string.Equals(GetGridOwnerFactionTag(g), ownTag, StringComparison.OrdinalIgnoreCase);
             if (!_incomingFire.TryLastHit(entityId, own, out attackerGridId, out hitUtc)) return null;
             return hitUtc;
+        }
+
+        /// <summary>Who fired <paramref name="attackerGrid"/>'s hits on hull <paramref name="hullEid"/>:
+        /// the identity resolved when the hit landed (a weapon block's owner, a seated character),
+        /// else the grid's owner. Answers whether a human player is behind it; on an agent's hull, as
+        /// that agent judged it.</summary>
+        public bool HostileActor(long hullEid, long attackerGrid, out long identity)
+        {
+            identity = 0;
+            if (attackerGrid == 0) return false;
+            if (IsRemote(hullEid))
+            {
+                identity = Remote.ContactOwner(attackerGrid);
+                return identity != 0 && Remote.ContactHuman(attackerGrid);
+            }
+            identity = _incomingFire.AttackerIdentityOf(hullEid, attackerGrid);
+            if (identity == 0) identity = OwnerIdentityOf(attackerGrid);
+            return FactionsPlugin.IsHumanIdentity(identity);
         }
 
         /// <summary>The identity that owns grid <paramref name="gridEid"/> (its first big owner), or 0.</summary>

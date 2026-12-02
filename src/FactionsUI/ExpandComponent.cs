@@ -52,10 +52,15 @@ public class ExpandComponent : MySessionComponentBase
     /// empty in gameplay and it is where the eye already is while flying.</summary>
     private static readonly Vector2 Anchor = new Vector2(0.5f, 0.020f);
 
-    /// <summary>The server's last word. Null until the first status arrives after subscribing.</summary>
     /// <summary>The server answered that the caller is in no faction; cleared by any readout.</summary>
     private bool _noFaction;
+    /// <summary>The server answered that the caller's faction is one it runs itself; cleared by any
+    /// readout. It arrives as an unprompted <see cref="WireExpandVerdict.NotLeader"/>, which an older
+    /// client shows as its not-a-leader notice.</summary>
+    private bool _npcFaction;
+    /// <summary>The server's last word. Null until the first status arrives after subscribing.</summary>
     private WireExpandStatus? _status;
+    private readonly ExpandCommitWatch _commit = new ExpandCommitWatch();
 
     /// <summary>Why the client currently wants a status stream. Two independent surfaces need it —
     /// the HUD readout and the map's exclusion sphere — and either alone is reason enough to keep the
@@ -68,10 +73,6 @@ public class ExpandComponent : MySessionComponentBase
     /// <summary>What the server is actually sending, as opposed to what has been asked for.</summary>
     private bool _subscribed;
 
-    /// <summary>One confirmation at a time. Without this, holding the key queues a message box per
-    /// frame and the player confirms whichever one happens to surface.</summary>
-    private bool _confirming;
-
     public override void LoadData()
     {
         Instance = this;
@@ -83,9 +84,10 @@ public class ExpandComponent : MySessionComponentBase
         Instance = null;
         _status = null;
         _noFaction = false;
+        _npcFaction = false;
+        _commit.Clear();
         _wants.Clear();
         _subscribed = false;
-        _confirming = false;
     }
 
     /// <summary>True when the server has granted the Expand feature to this client.</summary>
@@ -124,7 +126,7 @@ public class ExpandComponent : MySessionComponentBase
         if (Send(shouldSubscribe ? WireExpandAction.Subscribe : WireExpandAction.Unsubscribe, 0))
         {
             _subscribed = shouldSubscribe;
-            if (!shouldSubscribe) { _status = null; _noFaction = false; }
+            if (!shouldSubscribe) { _status = null; _noFaction = false; _npcFaction = false; _commit.Clear(); }
         }
     }
 
@@ -152,43 +154,46 @@ public class ExpandComponent : MySessionComponentBase
         return true;
     }
 
+    /// <summary>The commit key. Says why when it cannot act, where it used to do nothing (HUD-14).</summary>
+    internal void CommitFromKey()
+    {
+        if (Confirm.IsOpen) return;
+        string refusal = FirstContactText.CommitKeyRefusal(IsOpen, _status != null,
+            _status != null && _status.Value.Clear, Config.Current.ExpandKey.Display);
+        if (refusal != null)
+        {
+            Plugin.Notify(refusal, 4000);
+            return;
+        }
+        RequestCommit();
+    }
+
+    /// <summary>True when the last quote says the site may be bought: what the map's Create button
+    /// is offered on.</summary>
+    internal bool CanCommit { get { return IsOpen && _status != null && _status.Value.Clear; } }
+
     /// <summary>Ask to create the node the last status quoted, after the player confirms. The quote
     /// id is echoed rather than a position: the server re-derives the site from the player's live
     /// position, and refuses a commit against a status it has since replaced.</summary>
     internal void RequestCommit()
     {
-        if (_confirming || !IsOpen || _status == null) return;
+        if (!IsOpen || _status == null) return;
         WireExpandStatus s = _status.Value;
         if (!s.Clear) return;
 
-        _confirming = true;
-        // Leading blank line: the caption sits hard against the body otherwise. The question and
-        // the cost then run together, which is what fits the box -- the last line was landing under
-        // the buttons.
-        var body = new StringBuilder()
-            .AppendLine()
-            .Append("Create a node for your faction here?").AppendLine()
-            .Append("Cost: ").Append(s.CostCredits.ToString("N0", CultureInfo.InvariantCulture))
-            .Append(" credits.").AppendLine().AppendLine()
-            .Append(LandingSentence(s));
-
-        MyGuiScreenBase box = MyGuiSandbox.CreateMessageBox(
-            MyMessageBoxStyleEnum.Info,
-            buttonType: MyMessageBoxButtonsType.YES_NO,
-            messageText: body,
-            messageCaption: new StringBuilder("EXPAND"),
-            yesButtonText: MyStringId.GetOrCompute("Create"),
-            noButtonText: MyStringId.GetOrCompute("Cancel"),
-            callback: OnConfirmed);
-        MyGuiSandbox.AddScreen(box);
+        // Holding the key asks once: Confirm keeps one box open at a time, so a press per frame does
+        // not queue a box per frame for the player to confirm whichever surfaces.
+        Confirm.Ask("EXPAND",
+            ConfirmText.ExpandBody(s.CostCredits, Confirm.TreasuryBalance(), LandingSentence(s)),
+            "Create", OnConfirmed);
     }
 
-    private void OnConfirmed(MyGuiScreenMessageBox.ResultEnum result)
+    /// <summary>Commits against the status standing when the player said yes, not the one quoted:
+    /// the server refuses a quote it has since replaced, which is the safe failure.</summary>
+    private void OnConfirmed()
     {
-        _confirming = false;
-        if (result != MyGuiScreenMessageBox.ResultEnum.YES) return;
         if (_status == null) return;
-        Send(WireExpandAction.Commit, _status.Value.QuoteId);
+        if (Send(WireExpandAction.Commit, _status.Value.QuoteId)) _commit.Sent(_status.Value.QuoteId);
     }
 
     private static bool Send(WireExpandAction action, int quoteId)
@@ -220,15 +225,26 @@ public class ExpandComponent : MySessionComponentBase
         // describes.
         if (status.Committed)
         {
-            MyAPIGateway.Utilities.ShowNotification(CommitNotice(status), 8000);
-            // The server's answer to a readout it cannot quote: the caller is in no faction, and
-            // nothing will follow until they join one and reopen it.
+            bool answersCommit = _commit.OnCommitted();
+            // The server's answer to a readout it cannot quote, sent unprompted: the caller is in no
+            // faction, or in one the server runs, and nothing will follow until that changes.
+            if (!answersCommit && _status == null && status.Verdict == WireExpandVerdict.NotLeader)
+            {
+                _npcFaction = true;
+                Plugin.Notify(FirstContactText.NpcFactionNotice, 8000);
+                return;
+            }
+            Plugin.Notify(CommitNotice(status), 8000);
             if (status.Verdict == WireExpandVerdict.NoFaction && _status == null) _noFaction = true;
         }
         else
         {
+            // A readout ahead of any answer to a commit this client sent: the server had replaced
+            // the quote before the commit reached it, and answered with this fresh quote alone.
+            if (_commit.OnReadout()) Plugin.Notify(FirstContactText.CommitDropped, 8000);
             _status = status;
             _noFaction = false;
+            _npcFaction = false;
         }
     }
 
@@ -237,23 +253,23 @@ public class ExpandComponent : MySessionComponentBase
         switch (s.Verdict)
         {
             case WireExpandVerdict.Ok:
-                return "Expanded: " + s.NodeId + " is yours. Stay near it to build hold.";
+                return "Expanded: the new node is yours. Stay near it to build hold.";
             case WireExpandVerdict.Occupied:
-                return "Occupied — nothing was charged. Fly further out and try again.";
+                return "Occupied - nothing was charged. Fly further out and try again.";
             case WireExpandVerdict.ChargeRefused:
-                return "Not enough in the faction account — nothing was charged. It needs "
-                       + s.CostCredits.ToString("N0", CultureInfo.InvariantCulture)
-                       + " credits: deposit at K > Factions > your faction > Deposit.";
+                return "Not enough in the faction account - nothing was charged. It needs "
+                       + Factions.Wire.UiText.Credits(s.CostCredits)
+                       + ": deposit at K > Factions > your faction > Deposit.";
             case WireExpandVerdict.EconomyUnavailable:
-                return "The economy is unavailable — nothing was charged or created.";
+                return "The economy is unavailable - nothing was charged or created.";
             case WireExpandVerdict.NoFaction:
                 return "You are not in a faction.";
             case WireExpandVerdict.NotLeader:
-                return "Only a leader of your faction can expand it — nothing was charged.";
+                return "Only a leader of your faction can expand it - nothing was charged.";
             case WireExpandVerdict.NoGround:
-                return "No ground could be found under you — nothing was charged.";
+                return "No ground could be found under you - nothing was charged.";
             default:
-                return "Expand failed — nothing was charged.";
+                return "Expand failed - nothing was charged.";
         }
     }
 
@@ -263,44 +279,49 @@ public class ExpandComponent : MySessionComponentBase
     public void Draw()
     {
         if (!IsOpen) return;
-
-        string text;
         Color colour;
-        if (_status == null && _noFaction)
-        {
-            text = "SITE  you are not in a faction";
-            colour = OccupiedColour;
-        }
-        else if (_status == null)
-        {
-            text = "SITE  checking...";
-            colour = WaitingColour;
-        }
-        else
-        {
-            WireExpandStatus s = _status.Value;
-            if (s.Verdict == WireExpandVerdict.NoGround)
-            {
-                text = "SITE  NO GROUND  (no ground found under you)";
-                colour = OccupiedColour;
-            }
-            else if (!s.Clear)
-            {
-                text = "SITE  OCCUPIED  (" + Km(s.SeparationKm) + " separation here)" + BlockerNote(s);
-                colour = OccupiedColour;
-            }
-            else
-            {
-                text = "SITE  CLEAR  (" + Km(s.SeparationKm) + " separation, " + ZoneName(s.Zone) + ")"
-                       + LandingShort(s)
-                       + "  " + s.CostCredits.ToString("N0", CultureInfo.InvariantCulture) + " cr from faction";
-                colour = ClearColour;
-            }
-        }
-
+        string text = ReadoutLine(out colour);
         MyGuiManager.DrawString("Blue", text, Anchor, Scale, colour,
             MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_TOP,
             useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+    }
+
+    /// <summary>The readout's one line and its colour. Shared by the HUD and the map, which hides the
+    /// HUD while it is open and shows the same line under its own status.</summary>
+    internal string ReadoutLine(out Color colour)
+    {
+        if (_status == null && _noFaction)
+        {
+            colour = OccupiedColour;
+            return "SITE  you are not in a faction";
+        }
+        if (_status == null && _npcFaction)
+        {
+            colour = OccupiedColour;
+            return FirstContactText.NpcFactionReadout;
+        }
+        if (_status == null)
+        {
+            colour = WaitingColour;
+            return "SITE  checking...";
+        }
+
+        WireExpandStatus s = _status.Value;
+        if (s.Verdict == WireExpandVerdict.NoGround)
+        {
+            colour = OccupiedColour;
+            return "SITE  NO GROUND  (no ground found under you)";
+        }
+        if (!s.Clear)
+        {
+            colour = OccupiedColour;
+            return "SITE  OCCUPIED  (" + Km(s.SeparationKm) + " separation here)" + BlockerNote(s);
+        }
+        colour = ClearColour;
+        return "SITE  CLEAR  (" + Km(s.SeparationKm) + " separation, " + ZoneName(s.Zone) + ")"
+               + LandingShort(s)
+               + "  " + Factions.Wire.UiText.Credits(s.CostCredits) + " from faction"
+               + FirstContactText.CommitHint(Config.Current.ExpandCommitKey.Display);
     }
 
     /// <summary>
@@ -311,13 +332,14 @@ public class ExpandComponent : MySessionComponentBase
     /// usually one nobody has ever seen. Saying so turns "OCCUPIED and the map looks empty" from a
     /// bug report into the structural blind case it is.</para>
     ///
-    /// <para>Silent when the map has never been opened — the client has no node list then, and
-    /// "nothing visible" would be a statement about the client rather than about the world.</para>
+    /// <para>When the map has never been opened the client has no node list, and "nothing visible"
+    /// would be a statement about the client rather than about the world; the clause then points at
+    /// the map, which draws the exclusion sphere while this readout is open (HUD-13).</para>
     /// </summary>
     private static string BlockerNote(WireExpandStatus s)
     {
         Map.MapComponent map = Map.MapComponent.Instance;
-        if (map == null || !map.World.HasWorld) return "";
+        if (map == null || !map.World.HasWorld) return FirstContactText.OccupiedOpenMap(Config.Current.MapKey.Display);
 
         var centre = new Vector3D(s.PlacedXKm * 1000.0, s.PlacedYKm * 1000.0, s.PlacedZKm * 1000.0);
         double radiusSq = s.SeparationKm * 1000.0 * s.SeparationKm * 1000.0;
@@ -325,7 +347,7 @@ public class ExpandComponent : MySessionComponentBase
         for (int i = 0; i < map.World.Nodes.Count; i++)
             if (Vector3D.DistanceSquared(map.World.Nodes[i].PositionM, centre) < radiusSq) inside++;
 
-        if (inside == 0) return "  by nothing you can see \u2014 fly on";
+        if (inside == 0) return "  by nothing you can see - fly on";
         return inside == 1 ? "  by 1 known node" : "  by " + inside + " known nodes";
     }
 

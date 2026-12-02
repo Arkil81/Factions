@@ -462,5 +462,56 @@ namespace Factions.Core.Tests
             Assert.False(PlayerSiege.HasStationSiege(n));
             Assert.Equal(PlayerSiege.ZoneState.Protected, PlayerSiege.StateOf(n, now.AddSeconds(31)));
         }
+
+        // ---- An attacker whose server stopped reporting ----------------------------------------
+
+        // The 2026-12-02 shape: a breach held open by a player on an agent, then the agent stalls
+        // for over a minute. Unknown presence must not read as the attacker having left.
+        [Fact]
+        public void UnknownPresence_HoldsABreachOpen_ThroughALongSilence()
+        {
+            FactionTuning t = Tuning();
+            SpatialNode n = SustainedSiegeToBreach(t);
+            DateTime breached = n.ZoneBreachedUtc;
+
+            for (int sec = 310; sec <= 400; sec += 5)
+                Assert.False(PlayerSiege.Maintain(n, t, T0.AddSeconds(sec), false, true));
+
+            Assert.Equal(breached, n.ZoneBreachedUtc);
+            Assert.NotEqual(default(DateTime), n.SiegeStartedUtc);
+        }
+
+        // The other side of the pair: once presence can be read again and the attacker is gone,
+        // the breach lifts exactly as it would have without the hold.
+        [Fact]
+        public void KnownAbsence_AfterAHold_ReleasesTheBreachAsBefore()
+        {
+            FactionTuning t = Tuning();
+            SpatialNode n = SustainedSiegeToBreach(t);
+            PlayerSiege.Maintain(n, t, T0.AddSeconds(350), false, true);
+
+            PlayerSiege.Maintain(n, t, T0.AddSeconds(360), false, false);
+
+            Assert.Equal(default(DateTime), n.ZoneBreachedUtc);
+        }
+
+        // A lapse clock that was already running is not allowed to expire during the silence, and
+        // it starts again from the first tick presence is known.
+        [Fact]
+        public void UnknownPresence_ClearsTheLapseClock_WhichRestartsWhenPresenceIsKnown()
+        {
+            SpatialNode n = Node();
+            FactionTuning t = Tuning();
+            PlayerSiege.AbsorbZoneDamage(n, t, T0, 500);
+            PlayerSiege.Maintain(n, t, T0.AddSeconds(31), false);            // lapse clock running
+            Assert.NotEqual(default(DateTime), n.SiegeLapseSinceUtc);
+
+            Assert.False(PlayerSiege.Maintain(n, t, T0.AddSeconds(70), false, true));
+            Assert.Equal(default(DateTime), n.SiegeLapseSinceUtc);
+
+            Assert.False(PlayerSiege.Maintain(n, t, T0.AddSeconds(80), false, false));  // restarts
+            Assert.False(PlayerSiege.Maintain(n, t, T0.AddSeconds(100), false, false));
+            Assert.True(PlayerSiege.Maintain(n, t, T0.AddSeconds(111), false, false));  // 31 s on
+        }
     }
 }

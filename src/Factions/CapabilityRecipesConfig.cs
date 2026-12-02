@@ -84,7 +84,7 @@ namespace Factions
     /// every Factorum hull needs frames, so without these two the whole class resolves into a
     /// capability that can only ever make <c>PrototechPanel</c>. <c>Component/ZoneChip</c> is the
     /// same stub shape with the same remedy on ManufactoryII -- see
-    /// <see cref="DefaultZoneChipRecipes"/>.</para>
+    /// <see cref="DefaultZoneChipRecipes"/> -- and so are the plushies (<see cref="DefaultPlushieRecipes"/>).</para>
     ///
     /// <para>They are configuration rather than code because their amounts are a balance decision:
     /// an operator retunes what a scrap unit costs in rare ingots without a rebuild. They are folded
@@ -249,6 +249,7 @@ namespace Factions
             cfg.FarmBlocks["Farm"]             = new List<string> { "LargeBlockFarmPlot" };
             cfg.SyntheticRecipes["PrototechForge"] = DefaultPrototechRecipes();
             cfg.SyntheticRecipes["ManufactoryII"] = DefaultZoneChipRecipes();
+            cfg.SyntheticRecipes["ManufactoryII"].AddRange(DefaultPlushieRecipes());
             cfg.IgnoredBlueprints             = RecipeExclusions.DefaultIgnoredBlueprints();
             cfg.IgnoredInputKeys              = RecipeExclusions.DefaultIgnoredInputKeys();
             return cfg;
@@ -335,6 +336,37 @@ namespace Factions
             };
         }
 
+        /// <summary>The recipes that make SE's three plushies buildable.
+        ///
+        /// <para>SE's <c>EngineerPlushie</c>, <c>EngineerPlushieSE2</c> and <c>SabiroidPlushie</c>
+        /// blueprints take zero of the plushie itself and run 99,999 s -- the economy-price stub
+        /// <c>ZoneChip</c> has. In vanilla a plushie is a DLC reward, never assembled, so a hull that
+        /// carries one holds a BOM row nothing can fill: <c>RE20_MoonmothShuttle</c> carries an
+        /// <c>EngineerPlushie</c>, and the shipyards that picked it for <c>Raid</c> queued it, stalled
+        /// on the plushie and expired the build every six hours.</para>
+        ///
+        /// <para>The basket is common metal on purpose. A plushie is decoration, not a gate, and a
+        /// rare ingot here would only move the stall to that ingot's scarcity.</para></summary>
+        public static List<ConversionRecipe> DefaultPlushieRecipes()
+        {
+            var recipes = new List<ConversionRecipe>();
+            foreach (string plushie in new[] { "EngineerPlushie", "EngineerPlushieSE2", "SabiroidPlushie" })
+                recipes.Add(new ConversionRecipe
+                {
+                    BlueprintId = "Synth" + plushie,
+                    TimeSecs    = 60f,
+                    IgnoresEfficiencyMultiplier = true,
+                    Inputs      = new[]
+                    {
+                        Item("MyObjectBuilder_Ingot", "Iron",    20),
+                        Item("MyObjectBuilder_Ingot", "Nickel",  10),
+                        Item("MyObjectBuilder_Ingot", "Silicon", 10),
+                    },
+                    Outputs     = new[] { Item("MyObjectBuilder_Component", plushie, 1) },
+                });
+            return recipes;
+        }
+
         private static RecipeItem Item(string typeId, string subTypeId, double amount)
         {
             var item = new RecipeItem();
@@ -394,10 +426,56 @@ namespace Factions
             MergeMissing(config.InstallExtraBlocks, defaults.InstallExtraBlocks, "InstallExtraBlocks", added);
             MergeMissing(config.GasBlocks,      defaults.GasBlocks,      "GasBlocks",      added);
             MergeMissing(config.FarmBlocks,     defaults.FarmBlocks,     "FarmBlocks",     added);
-            MergeMissing(config.SyntheticRecipes, defaults.SyntheticRecipes, "SyntheticRecipes", added);
+            MergeMissingRecipes(config.SyntheticRecipes, defaults.SyntheticRecipes, added);
 
             added.Sort(StringComparer.Ordinal);
             return added;
+        }
+
+        /// <summary>Per recipe, not per capability: a capability that already has a list still gains a
+        /// default recipe added to it later. A default is skipped when any synthetic recipe in the
+        /// config already produces its output, so an operator's replacement stands.</summary>
+        private static void MergeMissingRecipes(Dictionary<string, List<ConversionRecipe>> target,
+                                                Dictionary<string, List<ConversionRecipe>> defaults,
+                                                List<string> added)
+        {
+            var produced = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in target)
+                if (entry.Value != null)
+                    foreach (ConversionRecipe r in entry.Value)
+                        AddOutputKeys(r, produced);
+
+            foreach (var entry in defaults)
+            {
+                List<ConversionRecipe> list;
+                if (!target.TryGetValue(entry.Key, out list) || list == null)
+                {
+                    target[entry.Key] = entry.Value;
+                    added.Add("SyntheticRecipes." + entry.Key);
+                    continue;
+                }
+                foreach (ConversionRecipe recipe in entry.Value)
+                {
+                    if (recipe == null || ProducesAny(recipe, produced)) continue;
+                    list.Add(recipe);
+                    AddOutputKeys(recipe, produced);
+                    added.Add("SyntheticRecipes." + entry.Key + "." + recipe.BlueprintId);
+                }
+            }
+        }
+
+        private static void AddOutputKeys(ConversionRecipe recipe, HashSet<string> keys)
+        {
+            if (recipe == null || recipe.Outputs == null) return;
+            foreach (RecipeItem o in recipe.Outputs) keys.Add(o.TypeId + "/" + o.SubTypeId);
+        }
+
+        private static bool ProducesAny(ConversionRecipe recipe, HashSet<string> keys)
+        {
+            if (recipe.Outputs == null) return false;
+            foreach (RecipeItem o in recipe.Outputs)
+                if (keys.Contains(o.TypeId + "/" + o.SubTypeId)) return true;
+            return false;
         }
 
         private static void MergeMissing<T>(Dictionary<string, T> target, Dictionary<string, T> defaults,

@@ -69,27 +69,15 @@ internal static class ItemNames
     }
 
     /// <summary>
-    /// The subtype with its channel spelled out: "Magnesium (ore)".
+    /// The subtype with its channel spelled out: "Magnesium (ore)", <see cref="Factions.Wire.UiText.Item"/>.
     ///
-    /// <para>Gas always lands here — it has no <c>MyPhysicalItemDefinition</c> to carry a name — and
+    /// <para>Gas always lands here -- it has no <c>MyPhysicalItemDefinition</c> to carry a name -- and
     /// so does every key until the definitions are loaded. Keeping the channel in the text is what
     /// makes that case a plainer name rather than an ambiguous one.</para>
     /// </summary>
     private static string Qualified(string invKey)
     {
-        if (invKey.StartsWith(OrePrefix, StringComparison.OrdinalIgnoreCase))
-            return invKey.Substring(OrePrefix.Length) + " (ore)";
-        if (invKey.StartsWith(IngotPrefix, StringComparison.OrdinalIgnoreCase))
-            return invKey.Substring(IngotPrefix.Length) + " (ingot)";
-        if (invKey.StartsWith(CompPrefix, StringComparison.OrdinalIgnoreCase))
-            return invKey.Substring(CompPrefix.Length) + " (component)";
-        if (invKey.StartsWith(GasPrefix, StringComparison.OrdinalIgnoreCase))
-            // The unit is worth spelling out: a market row for gas is quantity and price per
-            // kilolitre, which is what SE's store settles, while every other row is per unit.
-            return invKey.Substring(GasPrefix.Length) + " (gas, kL)";
-        if (invKey.StartsWith(SeedPrefix, StringComparison.OrdinalIgnoreCase))
-            return invKey.Substring(SeedPrefix.Length) + " (seed)";
-        return invKey;
+        return Factions.Wire.UiText.Item(invKey);
     }
 
     private static Dictionary<string, string> Names()

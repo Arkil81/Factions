@@ -244,5 +244,22 @@ namespace Factions.Core.Tests
             Assert.False(w.BeginPresenceRaid("N001"));
             Assert.False(w.IsUnderPlayerAttack(n));
         }
+
+        // ── an attacker whose server stopped reporting ──────────────────────────
+
+        [Fact]
+        public void UnknownPresence_KeepsAPresenceRaid_AndKnownAbsenceStillEndsIt()
+        {
+            SpatialNode n = Unfounded();
+            FactionTuning t = Tuning();
+            PlayerSiege.BeginPresenceRaid(n, t, T0);
+
+            Assert.False(PlayerSiege.Maintain(n, t, T0.AddSeconds(60), false, true));
+            Assert.True(PlayerSiege.IsPresenceRaid(n));
+            Assert.Equal(T0, n.PlayerRaidSucceededUtc);
+
+            Assert.True(PlayerSiege.Maintain(n, t, T0.AddSeconds(61), false, false));
+            Assert.False(PlayerSiege.IsPresenceRaid(n));
+        }
     }
 }

@@ -499,6 +499,11 @@ namespace Factions.Core
         /// (Withdraw or decay expiry). DateTime.MinValue = never abandoned -- the correct default for
         /// every node, old or new. See <see cref="WorldModel.GetExpiredUnknNodeIds"/>.</summary>
         public DateTime AbandonedUtc { get; set; }
+        /// <summary>When the node last changed hands -- see <see cref="SpatialNode.OwnedSinceUtc"/>.
+        /// Omitted when default. Absent on a player faction's node in JSON written before FAC-564,
+        /// which loads stamped at load time: those nodes get one grace from the first boot.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public DateTime OwnedSinceUtc { get; set; }
         /// <summary>UTC timestamp of the last Haul convoy dispatched FROM this node.
         /// DateTime.MinValue = never -- the correct default for every node, old or new (no scan-backed
         /// fallback the way LastReinforcedUtc has). docs/material-vectors.md's DemandHistory addendum.</summary>
@@ -547,6 +552,10 @@ namespace Factions.Core
         public DateTime WorkersAtUtc { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public double WorkerFoodBank { get; set; }
+        /// <summary><see cref="SpatialNode.StoreOnlyStock"/>. Null when empty; its mint clock is not
+        /// persisted.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, long> StoreOnlyStock { get; set; }
         /// <summary>Magazines drawn into this node's materialised station and not yet credited back —
         /// <see cref="SpatialNode.StationMunitions"/>. Null when none. A station grid never survives a
         /// restart, so this is only ever read to hand the magazines back at boot.</summary>
@@ -641,6 +650,10 @@ namespace Factions.Core
         public DateTime PlayerRaidSucceededUtc { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public DateTime PlayerPresenceStripUtc { get; set; }
+        /// <summary><see cref="SpatialNode.ZoneShieldPool"/>: a player station's shield (FAC-563).
+        /// Omitted at 0, the ordinary pool, which is also what every doc written before it reads as.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public double ZoneShieldPool { get; set; }
 
         /// <summary>This node's siege state, or null when it has never been besieged — which is
         /// almost every node, and why the doc is nested and omitted rather than written flat.
@@ -663,6 +676,7 @@ namespace Factions.Core
                 PlayerRaidBlockDamage = n.PlayerRaidBlockDamage,
                 PlayerRaidSucceededUtc = n.PlayerRaidSucceededUtc,
                 PlayerPresenceStripUtc = n.PlayerPresenceStripUtc,
+                ZoneShieldPool = n.ZoneShieldPool,
             };
         }
 
@@ -681,6 +695,7 @@ namespace Factions.Core
             n.PlayerRaidBlockDamage = PlayerRaidBlockDamage;
             n.PlayerRaidSucceededUtc = PlayerRaidSucceededUtc;
             n.PlayerPresenceStripUtc = PlayerPresenceStripUtc;
+            n.ZoneShieldPool = ZoneShieldPool;
         }
     }
 
@@ -723,6 +738,12 @@ namespace Factions.Core
         /// <summary>See <see cref="PendingFleetAction.RetreatReason"/>. Omitted when null.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string RetreatReason { get; set; }
+        /// <summary>See <see cref="PendingFleetAction.TargetSiteId"/>. Omitted when null.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string TargetSiteId { get; set; }
+        /// <summary>See <see cref="PendingFleetAction.TargetSiteDps"/>. Omitted when zero.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public double TargetSiteDps { get; set; }
         public double TradeMagnitude { get; set; }  // lane weight; seeds convoy-class selection
         public int ConvoySize { get; set; }          // ships to materialise per event (1 = solo, >1 = burst)
         public bool Resolved { get; set; }          // true if effects have been applied already
@@ -950,6 +971,69 @@ namespace Factions.Core
     {
         public string Kind { get; set; }       // GrudgeKind name
         public DateTime ExpiresUtc { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="PlayerSite"/>.</summary>
+    public sealed class PlayerSiteDoc
+    {
+        public string Id { get; set; }
+        public string Owner { get; set; }
+        public DateTime First { get; set; }
+        public DateTime Last { get; set; }
+        public List<SiteGridDoc> Grids { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool H { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? Raid { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? Refused { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="PlayerForce"/>.</summary>
+    public sealed class PlayerForceDoc
+    {
+        public string Owner { get; set; }
+        public DateTime First { get; set; }
+        public DateTime Last { get; set; }
+        public List<ForceGridDoc> Grids { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="ForceGrid"/>.</summary>
+    public sealed class ForceGridDoc
+    {
+        public long Id { get; set; }
+        public double Dps { get; set; }
+        public DateTime T { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="PlayerAct"/>. Kind travels as its name.</summary>
+    public sealed class PlayerActDoc
+    {
+        public string Owner { get; set; }
+        public string Kind { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Place { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Id { get; set; }
+        public int N { get; set; }
+        public DateTime First { get; set; }
+        public DateTime T { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="SiteGrid"/>. Position in km to the metre.</summary>
+    public sealed class SiteGridDoc
+    {
+        public long Id { get; set; }
+        public double X { get; set; }
+        public double Y { get; set; }
+        public double Z { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public double Dps { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Value { get; set; }
+        public DateTime T { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool Sz { get; set; }
     }
 
     /// <summary>Persistence DTO for one outstanding <see cref="DiplomacyMessage"/>. Persisted so an
@@ -1236,8 +1320,10 @@ namespace Factions.Core
         public Dictionary<string, long> Inventory { get; set; }
         public DateTime? DormantUntilUtc { get; set; }             // set only while collapsed-and-waiting (omitted otherwise)
         public bool? IsPlayerFaction { get; set; }                 // true only for a Magnate-claimed faction (omitted for NPCs)
+        public DateTime? LastNodeAttackLandedUtc { get; set; }     // player faction only: last landed Raid/Conquer on its nodes (FAC-564)
         public DateTime? CentralBankSupportCooldownUntilUtc { get; set; } // set only while rescue lending is cooling down
         public DateTime? CentralBankGrantCooldownUntilUtc { get; set; }   // set only while grant policy is cooling down
+        public DateTime? NodeSaleCooldownUntilUtc { get; set; }   // set only once the faction has sold a node to a player faction
         public double[] Drives { get; set; }                       // length 5, index = (int)Drive
         public Dictionary<string, DateTime> Cooldowns { get; set; }              // ActionKind name -> next-allowed
         public Dictionary<string, double> ActionRepetition { get; set; }         // ActionKind name -> repetition pressure
@@ -1292,6 +1378,10 @@ namespace Factions.Core
         public Dictionary<string, DateTime> LastHostileActUtc { get; set; } // per-enemy last blow exchanged (omitted when none)
         public List<string> PactWith { get; set; }                 // tags of formally allied factions (omitted when none)
         public Dictionary<string, GrudgeDoc> Grudges { get; set; } // per-enemy grudge records (omitted when empty)
+        public List<PlayerSiteDoc> PlayerSites { get; set; }       // sensed player sites (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<PlayerForceDoc> PlayerForces { get; set; }     // sensed armed player ships (omitted when empty)
+        public List<PlayerActDoc> PlayerActs { get; set; }         // player acts against this faction (omitted when empty)
         public Dictionary<string, ProposalDoc> Proposals { get; set; } // outstanding diplomatic offers by recipient (omitted when none)
         public List<string> Embargoes { get; set; }                 // embargoed faction tags (omitted when empty)
         public List<string> Log { get; set; }
@@ -1630,6 +1720,10 @@ namespace Factions.Core
             target.FuelImportPremium = defaults.FuelImportPremium;
             // Every live server persisted 4 when the key arrived.
             target.HaulSmallHullSearchNodes = defaults.HaulSmallHullSearchNodes;
+            // Every live server persisted 60 min for all three (FAC-562, operator 2026-11-30).
+            target.SiteRaidCooldownMinutes = defaults.SiteRaidCooldownMinutes;
+            target.SiteRaidGraceMinutes = defaults.SiteRaidGraceMinutes;
+            target.SiteRaidOwnerGapMinutes = defaults.SiteRaidOwnerGapMinutes;
         }
 
         /// <summary>Strips the Ingot free-mint channel from a persisted tuning: the yield-table rows
@@ -2195,7 +2289,9 @@ namespace Factions.Core
                 FleetStopKind stopKind = FleetStopKind.Service;
                 if (!string.IsNullOrEmpty(stopDoc.Kind))
                     Enum.TryParse<FleetStopKind>(stopDoc.Kind, out stopKind);
-                if (stopKind != FleetStopKind.Navigation && string.IsNullOrEmpty(stopDoc.NodeId)) continue;
+                // A position stands in for the node on a site raid's Engage stop.
+                if (stopKind != FleetStopKind.Navigation && string.IsNullOrEmpty(stopDoc.NodeId)
+                    && !stopDoc.HasPosition) continue;
                 if (stopKind == FleetStopKind.Navigation && !stopDoc.HasPosition
                     && string.IsNullOrEmpty(stopDoc.NodeId)) continue;
                 stops.Add(new FleetStop
@@ -2512,6 +2608,7 @@ namespace Factions.Core
                     ShipActivityCredits = n.ShipActivityCredits,
                     ShipActivityAtUtc = n.ShipActivityAtUtc,
                     AbandonedUtc = n.AbandonedUtc,
+                    OwnedSinceUtc = n.OwnedSinceUtc,
                     LastHaulDepartedUtc = n.LastHaulDepartedUtc,
                     LastHaulArrivedUtc = n.LastHaulArrivedUtc,
                     LastMinedUtc = n.LastMinedUtc,
@@ -2529,6 +2626,7 @@ namespace Factions.Core
                     Workers = n.Workers > 0 ? n.Workers : 0,
                     WorkersAtUtc = n.Workers > 0 ? n.WorkersAtUtc : default(DateTime),
                     WorkerFoodBank = n.Workers > 0 ? n.WorkerFoodBank : 0,
+                    StoreOnlyStock = SerializeCargo(n.StoreOnlyStock),
                     StationMunitions = SerializeCargo(n.StationMunitions),
                     StationLoot = SerializeCargo(n.StationLoot),
                     LootRestockUtc = n.LootRestockUtc,
@@ -2570,6 +2668,8 @@ namespace Factions.Core
                     Munitions = pf.MunitionsArmed ? SerializeCargo(pf.Munitions) : null,
                     MunitionsArmed = pf.MunitionsArmed,
                     RetreatReason = pf.RetreatReason,
+                    TargetSiteId = pf.TargetSiteId,
+                    TargetSiteDps = Math.Round(pf.TargetSiteDps, 1),
 
                     TradeMagnitude = pf.TradeMagnitude,
                     ConvoySize = pf.ConvoySize,
@@ -2629,6 +2729,54 @@ namespace Factions.Core
                 grudges = new Dictionary<string, GrudgeDoc>();
                 foreach (var kv in s.Grudges)
                     grudges[kv.Key] = new GrudgeDoc { Kind = kv.Value.Kind.ToString(), ExpiresUtc = kv.Value.ExpiresUtc };
+            }
+
+            List<PlayerActDoc> playerActs = null;
+            if (s.PlayerActs.Count > 0)
+            {
+                playerActs = new List<PlayerActDoc>(s.PlayerActs.Count);
+                foreach (PlayerAct a in s.PlayerActs)
+                    playerActs.Add(new PlayerActDoc
+                    {
+                        Owner = a.OwnerKey, Kind = a.Kind.ToString(), Place = a.Place, Id = a.IdentityId,
+                        N = a.Count, First = a.FirstUtc, T = a.Utc,
+                    });
+            }
+
+            List<PlayerSiteDoc> playerSites = null;
+            if (s.PlayerSites.Count > 0)
+            {
+                playerSites = new List<PlayerSiteDoc>(s.PlayerSites.Count);
+                foreach (PlayerSite site in s.PlayerSites)
+                {
+                    var grids = new List<SiteGridDoc>(site.Grids.Count);
+                    foreach (SiteGrid g in site.Grids)
+                        grids.Add(new SiteGridDoc
+                        {
+                            Id = g.GridEntityId,
+                            X = Math.Round(g.PositionKm.X, 3), Y = Math.Round(g.PositionKm.Y, 3), Z = Math.Round(g.PositionKm.Z, 3),
+                            Dps = Math.Round(g.Dps, 1), Value = g.Value, T = g.LastSensedUtc,
+                            Sz = g.SafeZoned,
+                        });
+                    playerSites.Add(new PlayerSiteDoc
+                    {
+                        Id = site.SiteId, Owner = site.OwnerKey, First = site.FirstSensedUtc, Last = site.LastSensedUtc,
+                        Grids = grids, H = site.Hostile, Raid = site.LastRaidUtc, Refused = site.RaidRefusedUtc,
+                    });
+                }
+            }
+
+            List<PlayerForceDoc> playerForces = null;
+            if (s.PlayerForces.Count > 0)
+            {
+                playerForces = new List<PlayerForceDoc>(s.PlayerForces.Count);
+                foreach (PlayerForce f in s.PlayerForces)
+                {
+                    var grids = new List<ForceGridDoc>(f.Grids.Count);
+                    foreach (ForceGrid g in f.Grids)
+                        grids.Add(new ForceGridDoc { Id = g.GridEntityId, Dps = Math.Round(g.Dps, 1), T = g.LastSensedUtc });
+                    playerForces.Add(new PlayerForceDoc { Owner = f.OwnerKey, First = f.FirstSensedUtc, Last = f.LastSensedUtc, Grids = grids });
+                }
             }
 
             Dictionary<string, ProposalDoc> proposals = null;
@@ -2719,12 +2867,16 @@ namespace Factions.Core
                 RngSeed = s.RngSeed,
                 DormantUntilUtc = s.DormantUntilUtc == DateTime.MinValue ? (DateTime?)null : s.DormantUntilUtc,
                 IsPlayerFaction = s.IsPlayerFaction ? (bool?)true : null,
+                LastNodeAttackLandedUtc = s.LastNodeAttackLandedUtc == default(DateTime)
+                    ? (DateTime?)null : s.LastNodeAttackLandedUtc,
                 CentralBankSupportCooldownUntilUtc = s.CentralBankSupportCooldownUntilUtc == DateTime.MinValue
                     ? (DateTime?)null
                     : s.CentralBankSupportCooldownUntilUtc,
                 CentralBankGrantCooldownUntilUtc = s.CentralBankGrantCooldownUntilUtc == DateTime.MinValue
                     ? (DateTime?)null
                     : s.CentralBankGrantCooldownUntilUtc,
+                NodeSaleCooldownUntilUtc = s.NodeSaleCooldownUntilUtc == default(DateTime)
+                    ? (DateTime?)null : s.NodeSaleCooldownUntilUtc,
                 CentralBankSupportDebt = s.CentralBankSupportDebt > 0 ? (long?)s.CentralBankSupportDebt : null,
                 CentralBankRecentIncome = s.CentralBankRecentIncome != 0 ? (double?)s.CentralBankRecentIncome : null,
                 Drives = drives,
@@ -2767,6 +2919,9 @@ namespace Factions.Core
                 LastHostileActUtc = s.LastHostileActUtc.Count > 0 ? new Dictionary<string, DateTime>(s.LastHostileActUtc) : null,
                 PactWith = s.PactWith.Count > 0 ? new List<string>(s.PactWith) : null,
                 Grudges = grudges,
+                PlayerSites = playerSites,
+                PlayerForces = playerForces,
+                PlayerActs = playerActs,
                 Proposals = proposals,
                 Embargoes = s.Embargoes.Count > 0 ? new List<string>(s.Embargoes) : null,
                 Log = log,
@@ -3028,8 +3183,10 @@ namespace Factions.Core
                 TopologyVersion = topologyVersion };
             s.DormantUntilUtc = d.DormantUntilUtc ?? DateTime.MinValue;   // resume a reboot mid-dormancy
             s.IsPlayerFaction = d.IsPlayerFaction ?? false;
+            s.LastNodeAttackLandedUtc = d.LastNodeAttackLandedUtc ?? default(DateTime);
             s.CentralBankSupportCooldownUntilUtc = d.CentralBankSupportCooldownUntilUtc ?? DateTime.MinValue;
             s.CentralBankGrantCooldownUntilUtc = d.CentralBankGrantCooldownUntilUtc ?? DateTime.MinValue;
+            s.NodeSaleCooldownUntilUtc = d.NodeSaleCooldownUntilUtc ?? default(DateTime);
             s.CentralBankSupportDebt = d.CentralBankSupportDebt ?? 0;
             s.CentralBankRecentIncome = d.CentralBankRecentIncome ?? 0;
             s.CampaignFocusRegion = d.CampaignFocusRegion;
@@ -3392,6 +3549,51 @@ namespace Factions.Core
                         s.Grudges[kv.Key] = new GrudgeRecord { Kind = kind, ExpiresUtc = kv.Value.ExpiresUtc };
                 }
 
+            if (d.PlayerSites != null)
+                foreach (PlayerSiteDoc sd in d.PlayerSites)
+                {
+                    if (sd == null || string.IsNullOrEmpty(sd.Id) || string.IsNullOrEmpty(sd.Owner) || sd.Grids == null) continue;
+                    var site = new PlayerSite
+                    {
+                        SiteId = sd.Id, OwnerKey = sd.Owner,
+                        FirstSensedUtc = sd.First, LastSensedUtc = sd.Last,
+                        Hostile = sd.H, LastRaidUtc = sd.Raid, RaidRefusedUtc = sd.Refused,
+                    };
+                    foreach (SiteGridDoc gd in sd.Grids)
+                        if (gd != null && gd.Id != 0)
+                            site.Grids.Add(new SiteGrid
+                            {
+                                GridEntityId = gd.Id, PositionKm = new Vec3(gd.X, gd.Y, gd.Z),
+                                Dps = gd.Dps, Value = gd.Value, LastSensedUtc = gd.T,
+                                SafeZoned = gd.Sz,
+                            });
+                    if (site.Grids.Count > 0) s.PlayerSites.Add(site);
+                }
+
+            if (d.PlayerForces != null)
+                foreach (PlayerForceDoc fd in d.PlayerForces)
+                {
+                    if (fd == null || string.IsNullOrEmpty(fd.Owner) || fd.Grids == null) continue;
+                    var force = new PlayerForce { OwnerKey = fd.Owner, FirstSensedUtc = fd.First, LastSensedUtc = fd.Last };
+                    foreach (ForceGridDoc gd in fd.Grids)
+                        if (gd != null && gd.Id != 0 && gd.Dps > 0)
+                            force.Grids.Add(new ForceGrid { GridEntityId = gd.Id, Dps = gd.Dps, LastSensedUtc = gd.T });
+                    if (force.Grids.Count > 0) s.PlayerForces.Add(force);
+                }
+
+            if (d.PlayerActs != null)
+                foreach (PlayerActDoc ad in d.PlayerActs)
+                {
+                    PlayerActKind kind;
+                    if (ad == null || string.IsNullOrEmpty(ad.Owner)
+                        || !Enum.TryParse(ad.Kind, out kind) || !Enum.IsDefined(typeof(PlayerActKind), kind)) continue;
+                    s.PlayerActs.Add(new PlayerAct
+                    {
+                        OwnerKey = ad.Owner, Kind = kind, Place = ad.Place, IdentityId = ad.Id,
+                        Count = Math.Max(1, ad.N), FirstUtc = ad.First, Utc = ad.T,
+                    });
+                }
+
             if (d.Embargoes != null)
                 foreach (string tag in d.Embargoes) s.Embargoes.Add(tag);
 
@@ -3468,6 +3670,8 @@ namespace Factions.Core
                         Munitions = pfd.MunitionsArmed ? DeserializeMunitions(pfd.Munitions) : null,
                         MunitionsArmed = pfd.MunitionsArmed,
                         RetreatReason = pfd.RetreatReason,
+                        TargetSiteId = pfd.TargetSiteId,
+                        TargetSiteDps = pfd.TargetSiteDps,
                         TradeMagnitude = pfd.TradeMagnitude,
                         ConvoySize = pfd.ConvoySize > 0 ? pfd.ConvoySize : 1,  // default 1 for old brain docs
                         Resolved = pfd.Resolved,
@@ -3583,6 +3787,12 @@ namespace Factions.Core
                     // No scan-backed fallback here (unlike LastReinforcedUtc above) -- "never had Haul
                     // traffic" is the correct default for every node, old or new.
                     n.AbandonedUtc        = sd.AbandonedUtc;
+                    // A player node from before FAC-564 has no stamp; it gets its grace from this
+                    // load (operator, 2026-11-30). It is written back with the next flush, so this
+                    // runs once. An NPC node without one carries no grace.
+                    n.OwnedSinceUtc = sd.OwnedSinceUtc != default(DateTime) || !s.IsPlayerFaction
+                        ? sd.OwnedSinceUtc
+                        : DateTime.UtcNow;
                     // Absent in JSON written before ship activity shipped: loads at zero credit,
                     // which is the correct default for every node, old or new.
                     n.ShipActivityCredits = sd.ShipActivityCredits;
@@ -3611,6 +3821,9 @@ namespace Factions.Core
                         n.WorkersAtUtc = sd.WorkersAtUtc;
                         n.WorkerFoodBank = Math.Max(0.0, sd.WorkerFoodBank);
                     }
+                    if (sd.StoreOnlyStock != null)
+                        foreach (var kv in sd.StoreOnlyStock)
+                            if (kv.Value > 0) n.StoreOnlyStock[kv.Key] = kv.Value;
                     if (sd.Inventory != null)
                     {
                         // DeserializeCargo migrates old ItemKind keys → SubTypeId; new saves pass through

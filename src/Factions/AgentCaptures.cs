@@ -96,7 +96,7 @@ namespace Factions
             if ((_uplink.GrantedFeatures(steamId) & WireFeatures.ShipAssets) == 0) return;
             string message;
             if (!TryShipScan(steamId, terminalEntityId, gridEntityId, scope, name, out message))
-                _uplink.Send(steamId, FactionsWire.WriteShipScanResult(false, message));
+                _uplink.Send(steamId, FactionsWire.WriteShipScanResult(false, UiText.GuiReply(message)));
         }
 
         private bool TryShipScan(ulong steamId, long terminalEntityId, long gridEntityId, string scope, string name,
@@ -191,9 +191,18 @@ namespace Factions
             }
             MyFaction se = MySession.Static != null && MySession.Static.Factions != null
                 ? MySession.Static.Factions.GetPlayerFaction(identityId) : null;
-            FactionState f = se != null ? hands.FindFaction(se.Tag) : null;
-            if (f == null || !f.IsPlayerFaction) { refusal = "Your faction is not registered with Factions yet."; return false; }
-            owner = f.Tag;
+            if (se == null) { refusal = "You are not in a faction."; return false; }
+            FactionState f = hands.FindFaction(se.Tag);
+            // A ship capture by a player faction the roster does not have yet goes to the authority,
+            // which registers it. A tag the simulation runs is refused here as it is there.
+            bool registersOnAuthority = f == null && kind == NexusCaptureKind.Ship
+                                        && se.FactionType == MyFactionTypes.PlayerMade;
+            if (!registersOnAuthority && (f == null || !f.IsPlayerFaction))
+            {
+                refusal = "Your faction is not registered with Factions yet.";
+                return false;
+            }
+            owner = f != null ? f.Tag : se.Tag;
             refusal = null;
             return true;
         }
@@ -334,10 +343,10 @@ namespace Factions
                         Whisper(asked.Steam, r.Message);
                         break;
                     case NexusCaptureSurface.TerminalShip:
-                        _uplink.Send(asked.Steam, FactionsWire.WriteShipScanResult(r.Ok, r.Message ?? ""));
+                        _uplink.Send(asked.Steam, FactionsWire.WriteShipScanResult(r.Ok, UiText.GuiReply(r.Message ?? "")));
                         break;
                     case NexusCaptureSurface.TerminalStation:
-                        _uplink.Send(asked.Steam, FactionsWire.WriteStationRefitCommandResult(r.Ok, r.Message ?? ""));
+                        _uplink.Send(asked.Steam, FactionsWire.WriteStationRefitCommandResult(r.Ok, UiText.GuiReply(r.Message ?? "")));
                         // The panel is request/response: ask for the node it shows on the caller's behalf,
                         // so the new design appears in it.
                         if (!string.IsNullOrEmpty(r.Node))

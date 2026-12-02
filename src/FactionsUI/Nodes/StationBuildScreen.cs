@@ -42,6 +42,14 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
 
     private int _drawnRevision = -1;
 
+    /// <summary>When a Queue was sent and its reply has not come back, so Queue stays disabled and a
+    /// second click cannot queue a second hull (PRD-6). Null when nothing is outstanding.</summary>
+    private DateTime? _awaitingSinceUtc;
+
+    /// <summary>How long Queue waits for a reply before it is offered again. The server answers in
+    /// well under a second; this only stops a lost reply from disabling the button for good.</summary>
+    private const double AwaitReplySeconds = 15.0;
+
     private StationBuildScreen(string nodeId)
         : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
                MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
@@ -107,7 +115,7 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
     public override void RecreateControls(bool constructor)
     {
         base.RecreateControls(constructor);
-        AddCaption("Build a hull");
+        AddCaption("Build a ship");
 
         Vector2 topLeft = -WindowSize * 0.5f;
         float left = topLeft.X + 0.03f;
@@ -125,7 +133,7 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: buttonSize,
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Queue this hull at this shipyard. The server validates every field.",
+            toolTip: "Queue one ship of this design at this shipyard.",
             text: new StringBuilder("Queue"),
             textScale: 0.7f,
             onButtonClick: OnQueueClicked)
@@ -170,6 +178,13 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
             // dialog opened before the uplink was granted would otherwise stay blank until it was
             // reopened. The component drops a repeat within its own interval.
             component.Query(_nodeId, force: false);
+            if (_awaitingSinceUtc.HasValue
+                && (component.LastResultUtc >= _awaitingSinceUtc.Value
+                    || (DateTime.UtcNow - _awaitingSinceUtc.Value).TotalSeconds > AwaitReplySeconds))
+            {
+                _awaitingSinceUtc = null;
+                UpdateQueueEnabled();
+            }
             if (_drawnRevision != component.Revision) Rebuild(component);
         }
         return base.Draw();
@@ -192,7 +207,7 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
         if (component.Prefabs.Count == 0)
         {
             WriteUnavailable("There is nothing here you may queue. This station needs a Shipyard, "
-                             + "and the catalogue needs a hull for one of its roles.");
+                             + "and the server needs a ship design for one of its roles.");
             return;
         }
 
@@ -214,7 +229,12 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
     private void OnSelectionChanged()
     {
         RefreshHint();
-        if (_queue != null) _queue.Enabled = _hulls.HasSelection;
+        UpdateQueueEnabled();
+    }
+
+    private void UpdateQueueEnabled()
+    {
+        if (_queue != null) _queue.Enabled = _hulls != null && _hulls.HasSelection && !_awaitingSinceUtc.HasValue;
     }
 
     /// <summary>The one number in the table a player cannot act on after the fact. A hull that
@@ -225,12 +245,12 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
         WireBuildPrefab prefab;
         if (!_hulls.TryGetSelected(out prefab))
         {
-            _hint.Text = _hulls.HullCount == 0 ? "" : "Pick a hull. Click a column header to sort.";
+            _hint.Text = _hulls.HullCount == 0 ? "" : "Pick a design. Click a column header to sort.";
             return;
         }
         _hint.Text = prefab.CanFlyFromHere
-            ? "Built once. The fleet doctrine decides what is built on its own."
-            : "This hull cannot fly out of this yard. It would be built and then stranded here.";
+            ? "Built once. To keep a design built, add a line to your doctrine: K menu > Assets > Fleet."
+            : "This design cannot fly out of this shipyard. It would be built and then stranded here.";
     }
 
     private void RefreshStatus(StationBuildComponent component)
@@ -242,7 +262,7 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
             _status.Text = OneLine(component.LastResultMessage);
             return;
         }
-        _status.Text = component.Prefabs.Count + " hull(s) this shipyard can build.";
+        _status.Text = component.Prefabs.Count + " design(s) this shipyard can build.";
     }
 
     // ---- Queue --------------------------------------------------------------------------------
@@ -255,15 +275,40 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
         WireBuildPrefab prefab;
         if (!_hulls.TryGetSelected(out prefab))
         {
-            _status.Text = "Pick a hull first.";
+            _status.Text = "Pick a design first.";
             return;
         }
 
-        component.SendBuild(_nodeId, prefab.PrefabId);
-        _status.Text = "Asked the server to queue " + prefab.PrefabId + "...";
+        string prefabId = prefab.PrefabId;
+        Confirm.Ask("Build a ship",
+            ConfirmText.QueueBody(prefabId, StationLabel(), prefab.BomUnits, prefab.CanFlyFromHere),
+            "Queue", () => Commit(prefabId));
+    }
+
+    private void Commit(string prefabId)
+    {
+        StationBuildComponent component = StationBuildComponent.Instance;
+        if (component == null) return;
+        // Stamped before the send, so a failure the component answers synchronously still counts
+        // as the reply.
+        _awaitingSinceUtc = DateTime.UtcNow;
+        component.SendBuild(_nodeId, prefabId);
+        UpdateQueueEnabled();
+        if (_status != null) _status.Text = "Asked the server to queue " + UiText.Design(null, prefabId) + "...";
         // The dialog stays open: the server's answer is the only place a refusal is ever shown, and
         // it is shown here.
         component.Query(_nodeId, force: true);
+    }
+
+    /// <summary>The station's name when the node window behind has it, else its id.</summary>
+    private string StationLabel()
+    {
+        NodeDetailComponent detail = NodeDetailComponent.Instance;
+        if (detail != null && detail.HasSnapshot
+            && string.Equals(detail.Detail.Id, _nodeId, StringComparison.Ordinal)
+            && !string.IsNullOrEmpty(detail.Detail.DisplayName))
+            return detail.Detail.DisplayName + " (" + _nodeId + ")";
+        return _nodeId;
     }
 
     /// <summary>The runtime's replies are written for chat and can carry newlines; the status line

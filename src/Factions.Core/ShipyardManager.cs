@@ -2338,12 +2338,17 @@ namespace Factions.Core
                 // And what the fight ledger says is actually coming, counted in hulls of the
                 // strongest thing this catalogue can build -- the conservative conversion, so the
                 // term reads as "at least this many" rather than inflating on a weak pool.
+                // The player threat is counted the same way: the strongest armed player grid this
+                // faction remembers, as hulls. Every armed grid counts, motive or not
+                // (docs/player-base-raids.md, locked decision 4).
                 long defenceHullDps = DefenceBudget.WantedDps(st, tuning, world.UtcNow);
-                if (defenceHullDps > 0)
+                long playerHullDps = PlayerThreatDps(st, tuning);
+                if (defenceHullDps > 0 || playerHullDps > 0)
                 {
                     long perHull = ShipPool.LargestCombatDpsForRole(world.PrefabCatalogue, "Raid");
                     if (perHull > 0)
-                        combatTarget += (int)Math.Ceiling(defenceHullDps / (double)perHull);
+                        combatTarget += (int)Math.Ceiling(defenceHullDps / (double)perHull)
+                                      + (int)Math.Ceiling(playerHullDps / (double)perHull);
                 }
                 if (tuning.MusterStockCap > 0 && combatTarget > tuning.MusterStockCap)
                     combatTarget = tuning.MusterStockCap;
@@ -2384,8 +2389,9 @@ namespace Factions.Core
         }
 
         /// <summary>The combat power floor this faction's next Raid hull has to clear, and which
-        /// budget set it — the campaign's (<see cref="TerrorCampaigns.WantedDps"/>) or the defensive
-        /// one every faction carries (<see cref="DefenceBudget.WantedDps"/>), larger wins. 0 with a
+        /// budget set it — the campaign's (<see cref="TerrorCampaigns.WantedDps"/>), the defensive
+        /// one every faction carries (<see cref="DefenceBudget.WantedDps"/>), or the player threat
+        /// (<see cref="PlayerThreatDps"/>), largest wins. 0 with a
         /// null budget when nothing is owed, or when the roster is already made of the strongest hull
         /// the role can build.
         ///
@@ -2406,7 +2412,8 @@ namespace Factions.Core
             if (st == null || world == null || tuning == null) return 0;
             long terrorDps = TerrorCampaigns.WantedDps(st);
             long defenceDps = DefenceBudget.WantedDps(st, tuning, world.UtcNow);
-            long wantedDps = Math.Max(terrorDps, defenceDps);
+            long playerDps = PlayerThreatDps(st, tuning);
+            long wantedDps = Math.Max(Math.Max(terrorDps, defenceDps), playerDps);
             if (wantedDps <= 0) return 0;
 
             var owned = new List<SpatialNode>(world.Graph.OwnedBy(st.Tag));
@@ -2431,8 +2438,19 @@ namespace Factions.Core
 
             double gap = wantedDps - best.Dps;
             double floor = best.OpenSlots > 0 ? gap / best.OpenSlots : Math.Max(gap, best.WeakestDps + 1);
-            budget = terrorDps > defenceDps ? "terror" : "defence";
+            budget = playerDps > Math.Max(terrorDps, defenceDps) ? "player"
+                   : terrorDps > defenceDps ? "terror" : "defence";
             return Math.Ceiling(floor);
+        }
+
+        /// <summary>The player threat this faction builds against (<see cref="PlayerForceBook.WantedDps"/>):
+        /// 0 while the <see cref="FeatureSwitch.PlayerThreat"/> switch is off, and for a player faction,
+        /// which keeps no player records.</summary>
+        public static long PlayerThreatDps(FactionState st, FactionTuning tuning)
+        {
+            if (st == null || st.IsPlayerFaction || !FeatureSwitch.IsOn(FeatureSwitch.PlayerThreat)) return 0;
+            string source;
+            return PlayerForceBook.WantedDps(st, tuning, out source);
         }
 
         /// <summary>The yard among <paramref name="yards"/> with the most unheld build slots, then the
@@ -2899,13 +2917,25 @@ namespace Factions.Core
         {
             ownLiveryOnly = false;
             IList<string> candidates = PrefabListPicker != null ? PrefabListPicker(role, st.Tag) : null;
-            if (candidates == null || candidates.Count == 0 || destinedForSale) return candidates;
+            if (candidates == null || candidates.Count == 0) return candidates;
+            // A shelf build is stock for the store, and the store refuses encounter content
+            // (StoreShelfPlan.IsShelfableAt), so building one would only hand it back unsold.
+            if (destinedForSale) return WithoutEncounters(candidates, world.PrefabCatalogue);
             if (!PrefabFactionHint.LiveryIsMandatory(st.PersonalityId)) return candidates;
 
             List<string> own = PrefabRolePool.OwnLivery(candidates, world.PrefabCatalogue);
             if (own.Count == 0) return candidates;
             ownLiveryOnly = true;
             return own;
+        }
+
+        private static IList<string> WithoutEncounters(IList<string> candidates, IPrefabCatalogue cat)
+        {
+            if (!(cat is IEncounterPrefabCatalogue)) return candidates;
+            var kept = new List<string>(candidates.Count);
+            foreach (string id in candidates)
+                if (!StoreShelfPlan.IsEncounter(cat, id)) kept.Add(id);
+            return kept;
         }
 
         /// <summary>Whether <paramref name="st"/> builds <paramref name="role"/> from its own livery

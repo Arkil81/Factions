@@ -33,6 +33,7 @@ internal sealed class MarketScreen : MyGuiScreenBase
     private MyGuiControlTable _table;
     private MyGuiControlTextbox _filter;
     private MyGuiControlButton _modeButton;
+    private MyGuiControlButton[] _rowButtons;
 
     private int _drawnRevision = -1;
     private bool _opportunities;
@@ -146,6 +147,31 @@ internal sealed class MarketScreen : MyGuiScreenBase
             onButtonClick: OnModeClicked);
         Controls.Add(_modeButton);
 
+        // The selected row's station, opened, on the map, or in the GPS list (FAC-570, KM-15/17).
+        // In opportunities mode a row names two stations; these act on the one to buy at.
+        string[] captions = { "Open node", "Show on map", "GPS" };
+        string[] tips =
+        {
+            "Open the selected row's station window.",
+            "Close this window and show the selected row's station on the map.",
+            "Add a GPS marker for the selected row's station.",
+        };
+        _rowButtons = new MyGuiControlButton[captions.Length];
+        for (int i = 0; i < captions.Length; i++)
+        {
+            int index = i;
+            _rowButtons[i] = new MyGuiControlButton(
+                position: new Vector2(left + 0.55f + i * 0.098f, rowTop),
+                visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+                size: new Vector2(0.095f, 0.04f),
+                originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+                toolTip: tips[i],
+                text: new StringBuilder(captions[i]),
+                textScale: 0.65f,
+                onButtonClick: _ => OnRowButton(index));
+            Controls.Add(_rowButtons[i]);
+        }
+
         _status = new MyGuiControlLabel(
             new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
@@ -160,9 +186,9 @@ internal sealed class MarketScreen : MyGuiScreenBase
         {
             _table.SetColumnName(0, new StringBuilder("Item"));
             _table.SetColumnName(1, new StringBuilder("Buy at"));
-            _table.SetColumnName(2, new StringBuilder("Buy"));
+            _table.SetColumnName(2, new StringBuilder("Price (cr)"));
             _table.SetColumnName(3, new StringBuilder("Sell at"));
-            _table.SetColumnName(4, new StringBuilder("Margin/unit"));
+            _table.SetColumnName(4, new StringBuilder("Profit/unit (cr)"));
             _table.SetColumnName(5, new StringBuilder("Distance"));
         }
         else
@@ -170,7 +196,7 @@ internal sealed class MarketScreen : MyGuiScreenBase
             _table.SetColumnName(0, new StringBuilder("Item"));
             _table.SetColumnName(1, new StringBuilder("Station"));
             _table.SetColumnName(2, new StringBuilder("Side"));
-            _table.SetColumnName(3, new StringBuilder("Price"));
+            _table.SetColumnName(3, new StringBuilder("Price (cr)"));
             _table.SetColumnName(4, new StringBuilder("Quantity"));
             _table.SetColumnName(5, new StringBuilder("As of"));
         }
@@ -199,9 +225,13 @@ internal sealed class MarketScreen : MyGuiScreenBase
 
         string filter = _filter != null ? _filter.Text ?? "" : "";
         if (component.Revision == _drawnRevision && filter == _lastFilter) return result;
+        bool sameFilter = filter == _lastFilter;
         _drawnRevision = component.Revision;
         _lastFilter = filter;
-        Rebuild(component, filter);
+        // A new snapshot keeps the player's place in the list; a new filter is a new list and
+        // starts at its top.
+        if (sameFilter) TableRows.PreservingScroll(_table, () => Rebuild(component, filter));
+        else Rebuild(component, filter);
         return result;
     }
 
@@ -234,9 +264,9 @@ internal sealed class MarketScreen : MyGuiScreenBase
             : component.Stations.Count + " station(s), " + component.Rows.Count + " price(s)";
 
         _status.Text = shown + " row(s) shown"
-            + (frozen > 0 ? "  —  " + frozen + " station(s) remembered, not in contact"
-                            + (_opportunities ? "; * marks a trade with a remembered leg" : "") : "")
-            + "  —  updated " + Ago(DateTime.UtcNow - component.LastSnapshotUtc) + " ago";
+            + (frozen > 0 ? "  -  " + frozen + " station(s) out of contact, showing their last known prices"
+                            + (_opportunities ? "; * marks a trade using a last known price" : "") : "")
+            + "  -  updated " + Ago(DateTime.UtcNow - component.LastSnapshotUtc);
     }
 
     private int FillPrices(MarketComponent component, string filter)
@@ -250,13 +280,14 @@ internal sealed class MarketScreen : MyGuiScreenBase
             WireMarketStation st = component.Stations[r.StationIndex];
             if (!Matches(filter, label, item, st.DisplayName, st.OwnerTag)) continue;
 
-            var row = new MyGuiControlTable.Row();
+            var row = new MyGuiControlTable.Row(st);
             row.AddCell(ItemCell(label, item, stale: false));
             row.AddCell(Cell(StationLabel(st)));
-            // The station's side, named from the player's: an Offer is something they can buy.
-            row.AddCell(Cell(r.Side == 0 ? "Buy" : "Sell"));
-            row.AddCell(Cell(r.UnitPrice.ToString("N0")));
-            row.AddCell(Cell(r.Quantity < 0 ? "unknown" : r.Quantity.ToString("N0")));
+            // Named from the station's side and saying so: a bare "Buy" for an Offer read as the
+            // station buying, the opposite of what it meant (KM-6).
+            row.AddCell(Cell(r.Side == 0 ? "Station sells" : "Station buys"));
+            row.AddCell(Cell(UiText.Number(r.UnitPrice)));
+            row.AddCell(Cell(r.Quantity < 0 ? "unknown" : UiText.Number(r.Quantity)));
             row.AddCell(Cell(st.Live ? "live" : Ago(DateTime.UtcNow - new DateTime(st.AsOfUtcTicks, DateTimeKind.Utc))));
             _table.Add(row);
             shown++;
@@ -276,18 +307,50 @@ internal sealed class MarketScreen : MyGuiScreenBase
             WireMarketStation b = component.Stations[o.SellStation];
             if (!Matches(filter, label, o.Item, a.DisplayName, b.DisplayName)) continue;
 
-            var row = new MyGuiControlTable.Row();
+            var row = new MyGuiControlTable.Row(a);
             row.AddCell(ItemCell(label, o.Item, o.Stale));
             row.AddCell(Cell(StationLabel(a)));
-            row.AddCell(Cell(o.BuyPrice.ToString("N0")));
-            row.AddCell(Cell(StationLabel(b) + "  @" + o.SellPrice.ToString("N0")));
-            row.AddCell(Cell(o.MarginPerUnit.ToString("N0")
-                             + (o.Units >= 0 ? "  x" + o.Units.ToString("N0") : "")));
-            row.AddCell(Cell(o.DistanceKm.ToString("N0") + " km"));
+            row.AddCell(Cell(UiText.Number(o.BuyPrice)));
+            row.AddCell(Cell(StationLabel(b) + "  at " + UiText.Credits(o.SellPrice)));
+            row.AddCell(Cell(UiText.Number(o.MarginPerUnit)
+                             + (o.Units >= 0 ? "  x " + UiText.Number(o.Units) + " units" : "")));
+            row.AddCell(Cell(UiText.Distance(o.DistanceKm * 1000.0)));
             _table.Add(row);
             shown++;
         }
         return shown;
+    }
+
+    /// <summary>Open node, Show on map, GPS, for the selected row's station.</summary>
+    private void OnRowButton(int index)
+    {
+        MyGuiControlTable.Row row = _table != null ? _table.SelectedRow : null;
+        if (row == null || !(row.UserData is WireMarketStation))
+        {
+            _status.Text = "Select a row first.";
+            return;
+        }
+        var st = (WireMarketStation)row.UserData;
+        var position = new VRageMath.Vector3D(st.XKm * 1000.0, st.YKm * 1000.0, st.ZKm * 1000.0);
+        string name = string.IsNullOrEmpty(st.DisplayName) ? st.NodeId : st.DisplayName;
+        switch (index)
+        {
+            case 0:
+                if (!Nodes.NodeDetailComponent.Available)
+                {
+                    _status.Text = "This server does not offer the station window.";
+                    return;
+                }
+                Nodes.NodeDetailScreen.Open(st.NodeId);
+                return;
+            case 1:
+                Map.MapLinks.ShowNode(st.NodeId, position, name, this);
+                return;
+            default:
+                _status.Text = name + ": " + Map.MapLinks.GpsButtonText(Map.MapLinks.AddGps(name,
+                    "Factions node " + st.NodeId, position));
+                return;
+        }
     }
 
     /// <summary>Text plus the same text as its tooltip: a station name or an item can be wider than
@@ -310,23 +373,19 @@ internal sealed class MarketScreen : MyGuiScreenBase
     /// what the server and every other window call it, and the column fits one of the two.</summary>
     private static MyGuiControlTable.Cell ItemCell(string label, string invKey, bool stale)
     {
-        string tip = label + "  (" + invKey + ")";
-        if (stale) tip += "  -  one side of this trade is a remembered price, not a live one";
+        string tip = label;
+        if (stale) tip += "  -  one side of this trade is a last known price, not a live one";
         return new MyGuiControlTable.Cell(stale ? label + " *" : label, null, tip);
     }
 
     private static string StationLabel(WireMarketStation st)
     {
-        string name = string.IsNullOrEmpty(st.DisplayName) ? st.NodeId : st.DisplayName;
+        string name = UiText.Place(st.DisplayName, st.NodeId);
         return string.IsNullOrEmpty(st.OwnerTag) ? name : name + " (" + st.OwnerTag + ")";
     }
 
     private static string Ago(TimeSpan span)
     {
-        if (span < TimeSpan.Zero) span = TimeSpan.Zero;
-        if (span.TotalMinutes < 1) return (int)span.TotalSeconds + "s";
-        if (span.TotalHours < 1) return (int)span.TotalMinutes + "m";
-        if (span.TotalDays < 1) return (int)span.TotalHours + "h";
-        return (int)span.TotalDays + "d";
+        return UiText.Ago((long)Math.Max(0, span.TotalSeconds));
     }
 }

@@ -107,7 +107,7 @@ namespace Factions
             StationRefitOverview overview = _runtime.DescribeStationRefit(owner, nodeId);
             if (overview.Refusal != null)
             {
-                wire.Message = overview.Refusal;
+                wire.Message = UiText.GuiReply(overview.Refusal);
                 return wire;
             }
 
@@ -220,7 +220,7 @@ namespace Factions
                 message = "The command failed on the server.";
             }
 
-            _uplink.Send(steamId, FactionsWire.WriteStationRefitCommandResult(ok, message));
+            _uplink.Send(steamId, FactionsWire.WriteStationRefitCommandResult(ok, UiText.GuiReply(message)));
 
             // The panel is request/response, so it only learns what changed if the answer is pushed.
             // Harmless when it is showing another node or is not open at all: the client drops a

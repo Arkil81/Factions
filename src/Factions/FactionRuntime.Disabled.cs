@@ -69,7 +69,8 @@ namespace Factions
             st.PendingFleets[fi] = written;
 
             long by;
-            ulong told = ConfirmKill(fleet, prefab, where, attackerGrid, out by);
+            ulong told = ConfirmKill(fleet, eid, prefab, where, attackerGrid, out by);
+            RecordHullKill(st, fleet, eid, attackerGrid, now);
             _log.Write("FLEET_DESTROYED " + fleet.LogId + " " + fleet.ActorTag + " eid=" + eid
                        + " last_damage=" + hitUtc.Value.ToString("HH:mm:ss")
                        + " stop=" + fleet.CurrentStopKind
@@ -107,7 +108,8 @@ namespace Factions
             if (slot >= 0 && HasWaveSlots(swept)) WaveSlotRemoved(swept, slot, now);
 
             long by;
-            ulong told = ConfirmKill(fleet, prefab, WhereFought(fleet, now), attackerGrid, out by);
+            ulong told = ConfirmKill(fleet, escortEid, prefab, WhereFought(fleet, now), attackerGrid, out by);
+            RecordHullKill(null, fleet, escortEid, attackerGrid, now);
             int remaining = swept.EscortEntityIds != null ? swept.EscortEntityIds.Count : 0;
             _log.Write("ESCORT_LOST " + fleet.LogId + " " + fleet.ActorTag
                        + " eid=" + escortEid + " prefab=" + (prefab ?? "?")
@@ -177,14 +179,16 @@ namespace Factions
             return fleet.HasArrived(now) || fleet.HoldsStation(now, _tuning) ? fleet.TargetNodeId : null;
         }
 
-        /// <summary>Tells the player who owns <paramref name="attackerGrid"/> that their fire disabled
-        /// the hull: a chat whisper and, when their client is linked, a HUD notice. Returns their
-        /// Steam id, 0 when the grid has no player owner (an NPC's, or gone); <paramref name="by"/> is
-        /// the owning identity.</summary>
-        private ulong ConfirmKill(PendingFleetAction fleet, string prefab, string where, long attackerGrid, out long by)
+        /// <summary>Tells the player behind <paramref name="attackerGrid"/>'s fire on hull
+        /// <paramref name="hullEid"/> that it disabled the hull: a chat whisper and, when their client
+        /// is linked, a HUD notice. Returns their Steam id, 0 when no player is behind it (an NPC's
+        /// grid, or nothing resolved); <paramref name="by"/> is the identity that fired, as
+        /// <see cref="VanillaFleetSpawner.HostileActor"/> resolves it.</summary>
+        private ulong ConfirmKill(PendingFleetAction fleet, long hullEid, string prefab, string where, long attackerGrid, out long by)
         {
             var vanilla = _spawner as VanillaFleetSpawner;
-            by = vanilla != null ? vanilla.OwnerIdentityOf(attackerGrid) : 0;
+            by = 0;
+            if (vanilla != null) vanilla.HostileActor(hullEid, attackerGrid, out by);
             if (by == 0) return 0;
             Func<long, CombatTone, string, ulong> remote = RemoteKillSink;
             if (remote != null)

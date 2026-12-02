@@ -26,7 +26,7 @@ namespace Factions.Core
     /// "ship carries another ship" mechanic (see <c>docs/todo.md</c>'s stranded-ship-stock entry) —
     /// only the demand-driven dispatch trigger here was removed.</para>
     /// </summary>
-    public sealed class FleetManager : IFactionManager
+    public sealed partial class FleetManager : IFactionManager
     {
         // Log-on-change dedup for the hold-decay skip summary: the same faction can stay
         // treasury-exhausted for a long stretch of ticks, and re-logging an unchanged summary
@@ -53,6 +53,10 @@ namespace Factions.Core
         // (tag|node) -> when the last REINFORCE_PAID_BLOCKED line for it was written. In-memory only.
         private readonly Dictionary<string, DateTime> _paidReinforceBlockedLogged =
             new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        // (attacker|node|why) -> when the last NODE_RAID_HELD line for it was written. In-memory only.
+        private readonly Dictionary<string, DateTime> _nodeRaidHeldLogged =
+            new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private static readonly TimeSpan NodeRaidHeldLogInterval = TimeSpan.FromMinutes(60);
         private readonly SpendBudget _patrolBudget = new SpendBudget();
         private readonly SpendBudget _guardBudget = new SpendBudget();
         private readonly SpendBudget _offensiveBudget = new SpendBudget();
@@ -525,7 +529,8 @@ namespace Factions.Core
                             // the gap behind it -- a census-sized budget (a whole region's defenders)
                             // is routinely far above anything one node can assemble.
 
-                            SpatialNode target = PickCampaignTarget(st, objective, world);
+                            SpatialNode target = PickCampaignTarget(st, objective, world, tuning, focus.PlayerIssued,
+                                                                    states, log);
                             if (target == null) continue;
 
                             // Soften, then finish: a conquest sends Raid while its best candidate is
@@ -577,6 +582,12 @@ namespace Factions.Core
                             if (tuning.RaidOverwhelmMargin > 0 && offensiveDefenceDps > 0)
                                 offensiveTarget = CombatStrength.DpsForDamage(
                                     CombatStrength.DamageToDestroy(offensiveDefenceDps, tuning.RaidOverwhelmMargin), tuning);
+                            // A player's node is attacked by a squadron sized to what stands there,
+                            // with no posture floor, as a player site is (FAC-562): a 24-Dps node
+                            // drew six hulls and 113k Dps through the posture roster (FAC-564). An
+                            // unarmed one draws the weakest single armed hull.
+                            bool sizeToDefence = targetOwner != null && targetOwner.IsPlayerFaction;
+                            if (sizeToDefence && offensiveTarget < 1) offensiveTarget = 1;
 
                             long cost = kind == ActionKind.Conquer ? tuning.ConquerCost : tuning.RaidCost;
                             long offensiveTreasury = world.GetTreasury(st.Tag);
@@ -616,6 +627,7 @@ namespace Factions.Core
                                     log: line => log.Add(line), eventWriter: null,
                                     fleet: out offensiveFleet, objectiveId: focus.Id,
                                     targetDps: offensiveTarget,
+                                    sizeToTarget: sizeToDefence,
                                     commit: candidate =>
                                     {
                                         if (tuning.RaidCommitRatio <= 0 || offensiveDefenceDps <= 0) return true;
@@ -653,6 +665,9 @@ namespace Factions.Core
                                     // re-draw and re-return the same hulls forever. No cost either way.
                                     objective.LastDispatchUtc = world.UtcNow;
                                     objective.LastOutcome = CampaignOutcome.Refused;
+                                    // Remembered, so the next tempo picks the next candidate and the
+                                    // brain stops nominating this node (FAC-552).
+                                    RaidReach.RecordRefusal(st, target.Id, world.UtcNow, tuning);
                                     objective.LastOutcomeUtc = world.UtcNow;
                                     objective.LastOutcomeRangeM = refusedBracket.RangeM;
                                     objective.LastOutcomeOwnDps = refusedBracket.AttackerDps;
@@ -683,6 +698,10 @@ namespace Factions.Core
                         }
                     }
                 }
+
+                // Raids on player bases (docs/player-base-raids.md §3–§4): their own pass, because a
+                // site is not a node and carries no campaign objective. A player faction raids nothing.
+                if (brainDriven) ManageSiteRaids(st, states, world, tuning, log);
 
                 // A patrol already in the air answers a hostile holding still inside the focus
                 // before a new one is dispatched: the hull is free and usually closer, and the
@@ -1156,15 +1175,27 @@ namespace Factions.Core
         /// at now: one that still exists, is still somebody else's, and has no unresolved combat fleet
         /// of this faction already inbound — a second wave on top of the first buys nothing until the
         /// first has landed, and the ranked list would otherwise name the same node every tempo.
-        /// Null when the whole list is spent.</summary>
-        private static SpatialNode PickCampaignTarget(FactionState st, CampaignObjective objective, WorldModel world)
+        /// Null when the whole list is spent.
+        ///
+        /// <para>A node <see cref="NodeRaidGuard"/> holds (grace, a player owner's gap, or an attack
+        /// already flying at that owner) is passed over and logged <c>NODE_RAID_HELD</c>, once an hour
+        /// per attacker, node and reason. Player-issued directives are held too (FAC-564).</para></summary>
+        private SpatialNode PickCampaignTarget(FactionState st, CampaignObjective objective, WorldModel world,
+            FactionTuning tuning, bool playerIssued, IList<FactionState> states, IList<string> log)
         {
+            ActionKind gateKind = objective.Kind != CampaignObjectiveKind.SeizeRegion
+                                  && objective.Cause == CampaignCause.Retaliation
+                ? ActionKind.Retaliate : ActionKind.Raid;
             for (int ci = 0; ci < objective.Candidates.Count; ci++)
             {
                 string nodeId = objective.Candidates[ci];
                 SpatialNode node;
                 if (!world.Graph.Nodes.TryGetValue(nodeId, out node)) continue;
                 if (node.OwnerFactionTag == st.Tag) continue;
+                // A node refused inside the memory window waits its turn; the brain's ranking drops it
+                // at its next think, and this covers the tempos in between. A player's directive is
+                // tried every tempo: the refusal it reports is the player's feedback (FAC-376).
+                if (!playerIssued && RaidReach.RecentlyRefused(st, nodeId, world.UtcNow, tuning)) continue;
                 bool inbound = false;
                 for (int fi = 0; fi < st.PendingFleets.Count; fi++)
                 {
@@ -1176,9 +1207,35 @@ namespace Factions.Core
                     if (string.Equals(PendingFleetResolver.SemanticTargetOf(f), nodeId, StringComparison.Ordinal)) { inbound = true; break; }
                 }
                 if (inbound) continue;
+                string held = NodeRaidGuard.Refusal(st, node, gateKind, states, world.UtcNow, tuning);
+                if (held != null)
+                {
+                    LogNodeRaidHeld(st, node, held, states, world, tuning, log);
+                    continue;
+                }
                 return node;
             }
             return null;
+        }
+
+        private void LogNodeRaidHeld(FactionState st, SpatialNode node, string why, IList<FactionState> states,
+                                     WorldModel world, FactionTuning tuning, IList<string> log)
+        {
+            string key = st.Tag + "|" + node.Id + "|" + why;
+            DateTime loggedAt;
+            if (_nodeRaidHeldLogged.TryGetValue(key, out loggedAt) && world.UtcNow < loggedAt + NodeRaidHeldLogInterval)
+                return;
+            _nodeRaidHeldLogged[key] = world.UtcNow;
+            DateTime until = why == "grace"
+                ? NodeRaidGuard.GraceEndsUtc(node, tuning)
+                : why == "owner_gap" ? NodeRaidGuard.OwnerGapEndsUtc(FindState(states, node.OwnerFactionTag), tuning)
+                : default(DateTime);
+            log.Add(st.Tag + " NODE_RAID_HELD " + node.Id
+                    + " owner=" + node.OwnerFactionTag
+                    + " why=" + why
+                    + (until != default(DateTime)
+                        ? " until=" + until.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)
+                        : ""));
         }
 
         /// <summary>One wave of a marshalled defence: a squadron drawn from one node, not yet paid

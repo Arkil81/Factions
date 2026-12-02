@@ -28,13 +28,23 @@ public struct Binding
         return $"{ctrl}{alt}{shift}{Key}";
     }
 
-    public bool IsPressed(IMyInput input) => Key != MyKeys.None && AreModifiersMatch(input) && input.IsKeyPress(Key);
-    public bool HasPressed(IMyInput input) => Key != MyKeys.None && AreModifiersMatch(input) && input.IsNewKeyPressed(Key);
+    public bool IsBound => Key != MyKeys.None;
 
-    private bool AreModifiersMatch(IMyInput input)
+    /// <summary>The binding as the player would press it, or null when unbound, for text that names
+    /// the key.</summary>
+    public string Display => Key == MyKeys.None ? null : ToString();
+
+    public bool IsPressed(IMyInput input) => Key != MyKeys.None && AreModifiersMatch(input, false) && input.IsKeyPress(Key);
+    public bool HasPressed(IMyInput input) => HasPressed(input, false);
+
+    /// <summary><paramref name="lenient"/> lets a bare binding fire with Alt or Shift held; see
+    /// <see cref="KeyChord"/>. Callers try every binding exactly first, then leniently.</summary>
+    public bool HasPressed(IMyInput input, bool lenient) =>
+        Key != MyKeys.None && AreModifiersMatch(input, lenient) && input.IsNewKeyPressed(Key);
+
+    private bool AreModifiersMatch(IMyInput input, bool lenient)
     {
-        return input.IsAnyCtrlKeyPressed() == Ctrl &&
-               input.IsAnyAltKeyPressed() == Alt &&
-               input.IsAnyShiftKeyPressed() == Shift;
+        return KeyChord.ModifiersMatch(Ctrl, Alt, Shift,
+            input.IsAnyCtrlKeyPressed(), input.IsAnyAltKeyPressed(), input.IsAnyShiftKeyPressed(), lenient);
     }
 }

@@ -46,6 +46,8 @@ internal sealed class StationTradeScreen : MyGuiScreenBase
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
     private MyGuiControlMultilineText _detail;
     private MyGuiControlCheckbox _buyBox;
     private MyGuiControlCheckbox _sellBox;
@@ -150,7 +152,7 @@ internal sealed class StationTradeScreen : MyGuiScreenBase
         float row = top + 0.42f;
         _buyLabel = AddLabel(new Vector2(left, row + 0.004f), "Buy what we are short of");
         _buyBox = AddCheckbox(new Vector2(left + 0.30f, row),
-            "Send your own convoys out to acquire what your stations are short of, and let "
+            "Send your own trade fleets out to acquire what your stations are short of, and let "
             + "neighbouring factions see that shortage so they can supply it. Spends the faction "
             + "treasury.", OnBuyChanged);
 
@@ -243,8 +245,25 @@ internal sealed class StationTradeScreen : MyGuiScreenBase
             // may be closed first, and this screen never took a watch of its own.
             component.Watch(_nodeId);
             if (component.Revision != _drawnRevision) Refresh(component);
+            WriteStatus(component);
         }
         return base.Draw();
+    }
+
+    /// <summary>The server's reply to the last click, for as long as it is fresh, then the
+    /// snapshot's age. Before FAC-571 (audit STN-4) this label was created and never written, so
+    /// every refusal from this window was invisible in it. The tooltip carries the whole reply and
+    /// the ones before it: "Use world default" alone sends three.</summary>
+    private void WriteStatus(NodeDetailComponent component)
+    {
+        if (_status == null) return;
+        DateTime now = DateTime.UtcNow;
+        string idle = "";
+        if (component.HasSnapshot && string.Equals(component.Detail.Id, _nodeId, StringComparison.Ordinal))
+            idle = "updated " + Factions.Wire.UiText.Ago((int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds));
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            NodeDetailComponent.CommandMessageSeconds, null, idle);
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, component.Replies);
     }
 
     private void Refresh(NodeDetailComponent component)
@@ -254,14 +273,15 @@ internal sealed class StationTradeScreen : MyGuiScreenBase
 
         if (!detail.Exists || !string.Equals(detail.Id, _nodeId, StringComparison.Ordinal))
         {
-            _heading.Text = _nodeId;
-            _detail.Text = new StringBuilder("Waiting for this node...");
+            _heading.Text = PlaceNames.Of(_nodeId);
+            _detail.Text = new StringBuilder(NodeDetailComponent.WaitingText(component, _nodeId));
             SetChecked(false, false);
             SetEnabled(false);
             return;
         }
 
-        _heading.Text = string.IsNullOrEmpty(detail.DisplayName) ? detail.Id : detail.DisplayName;
+        // The switch is faction-wide; the node is only where the window was opened from.
+        _heading.Text = "Faction-wide, opened from " + UiText.Place(detail.DisplayName, detail.Id);
 
         var sb = new StringBuilder();
         if (!detail.Owned)
@@ -278,7 +298,7 @@ internal sealed class StationTradeScreen : MyGuiScreenBase
         // The boxes below carry the on/off state now, so this says what each one MEANS rather than
         // repeating whether it is set.
         sb.AppendLine(detail.TradeBuyOptIn
-            ? "Buying is on: your convoys go out for what you are short of, and neighbours can see"
+            ? "Buying is on: your trade fleets go out for what you are short of, and neighbours can see"
               + " the shortage and offer to supply it."
             : "Buying is off: nothing is fetched, and no other faction can tell what you lack.");
         sb.AppendLine(detail.TradeSellOptIn
@@ -292,33 +312,33 @@ internal sealed class StationTradeScreen : MyGuiScreenBase
             // money and both make everything below irrelevant.
             if (detail.TradePartners == 0)
             {
-                sb.AppendLine("NO PARTNERS RANKED — nothing will be dispatched either way.");
-                sb.AppendLine("  A faction qualifies when you are not hostile to it, have not");
-                sb.AppendLine("  embargoed it, and your influence reaches one of its nodes.");
+                sb.AppendLine("NO TRADE PARTNERS - nothing will be sent either way.");
+                sb.AppendLine("  A faction can be a partner when you are not hostile to it, have not");
+                sb.AppendLine("  embargoed it, and one of its nodes is near enough to your own.");
             }
             else
             {
-                sb.AppendLine(detail.TradePartners + " partner faction(s) ranked.");
+                sb.AppendLine(detail.TradePartners + " faction(s) you can trade with.");
             }
 
             if (!detail.TradeHasHull)
-                sb.AppendLine("NO TRADE-CAPABLE HULL — the buying direction cannot dispatch without one.");
+                sb.AppendLine("NO TRADE SHIP - buying sends nothing without one. Add a Trade line in the Fleet window.");
 
-            sb.AppendLine("Convoys out: " + detail.TradeInFlight + " of " + detail.TradeMaxFleets + " allowed.");
-            sb.AppendLine("Rows published for neighbours to serve: " + detail.TradeUnserved
+            sb.AppendLine("Trade fleets out: " + detail.TradeInFlight + " of " + detail.TradeMaxFleets + " allowed.");
+            sb.AppendLine("Shortages other factions can see and supply: " + detail.TradeUnserved
                           + (detail.TradeBuyOptIn ? "" : "  (buying is off)"));
             sb.AppendLine();
         }
 
-        sb.AppendLine("Faction budget per window — what dispatching may spend:");
+        sb.AppendLine("Faction budget per window - what sending trade fleets may spend:");
         sb.AppendLine("  income   " + Percent(detail.TradeBudgetIncomeFraction)
                       + Marker(detail.TradeBudgetOverrideMask, 1));
         sb.AppendLine("  treasury " + Percent(detail.TradeBudgetTreasuryFraction)
                       + Marker(detail.TradeBudgetOverrideMask, 2));
-        sb.AppendLine("  floor    " + detail.TradeBudgetFloor + " credits"
+        sb.AppendLine("  floor    " + UiText.Credits(detail.TradeBudgetFloor)
                       + Marker(detail.TradeBudgetOverrideMask, 4));
         sb.AppendLine();
-        sb.AppendLine("This bounds what you spend SENDING convoys. The goods themselves are paid "
+        sb.AppendLine("This bounds what you spend SENDING trade fleets. The goods themselves are paid "
                       + "for at the stop. Your treasury is the hard limit whatever the budget says. "
                       + "The floor is set with !factions station tradebudget floor <credits>.");
         _detail.Text = sb;

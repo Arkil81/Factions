@@ -74,14 +74,14 @@ stopped. Other contract types work as in the normal game.
 A player faction that owns stations can trade automatically with the NPC factions, by convoy, the
 same way NPC factions trade with each other. Its leader turns this on:
 
-- **Trade** in the station window, or `!factions station trade`, chooses whether the faction buys,
+- **Trade** in the node window, or `!factions station trade`, chooses whether the faction buys,
   sells or both. Turning buying on also lets neighbouring NPC factions know what your stations need,
   so their convoys bring it.
 - `!factions station tradebudget` sets how much the faction may spend.
 - **Bank sales**, from the Store window, or `!factions station banksell`, controls what the central
   bank may buy from your stations: surplus only (the default), only what is above a target you set,
   or nothing.
-- The faction can also sell ships it builds through its **Store** shelf. See
+- The faction can also sell ships it builds through its **Store** lines. See
   [Fleets and combat](fleets-and-combat.md).
 
 See [Chat commands](chat-commands.md) for the exact command forms.

@@ -65,7 +65,21 @@ internal sealed class RepairPanel
     private TextBlock _status;
 
     private long _gridId;
+    private string _shipName;
     private WireRestoreQuote _quote;
+
+    /// <summary>How long a request's answer stays on the status line ahead of the quote that follows
+    /// it. The node window's 12 s, plus the quote's round trip.</summary>
+    private const double ResultSeconds = 15.0;
+
+    /// <summary>The last answer to Restore, Stop or Register, for <see cref="_resultGrid"/>. Kept so
+    /// the fresh quote the panel asks for straight after does not replace it (FAC-571, audit SVC-4):
+    /// a refusal such as "your balance is 1,200" was overwritten by the same offer within a frame or
+    /// two.</summary>
+    private string _result;
+    private bool _resultOk;
+    private DateTime _resultUtc;
+    private long _resultGrid;
 
     private RepairPanel(MyRepairServiceViewModel vm, UIRoot root)
     {
@@ -251,10 +265,17 @@ internal sealed class RepairPanel
         _design = Text("", Label);
         Add(panel, _design, 0);
         _counts = Text("", Value);
+        _counts.ToolTip = "Blocked: layout blocks left out because your own blocks sit in their cells. "
+                          + "Unreachable: layout blocks left out because nothing left on the ship reaches them. "
+                          + "Your additions: blocks not in the layout, which are kept.";
         Add(panel, _counts, 1);
 
         Grid header = NewTable();
-        AddRow(header, 0, new[] { "Component", "Need", "Cargo", "Station", "Bank", "Credits" }, Label, null);
+        AddRow(header, 0, new[] { "Component", "Need", "Cargo", "Station", "Bank", "Cost (cr)" }, Label, null);
+        // What each count is, once, where the columns are named.
+        header.ToolTip = "Need: components the repair uses. Cargo: taken from this ship's own cargo, free. "
+                         + "Station: bought from this station's stock. Bank: bought from the bank at a "
+                         + "premium when the station has none. Cost: what the station and bank parts cost.";
         var rule = new Border { Height = 2f, Background = new SolidColorBrush(Rule), VerticalAlignment = VerticalAlignment.Bottom };
         header.Children.Add(rule);
         Grid.SetColumnSpan(rule, ColumnWidths.Length);
@@ -270,6 +291,7 @@ internal sealed class RepairPanel
         Add(panel, scroll, 3);
 
         _total = Text("", Label);
+        _total.ToolTip = "The bank sells what this station lacks, at a higher price than the station's own stock.";
         Add(panel, _total, 4);
         _status = Text("", Value);
         Add(panel, _status, 5);
@@ -331,7 +353,9 @@ internal sealed class RepairPanel
         {
             MyServiceGridModel selected = _vm.SelectedGrid;
             _gridId = selected == null ? 0 : selected.GridEntityId;
+            _shipName = selected == null ? null : selected.Name;
             _quote = null;
+            _result = null;
             if (_gridId == 0)
             {
                 Show(null, "Select a ship to see what restoring it takes.");
@@ -363,6 +387,10 @@ internal sealed class RepairPanel
     internal void OnResult(long gridEntityId, bool ok, string message)
     {
         if (!_active || gridEntityId != _gridId) return;
+        _result = message;
+        _resultOk = ok;
+        _resultUtc = DateTime.UtcNow;
+        _resultGrid = gridEntityId;
         _status.Text = message ?? "";
         _status.Foreground = new SolidColorBrush(ok ? Value : Warn);
         RestorationComponent.Instance?.RequestQuote(_gridId);
@@ -375,12 +403,25 @@ internal sealed class RepairPanel
             _table.Children.Clear();
             _table.RowDefinitions.Clear();
             _design.Text = q == null || string.IsNullOrEmpty(q.Source)
-                ? (q != null && q.Offer == WireRestoreOffer.Register ? "Design: none registered" : "")
-                : "Design: " + q.Source + (q.Score >= 0 ? " (match " + q.Score.ToString("0.00", CultureInfo.InvariantCulture) + ")" : "");
+                ? (q != null && q.Offer == WireRestoreOffer.Register ? "Layout: none registered for this ship" : "")
+                : "Layout: " + SourceText(q.Source) + (q.Score >= 0 ? " (" + Factions.Wire.UiText.Percent(q.Score) + " match)" : "");
             _counts.Text = Counts(q);
             _total.Text = Total(q);
-            _status.Text = status ?? "";
-            _status.Foreground = new SolidColorBrush(q != null && q.Offer == WireRestoreOffer.None && q.Lines != null && q.Lines.Length > 0 ? Warn : Value);
+            bool warn = q != null && q.Offer == WireRestoreOffer.None && q.Lines != null && q.Lines.Length > 0;
+            if (_resultGrid == _gridId
+                && StatusText.Fresh(_result, _resultUtc, ResultSeconds, DateTime.UtcNow))
+            {
+                // The answer first, then the quote's own line under it.
+                _status.Text = string.IsNullOrEmpty(status) || string.Equals(status, _result)
+                    ? _result
+                    : _result + "\n" + status;
+                warn = !_resultOk;
+            }
+            else
+            {
+                _status.Text = status ?? "";
+            }
+            _status.Foreground = new SolidColorBrush(warn ? Warn : Value);
 
             if (q?.Lines != null)
                 for (int i = 0; i < q.Lines.Length; i++)
@@ -389,7 +430,7 @@ internal sealed class RepairPanel
                     long credits = l.NodeCredits + l.BankCredits;
                     AddRow(_table, i, new[]
                     {
-                        l.Name ?? "?", Num(l.Need), Num(l.FromShip), Num(l.FromNode), Num(l.FromBank),
+                        ComponentName(l.Name), Num(l.Need), Num(l.FromShip), Num(l.FromNode), Num(l.FromBank),
                         l.Short > 0 ? "short " + Num(l.Short) : Credits(credits),
                     }, Value, l.Short > 0 ? Warn : (ColorW?)null);
                 }
@@ -446,7 +487,7 @@ internal sealed class RepairPanel
                 _accept.IsEnabled = true;
                 break;
             case WireRestoreOffer.Register:
-                _accept.Content = "Register design (" + Num(q.Credits) + " cr)";
+                _accept.Content = "Register layout (" + Num(q.Credits) + " cr)";
                 _accept.IsEnabled = true;
                 break;
             case WireRestoreOffer.Running:
@@ -460,8 +501,10 @@ internal sealed class RepairPanel
         }
     }
 
-    /// <summary>The tab's own button, and vanilla's gamepad binding for it. No confirmation: the
-    /// bill is on the panel, and the total it shows is the most the server may charge.</summary>
+    /// <summary>The tab's own button, and vanilla's gamepad binding for it. A restore is not asked
+    /// again: its bill is on the panel, and the total is the most the server may charge. A
+    /// registration is, because its fee is the panel's only number and it is not refunded
+    /// (SVC-3).</summary>
     internal void OnAcceptClicked(object parameter)
     {
         try
@@ -472,17 +515,36 @@ internal sealed class RepairPanel
             switch (q.Offer)
             {
                 case WireRestoreOffer.Restore: component.Request(q.GridEntityId, WireRestoreAction.Start, q.Credits); break;
-                case WireRestoreOffer.Register: component.Request(q.GridEntityId, WireRestoreAction.Register, q.Credits); break;
+                case WireRestoreOffer.Register:
+                    ConfirmRegister(q);
+                    return;
                 case WireRestoreOffer.Running: component.Request(q.GridEntityId, WireRestoreAction.Stop, 0); break;
                 default: return;
             }
             _accept.IsEnabled = false;
+            _result = null;
             _status.Text = "Asking the station...";
         }
         catch (Exception ex)
         {
             Plugin.Log("repair panel action failed: " + ex);
         }
+    }
+
+    private void ConfirmRegister(WireRestoreQuote q)
+    {
+        long gridId = q.GridEntityId;
+        long fee = q.Credits;
+        bool replaces = q.Message != null && q.Message.IndexOf("replaces", StringComparison.OrdinalIgnoreCase) >= 0;
+        Confirm.Ask("Register design",
+            ConfirmText.RegisterBody(_shipName, fee, Confirm.WalletBalance(), replaces), "Register", delegate
+            {
+                RestorationComponent component = RestorationComponent.Instance;
+                if (component == null || gridId != _gridId) return;
+                component.Request(gridId, WireRestoreAction.Register, fee);
+                _accept.IsEnabled = false;
+                _status.Text = "Asking the station...";
+            });
     }
 
     /// <summary>Vanilla's generate-quote gesture: asks again for the selected ship.</summary>
@@ -498,6 +560,28 @@ internal sealed class RepairPanel
     }
 
     private static string Num(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>The server's reference string ("prefab:X", "design:123", "matched:...") as words.
+    /// "Layout" is the per-ship restore reference; "design" stays the buildable thing Scan makes.</summary>
+    private static string SourceText(string source)
+    {
+        if (string.IsNullOrEmpty(source)) return "";
+        string s = source;
+        bool matched = s.StartsWith("matched:", StringComparison.Ordinal);
+        if (matched) s = s.Substring("matched:".Length);
+        string what;
+        if (s.StartsWith("design:", StringComparison.Ordinal)) what = "this ship's registered layout";
+        else if (s.StartsWith("prefab:", StringComparison.Ordinal)) what = "the " + Factions.Wire.UiText.Design(null, s.Substring("prefab:".Length)) + " design";
+        else what = Factions.Wire.UiText.Spaced(s);
+        return matched ? "closest is " + what : what;
+    }
+
+    /// <summary>A bill line names a component subtype; the item's own name is what a player knows.</summary>
+    private static string ComponentName(string subtype)
+    {
+        if (string.IsNullOrEmpty(subtype)) return "?";
+        return ItemNames.Describe(subtype.IndexOf(':') > 0 ? subtype : "Comp:" + subtype);
+    }
 
     /// <summary>A row's credits: in full up to 9,999,999, then in millions ("12.3M"), so the
     /// column never runs into its neighbour.</summary>

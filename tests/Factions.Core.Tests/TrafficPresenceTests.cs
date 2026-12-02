@@ -170,5 +170,14 @@ namespace Factions.Core.Tests
             Assert.Empty(plan.Admitted);
             Assert.Equal(0.0, plan.BudgetMs, 6);
         }
+
+        [Theory]
+        [InlineData(3000.0, 15.0, 3.0)]    // AWL worlds: a station queues only for a player within sync range
+        [InlineData(50000.0, 15.0, 15.0)]  // a sync range past the observation radius is capped by it
+        [InlineData(0.0, 15.0, 15.0)]      // unread: the observation radius, as before
+        public void StationQueueRadius_IsTheSyncDistance_CappedByTheObservationRadius(double syncM, double obsKm, double expectedKm)
+        {
+            Assert.Equal(expectedKm, TrafficPresence.StationQueueRadiusKm(syncM, obsKm), 6);
+        }
     }
 }

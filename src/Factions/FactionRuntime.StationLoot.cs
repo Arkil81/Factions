@@ -26,6 +26,7 @@ namespace Factions
             _stationMaterializer.LootFromStock = () => FeatureSwitch.IsOn(FeatureSwitch.StationLoot);
             _stationMaterializer.LootStood = OnStationLootStood;
             _stationMaterializer.LootClosed = OnStationLootClosed;
+            _stationMaterializer.TellObservers = TellStationObservers;
         }
 
         /// <summary>Hands back the loot every station grid held when the server last stopped — none of

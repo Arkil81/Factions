@@ -229,7 +229,8 @@ namespace Factions.Core
             {
                 Order = order,
                 Tag = tag,
-                Catchment = pass.ExtractionCatchment(hub, order.OreKey, weights, ownedNodes, tuning, world.Registry),
+                Catchment = pass.ExtractionCatchment(hub, order.OreKey, weights, ownedNodes, tuning, world.Registry,
+                    pass.ForeignNodes(_roster, st, world, tuning)),
                 InFlightAtStart = context.MineRateToward(order.HubNodeId, order.OreKey),
                 Walk = new MineCatchmentWalk
                 {

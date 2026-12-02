@@ -187,6 +187,89 @@ namespace Factions.Core
         /// </list>
         /// <para>An interception hold is not broken: that verdict belongs to the encounter. Nothing
         /// here forces a ratio, so the retreating hulls are credited home like any others.</para></summary>
+        /// <summary>Turns a raid on a player site home (docs/player-base-raids.md §4, decision 1). On
+        /// its dwell this is <see cref="BeginRetreat"/>. On the way there, every stop ahead of the way
+        /// home is dropped and the fleet turns round where it is now: the current leg is cut at its
+        /// present position and the return leg is planned from there, so a materialised squadron is
+        /// re-steered home rather than finishing its approach. Answers whether anything changed.</summary>
+        public static bool BreakOffSiteRaid(FactionState owner, int fi, WorldModel world, FactionTuning tuning,
+                                            string reason, IList<string> log)
+        {
+            if (owner == null || fi < 0 || fi >= owner.PendingFleets.Count) return false;
+            if (owner.PendingFleets[fi].TargetSiteId == null) return false;
+            return BreakOffAttack(owner, fi, world, tuning, reason, log);
+        }
+
+        /// <summary><see cref="BreakOffSiteRaid"/> for any attack, a site raid or a Raid, Retaliate or
+        /// Conquer on a node: the same turn home, on its dwell or on its way there. The admin cancel
+        /// (<see cref="RaidCancel"/>) is its caller for a node attack. Answers whether anything changed.</summary>
+        public static bool BreakOffAttack(FactionState owner, int fi, WorldModel world, FactionTuning tuning,
+                                          string reason, IList<string> log)
+        {
+            if (owner == null || world == null || tuning == null || fi < 0 || fi >= owner.PendingFleets.Count) return false;
+            PendingFleetAction fleet = owner.PendingFleets[fi];
+            if (fleet.Resolved || fleet.RetreatReason != null) return false;
+            DateTime now = world.UtcNow;
+            if (fleet.CurrentStopKind == FleetStopKind.Engage)
+            {
+                if (!BeginRetreat(ref fleet, now, tuning, reason)) return false;
+                owner.PendingFleets[fi] = fleet;
+                return true;
+            }
+
+            if (fleet.RemainingStops != null)
+                fleet.RemainingStops.RemoveAll(s => s.Kind != FleetStopKind.Return);
+            fleet.TargetPosKm = fleet.CurrentPosKm(now, tuning);
+            fleet.RouteDistanceKm = 0;
+            fleet.RouteCoveredKm = 0;
+            fleet.LegZones = null;
+            fleet.EstimatedArrivalUtc = now;
+            fleet.RetreatReason = reason ?? "retreat";
+            owner.PendingFleets[fi] = fleet;
+            if (fleet.RemainingStops != null && fleet.RemainingStops.Count > 0)
+                AdvanceToNextStop(owner, fi, fleet, world, tuning, log ?? new List<string>());
+            return true;
+        }
+
+        /// <summary>The outcome of a site raid's dwell (docs/player-base-raids.md §4): filed in the
+        /// raider's <see cref="FightLedger"/> with the site as the place (<c>RegionKey</c>
+        /// <c>site:&lt;id&gt;</c>, no node), and logged. Won when the site's sensed DPS fell to half or
+        /// less of what it had at dispatch; for an unarmed site, when the raid held its ground.</summary>
+        private static void RecordSiteRaidOutcome(FactionState owner, PendingFleetAction fleet, double ratio,
+                                                  WorldModel world, FactionTuning tuning, IList<string> log)
+        {
+            PlayerSite site = SiteRaids.FindSite(owner, fleet.TargetSiteId);
+            double before = fleet.TargetSiteDps;
+            double after = site != null ? site.DefenceDps : 0;
+            double r = Math.Max(0, Math.Min(1, ratio));
+            int convoy = Math.Max(1, fleet.Squadron != null && fleet.Squadron.Count > 0 ? fleet.Squadron.Count : fleet.ConvoySize);
+            int lost = r > 0.5 ? 0 : convoy;
+            bool won = before > 0 ? after <= before * 0.5 : r > 0.5;
+            FightLedger.Append(owner, new FightRecord
+            {
+                Utc = world.UtcNow,
+                Kind = fleet.Kind,
+                Attacking = true,
+                OpponentTag = site != null ? site.OwnerKey : null,
+                NodeId = null,
+                RegionKey = SiteRaids.TargetPrefix + fleet.TargetSiteId,
+                AttackerDps = (long)ShipPool.TotalDps(fleet.WeaponBands),
+                DefenderDps = (long)Math.Max(0, before),
+                AttackerRatio = r,
+                AttackerHullsLost = lost,
+            }, tuning.FightHistoryCap);
+            if (log == null) return;
+            var inv = CultureInfo.InvariantCulture;
+            log.Add("SITE_RAID_ENDED " + fleet.LogId + " " + fleet.ActorTag
+                    + " target=" + SiteRaids.TargetPrefix + fleet.TargetSiteId
+                    + " owner=" + (site != null ? site.OwnerKey : "?")
+                    + " ratio=" + r.ToString("0.##", inv)
+                    + " hullsLost=" + lost
+                    + " dpsBefore=" + before.ToString("0", inv)
+                    + " dpsAfter=" + (site != null ? after.ToString("0", inv) : "?")
+                    + " won=" + (won ? "yes" : "no"));
+        }
+
         public static bool BeginRetreat(ref PendingFleetAction fleet, DateTime utcNow, FactionTuning tuning, string reason)
         {
             if (fleet.RetreatReason != null || tuning == null) return false;
@@ -352,6 +435,9 @@ namespace Factions.Core
             {
                 NodeId = fleet.TargetNodeId,
                 Kind = fleet.CurrentStopKind,
+                // A site raid's leg has no node: the position is the stop.
+                HasPosition = fleet.TargetNodeId == null && fleet.TargetSiteId != null,
+                PositionKm = fleet.TargetPosKm,
                 PickupItemKey = fleet.PickupItemKey,
                 PickupQuantity = fleet.PickupQuantity,
                 MineWeights = fleet.MineWeights,
@@ -376,8 +462,11 @@ namespace Factions.Core
             // A generated clearance leg has no TargetNodeId; that, not the stop kind, is what marks a
             // leg as already planned. Mine dispatches travel to their source under a Navigation stop
             // kind while still carrying a real target node, and do need planning.
+            // A site raid's legs have no node either, so its own semantic legs (not the Navigation
+            // clearance stops generated for them) are planned on TargetSiteId.
             if (world == null || tuning == null || immediate || tuning.FleetSpeedKmPerMin <= 0
-                || fleet.TargetNodeId == null)
+                || (fleet.TargetNodeId == null
+                    && (fleet.TargetSiteId == null || fleet.CurrentStopKind == FleetStopKind.Navigation)))
                 return fleet;
 
             // The node the hull actually leaves from: what FuelDrawMode 2 takes the leg's fuel out
@@ -735,6 +824,11 @@ namespace Factions.Core
                     if (targetTag == null) targetTag = tn.OwnerFactionTag;
                 }
             }
+            else if (intent.TargetPosKm.HasValue)
+            {
+                // A target with no node (a player site): the position is the destination.
+                targetPos = intent.TargetPosKm.Value;
+            }
             else if (targetTag != null)
             {
                 // Trade: find target faction's first node
@@ -816,8 +910,9 @@ namespace Factions.Core
                 SurvivingHulls = null,
                 Resolved = false,
                 Intercepted = false,
-                FleetId = PendingFleetAction.MintId(roster, actorTag, departed, targetNodeId ?? targetTag),
+                FleetId = PendingFleetAction.MintId(roster, actorTag, departed, targetNodeId ?? targetTag ?? intent.TargetSiteId),
                 CurrentStopKind = FleetStopKind.Service,
+                TargetSiteId = intent.TargetSiteId,
                 RemainingStops = RequiresReturnLeg(kind) && originNodeId != null
                     ? new List<FleetStop>
                     {
@@ -833,7 +928,21 @@ namespace Factions.Core
             // stop, so the itinerary reads travel -> engage -> home. Skipped for an immediate
             // dispatch (nothing about it is observable, and a dwell would only stall the sim's
             // fast path) and when the dwell is tuned off.
-            if (EngagesOnArrival(kind) && !immediate && targetNodeId != null
+            if (EngagesOnArrival(kind) && !immediate && intent.TargetSiteId != null
+                && tuning.RaidDwellSeconds > 0)
+            {
+                // A site raid holds one dwell at the site's position. No siege: a siege is a decision
+                // about a node's hold, and a site has none.
+                if (fleet.RemainingStops == null) fleet.RemainingStops = new List<FleetStop>();
+                fleet.RemainingStops.Insert(0, new FleetStop
+                {
+                    Kind = FleetStopKind.Engage,
+                    PositionKm = targetPos,
+                    HasPosition = true,
+                    DurationSeconds = tuning.RaidDwellSeconds
+                });
+            }
+            else if (EngagesOnArrival(kind) && !immediate && targetNodeId != null
                 && tuning.RaidDwellSeconds > 0)
             {
                 if (fleet.RemainingStops == null) fleet.RemainingStops = new List<FleetStop>();
@@ -1181,6 +1290,19 @@ namespace Factions.Core
                         && threatened.OwnerFactionTag == f.ActorTag) continue;
                     return true;
                 }
+            }
+            return false;
+        }
+
+        /// <summary>Whether a fleet with this id is still in any faction's pending list.</summary>
+        public static bool HasPendingFleet(IList<FactionState> states, string fleetId)
+        {
+            if (states == null || string.IsNullOrEmpty(fleetId)) return false;
+            for (int si = 0; si < states.Count; si++)
+            {
+                List<PendingFleetAction> fleets = states[si].PendingFleets;
+                for (int fi = 0; fi < fleets.Count; fi++)
+                    if (string.Equals(fleets[fi].FleetId, fleetId, StringComparison.Ordinal)) return true;
             }
             return false;
         }
@@ -3136,7 +3258,7 @@ namespace Factions.Core
             bool hasNextNode = next.NodeId != null
                 && world.Graph.Nodes.TryGetValue(next.NodeId, out nextNode);
             if ((fleet.TargetNodeId != null && !hasCurrentNode)
-                || (next.Kind != FleetStopKind.Navigation && !hasNextNode)
+                || (next.Kind != FleetStopKind.Navigation && !hasNextNode && !next.HasPosition)
                 || (next.Kind == FleetStopKind.Navigation && !next.HasPosition && next.NodeId == null))
             {
                 // A deleted node must not strand a live convoy forever. Finish the current mission
@@ -3241,8 +3363,11 @@ namespace Factions.Core
                 // writes no RaidEngaged event and gets its own verb.
                 bool attacking = EngagesOnArrival(fleet.Kind);
                 if (attacking)
+                {
                     world.RecordEvent(FactionEventKind.RaidEngaged, fleet.ActorTag, fleet.TargetTag,
                                       fleet.TargetNodeId, (long)next.DurationSeconds);
+                    QueueShieldEngaged(fleet, world, tuning);
+                }
                 log.Add((attacking ? "RAID_ENGAGED " : "REINFORCE_ENGAGED ") + fleet.LogId + " " + fleet.ActorTag + " @ "
                         + (fleet.TargetNodeId ?? "?") + " kind=" + fleet.Kind
                         + " dwell=" + next.DurationSeconds.ToString("0", CultureInfo.InvariantCulture) + "s"
@@ -3317,6 +3442,121 @@ namespace Factions.Core
                 if (victimTag != null && target.OwnerFactionTag != victimTag) return "the node changed hands";
             }
             return "the raid is done";
+        }
+
+        /// <summary>What a player station's shield made of a dwell that is resolving.</summary>
+        private enum ShieldGate
+        {
+            /// <summary>No shield at this target: the attack resolves as it always has.</summary>
+            None,
+            /// <summary>The shield stands: the dwell takes nothing.</summary>
+            Holds,
+            /// <summary>The shield is down: the attack lands as it always has.</summary>
+            Broken,
+        }
+
+        /// <summary>The shield's say over a raid or conquest resolving at
+        /// <paramref name="fleet"/>'s target node (<see cref="StationShield"/>). A repelled dwell
+        /// (<paramref name="ratio"/> 0) never reached the shield and is left to resolve as before. A
+        /// station nobody is near is charged for the dwell here, from the raid's nominal DPS; one in
+        /// the world was charged by the host as its zone absorbed the fire.</summary>
+        private static ShieldGate GateOnShield(IList<FactionState> states, PendingFleetAction fleet, WorldModel world,
+                                               FactionTuning tuning, double ratio, IList<string> log)
+        {
+            if (ratio <= 0 || fleet.TargetNodeId == null) return ShieldGate.None;
+            SpatialNode n;
+            if (!world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n)) return ShieldGate.None;
+            if (!StationShield.Applies(n, FindVictimState(states, n.OwnerFactionTag), tuning)) return ShieldGate.None;
+            if (!StationShield.Arm(n, tuning)) return ShieldGate.None;
+
+            if (!world.StationWeaponDps(n.Id).HasValue)
+            {
+                double dwell = (fleet.EstimatedArrivalUtc - fleet.DepartedUtc).TotalSeconds;
+                PlayerSiege.SiegeStep step = StationShield.ChargeUnwatched(n, tuning, world.UtcNow,
+                    TotalDps(fleet.WeaponBands), dwell);
+                if (step.Breached)
+                {
+                    log.Add("SHIELD_BROKEN " + fleet.LogId + " " + fleet.ActorTag + " @ " + n.Id
+                            + " owner=" + n.OwnerFactionTag + " src=unwatched");
+                    world.PendingShieldNotices.Add(new ShieldNotice
+                    {
+                        Kind = ShieldNoticeKind.Broken, NodeId = n.Id, OwnerTag = n.OwnerFactionTag,
+                        AttackerTag = fleet.ActorTag,
+                    });
+                }
+            }
+            return StationShield.Holds(n, world.UtcNow) ? ShieldGate.Holds : ShieldGate.Broken;
+        }
+
+        /// <summary>A dwell the shield took: no hold strip, no knock-down, no loot and no incident --
+        /// the attack did not get through. The siege keeps its remaining dwells unless it is spent
+        /// for its usual reasons, so a raid strong enough to break the shield still can.</summary>
+        private static void ResolveHeldByShield(ref PendingFleetAction fleet, WorldModel world, FactionTuning tuning,
+                                                double ratio, IList<string> log, string verb)
+        {
+            SpatialNode n;
+            world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n);
+            string victim = n != null ? n.OwnerFactionTag : null;
+            int heldCycles = DropSiegeIfSpent(ref fleet, world, tuning, ratio, victim);
+            bool leaving = CountRemainingEngages(fleet) == 0;
+            if (leaving) world.MarkCombatOutcomeWithdrawal(fleet.LogId, "the shield held");
+            log.Add(verb + " " + fleet.LogId + " " + fleet.ActorTag + " -> " + fleet.TargetNodeId
+                    + " ratio=" + ratio.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " shield_holds shield=" + StationShield.Percent(n, tuning, world.UtcNow) + "%"
+                    + SiegeSuffix(fleet, heldCycles, leaving));
+            if (leaving) QueueShieldEnded(fleet, world, tuning, false);
+        }
+
+        /// <summary>Tells the owners a raid has started its dwell on a station that has a shield
+        /// (<see cref="StationShield"/>). Once per raid, on its first dwell. Queued for any owner with
+        /// a station; the host tells only a player faction's members, which is the only kind
+        /// <see cref="StationShield.Applies"/> admits.</summary>
+        private static void QueueShieldEngaged(PendingFleetAction fleet, WorldModel world, FactionTuning tuning)
+        {
+            if (tuning == null || tuning.RaidZonePlayerShieldPool <= 0) return;
+            if (fleet.TargetSiteId != null || fleet.TargetNodeId == null) return;
+            SpatialNode n;
+            if (!world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n)) return;
+            if (n.OwnerFactionTag == null || n.OwnerFactionTag == NeutralFaction.Tag
+                || n.OwnerFactionTag == fleet.ActorTag || !Economy.HasPhysicalStation(n)) return;
+            if (n.ZoneBreachedUtc != default(DateTime)) return;
+            if (!world.ShieldEngagedTold.Add(fleet.LogId)) return;
+            world.PendingShieldNotices.Add(new ShieldNotice
+            {
+                Kind = ShieldNoticeKind.Engaged, NodeId = n.Id, OwnerTag = n.OwnerFactionTag,
+                AttackerTag = fleet.ActorTag, Fraction = StationShield.Percent(n, tuning, world.UtcNow) / 100.0,
+            });
+        }
+
+        private static void QueueShieldEnded(PendingFleetAction fleet, WorldModel world, FactionTuning tuning, bool broken)
+        {
+            SpatialNode n;
+            if (fleet.TargetNodeId == null || !world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n)) return;
+            if (fleet.LogId != null) world.ShieldEngagedTold.Remove(fleet.LogId);
+            world.PendingShieldNotices.Add(new ShieldNotice
+            {
+                Kind = ShieldNoticeKind.Ended, NodeId = n.Id, OwnerTag = n.OwnerFactionTag,
+                AttackerTag = fleet.ActorTag, WasBroken = broken,
+                Fraction = StationShield.Percent(n, tuning, world.UtcNow) / 100.0,
+            });
+        }
+
+        /// <summary>A raid that broke off its dwell at a shielded station has ended too.</summary>
+        private static void QueueShieldEndedIfShielded(PendingFleetAction fleet, WorldModel world, FactionTuning tuning)
+        {
+            SpatialNode n;
+            if (fleet.TargetSiteId != null || fleet.TargetNodeId == null
+                || !world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n) || n.ZoneShieldPool <= 0) return;
+            QueueShieldEnded(fleet, world, tuning, n.ZoneBreachedUtc != default(DateTime));
+        }
+
+        /// <summary>The faction <paramref name="tag"/> names, or null.</summary>
+        private static FactionState FindVictimState(IList<FactionState> states, string tag)
+        {
+            if (states == null || tag == null) return null;
+            for (int k = 0; k < states.Count; k++)
+                if (states[k].Tag == tag) return states[k];
+            return null;
         }
 
         /// <summary>The siege's state as one suffix on the resolution line: what is still to come, or
@@ -4175,6 +4415,16 @@ namespace Factions.Core
             return willing ? null : "opted_out";
         }
 
+        /// <summary>The base price of one priced unit of <paramref name="invKey"/>, falling back to the
+        /// kind's flat price as the trade settlements do; 0 when neither is known.</summary>
+        private static long OreUnitPrice(string invKey, WorldModel world, FactionTuning tuning, IItemPriceCatalogue prices)
+        {
+            long unitPrice = prices != null ? prices.BasePrice(invKey) : 0;
+            ItemKind ik;
+            if (unitPrice <= 0 && world.TryGetInventoryItemKind(invKey, out ik)) unitPrice = tuning.FallbackFor(ik);
+            return unitPrice;
+        }
+
         private static FactionState FindState(IList<FactionState> states, string tag)
         {
             if (tag == null) return null;
@@ -4395,28 +4645,99 @@ namespace Factions.Core
                             nextLegDestPosKm = nextStop.PositionKm;
                     }
 
-                    var minedSummary = new System.Text.StringBuilder();
-                    foreach (var kv in fleet.MineWeights)
+                    // Another faction's deposit: the trip may be refused outright, and otherwise pays
+                    // the owner a share of what it loads (ForeignMining).
+                    bool foreignDeposit = ForeignMining.IsForeign(mineNode, fleet.ActorTag);
+                    FactionState depositOwner = foreignDeposit ? ForeignMining.StateOf(states, mineNode.OwnerFactionTag) : null;
+                    string refusal = foreignDeposit
+                        ? ForeignMining.ExtractionRefusal(world.ForeignMiningOn, owner, depositOwner, mineNode,
+                            world.UtcNow, tuning)
+                        : null;
+                    double feeRate = refusal == null && foreignDeposit
+                        ? ForeignMining.FeeRate(depositOwner, fleet.ActorTag, tuning) : 0;
+
+                    // What the dwell would extract, item by item, before any fee is weighed against it.
+                    var planned = new List<KeyValuePair<string, long>>();
+                    if (refusal == null)
+                        foreach (var kv in fleet.MineWeights)
+                        {
+                            double litersPerUnit = itemVolumes != null ? itemVolumes.VolumeLitersPerUnit(kv.Key) : 0;
+                            if (litersPerUnit <= 0) continue;
+                            long mintedQty = (long)(fleet.MineTargetLiters * kv.Value * ratio / litersPerUnit);
+                            if (mintedQty > 0) planned.Add(new KeyValuePair<string, long>(kv.Key, mintedQty));
+                        }
+
+                    // A miner extracts no more than it can pay for above its insolvency floor.
+                    long feeHeadroom = long.MaxValue;
+                    if (feeRate > 0)
                     {
-                        string subTypeId = kv.Key;
-                        double litersPerUnit = itemVolumes != null ? itemVolumes.VolumeLitersPerUnit(subTypeId) : 0;
-                        if (litersPerUnit <= 0) continue;
-                        long mintedQty = (long)(fleet.MineTargetLiters * kv.Value * ratio / litersPerUnit);
+                        long plannedValue = 0;
+                        foreach (var p in planned) plannedValue += ItemCredits.For(p.Key, p.Value, OreUnitPrice(p.Key, world, tuning, prices));
+                        long plannedFee = ForeignMining.Fee(plannedValue, feeRate);
+                        long headroom = world.GetTreasury(fleet.ActorTag) - tuning.InsolvencyFloor;
+                        feeHeadroom = headroom > 0 ? headroom : 0;
+                        if (plannedFee > feeHeadroom)
+                        {
+                            if (feeHeadroom <= 0) { refusal = "unaffordable"; planned.Clear(); }
+                            else
+                            {
+                                double scale = (double)feeHeadroom / plannedFee;
+                                for (int pi = 0; pi < planned.Count; pi++)
+                                    planned[pi] = new KeyValuePair<string, long>(planned[pi].Key, (long)(planned[pi].Value * scale));
+                            }
+                        }
+                    }
+
+                    var minedSummary = new System.Text.StringBuilder();
+                    long loadedValue = 0;
+                    foreach (var p in planned)
+                    {
+                        string subTypeId = p.Key;
+                        long mintedQty = p.Value;
                         if (mintedQty <= 0) continue;
                         world.AddNodeInventory(mineNode.Id, subTypeId, mintedQty);
                         bool massTrimmed;
                         long loaded = LoadCargo(mineNode, ref fleet, subTypeId, mintedQty, world, tuning,
                             itemVolumes, itemMasses, nextLegDestPosKm, out massTrimmed);
+                        // What the hold could not take stays in the ground, not in the owner's stock.
+                        if (foreignDeposit && loaded < mintedQty)
+                            world.AddNodeInventory(mineNode.Id, subTypeId, -(mintedQty - loaded));
+                        if (feeRate > 0) loadedValue += ItemCredits.For(subTypeId, loaded, OreUnitPrice(subTypeId, world, tuning, prices));
                         minedSummary.Append(subTypeId).Append("x").Append(loaded).Append(' ');
                     }
 
                     double dwellSeconds = (fleet.EstimatedArrivalUtc - fleet.DepartedUtc).TotalSeconds;
-                    mineNode.LastMinedUtc = world.UtcNow;
-                    mineNode.MineCooldownUntilUtc = world.UtcNow.AddSeconds(dwellSeconds * tuning.MineCooldownMultiplier);
+                    if (refusal != null)
+                    {
+                        // Nothing came out of the ground, so the deposit does not rest for it.
+                        log.Add("MINE_EXTRACT_REFUSED " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
+                                + " owner=" + mineNode.OwnerFactionTag + " reason=" + refusal);
+                    }
+                    else
+                    {
+                        mineNode.LastMinedUtc = world.UtcNow;
+                        mineNode.MineCooldownUntilUtc = world.UtcNow.AddSeconds(dwellSeconds * tuning.MineCooldownMultiplier);
 
-                    log.Add("MINE_EXTRACTED " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
-                            + " dwell=" + dwellSeconds.ToString("0", CultureInfo.InvariantCulture) + "s "
-                            + minedSummary.ToString().TrimEnd());
+                        log.Add("MINE_EXTRACTED " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
+                                + " dwell=" + dwellSeconds.ToString("0", CultureInfo.InvariantCulture) + "s "
+                                + minedSummary.ToString().TrimEnd());
+
+                        if (foreignDeposit)
+                        {
+                            long fee = ForeignMining.Fee(loadedValue, feeRate);
+                            if (fee > feeHeadroom) fee = feeHeadroom;
+                            if (fee > 0)
+                            {
+                                world.Spend(fleet.ActorTag, fee);
+                                world.Earn(mineNode.OwnerFactionTag, fee);
+                            }
+                            log.Add("MINE_FEE " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
+                                    + " owner=" + mineNode.OwnerFactionTag
+                                    + " value=" + loadedValue.ToString(CultureInfo.InvariantCulture)
+                                    + " rate=" + feeRate.ToString("0.###", CultureInfo.InvariantCulture)
+                                    + " fee=" + fee.ToString(CultureInfo.InvariantCulture));
+                        }
+                    }
                 }
                 fleet.MineWeights = null;
                 fleet.MineTargetLiters = 0;
@@ -4446,8 +4767,11 @@ namespace Factions.Core
             // siege cycles already landed and keep their effect. The itinerary below takes it home.
             bool retreating = fleet.RetreatReason != null && fleet.CurrentStopKind == FleetStopKind.Engage;
             if (retreating)
+            {
                 log.Add("FLEET_RETREATED " + fleet.LogId + " " + fleet.ActorTag + " kind=" + fleet.Kind
                         + " @" + (fleet.TargetNodeId ?? "?") + " reason=" + fleet.RetreatReason);
+                QueueShieldEndedIfShielded(fleet, world, tuning);
+            }
 
             if (!retreating && !changedHands)
             switch (fleet.Kind)
@@ -4455,10 +4779,24 @@ namespace Factions.Core
                 case ActionKind.Raid:
                 case ActionKind.Retaliate:
                 {
+                    // A raid on a player site has no node to damage: its dwell ending is the outcome.
+                    if (fleet.TargetSiteId != null && fleet.CurrentStopKind == FleetStopKind.Engage)
+                        RecordSiteRaidOutcome(owner, fleet, ratio, world, tuning, log);
+                    // A player station's shield takes the dwell while it stands (FAC-563).
+                    ShieldGate raidShield = fleet.TargetSiteId == null
+                        ? GateOnShield(states, fleet, world, tuning, ratio, log)
+                        : ShieldGate.None;
+                    if (raidShield == ShieldGate.Holds)
+                    {
+                        ResolveHeldByShield(ref fleet, world, tuning, ratio, log, "RAID_RESOLVED");
+                        break;
+                    }
                     // Apply scaled hold-damage and threat; Raid() records the incident for ApplyDiplomacy
                     if (fleet.TargetNodeId != null)
                     {
                         string raidVictim = world.Raid(fleet.ActorTag, fleet.TargetNodeId, ratio);
+                        if (ratio > 0)
+                            NodeRaidGuard.RecordLanded(FindVictimState(states, raidVictim), fleet.Kind, world.UtcNow);
                         // P9: truce-breach grudge — if actor raids while under an active truce with the
                         // target faction, the victim records a grudge against the attacker.
                         if (fleet.TargetTag != null && Diplomacy.UnderTruce(owner, fleet.TargetTag, world.UtcNow))
@@ -4493,6 +4831,7 @@ namespace Factions.Core
                                 + (loot > 0 ? " loot=" + loot : "")
                                 + SiegeSuffix(fleet, heldCycles, leaving)
                                 + (fleet.CargoMassTrimmed ? " cargo_mass_trimmed" : ""));
+                        if (leaving && raidShield == ShieldGate.Broken) QueueShieldEnded(fleet, world, tuning, true);
                         RecordFight(states, fleet, raidVictim, ratio, false, world, tuning);
                         RecordCampaignOutcome(states, (si, fi), CampaignOutcome.Landed,
                                               new CombatStrength.DuelBracket(), world);
@@ -4501,12 +4840,20 @@ namespace Factions.Core
                 }
                 case ActionKind.Conquer:
                 {
+                    ShieldGate conquerShield = GateOnShield(states, fleet, world, tuning, ratio, log);
+                    if (conquerShield == ShieldGate.Holds)
+                    {
+                        ResolveHeldByShield(ref fleet, world, tuning, ratio, log, "CONQUER_RESOLVED");
+                        break;
+                    }
                     if (fleet.TargetNodeId != null)
                     {
                         SpatialNode targetNode;
                         world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out targetNode);
 
                         string conquerVictim = world.Conquer(fleet.ActorTag, fleet.TargetNodeId, ratio);
+                        if (ratio > 0)
+                            NodeRaidGuard.RecordLanded(FindVictimState(states, conquerVictim), fleet.Kind, world.UtcNow);
 
                         bool captured = targetNode != null && targetNode.OwnerFactionTag == fleet.ActorTag;
 
@@ -4546,6 +4893,7 @@ namespace Factions.Core
                                 + SiegeSuffix(fleet, heldCycles, leaving)
                                 + (fleet.CargoMassTrimmed ? " cargo_mass_trimmed" : "")
                                 + (captured ? CapturedHoldings(world, fleet.TargetNodeId) : ""));
+                        if (leaving && conquerShield == ShieldGate.Broken) QueueShieldEnded(fleet, world, tuning, true);
                         RecordFight(states, fleet, conquerVictim, ratio, false, world, tuning);
                         RecordCampaignOutcome(states, (si, fi), CampaignOutcome.Landed,
                                               new CombatStrength.DuelBracket(), world);

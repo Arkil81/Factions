@@ -31,6 +31,33 @@ namespace Factions.Core
         /// A faction detects the grid at least this far out, because SE's own HUD already does
         /// (FAC-140).</summary>
         public double BroadcastRadiusKm;
+
+        /// <summary>Summed weapon DPS bolted to the grid, from the host's gun walk. Zero is unarmed or
+        /// unsampled.</summary>
+        public double Dps;
+
+        /// <summary>The grid is static, or mechanically attached to a static one (a rotor head on a
+        /// base). What makes a contact a site candidate rather than a ship.</summary>
+        public bool IsStatic;
+
+        /// <summary>Book value of the grid's blocks, priced from their components as a prefab's are.
+        /// Sampled for static grids only; zero otherwise.</summary>
+        public long Value;
+
+        /// <summary>SE faction id of the owner, zero when the owner is in none.</summary>
+        public long OwnerFactionId;
+
+        /// <summary>SE rates the owner Enemies of the sensing faction: the relation its hulls and
+        /// turrets fire on. Filled by the host for static grids.</summary>
+        public bool Hostile;
+
+        /// <summary>The grid sits inside an enabled safe zone that does not belong to the sensing
+        /// faction. Filled by the host for static grids.</summary>
+        public bool InSafeZone;
+
+        /// <summary>Who a site or a force belongs to: the owner's SE faction, or the owner alone for a
+        /// player in none (<see cref="PlayerSiteBook.OwnerKeyOf"/>).</summary>
+        public string OwnerKey { get { return PlayerSiteBook.OwnerKeyOf(OwnerFactionId, IdentityId); } }
     }
 
     /// <summary>

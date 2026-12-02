@@ -75,8 +75,8 @@ of ships**.
 *An enemy raid of seven to eleven ships.*
 
 **Shape: what the fleet is doing.** Several missions share one shape, grouped by what you would do
-about them. Hold **Alt** to see a scanner contact's label, such as *Raid: (place)*; for your own
-fleets the Assets tab names the exact mission.
+about them. A fleet's label, such as *Raid: (place)*, shows beside its marker; hold **Alt** to add
+names. For your own fleets the Assets tab names the exact mission.
 
 | Marker | Shape | Missions | What it means for you |
 |---|---|---|---|
@@ -122,7 +122,7 @@ The marker itself does not change, so you can still read its mission during a fi
 | Marker | Ring | Meaning |
 |---|---|---|
 | ![Arrowhead inside an orange-red ring](../images/icons/ring-engaging.png) | Orange-red, pulsing | The fleet is fighting. |
-| ![Shield inside a steady blue ring](../images/icons/ring-holding.png) | Blue, steady | The fleet is holding position to defend a station. |
+| ![Shield inside a steady ring](../images/icons/ring-holding.png) | Violet, steady | The fleet is holding position to defend a station. |
 
 Stations get rings of their own: a pulsing orange-red ring while one is under attack, red once its
 shield is down, and a steady amber ring while its safe zone is off after a raid.
@@ -167,7 +167,7 @@ defended: its turrets and the warships parked there. The map draws up to three d
 | ![Two dots](../images/nodes/defence-2.png) | contested: a raid would have a fight |
 | ![Three dots](../images/nodes/defence-3.png) | fortress: beyond most raids |
 
-You keep the last reading. The station window shows it with its age (*light (1/3), 3 d ago*), and says
+You keep the last reading. The node window shows it with its age (*light (1/3), 3 d ago*), and says
 *not scanned* until you have been close. A defence can change after you leave, so an old reading is a
 guess. Your own faction's places always show their current defence.
 
@@ -190,23 +190,34 @@ shows its real figures.
 
 Press **M** to open the Factions map (client plugin only). The key can be changed in the plugin
 settings. If you use the game's symmetry mode, note that it shares the M key; Factions leaves M
-alone while you are placing blocks.
+alone while you are placing blocks, and tells you so the first time.
+
+The map reopens where you left it. A **legend** on its right edge explains every colour, shape,
+mark and ring (press **L** to hide or show it), and the keys are listed in its bottom right corner.
 
 - Scroll to zoom, drag with the left mouse button to rotate, and drag with the right mouse button
   to move the view.
 - Click a node or fleet to select it, and double-click to centre the view on it.
+- **H** centres on you, **F** fits everything in view, **N** steps through stations from the nearest
+  out, **J** goes to the next fight, and **Enter** opens the selected station.
+- The buttons under the status line turn names, routes, empty nodes, planet markers and the
+  exclusion sphere on and off. They are the same settings as in the plugin settings.
 - The panel for a selected node shows its owner, and anything happening there: a siege, an attack,
   a raid that succeeded, a safe zone that is down. A node you have not identified shows only its
-  stage, and the station window says *Unidentified station*.
-- The panel for a selected fleet shows how many ships it has, where it is going and when it
-  arrives.
+  stage, and the node window says *Unidentified station*.
+- The panel for a selected fleet shows its mission, how many ships it has, where it is going and
+  when it arrives.
 
 From the selected node's panel you can:
 
-- **Open station** to open its station window.
-- **GPS** to add a GPS marker for it.
+- **Open node** to open its node window.
+- **GPS** to add a GPS marker for it (fleets and ships too, where they are now). It says *In GPS*
+  if you already have that marker.
 - **Raid**, **Conquer** or **Defend**, if you lead a faction: see
   [Fleets and combat](fleets-and-combat.md).
+
+Other windows can open the map on a place: **Show on map** in the Events, Assets, Market, Demand and
+Campaigns windows closes the menu and shows the selected row's station, fleet or ship.
 
 If the map says *No map uplink to this server*, the plugin is not connected to Factions on this
 server. *Waiting for the world…* means it is connected and still receiving data.

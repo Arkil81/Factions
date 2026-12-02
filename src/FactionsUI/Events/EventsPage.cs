@@ -1,7 +1,11 @@
 ﻿using System;
+using System.IO;
+using Factions.Wire;
 using System.Text;
 using FactionsUI.Nodes;
+using Sandbox.Game.World;
 using Sandbox.Graphics.GUI;
+using VRage.FileSystem;
 using VRage.Game;
 using VRage.Utils;
 using VRageMath;
@@ -44,6 +48,10 @@ internal sealed class EventsPage
     /// <summary>Opens the node an event happened at. The whole point of the tab is to end at a
     /// place worth defending, so the row that names one has to lead there.</summary>
     private readonly MyGuiControlButton _openNode;
+    private MyGuiControlButton _showOnMap;
+    private MyGuiControlButton _gps;
+    /// <summary>The row the GPS button's caption describes; any other selection resets it.</summary>
+    private string _gpsCaptionFor;
 
     /// <summary>Last history revision drawn, so the table is only rebuilt when the feed actually
     /// changed rather than on every frame the tab is up.</summary>
@@ -56,6 +64,23 @@ internal sealed class EventsPage
     private string _selectedKey;
 
     private double _nextAgeRefreshSeconds;
+
+    /// <summary>Where this world's events were last read up to, persisted across sessions so a
+    /// player coming back can see what happened while they were away (<see cref="EventsSeen"/>).
+    /// Loaded on first use; written only when the tab is left.</summary>
+    private static EventsSeen _seenStore;
+
+    private const string SeenFileName = "FactionsUI.events-seen.txt";
+
+    /// <summary>True while the tab is on screen; leaving it is what counts as having read it.</summary>
+    private bool _viewing;
+
+    /// <summary>The store key for this visit, resolved once the snapshot names the faction.</summary>
+    private string _seenKey;
+
+    /// <summary>What the last visit read up to, fixed for the whole of this one so the marks do not
+    /// vanish while the player is reading them.</summary>
+    private DateTime? _seenUpTo;
 
     private EventsPage(
         MyGuiControlTabControl tabs, MyGuiControlTable table, MyGuiControlMultilineText detail,
@@ -167,16 +192,45 @@ internal sealed class EventsPage
         var openNode = new MyGuiControlButton(
             position: new Vector2(0.166f, 0.266f),
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
-            size: new Vector2(0.285f, 0.032f),
+            size: new Vector2(0.093f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Open the station this happened at: stock, build queue and shipyard controls.",
-            text: new StringBuilder("Open location"),
+            toolTip: "Open the node this happened at: stock, build queue and shipyard controls.",
+            text: new StringBuilder("Open node"),
             textScale: 0.7f)
         {
             Name = "EventsOpenNode",
             Enabled = false,
         };
         page.Controls.Add(openNode);
+
+        // Where it happened, on the map and in the GPS list (FAC-570, KM-15/17): the tab names a
+        // place, and these are the two ways to go there.
+        var showOnMap = new MyGuiControlButton(
+            position: new Vector2(0.262f, 0.266f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.093f, 0.032f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Close this menu and show where it happened on the map.",
+            text: new StringBuilder("Show on map"),
+            textScale: 0.7f)
+        {
+            Name = "EventsShowOnMap",
+            Enabled = false,
+        };
+        page.Controls.Add(showOnMap);
+        var gps = new MyGuiControlButton(
+            position: new Vector2(0.358f, 0.266f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.093f, 0.032f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Add a GPS marker for where it happened. Needs the place to be on your map.",
+            text: new StringBuilder("GPS"),
+            textScale: 0.7f)
+        {
+            Name = "EventsGps",
+            Enabled = false,
+        };
+        page.Controls.Add(gps);
 
         var status = new MyGuiControlLabel(
             new Vector2(-0.452f, 0.302f), null, "", null, 0.7f, "Blue",
@@ -188,6 +242,10 @@ internal sealed class EventsPage
 
         var instance = new EventsPage(tabs, table, detail, heading, status, openNode);
         openNode.ButtonClicked += _ => instance.OpenSelectedNode();
+        instance._showOnMap = showOnMap;
+        instance._gps = gps;
+        showOnMap.ButtonClicked += _ => instance.ShowSelectedOnMap();
+        gps.ButtonClicked += _ => instance.AddSelectedGps();
         table.ItemSelected += instance.OnRowSelected;
         table.ItemDoubleClicked += instance.OnRowDoubleClicked;
         filter.ItemSelected += () => instance.OnFilterChanged(filter);
@@ -225,6 +283,7 @@ internal sealed class EventsPage
 
         if (page == null || !terminalOpen)
         {
+            if (page != null) page.EndViewing(events);
             Active = null;
             events.SetWant(EventsComponent.WantTab, false);
             return;
@@ -232,8 +291,17 @@ internal sealed class EventsPage
 
         if (!page.IsSelected)
         {
+            page.EndViewing(events);
             events.SetWant(EventsComponent.WantTab, false);
             return;
+        }
+
+        if (!page._viewing)
+        {
+            page._viewing = true;
+            page._seenKey = null;
+            page._seenUpTo = null;
+            page._drawnRevision = -1;
         }
 
         // Called every frame on purpose: a tab entered before the uplink was granted starts
@@ -266,15 +334,18 @@ internal sealed class EventsPage
 
         EventsWorld world = events.World;
         _drawnRevision = world.Revision;
+        ResolveSeen(world);
 
-        _table.Clear();
-        foreach (EventsWorld.FactionEventRow row in world.Events)
+        TableRows.PreservingScroll(_table, () =>
         {
-            if (_filter != FilterAll && Category(row.Kind) != _filter) continue;
-            AddRow(row);
-        }
-
-        RestoreSelection();
+            _table.Clear();
+            foreach (EventsWorld.FactionEventRow row in world.Events)
+            {
+                if (_filter != FilterAll && Category(row.Kind) != _filter) continue;
+                AddRow(row);
+            }
+            RestoreSelection();
+        });
         RefreshStatus(events);
         _nextAgeRefreshSeconds = NowSeconds() + AgeRefreshSeconds;
     }
@@ -283,10 +354,13 @@ internal sealed class EventsPage
     {
         var row = new MyGuiControlTable.Row(e);
         row.AddCell(new MyGuiControlTable.Cell(EventLabels.Age(e.Utc), null, e.Utc.ToString("u")));
-        row.AddCell(new MyGuiControlTable.Cell(EventLabels.Headline(e), null, Sentence(e)));
+        string headline = EventLabels.Headline(e);
+        if (EventsSeen.IsNew(e.Utc, _seenUpTo)) headline = "NEW  " + headline;
+        row.AddCell(new MyGuiControlTable.Cell(headline, null, Sentence(e)));
         row.AddCell(new MyGuiControlTable.Cell(e.CounterpartyTag));
-        row.AddCell(new MyGuiControlTable.Cell(e.NodeName, null,
-                                               string.IsNullOrEmpty(e.NodeId) ? null : e.NodeId));
+        row.AddCell(new MyGuiControlTable.Cell(
+            string.IsNullOrEmpty(e.NodeId) ? e.NodeName : UiText.Place(e.NodeName, e.NodeId), null,
+            string.IsNullOrEmpty(e.NodeId) ? null : UiText.PlaceTip(e.NodeId)));
         _table.Add(row);
     }
 
@@ -330,7 +404,40 @@ internal sealed class EventsPage
     private void RefreshOpenButton(EventsWorld.FactionEventRow e)
     {
         if (_openNode == null) return;
-        _openNode.Enabled = e != null && !string.IsNullOrEmpty(e.NodeId) && NodeDetailComponent.Available;
+        bool place = e != null && !string.IsNullOrEmpty(e.NodeId);
+        _openNode.Enabled = place && NodeDetailComponent.Available;
+        if (_showOnMap != null) _showOnMap.Enabled = place && Map.MapLinks.Available;
+        if (_gps != null)
+        {
+            _gps.Enabled = place;
+            string key = e != null ? e.Key : null;
+            if (key != _gpsCaptionFor)
+            {
+                _gps.Text = "GPS";
+                _gpsCaptionFor = null;
+            }
+        }
+    }
+
+    private EventsWorld.FactionEventRow SelectedEvent()
+    {
+        MyGuiControlTable.Row row = _table != null ? _table.SelectedRow : null;
+        return row != null ? row.UserData as EventsWorld.FactionEventRow : null;
+    }
+
+    private void ShowSelectedOnMap()
+    {
+        EventsWorld.FactionEventRow e = SelectedEvent();
+        if (e == null || string.IsNullOrEmpty(e.NodeId)) return;
+        Map.MapLinks.ShowNode(e.NodeId, null, e.NodeName, null);
+    }
+
+    private void AddSelectedGps()
+    {
+        EventsWorld.FactionEventRow e = SelectedEvent();
+        if (e == null || string.IsNullOrEmpty(e.NodeId) || _gps == null) return;
+        _gps.Text = Map.MapLinks.GpsButtonText(Map.MapLinks.AddNodeGps(e.NodeId, e.NodeName, null));
+        _gpsCaptionFor = e.Key;
     }
 
     private void OnFilterChanged(MyGuiControlCombobox filter)
@@ -381,18 +488,13 @@ internal sealed class EventsPage
         _detail.AppendLine();
         _detail.AppendLine();
 
-        _detail.AppendText("When: " + e.Utc.ToLocalTime().ToString("g") + " (" + EventLabels.Age(e.Utc) + " ago)");
+        _detail.AppendText("When: " + e.Utc.ToLocalTime().ToString("g") + " (" + EventLabels.Age(e.Utc) + ")");
         _detail.AppendLine();
 
         if (!string.IsNullOrEmpty(e.NodeId))
         {
-            _detail.AppendText("Where: " + e.NodeName);
+            _detail.AppendText("Where: " + UiText.Place(e.NodeName, e.NodeId));
             _detail.AppendLine();
-            if (!string.Equals(e.NodeName, e.NodeId, StringComparison.Ordinal))
-            {
-                _detail.AppendText("       " + e.NodeId);
-                _detail.AppendLine();
-            }
         }
 
         if (!string.IsNullOrEmpty(e.CounterpartyTag))
@@ -408,9 +510,10 @@ internal sealed class EventsPage
             _detail.AppendLine();
         }
 
-        if (e.Ratio > 0)
+        string ratio = RatioLabel(e);
+        if (ratio != null)
         {
-            _detail.AppendText("Strength: " + Percent(e.Ratio));
+            _detail.AppendText(ratio);
             _detail.AppendLine();
         }
     }
@@ -454,7 +557,81 @@ internal sealed class EventsPage
         }
 
         int age = (int)Math.Max(0, (DateTime.UtcNow - world.LastSnapshotUtc).TotalSeconds);
-        _status.Text = world.Count + " event(s)   -   updated " + age + "s ago";
+        int fresh = 0;
+        foreach (EventsWorld.FactionEventRow e in world.Events)
+            if (EventsSeen.IsNew(e.Utc, _seenUpTo)) fresh++;
+        _status.Text = world.Count + " event(s)"
+                       + (fresh > 0 ? ", " + fresh + " new since your last visit" : "")
+                       + "   -   updated " + UiText.Ago(age);
+    }
+
+    // ---- Since your last visit ------------------------------------------------------------
+
+    private static EventsSeen SeenStore
+    {
+        get
+        {
+            if (_seenStore != null) return _seenStore;
+            string text = null;
+            try
+            {
+                string path = SeenPath();
+                if (path != null && File.Exists(path)) text = File.ReadAllText(path);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("events seen-mark read failed: " + ex.Message);
+            }
+            _seenStore = EventsSeen.Parse(text);
+            return _seenStore;
+        }
+    }
+
+    private static string SeenPath()
+    {
+        return string.IsNullOrEmpty(MyFileSystem.UserDataPath)
+            ? null
+            : Path.Combine(MyFileSystem.UserDataPath, "Storage", SeenFileName);
+    }
+
+    private static string WorldName()
+    {
+        return MySession.Static != null ? MySession.Static.Name ?? "" : "";
+    }
+
+    /// <summary>Fixes what this visit counts as new, once the snapshot has named the faction.</summary>
+    private void ResolveSeen(EventsWorld world)
+    {
+        if (_seenKey != null || !world.HasSnapshot || string.IsNullOrEmpty(world.FactionTag)) return;
+        _seenKey = EventsSeen.Key(WorldName(), world.FactionTag);
+        _seenUpTo = SeenStore.SeenUpTo(_seenKey);
+    }
+
+    /// <summary>Leaving the tab reads it: everything it showed is no longer new next time.</summary>
+    private void EndViewing(EventsComponent events)
+    {
+        if (!_viewing) return;
+        _viewing = false;
+        string key = _seenKey;
+        _seenKey = null;
+        _seenUpTo = null;
+        if (key == null || events == null) return;
+
+        DateTime newest = DateTime.MinValue;
+        foreach (EventsWorld.FactionEventRow e in events.World.Events)
+            if (e.Utc > newest) newest = e.Utc;
+        if (!SeenStore.MarkRead(key, newest)) return;
+        try
+        {
+            string path = SeenPath();
+            if (path == null) return;
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, SeenStore.Serialize());
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log("events seen-mark write failed: " + ex.Message);
+        }
     }
 
     // ---- Formatting ------------------------------------------------------------------------
@@ -489,7 +666,8 @@ internal sealed class EventsPage
     private static string Sentence(EventsWorld.FactionEventRow e)
     {
         string other = string.IsNullOrEmpty(e.CounterpartyTag) ? "someone" : e.CounterpartyTag;
-        string place = string.IsNullOrEmpty(e.NodeName) ? "in open space" : "at " + e.NodeName;
+        string place = string.IsNullOrEmpty(e.NodeName) && string.IsNullOrEmpty(e.NodeId)
+            ? "in open space" : "at " + UiText.Place(e.NodeName, e.NodeId);
 
         switch (e.Kind)
         {
@@ -497,12 +675,10 @@ internal sealed class EventsPage
             {
                 // Amount is the dwell length in seconds -- the only event that reports a window
                 // still open, so the sentence says how long there is rather than what happened.
-                string window = e.Amount >= 120
-                    ? (e.Amount / 60) + " minutes"
-                    : e.Amount + " seconds";
+                string window = UiText.Duration(e.Amount);
                 return e.ViewerIsActor
                     ? "Our raid has engaged " + other + " " + place + "."
-                    : other + " is attacking " + place.Replace("at ", "") + " right now — about "
+                    : other + " is attacking " + place.Replace("at ", "") + " right now - about "
                       + window + " to answer it.";
             }
             case EventsWorld.EventKind.RaidResolved:
@@ -515,7 +691,7 @@ internal sealed class EventsPage
                     return e.ViewerIsActor
                         ? "Our raid was destroyed by " + other + " " + place + "."
                         : "We destroyed a raid by " + other + " " + place + ".";
-                string hulls = e.Amount == 1 ? "1 hull" : e.Amount + " hulls";
+                string hulls = e.Amount == 1 ? "1 ship" : e.Amount + " ships";
                 return e.ViewerIsActor
                     ? "Our raid was repelled by " + other + " " + place
                       + (e.Amount > 0 ? "; we lost " + hulls + "." : ".")
@@ -552,7 +728,7 @@ internal sealed class EventsPage
                     ? "We sent a gift to " + other + "."
                     : other + " sent us a gift.";
             case EventsWorld.EventKind.ShipBuilt:
-                return "A shipyard finished a hull " + place + ".";
+                return "A shipyard finished a ship " + place + ".";
             case EventsWorld.EventKind.MineResolved:
                 return "A mining run delivered its load " + place + ".";
             case EventsWorld.EventKind.FleetDispatched:
@@ -565,7 +741,7 @@ internal sealed class EventsPage
                 return "A convoy left for " + place.Replace("at ", "")
                        + (string.IsNullOrEmpty(e.CounterpartyTag) ? "." : ", bound for " + other + ".");
             case EventsWorld.EventKind.BuildQueued:
-                return "A hull was put on the shipyard queue " + place + ".";
+                return "A ship was put on the shipyard queue " + place + ".";
             case EventsWorld.EventKind.BuildExpired:
                 return "A queued build was abandoned " + place + " without finishing.";
             case EventsWorld.EventKind.BuildCancelled:
@@ -587,24 +763,41 @@ internal sealed class EventsPage
         {
             case EventsWorld.EventKind.RaidResolved:
             case EventsWorld.EventKind.ConvoyLooted:
-                return "Cargo taken: " + e.Amount;
+                return "Cargo taken: " + UiText.Number(e.Amount) + " units";
             case EventsWorld.EventKind.TradeResolved:
-                return "Settled: " + e.Amount;
+                return "Settled: " + UiText.Credits(e.Amount);
             case EventsWorld.EventKind.GiftResolved:
-                return "Value: " + e.Amount;
+                return "Gift: " + UiText.Credits(e.Amount);
             case EventsWorld.EventKind.ShipLost:
                 return "Ships: " + e.Amount;
             case EventsWorld.EventKind.MineResolved:
             case EventsWorld.EventKind.HaulResolved:
-                return "Delivered: " + e.Amount;
+                return "Delivered: " + UiText.Number(e.Amount) + " units";
             default:
                 return null;
         }
     }
 
-    private static string Percent(double fraction)
+    /// <summary>
+    /// What an event's ratio measured, named per kind. One "Strength: n%" line used to stand for
+    /// three different things: how much of a raid ran, the share of a repelled raid's ships lost,
+    /// and how much of a trade settled. Null for a kind whose ratio means nothing to show.
+    /// </summary>
+    private static string RatioLabel(EventsWorld.FactionEventRow e)
     {
-        return (fraction * 100.0).ToString("0") + "%";
+        if (e.Ratio <= 0) return null;
+        switch (e.Kind)
+        {
+            case EventsWorld.EventKind.RaidResolved:
+            case EventsWorld.EventKind.NodeConquered:
+                return "Raid completed: " + UiText.Percent(e.Ratio);
+            case EventsWorld.EventKind.RaidRepelled:
+                return "Attacking ships lost: " + UiText.Percent(e.Ratio);
+            case EventsWorld.EventKind.TradeResolved:
+                return "Trade completed: " + UiText.Percent(e.Ratio);
+            default:
+                return null;
+        }
     }
 
     private static double NowSeconds()

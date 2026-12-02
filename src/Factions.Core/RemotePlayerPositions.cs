@@ -43,6 +43,10 @@ namespace Factions.Core
 
         private readonly Dictionary<byte, Report> _byHome = new Dictionary<byte, Report>();
 
+        // Members that stopped reporting: their last report, kept so a caller can tell a player whose
+        // server went quiet (unknown) from one who left (absent). Cleared when the member reports.
+        private readonly Dictionary<byte, Report> _silent = new Dictionary<byte, Report>();
+
         /// <summary>Members with a report on hand, expired or not.</summary>
         public int HomeCount { get { return _byHome.Count; } }
 
@@ -59,6 +63,7 @@ namespace Factions.Core
         public bool Update(byte homeServerId, IList<RemotePlayer> players, DateTime nowUtc)
         {
             bool isNew = !_byHome.ContainsKey(homeServerId);
+            _silent.Remove(homeServerId);
             var list = new List<RemotePlayer>(players == null ? 0 : players.Count);
             if (players != null)
             {
@@ -75,14 +80,47 @@ namespace Factions.Core
         }
 
         /// <summary>Drops every member whose last report is older than <paramref name="maxAge"/>
-        /// and returns their ids; empty when none expired.</summary>
+        /// and returns their ids; empty when none expired. A dropped member's last report is kept
+        /// for <see cref="Silent"/> until it reports again.</summary>
         public List<byte> Expire(DateTime nowUtc, TimeSpan maxAge)
         {
             var expired = new List<byte>();
             foreach (KeyValuePair<byte, Report> kv in _byHome)
                 if (nowUtc - kv.Value.ReceivedUtc > maxAge) expired.Add(kv.Key);
-            for (int i = 0; i < expired.Count; i++) _byHome.Remove(expired[i]);
+            for (int i = 0; i < expired.Count; i++)
+            {
+                _silent[expired[i]] = _byHome[expired[i]];
+                _byHome.Remove(expired[i]);
+            }
             return expired;
+        }
+
+        /// <summary>Whether any member is silent: expired and not reporting again.</summary>
+        public bool AnySilent { get { return _silent.Count > 0; } }
+
+        /// <summary>The players of every member that went silent no longer than
+        /// <paramref name="holdFor"/> after its last report, as that report placed them, excluding
+        /// <paramref name="localSteamIds"/>. Their presence is unknown, not absent. A member silent
+        /// for longer is forgotten.</summary>
+        public List<RemotePlayer> Silent(DateTime nowUtc, TimeSpan holdFor, ICollection<ulong> localSteamIds)
+        {
+            var players = new List<RemotePlayer>();
+            if (_silent.Count == 0) return players;
+            List<byte> forgotten = null;
+            foreach (KeyValuePair<byte, Report> kv in _silent)
+            {
+                if (nowUtc - kv.Value.ReceivedUtc > holdFor)
+                {
+                    if (forgotten == null) forgotten = new List<byte>();
+                    forgotten.Add(kv.Key);
+                    continue;
+                }
+                List<RemotePlayer> reported = kv.Value.Players;
+                for (int i = 0; i < reported.Count; i++)
+                    if (localSteamIds == null || !localSteamIds.Contains(reported[i].SteamId)) players.Add(reported[i]);
+            }
+            if (forgotten != null) for (int i = 0; i < forgotten.Count; i++) _silent.Remove(forgotten[i]);
+            return players;
         }
 
         /// <summary>Every reported player whose member reported within <paramref name="maxAge"/>,

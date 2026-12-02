@@ -52,6 +52,9 @@ internal sealed class MapRenderer
     /// by anyone, and a marker in any faction's colour would say it was.</summary>
     private static readonly Color BodyColour = new Color(170, 195, 215);
 
+    /// <summary>The planet ring's colour, for the legend.</summary>
+    internal static Color PlanetColour { get { return BodyColour; } }
+
     /// <summary>
     /// Label size, and it is a CONSTANT -- labels do not recede with their marker.
     ///
@@ -201,8 +204,13 @@ internal sealed class MapRenderer
     private static readonly Color AlarmBreachColour = new Color(255, 45, 45);
 
     /// <summary>A Reinforce holding its dwell. Far from the attack colour on the wheel, because
-    /// telling a garrison from a raid at a glance is the whole point of drawing them apart.</summary>
-    private static readonly Color DefenceHoldColour = new Color(93, 173, 226);
+    /// telling a garrison from a raid at a glance is the whole point of drawing them apart.
+    ///
+    /// <para><b>Violet, not blue.</b> It was (93,173,226), a few steps from the own-relation blue
+    /// (90,160,255), so a steady ring round a friendly garrison read as "this is mine" rather than
+    /// "defenders are holding here" (FAC-570, MAP-10). Violet is the one hue no relation, alarm or
+    /// keep-out ring uses.</para></summary>
+    private static readonly Color DefenceHoldColour = new Color(185, 125, 255);
 
     /// <summary>A station whose safe zone is off after a raid landed, with nobody currently shooting
     /// it. Not an alarm — it is a window, and it does not beat.</summary>
@@ -285,7 +293,7 @@ internal sealed class MapRenderer
         double siteRadiusM = 0;
         bool siteClear;
         ExpandComponent expand = ExpandComponent.Instance;
-        if (expand == null || !Config.Current.MapShowSeparation
+        if (expand == null || !ShowExclusion(expand)
             || !expand.TryGetSite(out siteCentre, out siteRadiusM, out siteClear))
         {
             siteCentre = Vector3D.Zero;
@@ -294,6 +302,11 @@ internal sealed class MapRenderer
         double siteRadiusSq = siteRadiusM * siteRadiusM;
 
         bool showEmpty = Config.Current.MapShowEmptyNodes;
+        ShownPlaces = 0;
+        HiddenEmpty = 0;
+        ShownFleets = 0;
+        ShownGrids = 0;
+        Fights = 0;
         Campaigns.CampaignsComponent campaigns = Campaigns.CampaignsComponent.Instance;
         for (int i = 0; i < world.Nodes.Count; i++)
         {
@@ -303,7 +316,14 @@ internal sealed class MapRenderer
             // than the clutter the toggle exists to remove.
             bool blocking = siteRadiusM > 0
                             && Vector3D.DistanceSquared(node.PositionM, siteCentre) < siteRadiusSq;
-            if (node.IsEmpty && !showEmpty && !blocking) continue;
+            if (node.IsEmpty && !showEmpty && !blocking)
+            {
+                HiddenEmpty++;
+                continue;
+            }
+            ShownPlaces++;
+            MapWorld.MapAlarm nodeAlarm = world.AlarmFor(node.Id);
+            if (nodeAlarm != null && nodeAlarm.IsAttack) Fights++;
             // A node under one of the player's own directives is always labelled, and the label
             // says so: the order is the one thing on this map the player put there themselves.
             string label = node.HasStation && node.HasDistinctName ? node.LabelText : null;
@@ -316,9 +336,11 @@ internal sealed class MapRenderer
                 labelCandidate = label != null;
             }
             Factions.Wire.WireCampaign directive;
+            bool pinnedLabel = false;
             if (campaigns != null && campaigns.TryGetDirectiveOn(node.Id, out directive))
             {
-                label = (label ?? (node.LabelText ?? node.Id))
+                pinnedLabel = true;
+                label = (label ?? (node.LabelText ?? Factions.Wire.UiText.Place(node.DisplayName, node.Id)))
                         + (directive.Kind == 1 ? "  [CONQUEST]" : directive.Kind == 2 ? "  [DEFEND]" : "  [RAID]");
                 labelCandidate = true;
             }
@@ -338,12 +360,16 @@ internal sealed class MapRenderer
                 shellTexture: icon.Shell,
                 glyphScale: icon.GlyphScale,
                 glyphOffset: icon.GlyphOffset,
-                glyphDark: icon.GlyphDark);
+                glyphDark: icon.GlyphDark,
+                pinnedLabel: pinnedLabel);
         }
 
         for (int i = 0; i < world.Fleets.Count; i++)
         {
             MapWorld.MapFleet fleet = world.Fleets[i];
+            if (fleet.IsGrid) ShownGrids++;
+            else ShownFleets++;
+            if (fleet.IsEngaging) Fights++;
             Vector3D position = fleet.WorldPosition();
             FleetEchelon.Mark echelon = FleetEchelon.For(fleet.ConvoySize);
             Collect(position, cameraPos, ref view, ref projection,
@@ -361,7 +387,7 @@ internal sealed class MapRenderer
 
         DrawAlarmRings(world, cameraPos);
 
-        if (Config.Current.MapShowSeparation) DrawExclusionZones(world, cameraPos);
+        if (ShowExclusion(ExpandComponent.Instance)) DrawExclusionZones(world, cameraPos);
 
         if (Config.Current.MapShowBodies) CollectBodies(cameraPos, ref view, ref projection);
 
@@ -379,7 +405,8 @@ internal sealed class MapRenderer
         Vector3D worldPos, Vector3D cameraPos, ref MatrixD view, ref MatrixD projection,
         float iconPixels, Color colour, string texture, string label, string id, bool labelCandidate,
         bool blocking = false, string echelonTexture = null, int echelonCount = 0,
-        string shellTexture = null, float glyphScale = 1f, float glyphOffset = 0f, bool glyphDark = false)
+        string shellTexture = null, float glyphScale = 1f, float glyphOffset = 0f, bool glyphDark = false,
+        bool pinnedLabel = false)
     {
         Vector2 normalized;
         bool behind;
@@ -410,8 +437,17 @@ internal sealed class MapRenderer
             GlyphScale = glyphScale,
             GlyphOffset = glyphOffset,
             GlyphDark = glyphDark,
+            PinnedLabel = pinnedLabel,
         });
     }
+
+    /// <summary>What the last frame drew, for the status line: places drawn, empty places hidden by
+    /// the toggle, sim fleets and player grids apart, and the fights among them (FAC-570, MAP-11).</summary>
+    internal int ShownPlaces { get; private set; }
+    internal int HiddenEmpty { get; private set; }
+    internal int ShownFleets { get; private set; }
+    internal int ShownGrids { get; private set; }
+    internal int Fights { get; private set; }
 
     private void DrawCollected(string selectedId, double cameraDistanceM)
     {
@@ -498,7 +534,11 @@ internal sealed class MapRenderer
                 Distance = d.Distance,
             });
 
-            if (d.Label == null || !showLabels) continue;
+            // The "Labels" toggle is for place names. A body's label follows "Planet markers", and a
+            // directive's tag is the player's own order, so neither is hidden with the names
+            // (FAC-570, MAP-14/22): turning names off used to hide every [RAID] on the map too.
+            if (d.Label == null) continue;
+            if (!showLabels && !d.IsBody && !d.PinnedLabel) continue;
             bool isCandidate = d.LabelCandidate;
             if (isCandidate) seenCandidates++;
             // A selected marker is always labelled, however far out it is, and so is a body.
@@ -667,6 +707,23 @@ internal sealed class MapRenderer
     /// <summary>The phase decides the colour: a shield being worn down can still be denied, a
     /// breached or already-raided station is a node about to change hands, and a zone merely off is
     /// not an attack at all.</summary>
+    /// <summary>The colour of each ring the legend lists, read from the constants the rings are
+    /// drawn with so the legend cannot show a colour the map no longer uses.</summary>
+    internal static Color RingColour(MapLegend.Ring ring)
+    {
+        switch (ring)
+        {
+            case MapLegend.Ring.UnderAttack: return AlarmAttackColour;
+            case MapLegend.Ring.Breached: return AlarmBreachColour;
+            case MapLegend.Ring.DefendersHolding: return DefenceHoldColour;
+            case MapLegend.Ring.SafeZoneDown: return UnprotectedColour;
+            case MapLegend.Ring.KeepOut: return ExclusionOccupiedColour;
+            case MapLegend.Ring.Selected: return Color.Yellow;
+            case MapLegend.Ring.Planet: return BodyColour;
+            default: return SelfColour;
+        }
+    }
+
     private static Color AlarmColour(MapWorld.MapAlarm alarm)
     {
         if (alarm.State == WireZoneState.Besieged) return AlarmAttackColour;
@@ -744,6 +801,13 @@ internal sealed class MapRenderer
     /// them, so this is a floor and never the whole truth. The readout stays authoritative and says
     /// so when it refuses a site with nothing visible inside it.</para>
     /// </summary>
+    /// <summary>The setting, or the placement readout being open: the sphere is what answers an
+    /// OCCUPIED readout, and it was off by default and never mentioned there (FAC-569, audit HUD-13).</summary>
+    internal static bool ShowExclusion(ExpandComponent expand)
+    {
+        return Config.Current.MapShowSeparation || (expand != null && expand.IsOpen);
+    }
+
     private void DrawExclusionZones(MapWorld world, Vector3D cameraPos)
     {
         ExpandComponent expand = ExpandComponent.Instance;
@@ -1114,7 +1178,7 @@ internal sealed class MapRenderer
         Vector3D self = MapComponent.LocalPlayerPosition();
         if (self == Vector3D.Zero) return;
         Collect(self, cameraPos, ref view, ref projection,
-            IconPixels, new Color(120, 255, 140), SelfTexture, "You", SelfId, true);
+            IconPixels, SelfColour, SelfTexture, "You", SelfId, true);
     }
 
     /// <summary>Full size at or inside the focus distance, shrinking in proportion beyond it, with
@@ -1151,6 +1215,8 @@ internal sealed class MapRenderer
     internal const string PlanetIdPrefix = "planet:";
 
     private const string SelfTexture = "Textures\\HUD\\marker_self.dds";
+    internal const string SelfTextureName = SelfTexture;
+    internal static readonly Color SelfColour = new Color(120, 255, 140);
 
     /// <summary>
     /// The fallback fleet marker: what draws when this client could not write its own icon art to
@@ -1161,6 +1227,7 @@ internal sealed class MapRenderer
     /// kept only because a map of invisible markers is worse than a map of wrong ones.</para>
     /// </summary>
     private const string FleetMarkerFallback = "Textures\\HUD\\marker_alert.dds";
+    internal const string FleetFallbackTexture = FleetMarkerFallback;
     /// <summary>
     /// The ring drawn around a selected marker, and around one blocking a candidate site.
     ///
@@ -1179,6 +1246,7 @@ internal sealed class MapRenderer
     /// in world space, which are a different statement (FAC-367).</para>
     /// </summary>
     private const string SelectionTexture = "Textures\\GUI\\TargetingPredictionMarker.dds";
+    internal const string ReticleTexture = SelectionTexture;
 
     /// <summary>
     /// The same dashed circle <see cref="SelectionTexture"/> draws, at icon size and in
@@ -1241,11 +1309,11 @@ internal sealed class MapRenderer
     /// same way on both.</summary>
     private static int DefencePips(MapWorld.MapNode node)
     {
-        return node.Defence == (byte)WireDefenceBand.Unknown ? 0 : node.Defence - 1;
+        return MapLegend.DefencePips(node.Defence);
     }
 
     /// <summary>The ore glyph drawn dark on a filled stage shell.</summary>
-    private static readonly Color GlyphOnShell = new Color(12, 12, 16);
+    internal static readonly Color GlyphOnShell = new Color(12, 12, 16);
 
     private struct NodeIcon
     {
@@ -1268,28 +1336,55 @@ internal sealed class MapRenderer
         var icon = new NodeIcon { Glyph = NodeTexture(node), GlyphScale = 1f };
         if (!node.Classed)
         {
-            icon.Glyph = IconStore.Texture(FleetIcons.TextureName(FleetIcons.Glyph.Generic)) ?? icon.Glyph;
+            icon.Glyph = ContactBlipTexture() ?? icon.Glyph;
             return icon;
         }
+        string shell = StageShell(node.Stage, node.Identified, out icon.GlyphScale, out icon.GlyphOffset,
+                                  out icon.GlyphDark);
+        if (shell == null)
+        {
+            icon.GlyphScale = 1f;
+            icon.GlyphOffset = 0f;
+            icon.GlyphDark = false;
+            return icon;
+        }
+        icon.Shell = shell;
+        return icon;
+    }
+
+    /// <summary>The marker a node below Class tier draws: nothing about it is known but that it is
+    /// there.</summary>
+    internal static string ContactBlipTexture()
+    {
+        return IconStore.Texture(FleetIcons.TextureName(FleetIcons.Glyph.Generic));
+    }
+
+    /// <summary>The shell a stage draws round its site picture, and how the picture sits inside it;
+    /// null for Field and for missing art. Shared by the node marker and the legend's sample of it.</summary>
+    internal static string StageShell(byte stage, bool identified, out float glyphScale, out float glyphOffset,
+                                      out bool glyphDark)
+    {
+        glyphScale = 1f;
+        glyphOffset = 0f;
+        glyphDark = false;
         string name;
         float scale;
-        switch ((WireNodeStage)node.Stage)
+        switch ((WireNodeStage)stage)
         {
             case WireNodeStage.Outpost: name = "stage_outpost"; scale = 0.62f; break;
             case WireNodeStage.Settlement: name = "stage_settlement"; scale = 0.52f; break;
             case WireNodeStage.Hub: name = "stage_hub"; scale = 0.42f; break;
             case WireNodeStage.Capital: name = "stage_capital"; scale = 0.34f; break;
-            default: return icon;
+            default: return null;
         }
-        string shell = IconStore.Texture(node.Identified ? name : name + "_outline");
-        if (shell == null) return icon;
-        icon.Shell = shell;
-        icon.GlyphScale = scale;
-        bool outpost = node.Stage == (byte)WireNodeStage.Outpost;
+        string shell = IconStore.Texture(identified ? name : name + "_outline");
+        if (shell == null) return null;
+        glyphScale = scale;
+        bool outpost = stage == (byte)WireNodeStage.Outpost;
         // The platform sits under the glyph, so the glyph rides above centre and keeps its colour.
-        icon.GlyphOffset = outpost ? 0.14f : 0f;
-        icon.GlyphDark = node.Identified && !outpost;
-        return icon;
+        glyphOffset = outpost ? 0.14f : 0f;
+        glyphDark = identified && !outpost;
+        return shell;
     }
 
     private static string NodeTexture(MapWorld.MapNode node)
@@ -1315,6 +1410,8 @@ internal sealed class MapRenderer
         /// <summary>A planet or moon. Bodies do not recede with distance the way nodes do and are
         /// always labelled -- see the note on BodyIconPixels.</summary>
         public bool IsBody;
+        /// <summary>A label shown even with place names off: the player's own directive tag.</summary>
+        public bool PinnedLabel;
         /// <summary>The strength mark to draw above this marker, or null for none. Only ever set
         /// for fleets -- a node has no hull count.</summary>
         public string EchelonTexture;

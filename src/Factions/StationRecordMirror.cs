@@ -52,8 +52,8 @@ namespace Factions
         /// <summary>What one reconcile changed.</summary>
         public struct Tally
         {
-            public int Created, Moved, Renamed, Replaced, NoFaction;
-            public bool Any { get { return Created + Moved + Renamed + Replaced > 0; } }
+            public int Created, Moved, Renamed, Replaced, NoFaction, Aligned;
+            public bool Any { get { return Created + Moved + Renamed + Replaced + Aligned > 0; } }
         }
 
         /// <summary>Agent: the Factions design each node stood as at the last reconcile. A refit from
@@ -88,6 +88,9 @@ namespace Factions
                 catch (Exception ex) { Log.Warn(ex, "StationRecordMirror: record for " + row.Id + " threw."); }
                 if (row.Id != null) DesignSeen[row.Id] = row.Prefab;
             }
+            // Each shard keeps its own records, so one moved here before the transfer also set the
+            // record's FactionId is healed here, not by the authority.
+            t.Aligned = StationFounder.AlignStationFactionIds();
             if (t.Created > 0 || t.Moved > 0) StationMaterializer.MarkClaimsDirty();
             return t;
         }

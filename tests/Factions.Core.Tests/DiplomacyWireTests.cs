@@ -248,7 +248,7 @@ namespace Factions.Core.Tests
         public void GiftLine_SaysCostAndWhatIsInTheWay()
         {
             var row = new WireDiplomacyRow { NpcTag = "IMPR" };
-            Assert.Equal("Gift: 50,000 credits from the faction treasury (80,000 held).",
+            Assert.Equal("Gift: 50,000 cr from the faction treasury (80,000 cr held).",
                          DiplomacyText.GiftLine(row, 50000, 80000, Now.Ticks));
             Assert.EndsWith("The treasury cannot pay it.", DiplomacyText.GiftLine(row, 50000, 100, Now.Ticks));
             row.GiftReadyTicks = Now.AddMinutes(3).Ticks;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using Factions.Wire;
 using Sandbox.ModAPI;
@@ -20,7 +21,7 @@ namespace FactionsUI.Ships;
 /// from <see cref="TerminalShipAssetsComponent"/>, which captures it for every Services Terminal
 /// screen whatever the server grants.</para>
 /// </summary>
-[MySessionComponentDescriptor(MyUpdateOrder.NoUpdate)]
+[MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
 public class DockSupplyComponent : MySessionComponentBase
 {
     internal static DockSupplyComponent Instance { get; private set; }
@@ -28,6 +29,50 @@ public class DockSupplyComponent : MySessionComponentBase
     /// <summary>The ship a pending refuel quote is about, so the confirmed commit names the same
     /// one even if the selection moved while the dialog was up.</summary>
     private long _refuelGrid;
+
+    /// <summary>Requests awaiting their dialog. Each answer is a dialog and nothing else, so a click
+    /// used to show nothing until it came and nothing at all if it never did (FAC-571, audit SVC-17):
+    /// the clicked button now reads "Asking" while its request is out, and a lost reply is said.</summary>
+    private readonly PendingReplies _pending = new PendingReplies();
+
+    internal const string RefuelH2Kind = "hydrogen refuel quote";
+    internal const string RefuelO2Kind = "oxygen refuel quote";
+    private const string RefuelCommitKind = "refuel";
+    internal const string RearmSurveyKind = "rearm survey";
+    private const string RearmKind = "rearm";
+
+    /// <summary>True while a request of <paramref name="kind"/> has had no answer.</summary>
+    internal bool IsPending(string kind)
+    {
+        return _pending.IsPending(kind);
+    }
+
+    public override void UpdateAfterSimulation()
+    {
+        if (!_pending.Any) return;
+        List<string> expired = _pending.TakeExpired(DateTime.UtcNow, PendingReplies.Timeout);
+        if (expired == null) return;
+        ShipAssetButtons.RefreshCurrent();
+        for (int i = 0; i < expired.Count; i++)
+            TerminalShipAssetsComponent.ShowMessage("NO ANSWER", PendingReplies.NoAnswer(expired[i]));
+    }
+
+    private void Begin(string kind)
+    {
+        _pending.Begin(kind, DateTime.UtcNow);
+        ShipAssetButtons.RefreshCurrent();
+    }
+
+    private void End(string kind)
+    {
+        _pending.End(kind);
+        ShipAssetButtons.RefreshCurrent();
+    }
+
+    private static string QuoteKind(WireDockGas gas)
+    {
+        return gas == WireDockGas.Oxygen ? RefuelO2Kind : RefuelH2Kind;
+    }
 
     public override void LoadData()
     {
@@ -68,39 +113,45 @@ public class DockSupplyComponent : MySessionComponentBase
         long terminal = TerminalEntityId;
         if (!Available || terminal == 0 || gridEntityId == 0) return;
         _refuelGrid = gridEntityId;
-        Send(FactionsWire.WriteDockRefuelRequest(terminal, gridEntityId, gas, false, 0), "refuel quote request");
+        if (Send(FactionsWire.WriteDockRefuelRequest(terminal, gridEntityId, gas, false, 0), "refuel quote request"))
+            Begin(QuoteKind(gas));
     }
 
     private void RequestRefuelCommit(long gridEntityId, WireDockGas gas, long maxCredits)
     {
         long terminal = TerminalEntityId;
         if (!Available || terminal == 0 || gridEntityId == 0) return;
-        Send(FactionsWire.WriteDockRefuelRequest(terminal, gridEntityId, gas, true, maxCredits), "refuel request");
+        if (Send(FactionsWire.WriteDockRefuelRequest(terminal, gridEntityId, gas, true, maxCredits), "refuel request"))
+            Begin(RefuelCommitKind);
     }
 
     internal void RequestRearmSurvey(long gridEntityId)
     {
         long terminal = TerminalEntityId;
         if (!Available || terminal == 0 || gridEntityId == 0) return;
-        Send(FactionsWire.WriteRearmSurveyRequest(terminal, gridEntityId), "rearm survey request");
+        if (Send(FactionsWire.WriteRearmSurveyRequest(terminal, gridEntityId), "rearm survey request"))
+            Begin(RearmSurveyKind);
     }
 
     internal void RequestRearm(long gridEntityId, long maxCredits, WireRearmPick[] picks, WireRearmReserve[] reserves)
     {
         long terminal = TerminalEntityId;
         if (!Available || terminal == 0 || gridEntityId == 0) return;
-        Send(FactionsWire.WriteRearmRequest(terminal, gridEntityId, maxCredits, picks, reserves), "rearm request");
+        if (Send(FactionsWire.WriteRearmRequest(terminal, gridEntityId, maxCredits, picks, reserves), "rearm request"))
+            Begin(RearmKind);
     }
 
-    private static void Send(byte[] payload, string what)
+    private static bool Send(byte[] payload, string what)
     {
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId, payload, true);
+            return true;
         }
         catch (Exception ex)
         {
             Plugin.Log(what + " failed: " + ex);
+            return false;
         }
     }
 
@@ -119,11 +170,15 @@ public class DockSupplyComponent : MySessionComponentBase
             Plugin.Log("DOCK_REFUEL_RESULT unreadable");
             return;
         }
+        // A refusal carries quote=false whether it answered a quote or a commit, so both end; only
+        // one of them is ever out.
+        End(QuoteKind(gas));
+        End(RefuelCommitKind);
 
         string caption = gas == WireDockGas.Oxygen ? "REFUEL O2" : "REFUEL H2";
         if (!ok)
         {
-            TerminalShipAssetsComponent.ShowMessage(caption, message);
+            TerminalShipAssetsComponent.ShowMessage(caption + " REFUSED", message);
             return;
         }
         if (!quote)
@@ -154,6 +209,7 @@ public class DockSupplyComponent : MySessionComponentBase
             Plugin.Log("REARM_SURVEY unreadable");
             return;
         }
+        End(RearmSurveyKind);
         // An answer for a terminal the player has walked away from is dropped, not drawn.
         if (terminal != TerminalEntityId) return;
         if (!ok)
@@ -175,6 +231,7 @@ public class DockSupplyComponent : MySessionComponentBase
             Plugin.Log("REARM_RESULT unreadable");
             return;
         }
+        End(RearmKind);
         if (ok && receipt != null && receipt.Length > 0)
             ReceiptScreen.Open("REARM", false, receipt, balanceAfter, message);
         else

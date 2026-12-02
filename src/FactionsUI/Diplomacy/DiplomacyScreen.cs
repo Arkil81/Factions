@@ -33,6 +33,9 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
     internal static DiplomacyScreen Instance { get; private set; }
 
     private string _npcTag;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    private string _blocked;
 
     private MyGuiControlLabel _heading;
     private MyGuiControlMultilineText _detail;
@@ -207,6 +210,7 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         if (component != null
             && (_drawnRevision != component.Revision || (DateTime.UtcNow - _drawnUtc).TotalSeconds >= 20))
             Rebuild(component);
+        if (component != null) RefreshStatus(component);
         return base.Draw();
     }
 
@@ -214,6 +218,7 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
     {
         _drawnRevision = component.Revision;
         _drawnUtc = DateTime.UtcNow;
+        _blocked = null;
 
         if (!DiplomacyComponent.Available)
         {
@@ -245,7 +250,6 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         _detail.AppendText(DiplomacyText.Readout(row, component.FactionTag, component.GiftCost, component.Treasury, now));
         RefreshButtons(component, row);
         RebuildOffers(component);
-        RefreshStatus(component);
     }
 
     private void WriteUnavailable(string message)
@@ -254,7 +258,7 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         if (_detail != null) { _detail.Clear(); _detail.AppendText(message); }
         foreach (MyGuiControlButton b in Buttons()) if (b != null) b.Enabled = false;
         if (_offers != null) _offers.Clear();
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     private MyGuiControlButton[] Buttons()
@@ -273,13 +277,13 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
               + (row.EmbargoByThem ? " " + row.NpcTag + " still embargoes you, so trade stays barred." : "")
             : "Stop convoy trade with " + row.NpcTag + " both ways. Your stance does not change; an embargo is not an attack.");
 
-        _gift.Text = "Send gift (" + component.GiftCost.ToString("N0") + ")";
+        _gift.Text = "Send gift (" + UiText.Credits(component.GiftCost) + ")";
         Set(_gift, leader, notLeader,
-            "Pay " + component.GiftCost.ToString("N0") + " from the faction treasury to improve " + row.NpcTag
+            "Pay " + UiText.Credits(component.GiftCost) + " from the faction treasury to improve " + row.NpcTag
             + "'s view of you. Your own stance does not change.");
 
         Set(_peace, leader, notLeader,
-            "Offer " + row.NpcTag + " a truce. It holds when they are war-weary or offer peace too. "
+            "Offer " + row.NpcTag + " a truce. It holds when they are war-weary (worn down by recent losses) or offer peace too. "
             + "Refused when neither side is hostile.");
 
         bool offerOut = !string.IsNullOrEmpty(row.YouOffered);
@@ -287,7 +291,7 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
             "Withdraw your " + DiplomacyText.OfferName(row.YouOffered) + " offer to " + row.NpcTag + ".");
 
         Set(_nonAggression, leader, notLeader,
-            "Propose a non-aggression window. It concludes if " + row.NpcTag + " offers peace too or is war-weary.");
+            "Propose a non-aggression window. It concludes if " + row.NpcTag + " offers peace too or is war-weary (worn down by recent losses).");
         Set(_alliance, leader, notLeader,
             "Propose an alliance. It concludes only if " + row.NpcTag + " proposes one to you too.");
     }
@@ -322,19 +326,23 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         _offers.Add(row);
     }
 
+    /// <summary>The reply while fresh, but only the one about the faction on screen: a reply kept
+    /// after switching NPC read as that faction's answer (FAC-571, audit KM-26). The server's reply
+    /// names the faction it answers for.</summary>
     private void RefreshStatus(DiplomacyComponent component)
     {
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds < DiplomacyComponent.CommandMessageSeconds)
-        {
-            _status.Text = OneLine(component.LastCommandMessage);
-            _status.SetToolTip(component.LastCommandMessage);
-            return;
-        }
-        _status.Text = component.IsLeader
-            ? "You lead [" + component.FactionTag + "]: these act for the whole faction."
-            : "Read-only: only a leader of [" + component.FactionTag + "] can act. Chat: !factions diplomacy status";
-        _status.SetToolTip((MyToolTips)null);
+        if (_status == null) return;
+        string reply = string.Equals(component.LastCommandTag, _npcTag, StringComparison.OrdinalIgnoreCase)
+            ? PlaceNames.InText(component.LastCommandMessage)
+            : null;
+        string idle = string.IsNullOrEmpty(component.FactionTag)
+            ? ""
+            : component.IsLeader
+                ? "You lead [" + component.FactionTag + "]: these act for the whole faction."
+                : "Read-only: only a leader of [" + component.FactionTag + "] can act. Chat: !factions diplomacy status";
+        string text = _line.Pick(DateTime.UtcNow, reply, component.LastCommandUtc,
+            DiplomacyComponent.CommandMessageSeconds, _blocked, idle);
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, null);
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -344,10 +352,29 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         DiplomacyComponent component = DiplomacyComponent.Instance;
         WireDiplomacyRow row;
         if (component == null || !component.TryGetRow(_npcTag, out row)) return;
-        Send(row.EmbargoByYou ? WireDiplomacyAct.Lift : WireDiplomacyAct.Embargo);
+        if (row.EmbargoByYou)
+        {
+            Send(WireDiplomacyAct.Lift);
+            return;
+        }
+        Confirm.Ask("Embargo " + row.NpcTag, ConfirmText.EmbargoBody(row.NpcTag), "Embargo",
+            () => Send(WireDiplomacyAct.Embargo));
     }
 
-    private void OnGiftClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Gift); }
+    /// <summary>A gift spends the treasury the moment it is sent, so it is asked first, with the
+    /// cost, the treasury the server last reported, and a cooldown that would refuse it.</summary>
+    private void OnGiftClicked(MyGuiControlButton b)
+    {
+        DiplomacyComponent component = DiplomacyComponent.Instance;
+        WireDiplomacyRow row;
+        if (component == null || !component.TryGetRow(_npcTag, out row)) return;
+        string cooldown = row.GiftReadyTicks > component.ServerNowTicks
+            ? DiplomacyText.Remaining(row.GiftReadyTicks, component.ServerNowTicks)
+            : null;
+        Confirm.Ask("Send gift to " + row.NpcTag,
+            ConfirmText.GiftBody(row.NpcTag, component.GiftCost, component.Treasury, cooldown),
+            "Send gift", () => Send(WireDiplomacyAct.Gift));
+    }
     private void OnPeaceClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Peace); }
     private void OnWithdrawClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Withdraw); }
     private void OnNonAggressionClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.NonAggression); }
@@ -366,10 +393,5 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         string tag = row != null ? row.UserData as string : null;
         if (string.IsNullOrEmpty(tag) || string.Equals(tag, _npcTag, StringComparison.OrdinalIgnoreCase)) return;
         Retarget(tag);
-    }
-
-    private static string OneLine(string text)
-    {
-        return text.Replace("\r", " ").Replace("\n", " ").Trim();
     }
 }

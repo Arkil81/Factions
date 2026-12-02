@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Factions.Core.Tests
 {
-    public class OperationsManagerTests
+    public partial class OperationsManagerTests
     {
         // ---- helpers --------------------------------------------------------------------
 

@@ -20,9 +20,13 @@ namespace FactionsUI.Nodes;
 /// "Ship inventory" entry <see cref="ShipInventory"/> adds — and offering a second list beside it
 /// would let the two disagree about what "my ship" means.
 ///
-/// <para>Away from a store block there is no dropdown to read, so the target is the thing the player
-/// is currently flying, and their suit when they are not flying anything. Either way the resolved
-/// target is named on screen rather than chosen there.</para>
+/// <para>Away from a store block there is no dropdown to read, so the target is the ship the player
+/// is seated in, and their suit otherwise. Either way the resolved target is named on screen rather
+/// than chosen there, and <see cref="Hint"/> says where it is chosen instead.</para>
+///
+/// <para><b>The suit is a target.</b> The server loads a block on a grid the node's faction owns, or
+/// the requesting player's own character (<c>PlayerNodeTransferManager.TryResolveTarget</c>), so the
+/// player on foot and the store dropdown's default Character entry both resolve to the suit.</para>
 ///
 /// <para><b>The two directions read different blocks</b>, the same asymmetry
 /// <see cref="ShipInventory"/> records for buying and selling: a withdrawal fills cargo containers
@@ -38,6 +42,10 @@ internal sealed class TransferTarget
 {
     /// <summary>What the window says the goods are moving to and from.</summary>
     internal string Label { get; private set; }
+
+    /// <summary>Where the target is chosen, or why there is none: the window cannot change it
+    /// itself, so it says what will.</summary>
+    internal string Hint { get; private set; }
 
     /// <summary>Entity ids a withdrawal may fill, in the order the legs will try them.</summary>
     internal readonly List<long> WithdrawInto = new List<long>();
@@ -84,6 +92,7 @@ internal sealed class TransferTarget
         if (ShipInventory.IsSelected(inventoryTarget))
         {
             Label = ShipInventory.Label;
+            Hint = StoreListHint;
             foreach (ShipInventory.Target source in ShipInventory.BuyTargets())
                 WithdrawInto.Add(source.EntityId);
             foreach (ShipInventory.Target source in ShipInventory.SellSources())
@@ -99,7 +108,9 @@ internal sealed class TransferTarget
         MyInventoryTargetModel selected = inventoryTarget.Inventories[index];
         if (selected == null || selected.EntityId == 0) return false;
 
-        Label = string.IsNullOrEmpty(selected.Name) ? "Selected inventory" : selected.Name;
+        Hint = StoreListHint;
+        Label = IsCharacter(selected.EntityId) ? SuitLabel
+            : string.IsNullOrEmpty(selected.Name) ? "Selected inventory" : selected.Name;
         WithdrawInto.Add(selected.EntityId);
         DepositFrom.Add(selected.EntityId);
         CollectInventories(selected.EntityId);
@@ -107,23 +118,41 @@ internal sealed class TransferTarget
     }
 
     /// <summary>The ship the player is flying, or their suit. The top-most controlled entity is a
-    /// grid exactly when they are at a control seat, which is the case worth spreading a transfer
-    /// across; standing inside one, they are their own container.</summary>
+    /// grid exactly when they are at a control seat. A seat on a grid the player is not a big owner of
+    /// falls back to the suit, and the hint says so: otherwise the window names the suit while the
+    /// player is sitting in the ship they meant.</summary>
     private void ResolveFromPlayer()
     {
         if (MySession.Static == null) return;
 
         var grid = MySession.Static.TopMostControlledEntity as MyCubeGrid;
-        if (grid != null && ResolveFromGrid(grid)) return;
+        if (grid != null && ResolveFromGrid(grid))
+        {
+            Hint = "the ship you are seated in";
+            return;
+        }
 
         MyCharacter character = MySession.Static.LocalCharacter;
-        if (character == null) return;
-
-        Label = "Your suit";
+        if (character == null || character.InventoryCount <= 0) return;
+        Label = SuitLabel;
         WithdrawInto.Add(character.EntityId);
         DepositFrom.Add(character.EntityId);
-        MyInventory suit = character.GetInventory();
-        if (suit != null) _sources.Add(suit);
+        CollectInventories(character.EntityId);
+        Hint = grid != null
+            ? "you are not a main owner of " + (string.IsNullOrEmpty(grid.DisplayName) ? "this ship" : grid.DisplayName)
+              + "; sit at the controls of a ship you own to use its cargo"
+            : "sit at your ship's controls to use its cargo instead";
+    }
+
+    private const string StoreListHint = "to change it, close this and pick another in the store's inventory list";
+
+    private const string SuitLabel = "Your suit";
+
+    private static bool IsCharacter(long entityId)
+    {
+        if (MySession.Static != null && entityId == MySession.Static.LocalCharacterEntityId) return true;
+        MyEntity entity;
+        return MyEntities.TryGetEntityById(entityId, out entity, allowClosed: false) && entity is MyCharacter;
     }
 
     /// <summary>Every block of the controlled grid the local player is a big owner of — the same
@@ -143,6 +172,8 @@ internal sealed class TransferTarget
                 if (inventory != null) inventories.Add(inventory);
             }
             if (inventories.Count == 0) continue;
+            // A reactor's uranium or a generator's ice is not cargo; Deposit Max must not drain it.
+            if (ShipInventory.IsConsumer(block)) continue;
 
             DepositFrom.Add(block.EntityId);
             _sources.AddRange(inventories);

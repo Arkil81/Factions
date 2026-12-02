@@ -21,17 +21,20 @@ namespace FactionsUI;
 /// per-source weights on the wire would publish the whole emission model to anyone reading packets,
 /// for a readout the player can infer by flying.</para>
 ///
-/// <para>Zero before the first message, and after the link drops, which is also what an unlinked or
-/// ungranted client keeps — the field simply does not draw.</para>
+/// <para>Drawn only while the player sits at a ship's controls, for the grid the reading came from,
+/// and for <see cref="SignatureReading.StaleSeconds"/> after the last sample; not drawn without the
+/// link or the feature. It used to keep the last value on foot, in the next ship and across a link
+/// reset (FAC-569, audit HUD-4).</para>
 /// </summary>
 [MySessionComponentDescriptor(MyUpdateOrder.NoUpdate)]
 public class SignatureComponent : MySessionComponentBase
 {
     public static SignatureComponent Instance { get; private set; }
 
-    /// <summary>The server's last word on this player's signature. Dimensionless: 1.0 is the model's
-    /// reference hull.</summary>
-    public static double Signature { get; private set; }
+    /// <summary>The server's last word on this player's signature, and the grid and time it came
+    /// for. Dimensionless: 1.0 is the model's reference hull.</summary>
+    private static readonly SignatureReading Reading = new SignatureReading();
+    private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
 
     private const float Scale = 0.65f;
 
@@ -48,14 +51,25 @@ public class SignatureComponent : MySessionComponentBase
     public override void LoadData()
     {
         Instance = this;
-        Signature = 0;
+        Reading.Clear();
         UplinkComponent.RegisterHandler(WireMessageKind.SignatureStatus, OnStatus);
     }
 
     protected override void UnloadData()
     {
         Instance = null;
-        Signature = 0;
+        Reading.Clear();
+    }
+
+    /// <summary>The grid whose controls the local player sits at, or 0.</summary>
+    private static long SeatedGridId()
+    {
+        try
+        {
+            var controller = Sandbox.ModAPI.MyAPIGateway.Session?.ControlledObject as Sandbox.ModAPI.IMyShipController;
+            return controller?.CubeGrid?.EntityId ?? 0;
+        }
+        catch { return 0; }
     }
 
     private static void OnStatus(byte[] data)
@@ -64,7 +78,7 @@ public class SignatureComponent : MySessionComponentBase
         if (!FactionsWire.TryReadSignatureStatus(data, out value)) return;
         // A non-positive value would mean the server could not resolve the grid; keep the last good
         // reading rather than flashing a zero the player cannot act on.
-        if (value > 0) Signature = value;
+        Reading.Accept(value, Clock.Elapsed.TotalSeconds, SeatedGridId());
     }
 
     /// <summary>Called from the same HUD draw pass the scanner markers use — see
@@ -72,11 +86,16 @@ public class SignatureComponent : MySessionComponentBase
     /// batch and flicker when other UI composites over them.</summary>
     public void Draw()
     {
-        if (Signature <= 0) return;
+        UplinkComponent uplink = UplinkComponent.Instance;
+        if (uplink == null || !uplink.HasFeature(WireFeatures.Signature)) return;
+        double signature = Reading.Current(Clock.Elapsed.TotalSeconds, SeatedGridId());
+        if (signature <= 0) return;
 
         MyGuiManager.DrawString("Blue",
-            "SIG " + Signature.ToString("0.00", CultureInfo.InvariantCulture),
-            Anchor, Scale, Colour(Signature),
+            // The word says what the number means (FAC-570, HUD-10); the map legend says the rest.
+            "SIG " + signature.ToString("0.00", CultureInfo.InvariantCulture) + " "
+            + Map.MapLegend.SignatureWord(signature),
+            Anchor, Scale, Colour(signature),
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_BOTTOM,
             useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
     }
@@ -86,9 +105,9 @@ public class SignatureComponent : MySessionComponentBase
     /// precision. Thresholds sit either side of the model's 1.0 reference hull.</summary>
     private static Color Colour(double signature)
     {
-        if (signature < 0.5) return new Color(120, 200, 120);   // quiet
-        if (signature < 1.5) return new Color(210, 210, 210);   // ordinary
-        if (signature < 4.0) return new Color(235, 190, 90);    // loud
+        if (signature < Map.MapLegend.SignatureQuietBelow) return new Color(120, 200, 120);   // quiet
+        if (signature < Map.MapLegend.SignatureLoudFrom) return new Color(210, 210, 210);     // ordinary
+        if (signature < Map.MapLegend.SignatureLitFrom) return new Color(235, 190, 90);       // loud
         return new Color(235, 110, 90);                          // lit up
     }
 }

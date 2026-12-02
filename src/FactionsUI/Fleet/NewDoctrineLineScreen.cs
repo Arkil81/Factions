@@ -114,18 +114,33 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         float row = _hulls.Bottom;
         AddLabel(new Vector2(left, row + 0.008f), "Fleet target", 0.75f);
         _target = AddTextbox(new Vector2(left + 0.15f, row), fieldSize, "NewDoctrineTarget", "1",
-            "How many of this hull the faction keeps. A ceiling as well as a floor: losses are "
+            "How many ships of this design the faction keeps. A ceiling as well as a floor: losses are "
             + "replaced up to it, and nothing builds past it.");
         AddLabel(new Vector2(left + 0.30f, row + 0.008f), "Build at once", 0.75f);
         _concurrent = AddTextbox(new Vector2(left + 0.46f, row), fieldSize, "NewDoctrineConcurrent", "1",
-            "How many of this line may be under construction at the same time, across all yards.");
+            "How many of this line may be under construction at the same time, across all shipyards.");
 
         row += rowStep;
-        AddLabel(new Vector2(left, row + 0.008f), "Where", 0.75f);
+        AddLabel(new Vector2(left, row + 0.008f), "Built at", 0.75f);
         _scope = AddCombo(new Vector2(left + 0.15f, row), new Vector2(0.34f, 0.04f), "NewDoctrineScope");
 
         row += rowStep;
         _hint = AddLabel(new Vector2(left, row), "", 0.65f);
+
+        // Only while the doctrine is empty: the first line is the switch that stops automatic
+        // building, and the Fleet window's status line saying so is behind this dialog (PRD-4).
+        FleetDoctrineComponent doctrine = FleetDoctrineComponent.Instance;
+        if (doctrine != null && doctrine.Lines.Count == 0)
+        {
+            var warning = new MyGuiControlMultilineText(
+                new Vector2(left, row + 0.03f), new Vector2(WindowSize.X - 0.06f, 0.08f), null, "Red", 0.65f,
+                MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
+            {
+                OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+                Text = new StringBuilder(ConfirmText.FirstLineWarning),
+            };
+            Controls.Add(warning);
+        }
 
         var buttonSize = new Vector2(0.16f, 0.04f);
         float buttonTop = -topLeft.Y - 0.10f;
@@ -134,7 +149,7 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: buttonSize,
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Create the line. The server validates every field.",
+            toolTip: "Create the line.",
             text: new StringBuilder("Create"),
             textScale: 0.7f,
             onButtonClick: OnCreateClicked);
@@ -206,13 +221,11 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         _scope.ClearItems();
         if (component == null) return;
 
-        _scope.AddItem(AnyYardKey, "Any yard", null, null, false);
+        _scope.AddItem(AnyYardKey, "Any shipyard", null, null, false);
         for (int i = 0; i < component.ScopeNodes.Count; i++)
         {
             WireOrderOption option = component.ScopeNodes[i];
-            _scope.AddItem(i, string.IsNullOrEmpty(option.Label)
-                ? option.Id
-                : option.Label + "  (" + option.Id + ")", null, null, false);
+            _scope.AddItem(i, Factions.Wire.UiText.Place(option.Label, option.Id), null, null, false);
         }
         _scope.SelectItemByIndex(0);
     }
@@ -225,8 +238,8 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         if (!_hulls.TryGetSelected(out prefab))
         {
             _hint.Text = _hulls.HullCount == 0
-                ? "No hull the faction can build fits a doctrine role."
-                : "Pick a hull. Click a column header to sort.";
+                ? "No design the faction can build fits a doctrine role."
+                : "Pick a design. Click a column header to sort.";
             return;
         }
 
@@ -235,7 +248,7 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         // place nothing anywhere and say so as "blocked" in the list behind this dialog.
         _hint.Text = prefab.CanFlyFromHere
             ? "Fleet target is a ceiling as well as a floor: nothing builds past it, however much work waits."
-            : "No yard you own can fly this hull out. The line would never place a build.";
+            : "No shipyard you own can fly this design out. The line would never place a build.";
     }
 
     /// <summary>Null for "any owned shipyard" — the server reads an empty scope as unscoped.</summary>
@@ -258,7 +271,7 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         WireBuildPrefab prefab;
         if (!_hulls.TryGetSelected(out prefab))
         {
-            _status.Text = "Pick a hull first.";
+            _status.Text = "Pick a design first.";
             return;
         }
 
@@ -274,7 +287,22 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
             return;
         }
 
-        component.SendCreate(prefab.PrefabId, (int)target, (int)concurrent, SelectedScopeNodeId());
+        string prefabId = prefab.PrefabId;
+        string scope = SelectedScopeNodeId();
+        if (component.Lines.Count > 0)
+        {
+            Commit(prefabId, (int)target, (int)concurrent, scope);
+            return;
+        }
+        Confirm.Ask("First doctrine line", ConfirmText.FirstLineBody(prefabId, (int)target), "Create",
+            () => Commit(prefabId, (int)target, (int)concurrent, scope));
+    }
+
+    private void Commit(string prefabId, int target, int concurrent, string scope)
+    {
+        FleetDoctrineComponent component = FleetDoctrineComponent.Instance;
+        if (component == null) return;
+        component.SendCreate(prefabId, target, concurrent, scope);
 
         // The Fleet window behind this one shows the result, including a refusal, in its status line.
         CloseScreen();

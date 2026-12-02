@@ -102,5 +102,40 @@ namespace Factions.Core.Tests
             s.Update(2, new[] { P(1, 10), P(2, 20) }, T0.AddSeconds(2));
             Assert.Equal("server2=2p/1s server4=1p/3s", s.Describe(T0.AddSeconds(3)));
         }
+    
+        [Fact]
+        public void AnExpiredMembersPlayersAreHeldAsSilent_UntilTheHoldRunsOut()
+        {
+            var s = new RemotePlayerPositions();
+            s.Update(2, new[] { P(1, 10), P(2, 20) }, T0);
+            Assert.False(s.AnySilent);
+            Assert.Empty(s.Silent(T0, TimeSpan.FromSeconds(180), null));
+
+            s.Expire(T0.AddSeconds(6), MaxAge);
+            Assert.True(s.AnySilent);
+            Assert.Empty(s.Snapshot(T0.AddSeconds(6), MaxAge, null));     // not present...
+            List<RemotePlayer> silent = s.Silent(T0.AddSeconds(6), TimeSpan.FromSeconds(180), new[] { 2UL });
+            Assert.Single(silent);                                          // ...but unknown
+            Assert.Equal(1UL, silent[0].SteamId);
+            Assert.Equal(10, silent[0].PositionM.X);
+
+            Assert.Equal(2, s.Silent(T0.AddSeconds(180), TimeSpan.FromSeconds(180), null).Count);
+            Assert.Empty(s.Silent(T0.AddSeconds(181), TimeSpan.FromSeconds(180), null));
+            Assert.False(s.AnySilent, "a member silent past the hold is forgotten");
+        }
+
+        [Fact]
+        public void ASilentMemberThatReportsAgainIsNoLongerSilent()
+        {
+            var s = new RemotePlayerPositions();
+            s.Update(2, new[] { P(1, 10) }, T0);
+            s.Expire(T0.AddSeconds(6), MaxAge);
+            Assert.True(s.AnySilent);
+
+            Assert.True(s.Update(2, new[] { P(1, 12) }, T0.AddSeconds(70)));
+            Assert.False(s.AnySilent);
+            Assert.Empty(s.Silent(T0.AddSeconds(70), TimeSpan.FromSeconds(180), null));
+            Assert.Single(s.Snapshot(T0.AddSeconds(70), MaxAge, null));
+        }
     }
 }

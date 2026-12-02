@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Factions.Wire;
+using Sandbox.Game.World;
 using Sandbox.Graphics.GUI;
 using VRage.Game;
 using VRage.Game.ModAPI;
@@ -13,8 +14,9 @@ namespace FactionsUI.Diplomacy;
 
 /// <summary>
 /// The Overview and Members tabs on SE's Factions page (docs/fog-of-war.md → The Factions page:
-/// Overview and Members). Overview, the default, shows the viewer's word-band estimates of the selected
-/// faction; Members is the vanilla member table and its buttons, untouched, shown or hidden as a set.
+/// Overview and Members). Overview shows the viewer's word-band estimates of the selected faction and is
+/// where another faction opens; Members is the vanilla member table and its buttons, untouched, shown or
+/// hidden as a set, and is where the viewer's own faction opens.
 ///
 /// <para>Measured off the page vanilla has just built, like <see cref="FactionsPageReadout"/>: the tab
 /// buttons sit in the member table's header panel, and the rows inside the table's own rectangle.</para>
@@ -161,11 +163,27 @@ internal static class FactionsPageOverview
         }
     }
 
-    /// <summary>The controller's selection, reported after each vanilla refresh.</summary>
+    /// <summary>The controller's selection, reported after each vanilla refresh.
+    ///
+    /// <para>A newly selected faction opens on the tab that is about it: Members for the viewer's
+    /// own faction -- that is where Accept join, Promote and Kick are, and Overview hid them until
+    /// "Members" was clicked -- and Overview for anyone else's. Reported on every refresh, so only a
+    /// change of selection moves the tab; a tab the player picked stays picked.</para></summary>
     internal static void OnSelection(IMyFaction selected)
     {
         if (!Attached) return;
-        _tag = selected != null ? selected.Tag : null;
+        string tag = selected != null ? selected.Tag : null;
+        bool changed = !string.Equals(tag, _tag, StringComparison.Ordinal);
+        _tag = tag;
+        if (changed && selected != null)
+        {
+            bool own = IsViewersFaction(selected);
+            if (_overview == own)
+            {
+                _overview = !own;
+                ApplyMode();
+            }
+        }
         if (_overview && _tag != null) FactionIntelComponent.Instance?.Want(_tag);
         Redraw();
     }
@@ -180,6 +198,13 @@ internal static class FactionsPageOverview
         if (component == null) return;
         if (_overview && _tag != null) component.Want(_tag);
         if (component.Revision != _drawnRevision) Redraw();
+    }
+
+    private static bool IsViewersFaction(IMyFaction faction)
+    {
+        if (MySession.Static == null || MySession.Static.Factions == null) return false;
+        IMyFaction mine = MySession.Static.Factions.TryGetPlayerFaction(MySession.Static.LocalPlayerId);
+        return mine != null && mine.FactionId == faction.FactionId;
     }
 
     private static void OnOverviewClicked(MyGuiControlButton sender)
@@ -241,14 +266,15 @@ internal static class FactionsPageOverview
         if (f.Exact)
         {
             text[0] = "Nodes held: " + f.KnownNodes;
-            text[1] = "Wealth: " + WealthWord(f.Wealth) + ", ledger " + Credits(f.Ledger) + " SC";
+            text[1] = "Wealth: " + WealthWord(f.Wealth) + ", net worth " + Credits(f.Ledger);
+            tips[1] = "Net worth: the faction's treasury plus the market value of the stock held at its nodes.";
             text[2] = "Fleet strength: " + StrengthWord(f.Strength) + ", " + Quantities.Count(f.StrengthDps) + " DPS";
-            tips[2] = "Every station's defence, parked hulls included, plus the strongest armed fleet in flight.";
-            if (f.HasTreasury) text[3] = "Treasury: " + Credits(f.Treasury) + " SC";
+            tips[2] = "Every station's defence, parked ships included, plus the strongest armed fleet in flight.";
+            if (f.HasTreasury) text[3] = "Treasury: " + Credits(f.Treasury);
             return;
         }
         text[0] = "Known nodes: " + (f.KnownNodes > 0 ? f.KnownNodes + " known" : "none");
-        tips[0] = "Stations and claims you have identified as this faction's.";
+        tips[0] = "Nodes you have identified as this faction's.";
         text[1] = "Estimated wealth: " + (f.Wealth == (byte)WireWealthBand.Unknown
             ? "Unknown"
             : WealthWord(f.Wealth) + ", from " + f.KnownNodes + (f.KnownNodes == 1 ? " node" : " nodes"));
@@ -272,6 +298,6 @@ internal static class FactionsPageOverview
 
     private static string Credits(long value)
     {
-        return value.ToString("N0", CultureInfo.InvariantCulture);
+        return Factions.Wire.UiText.Credits(value);
     }
 }

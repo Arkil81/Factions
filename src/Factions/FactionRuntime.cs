@@ -911,10 +911,12 @@ namespace Factions
                 _playerSiege = new PlayerSiegeManager(_world, _tuning, _stationMaterializer);
                 _playerSiege.CreditRaidZoneHit = CreditRaidZoneHit;
                 _playerSiege.RaidDwellingAt = RaidDwellingAt;
+                _playerSiege.FactionByTag = FindState;
                 _playerSiege.Panel = _statusPanel;
                 _playerSiege.Occupied = _occupationSink;
                 _playerSiege.RemoteNotice = _remoteSiegeNotice;
                 _playerSiege.RemotePlayers = _remoteSiegePlayers;
+                _playerSiege.SilentPlayers = _silentSiegePlayers;
                 _playerSiege.ObservedOnAgent = IsObservedOnAgent;
                 _playerSiege.Register();
                 var vanillaSpawner = _spawner as VanillaFleetSpawner;
@@ -928,6 +930,8 @@ namespace Factions
             }
             RebuildStationNameUsage();
             RetryFallbackStationNames();
+            StationFounder.AlignStationFactionIds();
+            RestorePlayerStationRecords();
             ApplyPersistedStationDisplayNames();
             MigrateStationPrefabs(false);   // dry run only -- logs mismatches every boot; apply stays a manual step
 
@@ -948,6 +952,34 @@ namespace Factions
         /// Applies a persisted tag-free catalogue name to its live MyFactionStation and materialized
         /// grid. The offline migration owns selection; this host pass only reconciles live entities.
         /// </summary>
+        /// <summary>Rebuilds the SE station record of every player-faction node that names one no
+        /// faction holds (<see cref="StationRecordHeal"/>). Run at load, where Nexus's save sync drops
+        /// them, and before each agent snapshot so the mirror carries what it restores. Returns the
+        /// number restored.</summary>
+        public int RestorePlayerStationRecords()
+        {
+            if (_world == null || _stationFounder == null || Sandbox.Game.World.MySession.Static == null) return 0;
+            HashSet<long> held = StationFounder.HeldStationIds();
+            List<SpatialNode> missing = StationRecordHeal.MissingPlayerRecords(_world.Graph.Nodes.Values,
+                tag => { FactionState f = FindState(tag); return f != null && f.IsPlayerFaction; },
+                held.Contains);
+            int restored = 0;
+            foreach (SpatialNode node in missing)
+            {
+                string detail;
+                if (_stationFounder.RestoreStationRecord(node, FindState(node.OwnerFactionTag), out detail))
+                {
+                    restored++;
+                    FactionsPlugin.Log.Info("STATION_RECORD_RESTORED " + node.OwnerFactionTag + " node=" + node.Id
+                        + " station=" + node.StableStationId + " " + detail);
+                }
+                else
+                    FactionsPlugin.Log.Warn("STATION_RECORD_RESTORE_FAILED " + node.OwnerFactionTag + " node=" + node.Id
+                        + " station=" + node.StableStationId + " reason=" + detail);
+            }
+            return restored;
+        }
+
         private void ApplyPersistedStationDisplayNames()
         {
             if (_world == null) return;
@@ -1394,6 +1426,7 @@ namespace Factions
         private FrameActorOutcome RunOperationsUnit(DateTime now, FrameDeadline deadline)
         {
             long t0 = Stopwatch.GetTimestamp();
+            _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
             bool complete = _opsManager.TryAdvance(_states, _world, _tuning, deadline, _managerLog);
             _perfOps.Record(Stopwatch.GetTimestamp() - t0);
             FlushManagerLog();
@@ -1427,7 +1460,7 @@ namespace Factions
         private FrameActorOutcome RunSynchronousManagerUnit(int slot)
         {
             long t0 = Stopwatch.GetTimestamp();
-            if (slot == 3) { _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0); }
+            if (slot == 3) { _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0); ApplyWarDeclarations(); DeliverSiteRaidNotices(); DeliverShieldNotices(); }
             else           { _storeStockManager.Tick(_states, _world, _tuning, _managerLog); _perfStoreStock.Record(Stopwatch.GetTimestamp() - t0); }
             FlushManagerLog();
             return FrameActorOutcome.Completed;
@@ -1786,6 +1819,7 @@ namespace Factions
                         _globalPassCycleIntervalSeconds);
                     _world.DecayThreat(_tuning.ThreatDecayForIntervalSeconds(_globalPassCycleIntervalSeconds));
                     RunWorkerUpkeep(now);
+                    StoreOnlyStock.MintAll(_world.Graph.Nodes.Values, _tuning, now);
                     long elapsed = Stopwatch.GetTimestamp() - p0;
                     _globalPassElapsedTicks += elapsed;
                     _invDecayTicks += elapsed;
@@ -1809,7 +1843,7 @@ namespace Factions
                     if (_knowledgeSweepCursor == 0) EnsureNodeIndex();
                     if (_knowledgeSweepCursor == 0) _nodeStages = NodeStages.Build(_world.Graph, _tuning);
                     if (_knowledgeSweepCursor == 0) _nodeDefence = Factions.Core.NodeDefence.Readings(_world.PrefabCatalogue, _tuning, _states);
-                    if (_knowledgeSweepCursor == 0) RefreshPlayerContacts();
+                    if (_knowledgeSweepCursor == 0) { RefreshPlayerContacts(); RefreshPlayerPresence(); }
                     if (_knowledgeSweepCursor == 0) _knowledgeBlockedAtPassStart = SensorOcclusion.BlockedLines;
                     if (_knowledgeSweepCursor < _states.Count)
                     {
@@ -2264,6 +2298,7 @@ namespace Factions
                     // same totals into _perfOperationsTelemetry.
                     if (_operationsSweepDueUtc == null)
                         _operationsSweepDueUtc = _managerNextUtc[1] == DateTime.MinValue ? now : _managerNextUtc[1];
+                    _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
                     bool complete = _opsManager.TryAdvance(_states, _world, _tuning, deadline, _managerLog);
                     _perfOps.Record(Stopwatch.GetTimestamp() - t0);
                     if (!complete)
@@ -2307,7 +2342,7 @@ namespace Factions
                     _shipyardSweepDueUtc = null;
                     break;
                 }
-                case 3: _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0);      break;
+                case 3: _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0);      ApplyWarDeclarations(); DeliverSiteRaidNotices(); DeliverShieldNotices(); break;
                 case 4:
                 {
                     // Mirrors case 1's OperationsManager.TryAdvance wiring exactly (see its comments
@@ -2478,6 +2513,7 @@ namespace Factions
             var rng = new SeededRandom(unchecked((int)(_simTick * 1103515245L + _arrivalsRunCount * 2654435761L)));
             _departSlots.Clear();
             _world.FleetTrespassOn = FeatureSwitch.IsOn(FeatureSwitch.FleetTrespass);
+            _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
             _world.TransitStates = _states;
             PendingFleetResolver.ResolveArrivals(_states, _world, _tuning, rng, buf, _economy,
                 eid =>
@@ -2640,8 +2676,8 @@ namespace Factions
         public string AdminGiveNode(string tag, string nodeId)
         {
             if (_world == null) return "givenode: no session loaded.";
-            FactionState newOwner = FindFaction(tag);
-            if (newOwner == null) return "givenode: no faction '" + tag + "'.";
+            FactionState newOwner = FindOrRegisterPlayerFaction(tag);
+            if (newOwner == null) return "givenode: no faction '" + tag + "' on the roster or among SE player factions.";
             SpatialNode node;
             if (string.IsNullOrEmpty(nodeId) || !_world.Graph.Nodes.TryGetValue(nodeId, out node))
                 return "givenode: no node '" + nodeId + "' (an expired node is gone from the graph).";
@@ -3874,11 +3910,21 @@ namespace Factions
                 return "Bad ore weights: " + parseError;
 
             MineDispatchOutcome dispatchOutcome;
-            PlayerMineResult result = _opsManager.TriggerPlayerMine(_world, _tuning, owner, sourceNodeId, destNodeId, requestedWeights, _managerLog, out dispatchOutcome);
+            _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
+            PlayerMineResult result = _opsManager.TriggerPlayerMine(_world, _tuning, owner, sourceNodeId, destNodeId,
+                requestedWeights, _managerLog, out dispatchOutcome, _states);
+            SpatialNode sourceNode;
+            _world.Graph.Nodes.TryGetValue(sourceNodeId, out sourceNode);
             switch (result)
             {
                 case PlayerMineResult.SourceNotFound:     return "No node '" + sourceNodeId + "'.";
-                case PlayerMineResult.SourceNotOwned:     return sourceNodeId + " isn't owned by your faction.";
+                case PlayerMineResult.SourceNotOwned:
+                    return sourceNodeId + (sourceNode != null && sourceNode.OwnerFactionTag != null
+                        ? " belongs to [" + sourceNode.OwnerFactionTag + "], and mining other factions' deposits is switched off."
+                        : " isn't owned by any faction. Claim it first.");
+                case PlayerMineResult.SourceClosed:
+                    return sourceNodeId + " belongs to [" + (sourceNode != null ? sourceNode.OwnerFactionTag : "?")
+                        + "], which won't let your faction mine it: one of you is hostile to the other or has an embargo.";
                 case PlayerMineResult.SourceNotMineable:  return sourceNodeId + " isn't a mineable node (Ore/RareOre/Ice field).";
                 case PlayerMineResult.InvalidOreWeights:  return sourceNodeId + " doesn't yield any of the requested ores.";
                 case PlayerMineResult.DestNotFound:       return "No node '" + destNodeId + "'.";
@@ -3894,7 +3940,19 @@ namespace Factions
                 return "No route-capable drill ship available at " + sourceNodeId
                     + " (or any other owned node) for that destination — queued a Ship:Mine build demand instead.";
             return "Mine dispatch triggered at " + sourceNodeId
-                + (string.IsNullOrEmpty(destNodeId) ? " (destination auto-selected)." : " -> " + destNodeId + ".");
+                + (string.IsNullOrEmpty(destNodeId) ? " (destination auto-selected)." : " -> " + destNodeId + ".")
+                + ForeignFeeNote(owner, sourceNode);
+        }
+
+        /// <summary>" Extraction fee: N% of the ore's value, paid to [TAG]." for another faction's
+        /// deposit at its owner's current price; empty for one's own.</summary>
+        private string ForeignFeeNote(FactionState miner, SpatialNode source)
+        {
+            if (miner == null || !ForeignMining.IsForeign(source, miner.Tag)) return "";
+            FactionState depositOwner = ForeignMining.StateOf(_states, source.OwnerFactionTag);
+            double rate = ForeignMining.FeeRate(depositOwner, miner.Tag, _tuning);
+            return " Extraction fee: " + (rate * 100).ToString("0", CultureInfo.InvariantCulture)
+                + "% of the ore's value, paid to [" + source.OwnerFactionTag + "] when the ore is loaded.";
         }
 
         /// <summary>Back-compatible entry point for `!factions station mine auto &lt;hubNodeId&gt;
@@ -4066,6 +4124,64 @@ namespace Factions
         /// <see cref="CanonicaliseItemKey"/>, from the same definition map; null until then.</summary>
         public Func<List<OrderableItem>> ListOrderableItems { get; set; }
 
+        /// <summary>The world's metal yield table (<see cref="MetalYieldTable"/>), built from the
+        /// refinery recipes on first ask; null before the world exists.</summary>
+        public MetalYieldTable EnsureMetalYields()
+        {
+            if (_world == null) return null;
+            if (_world.MetalYields == null)
+                _world.MetalYields = MetalYieldTable.Build(_capRecipes, MachinePhysics.ResolveAll(_tuning));
+            return _world.MetalYields;
+        }
+
+        // The metal yields first: a publish without them holds no metal order's sources.
+        private void PublishStockOrders(FactionState owner)
+        {
+            EnsureMetalYields();
+            StockOrders.Publish(owner, _world);
+        }
+
+        /// <summary>One orderable entry per metal some ore refines to (<c>Metal:Iron</c>), for the
+        /// Stock picker beside <see cref="ListOrderableItems"/>.</summary>
+        public List<OrderableItem> MetalOrderableItems()
+        {
+            var items = new List<OrderableItem>();
+            MetalYieldTable metals = EnsureMetalYields();
+            if (metals == null) return items;
+            foreach (string ingot in metals.Ingots)
+            {
+                string key = MetalYieldTable.MetalKeyOf(ingot);
+                items.Add(new OrderableItem
+                {
+                    Key = key,
+                    Name = key.Substring(MetalYieldTable.Prefix.Length) + " (any source)",
+                    Category = MetalCategory,
+                });
+            }
+            return items;
+        }
+
+        /// <summary>The Stock picker's category for metal orders.</summary>
+        public const string MetalCategory = "Metal (any source)";
+
+        /// <summary>Where a metal order's metal comes from, for the picker's source column.</summary>
+        public string DescribeMetalSource(string metalKey)
+        {
+            MetalYieldTable metals = EnsureMetalYields();
+            if (metals == null) return "no known source";
+            string ingot = MetalYieldTable.IngotOf(metalKey);
+            int ores = metals.SourcesOf(null, ingot).Count - 1;
+            return ingot + " or any of " + ores + (ores == 1 ? " ore" : " ores") + " that refine to it";
+        }
+
+        private static string DescribeMetals(MetalYieldTable metals)
+        {
+            if (metals == null || metals.Ingots.Count == 0) return "none";
+            var names = new List<string>(metals.Ingots.Count);
+            foreach (string ingot in metals.Ingots) names.Add(MetalYieldTable.MetalKeyOf(ingot));
+            return string.Join(", ", names);
+        }
+
         /// <summary>Where each item could come from for <paramref name="owner"/> today, for the item
         /// list (<see cref="StockItemSources"/>).</summary>
         public Dictionary<string, StockItemSource> StockItemSourcesFor(FactionState owner)
@@ -4096,9 +4212,16 @@ namespace Factions
             if (!allStations && !TryResolveOwnedNode(owner, nodeId, out node, out nodeError)) return nodeError;
 
             string itemKey;
-            if (CanonicaliseItemKey == null || !CanonicaliseItemKey(item, out itemKey))
+            if (item.StartsWith(MetalYieldTable.Prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                MetalYieldTable metals = EnsureMetalYields();
+                if (metals == null || !metals.TryResolveMetal(item, out itemKey))
+                    return "'" + item + "' isn't a metal any ore here refines to. Metals: " + DescribeMetals(metals) + ".";
+            }
+            else if (CanonicaliseItemKey == null || !CanonicaliseItemKey(item, out itemKey))
                 return "'" + item + "' isn't an item. Ores, ingots and components take a prefix "
-                    + "(Ore:Iron, Ingot:Iron, Comp:SteelPlate); everything else is its subtype (NATO_25x184mm).";
+                    + "(Ore:Iron, Ingot:Iron, Comp:SteelPlate); everything else is its subtype (NATO_25x184mm). "
+                    + "Metal:Iron asks for iron from any source: the ingot or any ore that refines to it.";
 
             string capError;
             if (!TryReserveStandingOrderSlot(owner, out capError)) return capError;
@@ -4114,7 +4237,7 @@ namespace Factions
                 TargetQuantity = quantity,
             };
             owner.AddStandingOrder(order);
-            StockOrders.Publish(owner, _world);
+            PublishStockOrders(owner);
             Flush();
             _log.Write("STANDING_ORDER_ADDED_BY_PLAYER " + owner.Tag + " " + order.Id + " kind=Stock node="
                        + (allStations ? "ALL" : node.Id) + " item=" + itemKey + " target=" + quantity);
@@ -4834,7 +4957,7 @@ namespace Factions
             if (!TryResolveStandingOrder(owner, orderId, out order, out error)) return error;
 
             owner.RemoveStandingOrder(order);
-            if (order.Kind == StandingOrderKind.Stock) StockOrders.Publish(owner, _world);
+            if (order.Kind == StandingOrderKind.Stock) PublishStockOrders(owner);
             Flush();
             _log.Write("STANDING_ORDER_REMOVED_BY_PLAYER " + owner.Tag + " " + order.Id + " kind=" + order.Kind);
             return "Standing order " + order.Id + " removed.";
@@ -4876,7 +4999,7 @@ namespace Factions
             // Resuming re-arms the scan cursor: a Mine order paused for an hour should scan now, not
             // sit until a NextScanUtc computed before the pause finally comes round.
             if (!paused && order.Kind == StandingOrderKind.Mine && _world != null) order.NextScanUtc = _world.UtcNow;
-            if (order.Kind == StandingOrderKind.Stock) StockOrders.Publish(owner, _world);
+            if (order.Kind == StandingOrderKind.Stock) PublishStockOrders(owner);
             Flush();
             _log.Write("STANDING_ORDER_PAUSED_BY_PLAYER " + owner.Tag + " " + order.Id + " paused=" + paused);
             return "Standing order " + order.Id + (paused ? " paused." : " resumed.");
@@ -4966,10 +5089,12 @@ namespace Factions
             if (_world == null || owner == null) return result;
 
             var owned = new List<SpatialNode>(_world.Graph.OwnedBy(owner.Tag));
+            _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
+            List<SpatialNode> foreign = OperationsManager.ForeignMineableNodes(_states, owner, _world, _tuning);
             foreach (SpatialNode node in owned)
             {
                 int flags = 0;
-                if (OperationsManager.HasMineCatchment(node, owned, _tuning)) flags |= 1;   // MineHub
+                if (OperationsManager.HasMineCatchment(node, owned, _tuning, null, foreign)) flags |= 1;   // MineHub
                 int shipyardLevel;
                 if (node.Capabilities.TryGetValue(NodeCapabilityKind.Shipyard, out shipyardLevel)
                     && shipyardLevel >= 1)
@@ -5210,11 +5335,7 @@ namespace Factions
                     List<SpatialNode> applied = StockOrders.AppliedStations(owner, _world.Graph, order, out target);
                     int shortAt = 0;
                     foreach (SpatialNode station in applied)
-                    {
-                        long have;
-                        station.Inventory.TryGetValue(order.ItemKey, out have);
-                        if (have < target) shortAt++;
-                    }
+                        if (StockOrders.HaveAt(station, order.ItemKey, _world) < target) shortAt++;
                     sb.Append("  short at ").Append(shortAt).Append('/').Append(applied.Count).Append(" stations");
                 }
             }
@@ -5230,8 +5351,7 @@ namespace Factions
                         sb.Append("  (node not held)");
                     else
                     {
-                        long have;
-                        node.Inventory.TryGetValue(order.ItemKey ?? "", out have);
+                        long have = StockOrders.HaveAt(node, order.ItemKey, _world);
                         sb.Append("  have=").Append(have);
                     }
                 }
@@ -5445,7 +5565,8 @@ namespace Factions
             if (factionHint != null)
                 sb.Append("Livery " + entry.FactionHint + ", [" + owner.Tag + "] only: its shipyards choose it for the roles above.");
             else
-                sb.Append("Queue it with: !factions station queue build <nodeId> " + (target.Family ?? prefabId));
+                sb.Append("Queue it from a shipyard's station window: New build... (or in chat: !factions station queue build <nodeId> "
+                          + (target.Family ?? prefabId) + ")");
             return sb.ToString();
         }
 
@@ -6685,9 +6806,36 @@ namespace Factions
             return PendingFleetResolver.TryFindIncomingThreat(_states, nodeId, out action);
         }
 
+        /// <summary>The Guard bounty a station at <paramref name="nodeId"/> offers now, or null when
+        /// nothing is incoming. A pure lookup, as <see cref="TryFindIncomingThreat"/> is.</summary>
+        public NexusBountyOffer GuardBountyOffer(string nodeId)
+        {
+            PendingFleetAction threat;
+            if (nodeId == null || !TryFindIncomingThreat(nodeId, out threat)) return null;
+            SpatialNode node;
+            World.Graph.Nodes.TryGetValue(nodeId, out node);
+            return NexusBountyOffer.For(nodeId, threat, node, World.Tuning, World.UtcNow);
+        }
+
+        /// <summary>The Reinforce-via-Repair contract a station at <paramref name="nodeId"/> offers now,
+        /// paid by <paramref name="factionTag"/>, or null when that faction cannot pay for it.</summary>
+        public NexusRepairOffer RepairOffer(string nodeId, string factionTag)
+        {
+            if (nodeId == null || factionTag == null) return null;
+            SpatialNode node;
+            World.Graph.Nodes.TryGetValue(nodeId, out node);
+            return NexusRepairOffer.For(nodeId, factionTag, World.GetTreasury(factionTag), node, World.Tuning);
+        }
+
+        /// <summary>Whether a fleet with this id is still in flight or standing.</summary>
+        public bool HasPendingFleet(string fleetId)
+        {
+            return PendingFleetResolver.HasPendingFleet(_states, fleetId);
+        }
+
         // ---- Material vector lookups + claim tracking (Slice C player hauling contracts) ------
 
-        // Per-faction caches for the O(n) rebuilds TryMatchHaulSource/TryMatchHaulDemand would
+        // Per-faction caches for the O(n) rebuilds TryMatchHaulSource/HaulOffer would
         // otherwise redo on every single call -- live-confirmed 2026-08-08: vanilla's own
         // per-station contract-board-refill retry loop (CreateContractsForStation) calls
         // GenerateContract synchronously, hundreds of times in one real-time burst (274,233 "Contract
@@ -6742,13 +6890,14 @@ namespace Factions
             return OperationsManager.TryFindSource(factionTag, subTypeId, nodeId, quantity, owned, _world, out vector);
         }
 
-        /// <summary>Source-anchored: does <paramref name="sourceNodeId"/>'s own surplus match any
-        /// outstanding demand elsewhere in the faction? The mirror of <see cref="TryMatchHaulSource"/>
-        /// — used to generate a player Haul contract at a station that currently holds real surplus.</summary>
-        public bool TryMatchHaulDemand(string factionTag, string sourceNodeId, out MaterialVector vector)
+        /// <summary>The Haul contract <paramref name="sourceNodeId"/> offers now, or null; only demands at
+        /// nodes <paramref name="needHere"/> accepts are matched (null accepts any).</summary>
+        public NexusHaulOffer HaulOffer(string factionTag, string sourceNodeId, Func<string, bool> needHere)
         {
-            List<DemandEntry> demands = CachedItemDemands(factionTag);
-            return OperationsManager.TryFindDemand(factionTag, sourceNodeId, demands, _world, out vector);
+            if (factionTag == null || sourceNodeId == null) return null;
+            IItemPriceCatalogue prices = _itemPrices;
+            return NexusHaulOffer.For(factionTag, sourceNodeId, CachedItemDemands(factionTag), needHere, _world,
+                                      key => prices != null ? prices.BasePrice(key) : 0);
         }
 
         /// <summary>Claims/releases a <c>(NodeId, ItemKey)</c> pair on behalf of an accepted player
@@ -7867,6 +8016,7 @@ namespace Factions
                         _log.Write("SENSE_LOST " + st.Tag + " identity=" + lost.IdentityId
                                    + " eid=" + lost.GridEntityId + " reason=no_contacts");
                 st.SensedPlayers.Clear();
+                ObservePlayerSites(st, nowUtc);
                 return;
             }
 
@@ -7899,6 +8049,35 @@ namespace Factions
 
             st.SensedPlayers.Clear();
             st.SensedPlayers.AddRange(_sensedScratch);
+            ObservePlayerSites(st, nowUtc);
+        }
+
+        private readonly PlayerSiteChanges _siteChanges = new PlayerSiteChanges();
+
+        /// <summary>Folds this sweep's sensed set into the faction's remembered player sites and player
+        /// forces. An NPC faction only: a player faction decides nothing on them.</summary>
+        private void ObservePlayerSites(FactionState st, DateTime nowUtc)
+        {
+            if (st.IsPlayerFaction) return;
+            MarkSiteHostility(st);
+            PlayerForceBook.Observe(st.PlayerForces, st.SensedPlayers, _tuning, nowUtc);
+            _siteChanges.Clear();
+            PlayerSiteBook.Observe(st.PlayerSites, st.SensedPlayers, _tuning, nowUtc, _siteChanges);
+            if (!DebugSensing) return;
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            for (int i = 0; i < _siteChanges.Sensed.Count; i++)
+            {
+                PlayerSite site = _siteChanges.Sensed[i];
+                Vec3 p = site.PositionKm;
+                _log.Write("SITE_SENSED " + st.Tag + " site=" + site.SiteId + " owner=" + site.OwnerKey
+                           + " grids=" + site.Grids.Count
+                           + " dps=" + site.DefenceDps.ToString("0", inv)
+                           + " value=" + site.Value.ToString(inv)
+                           + " posKm=" + p.X.ToString("0.###", inv) + "," + p.Y.ToString("0.###", inv) + "," + p.Z.ToString("0.###", inv));
+            }
+            for (int i = 0; i < _siteChanges.Lost.Count; i++)
+                _log.Write("SITE_LOST " + st.Tag + " site=" + _siteChanges.Lost[i].Key.SiteId
+                           + " reason=" + _siteChanges.Lost[i].Value);
         }
 
         /// <summary>Distance to the closest of this faction's sensors, for the trace only. Reported
@@ -8053,11 +8232,13 @@ namespace Factions
             // will therefore never reach the gate that clears its own entry, and expired settle
             // graces for grids that were never asked to leave.
             _rematerialiseAfter.Prune(now);
+            if (_spawnHolds.Count > 0) _spawnHolds.Retain(_spawnPending ?? (_spawnPending = _spawnsInFlight.ContainsKey));
             _combatHolds.Prune(now, TimeSpan.FromMinutes(10));
             _spawnSettle.Prune(now);
             _landedUnseen.Prune(now);
             _unseenLandings.Prune(now);
             PruneChaseBrake(now);
+            RefreshPlayerMotions(now);
             _legOrigins.Prune(now, LegOriginPruneAge);
             if (_spawnSettle.Count == 0 && _settleHeldReported.Count > 0) _settleHeldReported.Clear();
             SweepDepartures(now, isPlayerWithin);
@@ -8218,14 +8399,14 @@ namespace Factions
                         // here — reading them would make a squadron block itself.
                         // A bench scenario is staged to be seen: it is neither held back by this cap
                         // nor counted against a real fleet's.
-                        if (IsCappedSpawnKind(fleet.Kind) && !fleet.IsBench)
+                        if (IsCappedSpawnKind(fleet.Kind) && !fleet.IsBench && fleet.TargetSiteId == null)
                         {
                             bool gridAlreadyActive = false;
                             for (int oi = 0; oi < st.PendingFleets.Count; oi++)
                             {
                                 if (oi == fi) continue;
                                 PendingFleetAction other = st.PendingFleets[oi];
-                                if (other.Kind != fleet.Kind || other.IsBench) continue;
+                                if (other.Kind != fleet.Kind || other.IsBench || other.TargetSiteId != null) continue;
                                 if (other.MaterialisedEntityId > 0
                                     || other.MaterialisedEntityId == PendingFleetAction.SpawningId)
                                 { gridAlreadyActive = true; break; }
@@ -8264,9 +8445,9 @@ namespace Factions
                         // schedule frozen until the step drops or the wait reaches its bound.
                         // Traffic control's presence rule: civilian traffic materialises only inside
                         // the nearest player's share of the budget (FactionRuntime.Presence.cs).
-                        // None of the three holds a fleet a player is within the force radius of: a
-                        // hold shrinks the radius a spawn needs, it does not refuse it.
-                        bool forced = ForcesSpawn(currentPos, isPlayerWithin);
+                        // None of the three holds a fleet a player going after it is within the force
+                        // radius of: a hold shrinks the radius a chase needs, it does not refuse it.
+                        bool forced = ForcesSpawn(fleet, currentPos, isPlayerWithin, now);
                         long ph0 = slowTrace ? Stopwatch.GetTimestamp() : 0;
                         bool queueHeld = !forced && QueueHolds(st, fi, fleet, now);
                         long ph1 = slowTrace ? Stopwatch.GetTimestamp() : 0;
@@ -8303,13 +8484,13 @@ namespace Factions
                         // spawner (SpawningId or live grid), dismiss this duplicate. Without this,
                         // each entry with M=SpawningId independently calls SpawnPrefab — no burst
                         // cap applies in this branch — producing N simultaneous physical grids.
-                        if (IsCappedSpawnKind(fleet.Kind) && !fleet.IsBench)
+                        if (IsCappedSpawnKind(fleet.Kind) && !fleet.IsBench && fleet.TargetSiteId == null)
                         {
                             bool priorSpawnerExists = false;
                             for (int oi = 0; oi < fi; oi++)
                             {
                                 PendingFleetAction prior = st.PendingFleets[oi];
-                                if (prior.Kind != fleet.Kind || prior.IsBench) continue;
+                                if (prior.Kind != fleet.Kind || prior.IsBench || prior.TargetSiteId != null) continue;
                                 if (prior.MaterialisedEntityId > 0
                                     || prior.MaterialisedEntityId == PendingFleetAction.SpawningId)
                                 { priorSpawnerExists = true; break; }
@@ -8337,8 +8518,10 @@ namespace Factions
                         long eid = SpawnFleetGrid(fleet, st.FactionId, now, fleetKey, _escortScratch, out unsupportedKind);
                         if (eid > 0)
                         {
+                            Vec3 landedAt = _spawnHolds.PositionKm(fleetKey, fleet, now, _tuning);
                             _spawnsInFlight.Remove(fleetKey);
                             _meetingSpawnAt.Remove(fleetKey);
+                            _spawnHolds.Release(fleetKey);
                             var updated = fleet;
                             updated.MaterialisedEntityId = eid;
                             updated.EscortEntityIds = _escortScratch.Count > 0 ? new List<long>(_escortScratch) : null;
@@ -8348,7 +8531,7 @@ namespace Factions
                             NoteSpawned(eid, now);
                             _log.Write("SPAWNED " + fleet.LogId + " " + fleet.ActorTag + " kind=" + fleet.Kind
                                        + " eid=" + eid + " escorts=" + _escortScratch.Count);
-                            SendNearbyFleetMessage(fleet.CurrentPosKm(now, _tuning), SpawnMessageFor(fleet), fleetTraffic: true);
+                            SendNearbyFleetMessage(landedAt, SpawnMessageFor(fleet), fleetTraffic: true);
                         }
                         else if (unsupportedKind)
                         {
@@ -8356,6 +8539,7 @@ namespace Factions
                             // does. Left as SpawningId it would cycle through SPAWN_TIMEOUT and back
                             // forever, so it is put down as unmaterialised and reported instead.
                             _spawnsInFlight.Remove(fleetKey);
+                            _spawnHolds.Release(fleetKey);
                             var updated = fleet;
                             updated.MaterialisedEntityId = 0;
                             st.PendingFleets[fi] = updated;
@@ -8364,6 +8548,8 @@ namespace Factions
                         else
                         {
                             var routing = _spawner as VanillaFleetSpawner;
+                            // A fleet held when it was ordered waits where the hold left it.
+                            Vec3 spawnAt = _spawnHolds.PositionKm(fleetKey, fleet, now, _tuning);
 
                             // Still waiting its turn, and no player is near the fleet any more: the grid
                             // would land unseen and be closed at the end of its settle grace, a full
@@ -8373,10 +8559,11 @@ namespace Factions
                             // squadron's hulls land one by one and a fight's are its own; both wait.
                             if (routing != null && !fleet.IsBench && !SpawnsAsSquadron(fleet)
                                 && !_meetingSpawnAt.ContainsKey(fleetKey)
-                                && !isPlayerWithin(fleet.CurrentPosKm(now, _tuning), _tuning.ObservationRadiusKm + DespawnHysteresisKm)
+                                && !isPlayerWithin(spawnAt, _tuning.ObservationRadiusKm + DespawnHysteresisKm)
                                 && routing.WithdrawSpawn(fleetKey))
                             {
                                 _spawnsInFlight.Remove(fleetKey);
+                                _spawnHolds.Release(fleetKey);
                                 var withdrawn = fleet;
                                 withdrawn.MaterialisedEntityId = 0;
                                 st.PendingFleets[fi] = withdrawn;
@@ -8385,8 +8572,8 @@ namespace Factions
                                 continue;
                             }
 
-                            // A player within the force radius is waiting beside it: it goes next.
-                            if (routing != null && ForcesSpawn(fleet.CurrentPosKm(now, _tuning), isPlayerWithin))
+                            // A player going after it is within the force radius: it goes next.
+                            if (routing != null && ForcesSpawn(fleet, spawnAt, isPlayerWithin, now))
                                 routing.PrioritiseSpawn(fleetKey);
 
                             // Waiting in the spawn queue is not a stalled spawn: keep its clock fresh.
@@ -8402,6 +8589,7 @@ namespace Factions
                                 // Spawn stalled (prefab callback never fired) — abandon and retry later.
                                 _spawnsInFlight.Remove(fleetKey);
                                 _meetingSpawnAt.Remove(fleetKey);
+                                _spawnHolds.Release(fleetKey);
                                 var updated = fleet;
                                 updated.MaterialisedEntityId = 0;
                                 st.PendingFleets[fi] = updated;
@@ -8484,6 +8672,7 @@ namespace Factions
                             updated.ForcedRatio = 0.0;
                             updated.ForcedRatioCause = "grid_destroyed";
                             st.PendingFleets[fi] = updated;
+                            RecordHullKill(st, fleet, goneEid, 0, now);
                             _log.Write("FLEET_DESTROYED " + fleet.LogId + " " + fleet.ActorTag + " eid=" + goneEid
                                        + " last_damage=" + lastDamage.Value.ToString("HH:mm:ss")
                                        + " stop=" + fleet.CurrentStopKind
@@ -8987,13 +9176,16 @@ namespace Factions
                                             ? " " + vanillaSpawner.FlightTally(stalledEid) + " " + vanillaSpawner.AnchorTally(stalledEid)
                                             : "");
 
-                                    // A grid still where it began this leg never got under way: it
-                                    // was not wrecked, nothing flew it off its stop. It leaves the
-                                    // world the way a launch give-up does and loses nothing
-                                    // (FAC-500); only a grid that flew and then stopped is debris.
-                                    if (departedKm >= 0 && departedKm < StallDepartureRadiusKm)
+                                    // Stopping is not being wrecked (FAC-500). A grid at rest leaves
+                                    // the world the way a launch give-up does, its measured integrity
+                                    // written into its hull slot, so a damaged hull lands for repair;
+                                    // only one below the surviving-hull floor is debris.
+                                    bool atOrigin = departedKm >= 0 && departedKm < StallDepartureRadiusKm;
+                                    double? stallIntegrity = vanillaSpawner != null ? vanillaSpawner.ReadIntegrity(stalledEid) : null;
+                                    if (!GridLossRule.IsStallDebris(stallIntegrity))
                                     {
-                                        fleet = SettleHulls(fleet, stalledEid, "stalled_at_origin");
+                                        string parkedWhy = atOrigin ? "stalled_at_origin" : "stalled_en_route";
+                                        fleet = SettleHulls(fleet, stalledEid, parkedWhy);
                                         int parkedGrids = _spawner.Despawn(stalledEid);
                                         int parkedEscorts = DespawnEscorts(fleet.EscortEntityIds, out int parkedEscortGrids);
                                         var released = fleet;
@@ -9005,16 +9197,17 @@ namespace Factions
                                         _legOrigins.Forget(stalledEid);
                                         if (!string.IsNullOrEmpty(fleet.FleetId))
                                             _rematerialiseAfter.Arm(fleet.FleetId, now, LaunchGiveUpBackoff);
-                                        _log.Write("FLEET_STALLED_AT_ORIGIN " + fleet.LogId + " " + fleet.ActorTag + " eid=" + stalledEid
+                                        _log.Write((atOrigin ? "FLEET_STALLED_AT_ORIGIN " : "FLEET_STALLED_EN_ROUTE ") + fleet.LogId + " " + fleet.ActorTag + " eid=" + stalledEid
                                                    + " stop=" + fleet.CurrentStopKind
                                                    + " moved=" + (departedKm * 1000.0).ToString("F0", CultureInfo.InvariantCulture) + "m"
+                                                   + " integrity=" + (stallIntegrity.HasValue ? stallIntegrity.Value.ToString("F2", CultureInfo.InvariantCulture) : "?")
                                                    + " speed=" + speedKmPerMin.ToString("F2", CultureInfo.InvariantCulture) + " km/min"
                                                    + " duration=" + duration.ToString("F0", CultureInfo.InvariantCulture) + "s"
                                                    + stallState
                                                    + EscortsToken(parkedEscorts)
                                                    + " closed=" + (parkedGrids + parkedEscortGrids)
                                                    + " -> dematerialised, leg continues abstractly");
-                                        BarFromWaves(released, "stalled_at_origin", now);
+                                        BarFromWaves(released, parkedWhy, now);
                                         continue;
                                     }
 
@@ -9036,6 +9229,7 @@ namespace Factions
                                                + " speed=" + speedKmPerMin.ToString("F2") + " km/min"
                                                + " duration=" + duration.ToString("F0") + "s"
                                                + " moved=" + (departedKm * 1000.0).ToString("F0", CultureInfo.InvariantCulture) + "m"
+                                               + " integrity=" + (stallIntegrity.HasValue ? stallIntegrity.Value.ToString("F2", CultureInfo.InvariantCulture) : "?")
                                                + stallState
                                                + EscortsToken(escortsClosed)
                                                + " closed=" + (stalledGrids + stalledEscortGrids) + " -> force-fail (ratio=0)");
@@ -9192,6 +9386,8 @@ namespace Factions
                 updated.MaterialisedEntityId = PendingFleetAction.SpawningId;
                 st.PendingFleets[fi] = updated;
                 _spawnsInFlight[fleetKey] = now; // keep for timeout tracking only
+                // No hold runs on a pending spawn: one that was holding the fleet keeps it here instead.
+                if (HeldWhenOrdered(fleet.FleetId, now)) _spawnHolds.Hold(fleetKey, fleet.CurrentPosKm(now, _tuning));
                 ProbeSpawnAdmission(fleet, fleetKey, now);
             }
         }
@@ -9199,6 +9395,10 @@ namespace Factions
         /// <summary>Where a fleet about to materialise appears, by fleet key, when it joins a dwell
         /// fight: set as its spawn begins, read by every poll of that spawn, dropped when it lands.</summary>
         private readonly Dictionary<string, Vec3> _meetingSpawnAt = new Dictionary<string, Vec3>(StringComparer.Ordinal);
+
+        /// <summary>Where a fleet that was held when its spawn was ordered waits for it, by fleet key.</summary>
+        private readonly SpawnHoldPositions _spawnHolds = new SpawnHoldPositions();
+        private Func<string, bool> _spawnPending;
 
         /// <summary>Runs <see cref="PendingFleetResolver.BeforeMaterialise"/> for a fleet about to
         /// spawn and records where it should appear: its opponent's grid (or abstract position, or the
@@ -10366,7 +10566,7 @@ namespace Factions
             unsupportedKind = false;
             if (key == null) key = FleetKey(fleet);
             Vec3 pos;
-            if (!_meetingSpawnAt.TryGetValue(key, out pos)) pos = fleet.CurrentPosKm(now, _tuning);
+            if (!_meetingSpawnAt.TryGetValue(key, out pos)) pos = _spawnHolds.PositionKm(key, fleet, now, _tuning);
             // Every kind hands the spawner the hull the dispatch consumed, so the grid a player sees
             // is the ship the faction actually paid for. "" means the fleet named no hull, which is
             // the spawner's cue to fall back to a role lookup.
@@ -10807,6 +11007,7 @@ namespace Factions
                     else swept.MarkHullLost(prefabId);
                     if (lostSlot >= 0 && HasWaveSlots(swept)) WaveSlotRemoved(swept, lostSlot, now);
                     HullDamage.RescaleBands(ref swept, _world.PrefabCatalogue);
+                    if (!taken) RecordHullKill(st, fleet, escortEid, 0, now);
                     _log.Write("ESCORT_LOST " + fleet.LogId + " " + fleet.ActorTag
                                + " eid=" + escortEid + " prefab=" + (prefabId ?? "?")
                                + " remaining=" + escorts.Count
@@ -10859,7 +11060,7 @@ namespace Factions
                     : "A [" + f.ActorTag + "] mining ship is under way to " + (f.TargetNodeId ?? "its destination") + ".";
                 case ActionKind.Raid:
                 case ActionKind.Retaliate:
-                case ActionKind.Conquer: return "A [" + f.ActorTag + "] raiding fleet has launched, bound for " + (f.TargetNodeId ?? "its target") + "!";
+                case ActionKind.Conquer: return "A [" + f.ActorTag + "] raiding fleet has launched, bound for " + (f.TargetNodeId ?? (f.TargetSiteId != null ? "a player base" : "its target")) + "!";
                 case ActionKind.Guard:
                 case ActionKind.Patrol: return "A [" + f.ActorTag + "] patrol has taken to space toward " + (f.TargetNodeId ?? "its post") + ".";
                 case ActionKind.Reinforce: return "A [" + f.ActorTag + "] relief squadron is under way to " + (f.TargetNodeId ?? "its post") + ".";
@@ -10878,7 +11079,7 @@ namespace Factions
                 case ActionKind.Mine:  return "The [" + f.ActorTag + "] mining ship has reached " + (f.TargetNodeId ?? "its stop") + " and is unloading ore.";
                 case ActionKind.Raid:
                 case ActionKind.Retaliate:
-                case ActionKind.Conquer: return "A [" + f.ActorTag + "] raiding fleet has arrived at " + (f.TargetNodeId ?? "its target") + "!";
+                case ActionKind.Conquer: return "A [" + f.ActorTag + "] raiding fleet has arrived at " + (f.TargetNodeId ?? (f.TargetSiteId != null ? "a player base" : "its target")) + "!";
                 case ActionKind.Guard:
                 case ActionKind.Patrol: return "A [" + f.ActorTag + "] patrol has taken up position at " + (f.TargetNodeId ?? "its post") + ".";
                 case ActionKind.Reinforce: return "A [" + f.ActorTag + "] relief squadron has arrived at " + (f.TargetNodeId ?? "its post") + ".";

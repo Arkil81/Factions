@@ -335,6 +335,40 @@ namespace Factions.Core
             else _stockOrderKeeps[factionTag] = keeps;
         }
 
+        /// <summary>What each item refines to, for metal Stock orders. Built from the world's
+        /// refinery recipes by whoever first holds them (<see cref="MetalYieldTable.Build"/>); null
+        /// until then, and a metal order then asks for and holds nothing.</summary>
+        public MetalYieldTable MetalYields { get; set; }
+
+        // faction tag -> node id -> that node's open metal groups. Runtime only, like the keeps.
+        private readonly Dictionary<string, Dictionary<string, List<MetalGroup>>> _metalGroups =
+            new Dictionary<string, Dictionary<string, List<MetalGroup>>>(StringComparer.Ordinal);
+
+        /// <summary>Replaces <paramref name="factionTag"/>'s open metal groups; null or empty clears
+        /// them. Written by <see cref="StockOrders.Publish"/>.</summary>
+        public void SetMetalGroups(string factionTag, Dictionary<string, List<MetalGroup>> byNode)
+        {
+            if (string.IsNullOrEmpty(factionTag)) return;
+            if (byNode == null || byNode.Count == 0) _metalGroups.Remove(factionTag);
+            else _metalGroups[factionTag] = byNode;
+        }
+
+        /// <summary>Whether any faction has an open metal group.</summary>
+        public bool HasMetalGroups { get { return _metalGroups.Count > 0; } }
+
+        /// <summary>The open metal groups of <paramref name="nodeId"/>'s owner at that node; null
+        /// when there are none.</summary>
+        public List<MetalGroup> MetalGroupsAt(string nodeId)
+        {
+            if (_metalGroups.Count == 0 || nodeId == null) return null;
+            SpatialNode node;
+            if (!Graph.Nodes.TryGetValue(nodeId, out node) || node == null || node.OwnerFactionTag == null) return null;
+            Dictionary<string, List<MetalGroup>> byNode;
+            List<MetalGroup> groups;
+            return _metalGroups.TryGetValue(node.OwnerFactionTag, out byNode) && byNode.TryGetValue(nodeId, out groups)
+                ? groups : null;
+        }
+
         /// <summary>Units of <paramref name="itemKey"/> <paramref name="factionTag"/>'s Stock orders
         /// keep at <paramref name="nodeId"/>; 0 when none do.</summary>
         public long StockOrderKeep(string factionTag, string nodeId, string itemKey)
@@ -1054,15 +1088,31 @@ namespace Factions.Core
         /// <see cref="ComputeLedger"/>.</summary>
         private long NodeInventoryValue(SpatialNode n)
         {
-            IItemRegistry reg = Registry;
             long val = 0;
             foreach (var kv in n.Inventory)
-            {
-                if (kv.Value <= 0) continue;
-                ItemKind kind;
-                if (!reg.TryGetItemKind(StripInvKeyPrefix(kv.Key), out kind)) continue;
-                val += ItemCredits.For(kv.Key, kv.Value, Catalogue.CreditValuePer(kind));
-            }
+                val += ItemKeyBookValue(kv.Key, kv.Value);
+            return val;
+        }
+
+        /// <summary><paramref name="units"/> of the inventory key <paramref name="key"/> at market
+        /// price; 0 for a key the registry cannot classify or a non-positive count.</summary>
+        public long ItemKeyBookValue(string key, long units)
+        {
+            ItemKind kind;
+            if (units <= 0 || key == null || Registry == null
+                || !Registry.TryGetItemKind(StripInvKeyPrefix(key), out kind)) return 0;
+            return ItemCredits.For(key, units, Catalogue.CreditValuePer(kind));
+        }
+
+        /// <summary>What goes with a node on any change of hands, at market price: its inventory and the
+        /// components already collected into its build queue.</summary>
+        public long NodeGoodsBookValue(SpatialNode n)
+        {
+            if (n == null) return 0;
+            long val = NodeInventoryValue(n);
+            foreach (BuildQueueEntry e in n.BuildQueue)
+                foreach (var kv in e.Collected)
+                    val += ItemKeyBookValue(kv.Key, kv.Value);
             return val;
         }
 
@@ -1645,6 +1695,7 @@ namespace Factions.Core
         {
             SpatialNode n = Graph.Add(pos, 0.0, id);
             n.OwnerFactionTag = factionTag;
+            n.OwnedSinceUtc = UtcNow;
             n.HoldStrength = 0.5;
             n.LastReinforcedUtc = UtcNow;
             n.Zone = zone;
@@ -3180,6 +3231,7 @@ namespace Factions.Core
                            : !NeutralFaction.IsClaimableBy(n, factionTag, UtcNow)) return false;
 
             n.OwnerFactionTag = factionTag;
+            n.OwnedSinceUtc = UtcNow;
             n.HoldStrength = 0.45;
             n.LastReinforcedUtc = UtcNow;
             n.ShipyardPaused = false;   // a pause is the previous owner's decision, not the node's
@@ -3429,6 +3481,11 @@ namespace Factions.Core
         /// (<see cref="FleetTrespass"/>). Set by the host from its runtime switch before each pass; a
         /// fixture sets it directly. Off by default.</summary>
         public bool FleetTrespassOn;
+
+        /// <summary>Whether a Mine trip may work a deposit another faction owns, for a fee
+        /// (<see cref="ForeignMining"/>). Set by the host from its runtime switch before each
+        /// Operations and arrivals pass; on by default, so the sim and fixtures run with it.</summary>
+        public bool ForeignMiningOn = true;
 
         /// <summary>The faction roster route pricing reads relations and personalities from
         /// (<see cref="TransitRisk"/>). Set by the host beside <see cref="FleetTrespassOn"/>; null leaves
@@ -3721,6 +3778,7 @@ namespace Factions.Core
 
             string victim = n.OwnerFactionTag;
             n.OwnerFactionTag = factionTag;
+            n.OwnedSinceUtc = UtcNow;
             n.HoldStrength = Tuning.ConquerCapturedHoldStrength;
             n.Threat = Tuning.ConquerCapturedThreat;
             n.LastReinforcedUtc = UtcNow;
@@ -3748,6 +3806,34 @@ namespace Factions.Core
         /// Inventory travels with the node, as it does on every change of hands.</para></summary>
         public string RestoreNode(string factionTag, string nodeId, FactionState priorOwner)
         {
+            return TransferWhole(factionTag, nodeId, priorOwner);
+        }
+
+        /// <summary>Sells <paramref name="nodeId"/> to <paramref name="buyerTag"/> for
+        /// <paramref name="price"/> credits and returns who held it, or null when nothing changed. The
+        /// transfer is <see cref="RestoreNode"/>'s -- ground its owner gave up, not ground it lost -- and
+        /// the seller is paid (<see cref="Earn"/>) and stops selling for
+        /// <see cref="FactionTuning.NodeSaleCooldownHours"/>. Standing is not touched.
+        ///
+        /// <para>The caller states the precondition (<see cref="NodePurchasePricing.Quote"/>) and has
+        /// already taken the buyer's money: this neither checks nor charges the buyer.</para>
+        ///
+        /// <para>See docs/economy-territory.md → "Buying a node — the peaceful conquest".</para></summary>
+        public string SellNode(string buyerTag, string nodeId, FactionState seller, long price)
+        {
+            SpatialNode n;
+            if (seller == null || buyerTag == null || nodeId == null
+                || !Graph.Nodes.TryGetValue(nodeId, out n)
+                || !string.Equals(n.OwnerFactionTag, seller.Tag, StringComparison.Ordinal)) return null;
+            string prior = TransferWhole(buyerTag, nodeId, seller);
+            if (prior == null) return null;
+            if (price > 0) Earn(seller.Tag, price);
+            seller.NodeSaleCooldownUntilUtc = UtcNow.AddHours(Math.Max(0.0, Tuning.NodeSaleCooldownHours));
+            return prior;
+        }
+
+        private string TransferWhole(string factionTag, string nodeId, FactionState priorOwner)
+        {
             SpatialNode n;
             if (factionTag == null || nodeId == null
                 || !Graph.Nodes.TryGetValue(nodeId, out n)
@@ -3756,6 +3842,7 @@ namespace Factions.Core
 
             string prior = n.OwnerFactionTag;
             n.OwnerFactionTag = factionTag;
+            n.OwnedSinceUtc = UtcNow;
             if (prior != NeutralFaction.Tag)
                 HullRelocation.Evacuate(this, priorOwner, prior, n, _shipEvacuations);
             n.HoldStrength = 1.0;

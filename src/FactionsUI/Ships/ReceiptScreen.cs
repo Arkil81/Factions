@@ -86,10 +86,10 @@ internal sealed class ReceiptScreen : MyGuiScreenBase
         };
         table.SetCustomColumnWidths(new float[Columns] { 0.34f, 0.15f, 0.12f, 0.17f, 0.22f });
         table.SetColumnName(0, new StringBuilder("Item"));
-        table.SetColumnName(1, new StringBuilder(_gas ? "Tanks" : "Guns"));
+        table.SetColumnName(1, new StringBuilder(_gas ? "Tanks" : "Magazines"));
         table.SetColumnName(2, new StringBuilder("Cargo"));
-        table.SetColumnName(3, new StringBuilder(_gas ? "Per 1,000 L" : "Each"));
-        table.SetColumnName(4, new StringBuilder("Credits"));
+        table.SetColumnName(3, new StringBuilder(_gas ? "Per 1,000 L (cr)" : "Each (cr)"));
+        table.SetColumnName(4, new StringBuilder("Cost (cr)"));
 
         long total = 0;
         foreach (WireReceiptLine line in _lines)
@@ -106,9 +106,10 @@ internal sealed class ReceiptScreen : MyGuiScreenBase
         Controls.Add(table);
         y += table.Size.Y + 0.015f;
 
-        AddLabel(new Vector2(left, y), "Total charged: " + Num(total) + " cr", 0.85f);
+        // Refuel and rearm are paid from the player's own wallet, not the faction account (SVC-22).
+        AddLabel(new Vector2(left, y), "Total charged to your wallet: " + Num(total) + " cr", 0.85f);
         y += 0.035f;
-        AddLabel(new Vector2(left, y), "Balance now: " + Num(_balanceAfter) + " cr", 0.75f);
+        AddLabel(new Vector2(left, y), "Wallet balance now: " + Num(_balanceAfter) + " cr", 0.75f);
         y += 0.04f;
 
         if (_notes.Length > 0)

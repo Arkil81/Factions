@@ -138,9 +138,9 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
             new float[CapabilityColumns] { 0.29f, 0.10f, 0.14f, 0.09f, 0.09f, 0.29f });
         _capabilities.SetColumnName(0, new StringBuilder("Capability"));
         _capabilities.SetColumnName(1, new StringBuilder("Level"));
-        _capabilities.SetColumnName(2, new StringBuilder("Cost"));
+        _capabilities.SetColumnName(2, new StringBuilder("Cost (cr)"));
         _capabilities.SetColumnName(3, new StringBuilder("Auto"));
-        _capabilities.SetColumnName(4, new StringBuilder("Prio"));
+        _capabilities.SetColumnName(4, new StringBuilder("Priority"));
         _capabilities.SetColumnName(5, new StringBuilder("Status"));
         _capabilities.ItemSelected += OnCapabilitySelected;
         Controls.Add(_capabilities);
@@ -263,7 +263,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         WireNodeDetail detail = component.Detail;
         if (!detail.Exists)
         {
-            WriteUnavailable("This station is no longer on the server's map.");
+            WriteUnavailable(NodeDetailComponent.NotOnMapText);
             return;
         }
         if (!detail.Owned)
@@ -273,7 +273,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         }
         if (!detail.HasStation)
         {
-            WriteUnavailable("Nothing can be installed until this claim has a founded station.");
+            WriteUnavailable("Nothing can be installed until a station is founded on this node.");
             return;
         }
 
@@ -305,7 +305,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         {
             WireNodeCapabilityOption o = options[i];
             var row = new MyGuiControlTable.Row(o);
-            row.AddCell(new MyGuiControlTable.Cell(o.Cap));
+            row.AddCell(new MyGuiControlTable.Cell(UiText.Capability(o.Cap), null, UiText.CapabilityPurpose(o.Cap)));
             row.AddCell(new MyGuiControlTable.Cell(o.Level + "/" + o.MaxLevel));
             row.AddCell(new MyGuiControlTable.Cell(CostText(o)));
             row.AddCell(new MyGuiControlTable.Cell(o.Reserved ? "on" : "off"));
@@ -344,11 +344,13 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
             return;
         }
 
-        AppendLine(selected.Cap);
-        AppendLine("Installed here: " + selected.Level + " of " + selected.MaxLevel);
+        AppendLine(UiText.Capability(selected.Cap));
+        string purpose = UiText.CapabilityPurpose(selected.Cap);
+        if (purpose.Length > 0) AppendLine(purpose);
+        AppendLine("Installed here: level " + selected.Level + " of " + selected.MaxLevel);
         AppendLine("");
         AppendLine(LongStatus(selected));
-        if (selected.Cost > 0) AppendLine("Cost: " + selected.Cost + " credits");
+        if (selected.Cost > 0) AppendLine("Cost: " + UiText.Credits(selected.Cost));
         AppendLine("");
         AppendLine("Auto-invest: " + (selected.Reserved ? "on" : "off"));
         AppendLine(selected.Reserved
@@ -399,7 +401,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
             && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
                < NodeDetailComponent.CommandMessageSeconds)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
+            _status.Text = OneLine(PlaceNames.InText(component.LastCommandMessage));
             return;
         }
 
@@ -409,7 +411,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         for (int i = 0; i < options.Length; i++)
             if (options[i].Block == (byte)WireDevelopBlock.None) ready++;
         _status.Text = ready + " of " + options.Length + " installable now   -   updated "
-                       + age + "s ago";
+                       + UiText.Ago(age);
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -425,9 +427,21 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         RefreshButtons();
     }
 
+    /// <summary>An install spends the treasury and cannot be taken back, so it is asked first with
+    /// the cost and what the capability does (STN-2).</summary>
     private void OnInstallClicked(MyGuiControlButton button)
     {
-        Send(WireNodeCommand.Develop, 0);
+        WireNodeCapabilityOption selected;
+        if (!TryGetSelected(out selected)) return;
+        string cap = selected.Cap;
+        Confirm.Ask("Install " + cap,
+            ConfirmText.InstallBody(cap, selected.Level, selected.MaxLevel, selected.Cost,
+                Confirm.TreasuryBalance(), CapabilityText.Describe(cap)),
+            "Install", delegate
+            {
+                NodeDetailComponent component = NodeDetailComponent.Instance;
+                if (component != null) component.SendCommand(WireNodeCommand.Develop, cap, 0);
+            });
     }
 
     private void OnReserveClicked(MyGuiControlButton button)
@@ -476,10 +490,18 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
 
     // ---- Formatting ---------------------------------------------------------------------------
 
+    /// <summary>An inventory key ("Comp:SteelPlate") by its item name; a material class with no
+    /// colon ("ProcessedGood") spelled as words.</summary>
+    private static string StockName(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return "";
+        return key.IndexOf(':') > 0 ? ItemNames.Describe(key) : UiText.Sentence(key).ToLowerInvariant();
+    }
+
     private static string CostText(WireNodeCapabilityOption option)
     {
         // Zero is not free: the gate stops before it resolves a price, so there is no cost to show.
-        return option.Cost > 0 ? option.Cost.ToString() : "-";
+        return option.Cost > 0 ? UiText.Number(option.Cost) : "-";
     }
 
     private static string ShortStatus(WireNodeCapabilityOption option)
@@ -488,10 +510,10 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         {
             case WireDevelopBlock.None:                return "Ready";
             case WireDevelopBlock.AtMaxLevel:          return "At max";
-            case WireDevelopBlock.PrerequisiteMissing: return "Needs " + option.BlockKey;
+            case WireDevelopBlock.PrerequisiteMissing: return "Needs " + UiText.Capability(option.BlockKey);
             case WireDevelopBlock.InsufficientTreasury:
-                return "Short " + (option.BlockNeed - option.BlockHave) + " cr";
-            case WireDevelopBlock.InsufficientStock:   return "Short " + option.BlockKey;
+                return "Short " + UiText.Credits(option.BlockNeed - option.BlockHave);
+            case WireDevelopBlock.InsufficientStock:   return "Short of " + StockName(option.BlockKey);
             case WireDevelopBlock.NotFounded:          return "No station";
             default:                                   return "";
         }
@@ -506,18 +528,18 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
             case WireDevelopBlock.AtMaxLevel:
                 return "Already at this capability's ceiling here.";
             case WireDevelopBlock.PrerequisiteMissing:
-                return "Needs " + option.BlockKey + " installed somewhere in your faction's network "
+                return "Needs " + UiText.Capability(option.BlockKey) + " installed at one of your faction's nodes "
                        + "first - not necessarily at this station.";
             case WireDevelopBlock.InsufficientTreasury:
-                return "Treasury is short " + (option.BlockNeed - option.BlockHave) + " credits: "
-                       + "the install costs " + option.BlockNeed + " and your faction holds "
-                       + option.BlockHave + ".";
+                return "Treasury is short " + UiText.Credits(option.BlockNeed - option.BlockHave) + ": "
+                       + "the install costs " + UiText.Credits(option.BlockNeed) + " and your faction holds "
+                       + UiText.Credits(option.BlockHave) + ".";
             case WireDevelopBlock.InsufficientStock:
-                return "Needs " + (option.BlockNeed - option.BlockHave) + " more " + option.BlockKey
-                       + ": the install wants " + option.BlockNeed + " and your faction holds "
-                       + option.BlockHave + " across every station.";
+                return "Needs " + UiText.Number(option.BlockNeed - option.BlockHave) + " more "
+                       + StockName(option.BlockKey) + ": the install wants " + UiText.Number(option.BlockNeed)
+                       + " and your faction holds " + UiText.Number(option.BlockHave) + " across every station.";
             case WireDevelopBlock.NotFounded:
-                return "This claim has no founded station to install into.";
+                return "This node has no station to install into yet.";
             default:
                 return "";
         }

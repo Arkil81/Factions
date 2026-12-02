@@ -2,7 +2,6 @@
 using Sandbox.Graphics.GUI;
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using System.Text;
 using FactionsUI.Settings.Tools;
 using VRage.Game;
@@ -76,7 +75,8 @@ internal class KeybindAttribute : Attribute, IElement
             toolTip: Description)
         {
             VisualStyle = MyGuiControlButtonStyleEnum.ControlSetting,
-            UserData = new ControlButtonData(control, MyGuiInputDeviceEnum.Keyboard),
+            UserData = new ControlButtonData(control, MyGuiInputDeviceEnum.Keyboard,
+                                             Tools.Tools.GetLabelOrDefault(name, Label), ctrl, alt, shift),
         };
 
         return new List<Control>()
@@ -98,40 +98,39 @@ internal class KeybindAttribute : Attribute, IElement
     {
         public readonly MyControl Control;
         public readonly MyGuiInputDeviceEnum Device;
+        public readonly string Label;
+        public readonly MyGuiControlCheckbox Ctrl;
+        public readonly MyGuiControlCheckbox Alt;
+        public readonly MyGuiControlCheckbox Shift;
 
-        public ControlButtonData(MyControl control, MyGuiInputDeviceEnum device)
+        public ControlButtonData(MyControl control, MyGuiInputDeviceEnum device, string label,
+                                 MyGuiControlCheckbox ctrl, MyGuiControlCheckbox alt, MyGuiControlCheckbox shift)
         {
             Control = control;
             Device = device;
+            Label = label;
+            Ctrl = ctrl;
+            Alt = alt;
+            Shift = shift;
         }
     }
 
+    /// <summary>Opens the plugin's own capture box, which records the key with its modifiers and never
+    /// frees a game control. See <see cref="KeyCaptureScreen"/>.</summary>
     private void OnRebindClick(MyGuiControlButton button)
     {
         var userData = (ControlButtonData)button.UserData;
-        var messageText = MyCommonTexts.AssignControlKeyboard;
-        if (userData.Device == MyGuiInputDeviceEnum.Mouse)
-            messageText = MyCommonTexts.AssignControlMouse;
-
-        // KEEN!!! MyGuiScreenOptionsMouseKeyboard.MyGuiControlAssignKeyMessageBox is PRIVATE!
-        var screenClass = typeof(MyGuiScreenOptionsMouseKeyboard).GetNestedType(
-            "MyGuiControlAssignKeyMessageBox",
-            BindingFlags.NonPublic);
-
-        var editBindingDialog = (MyGuiScreenBase)Activator.CreateInstance(
-            screenClass,
-            BindingFlags.CreateInstance,
-            null,
-            new object[]
-            {
-                userData.Device,
-                userData.Control,
-                messageText
-            },
-            null);
-
-        editBindingDialog.Closed += (s, isUnloading) => StoreControl(button);
-        MyGuiSandbox.AddScreen(editBindingDialog);
+        MyGuiSandbox.AddScreen(new KeyCaptureScreen(userData.Label, captured =>
+        {
+            // Only this row's private MyControl is set: it exists to name the key on the button and
+            // is not one of the game's controls.
+            userData.Control.SetControl(userData.Device, captured.Key);
+            propertySetter(captured);
+            userData.Ctrl.IsChecked = captured.Ctrl;
+            userData.Alt.IsChecked = captured.Alt;
+            userData.Shift.IsChecked = captured.Shift;
+            StoreControl(button);
+        }));
     }
 
     private void OnUnbindClick(MyGuiControlButton button)

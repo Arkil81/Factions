@@ -348,7 +348,7 @@ namespace Factions
             if (r.Id == 0) return;
             Asked asked = _pending.Take(r.Id);
             if (asked == null || asked.Block || asked.Steam == 0) return;
-            _uplink.Send(asked.Steam, FactionsWire.WriteWingCommandResult(r.Ok, asked.Command, r.Message ?? ""));
+            _uplink.Send(asked.Steam, FactionsWire.WriteWingCommandResult(r.Ok, asked.Command, UiText.GuiReply(r.Message ?? "")));
         }
 
         /// <summary>Lapses unanswered commands and refreshes the readings of every order standing.

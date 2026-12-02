@@ -70,7 +70,10 @@ namespace Factions.Core
     /// without string-sniffing.</summary>
     public enum PlayerMineResult
     {
-        Ok, SourceNotFound, SourceNotOwned, SourceNotMineable, DestNotFound, DestNotOwned, OnCooldown, InvalidOreWeights
+        Ok, SourceNotFound, SourceNotOwned, SourceNotMineable, DestNotFound, DestNotOwned, OnCooldown, InvalidOreWeights,
+        /// <summary>The source belongs to a faction that does not let this one mine it
+        /// (<see cref="ForeignMining.IsOpenTo"/>): hostile or embargoed, either way round.</summary>
+        SourceClosed
     }
 
     /// <summary>Real outcome of a <see cref="OperationsManager.DispatchMine"/> attempt, once
@@ -332,6 +335,7 @@ namespace Factions.Core
 
         public void Tick(IList<FactionState> states, WorldModel world, FactionTuning tuning, List<string> log)
         {
+            _roster = states;
             _lastTelemetry = new OperationsTickTelemetry();
             FuelMarket.RefreshHolds(states, world, tuning);
             foreach (FactionState st in states)
@@ -518,6 +522,9 @@ namespace Factions.Core
                     foreach (DemandEntry d in itemEntry.Value)
                     {
                         if (d.NodeId == null) continue;
+                        // A delivery of a metal order's sibling is in flight: this row waits for it
+                        // whole, and publishes no remainder for trade to fill beside it.
+                        if (MetalOrders.SiblingClaimed(world, d.NodeId, subTypeId, inFlightHaulPairs)) continue;
                         if (!inFlightHaulPairs.Contains((d.NodeId, subTypeId))) pending.Add(d);
                         else (flying ?? (flying = new List<DemandEntry>())).Add(d);
                     }
@@ -547,6 +554,7 @@ namespace Factions.Core
                 foreach (StandingExtractionOrder order in extractionOrders)
                     ScanExtractionOrder(st, order, minePass, ownedNodes, ctx, world, tuning, context, allowMineBootstrap);
 
+                pendingVectors = MetalOrders.DropSiblingVectors(world, pendingVectors, null);
                 SortByUrgency(pendingVectors);
                 var pool = new HaulVectorPool(pendingVectors, tuning);
                 matchStopwatch.Restart();
@@ -3587,9 +3595,10 @@ namespace Factions.Core
             FactionTickContext context, WorldModel world, FactionTuning tuning, HashSet<string> doctrinePrefabs,
             List<SpatialNode> hullNodes = null)
         {
-            SpatialNode excludeNode = null;
-            foreach (SpatialNode n in ownedNodes)
-                if (n.Id == excludeNodeId) { excludeNode = n; break; }
+            // From the graph, not the estate: a foreign deposit is the source the hull flies to.
+            SpatialNode excludeNode;
+            if (excludeNodeId == null || !world.Graph.Nodes.TryGetValue(excludeNodeId, out excludeNode))
+                excludeNode = null;
 
             var found = new MineAlternate();
             double blockedDist = double.MaxValue;
@@ -3822,14 +3831,23 @@ namespace Factions.Core
                 context.HardestGravityByAnchor[destNode.Id] = hardest;
             }
             SpatialNode viaNode = MineTargeting.ChallengeIncumbent(hardest.Key, hardest.Value, sourceNode, world.Planets);
-            StageFallback(context, factionTag, "Mine", shipyardNodeId ?? sourceNode.Id, destNode.Id,
-                1, viaNode.Id);
+            // With no shipyard, the demand stands at the source as it always has -- unless the source is
+            // another faction's, where this faction can build nothing; then at its own destination.
+            string fallbackNodeId = shipyardNodeId
+                ?? (ForeignMining.IsForeign(sourceNode, factionTag) ? destNode.Id : sourceNode.Id);
+            StageFallback(context, factionTag, "Mine", fallbackNodeId, destNode.Id, 1, viaNode.Id);
         }
 
         /// <summary>Per-(faction, deposit) last logged Mine block reason. Log-on-change dedup only:
         /// an order re-attempts a blocked deposit every ops cycle, and an unchanged block reason must not
         /// re-log each time. Unstaged manager state -- a guard-discarded staged cycle can consume one
         /// transition (one suppressed re-log), never affect a dispatch.</summary>
+        /// <summary>Every faction, as the last <see cref="Tick"/>, <see cref="TryAdvance"/> or
+        /// <see cref="TriggerPlayerMine"/> was handed it: whose deposits a Mine trip may work, and at
+        /// what fee (<see cref="ForeignMining"/>). Null until the first of them runs, which leaves
+        /// every foreign deposit closed.</summary>
+        private IList<FactionState> _roster;
+
         private readonly Dictionary<string, string> _lastMineBlockSignature =
             new Dictionary<string, string>(StringComparer.Ordinal);
 
@@ -3996,8 +4014,12 @@ namespace Factions.Core
             // not whichever hull happens to be standing on the deposit (FAC-395). The hull at the
             // source keeps the trip on a tie: it is the nearest, and it needs no pickup leg.
             HashSet<string> doctrinePrefabs = MineDoctrinePrefabs(st, cat);
-            MineHull local;
-            bool hasLocal = BestMineHullAt(ctx, cat, sourceNode.Id, route, null, doctrinePrefabs, out local);
+            // The hulls parked at someone else's deposit are theirs: a foreign trip always flies in
+            // from one of this faction's own nodes.
+            bool foreignSource = ForeignMining.IsForeign(sourceNode, factionTag);
+            MineHull local = default(MineHull);
+            bool hasLocal = !foreignSource
+                && BestMineHullAt(ctx, cat, sourceNode.Id, route, null, doctrinePrefabs, out local);
             MineAlternate alt = FindMineAlternateShipNode(sourceNode.Id, ownedNodes, route, ctx,
                 cat, context, world, tuning, doctrinePrefabs, hullNodes);
             // Only a strictly better hull is fetched: on doctrine and rate alike the one already at
@@ -4006,7 +4028,7 @@ namespace Factions.Core
                 && (!hasLocal
                     || (alt.Hull.Doctrine != local.Doctrine ? alt.Hull.Doctrine : alt.Hull.Score > local.Score));
 
-            if (!fetch)
+            if (!fetch && !foreignSource)
             {
                 string prefabId = hasLocal ? local.PrefabId : null;
                 int consumed = hasLocal ? ctx.ConsumeShipPrefab(sourceNode.Id, local.PrefabId, 1) : 0;
@@ -4320,8 +4342,14 @@ namespace Factions.Core
             SpatialNode sourceNode;
             if (string.IsNullOrEmpty(sourceNodeId) || !world.Graph.Nodes.TryGetValue(sourceNodeId, out sourceNode))
                 return PlayerMineResult.SourceNotFound;
-            if (!string.Equals(sourceNode.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase))
-                return PlayerMineResult.SourceNotOwned;
+            bool foreignSource = !string.Equals(sourceNode.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase);
+            if (foreignSource)
+            {
+                FactionState sourceOwner = world.ForeignMiningOn
+                    ? ForeignMining.StateOf(_roster, sourceNode.OwnerFactionTag) : null;
+                if (sourceOwner == null) return PlayerMineResult.SourceNotOwned;
+                if (!ForeignMining.IsOpenTo(sourceOwner, st, tuning)) return PlayerMineResult.SourceClosed;
+            }
             if (!NodeContent.IsMineable(sourceNode))
                 return PlayerMineResult.SourceNotMineable;
 
@@ -4354,8 +4382,9 @@ namespace Factions.Core
             // allowBootstrap is true only for an NPC extraction order whose faction owns no drill
             // (MineBootstrapAllowed): the bootstrap mint creates matter, and a player-triggered or
             // standing Mine order must never be able to conjure ore out of a fleet it does not have.
+            // Nor from someone else's deposit: the mint has no Mine stop to charge a fee at.
             dispatchOutcome = DispatchMine(st, sourceNode, destNode, targetWeights, 0, ownedNodes, ctx, world, tuning, context,
-                allowBootstrap && !st.IsPlayerFaction, orderTag, hullNodes);
+                allowBootstrap && !st.IsPlayerFaction && !foreignSource, orderTag, hullNodes);
             return PlayerMineResult.Ok;
         }
 
@@ -4399,8 +4428,9 @@ namespace Factions.Core
         /// returned the exact same generic success message before this distinction existed).</summary>
         public PlayerMineResult TriggerPlayerMine(WorldModel world, FactionTuning tuning, FactionState state,
             string sourceNodeId, string destNodeId, Dictionary<string, double> requestedWeights, List<string> log,
-            out MineDispatchOutcome dispatchOutcome)
+            out MineDispatchOutcome dispatchOutcome, IList<FactionState> roster = null)
         {
+            if (roster != null) _roster = roster;
             var ctx = new LiveOperationsExecutionContext(world, state, log);
             var context = new FactionTickContext();
             PlayerMineResult result = TryFireMine(state, sourceNodeId, destNodeId, requestedWeights, null, ctx, world, tuning, context, out dispatchOutcome);
@@ -4427,12 +4457,29 @@ namespace Factions.Core
         /// and is bounded by its target rate, not by a slot count the filter could shrink.</para></summary>
         private static List<SpatialNode> FindMineCatchment(SpatialNode hub, List<SpatialNode> ownedNodes,
             FactionTuning tuning, Dictionary<string, double> requestedWeights, IItemRegistry registry,
-            bool yieldingOnly = false)
+            bool yieldingOnly = false, List<SpatialNode> foreignNodes = null)
+        {
+            List<SpatialNode> result = ScoreMineCatchment(hub, ownedNodes, tuning, requestedWeights, registry,
+                yieldingOnly, true);
+            // Another faction's deposits follow this faction's own, each set richest first: a fee is
+            // paid only for ground the estate cannot work itself right now.
+            if (foreignNodes != null && foreignNodes.Count > 0)
+                result.AddRange(ScoreMineCatchment(hub, foreignNodes, tuning, requestedWeights, registry,
+                    yieldingOnly, false));
+            return result;
+        }
+
+        /// <summary><see cref="FindMineCatchment"/>'s ranking over one candidate set.
+        /// <paramref name="checkMembership"/> is false for a set already filtered by
+        /// <see cref="IsMineCatchmentMember"/> (<see cref="ForeignMineableNodes"/>).</summary>
+        private static List<SpatialNode> ScoreMineCatchment(SpatialNode hub, List<SpatialNode> candidates,
+            FactionTuning tuning, Dictionary<string, double> requestedWeights, IItemRegistry registry,
+            bool yieldingOnly, bool checkMembership)
         {
             var scored = new List<MineCandidate>();
-            foreach (SpatialNode n in ownedNodes)
+            foreach (SpatialNode n in candidates)
             {
-                if (!IsMineCatchmentMember(n, tuning, registry)) continue;
+                if (checkMembership && !IsMineCatchmentMember(n, tuning, registry)) continue;
                 double dist = n.Position.DistanceTo(hub.Position);
                 if (tuning.MineSearchRadiusKm > 0 && dist > tuning.MineSearchRadiusKm) continue;
                 double score = MineTargeting.SelectionScore(n, tuning, requestedWeights, registry);
@@ -4474,11 +4521,35 @@ namespace Factions.Core
         /// player-facing surface can offer only hubs that would actually do something, using the
         /// same catchment rule the scan itself applies rather than a second guess at it.</summary>
         public static bool HasMineCatchment(SpatialNode hub, List<SpatialNode> ownedNodes, FactionTuning tuning,
-            IItemRegistry registry = null)
+            IItemRegistry registry = null, List<SpatialNode> foreignNodes = null)
         {
             if (hub == null || ownedNodes == null) return false;
             // Null weights: membership does not depend on them, only the returned order does.
-            return FindMineCatchment(hub, ownedNodes, tuning, null, registry).Count > 0;
+            return FindMineCatchment(hub, ownedNodes, tuning, null, registry, false, foreignNodes).Count > 0;
+        }
+
+        /// <summary>The mineable deposits other factions own that <paramref name="st"/> may work
+        /// (<see cref="ForeignMining.IsOpenTo"/>), anywhere in the world: the tail of every catchment
+        /// it builds. Empty while <see cref="WorldModel.ForeignMiningOn"/> is off or with no roster.
+        /// One pass over the graph, with the open-or-closed answer cached per owner.</summary>
+        public static List<SpatialNode> ForeignMineableNodes(IList<FactionState> roster, FactionState st,
+            WorldModel world, FactionTuning tuning)
+        {
+            var result = new List<SpatialNode>();
+            if (roster == null || st == null || world == null || !world.ForeignMiningOn) return result;
+            var openByOwner = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            foreach (SpatialNode n in world.Graph.Nodes.Values)
+            {
+                if (!ForeignMining.IsForeign(n, st.Tag) || !NodeContent.IsMineable(n)) continue;
+                bool open;
+                if (!openByOwner.TryGetValue(n.OwnerFactionTag, out open))
+                {
+                    open = ForeignMining.IsOpenTo(ForeignMining.StateOf(roster, n.OwnerFactionTag), st, tuning);
+                    openByOwner[n.OwnerFactionTag] = open;
+                }
+                if (open && IsMineCatchmentMember(n, tuning, world.Registry)) result.Add(n);
+            }
+            return result;
         }
 
         /// <summary>Counts this faction's own in-flight Mine fleets already headed toward
@@ -4606,6 +4677,17 @@ namespace Factions.Core
             private List<SpatialNode> _mineHullNodes;
             private List<SpatialNode> _mineableNodes;
             private Dictionary<string, double[]> _scoresByOre;
+            private List<SpatialNode> _foreignNodes;
+            private Dictionary<string, double[]> _foreignScoresByOre;
+
+            /// <summary><see cref="ForeignMineableNodes"/>, once per pass. Relations and ownership
+            /// move between passes, not within one.</summary>
+            internal List<SpatialNode> ForeignNodes(IList<FactionState> roster, FactionState st, WorldModel world,
+                FactionTuning tuning)
+            {
+                if (_foreignNodes == null) _foreignNodes = ForeignMineableNodes(roster, st, world, tuning);
+                return _foreignNodes;
+            }
 
             /// <summary>The owned nodes that held an idle Mine hull when the pass first asked, in
             /// <paramref name="ownedNodes"/> order. A superset of the nodes holding one at any later
@@ -4632,7 +4714,7 @@ namespace Factions.Core
             /// Same members, same order.</summary>
             internal List<SpatialNode> ExtractionCatchment(SpatialNode hub, string oreKey,
                 Dictionary<string, double> weights, List<SpatialNode> ownedNodes, FactionTuning tuning,
-                IItemRegistry registry)
+                IItemRegistry registry, List<SpatialNode> foreignNodes = null)
             {
                 if (_mineableNodes == null)
                 {
@@ -4640,21 +4722,33 @@ namespace Factions.Core
                     foreach (SpatialNode n in ownedNodes)
                         if (IsMineCatchmentMember(n, tuning, registry)) _mineableNodes.Add(n);
                     _scoresByOre = new Dictionary<string, double[]>(StringComparer.Ordinal);
+                    _foreignScoresByOre = new Dictionary<string, double[]>(StringComparer.Ordinal);
                 }
+                List<SpatialNode> result = RankByOre(hub, oreKey, weights, _mineableNodes, _scoresByOre, tuning, registry);
+                // Own deposits first, as in FindMineCatchment.
+                if (foreignNodes != null && foreignNodes.Count > 0)
+                    result.AddRange(RankByOre(hub, oreKey, weights, foreignNodes, _foreignScoresByOre, tuning, registry));
+                return result;
+            }
+
+            private static List<SpatialNode> RankByOre(SpatialNode hub, string oreKey, Dictionary<string, double> weights,
+                List<SpatialNode> members, Dictionary<string, double[]> scoresByOre, FactionTuning tuning,
+                IItemRegistry registry)
+            {
                 double[] scores;
-                if (!_scoresByOre.TryGetValue(oreKey, out scores))
+                if (!scoresByOre.TryGetValue(oreKey, out scores))
                 {
-                    scores = new double[_mineableNodes.Count];
+                    scores = new double[members.Count];
                     for (int i = 0; i < scores.Length; i++)
-                        scores[i] = MineTargeting.SelectionScore(_mineableNodes[i], tuning, weights, registry);
-                    _scoresByOre[oreKey] = scores;
+                        scores[i] = MineTargeting.SelectionScore(members[i], tuning, weights, registry);
+                    scoresByOre[oreKey] = scores;
                 }
 
                 var scored = new List<MineCandidate>();
-                for (int i = 0; i < _mineableNodes.Count; i++)
+                for (int i = 0; i < members.Count; i++)
                 {
                     if (scores[i] <= 0) continue;
-                    SpatialNode n = _mineableNodes[i];
+                    SpatialNode n = members[i];
                     double dist = n.Position.DistanceTo(hub.Position);
                     if (tuning.MineSearchRadiusKm > 0 && dist > tuning.MineSearchRadiusKm) continue;
                     scored.Add(new MineCandidate(n, scores[i], dist));
@@ -4704,7 +4798,8 @@ namespace Factions.Core
                 return;
             }
 
-            List<SpatialNode> catchment = FindMineCatchment(hub, ownedNodes, tuning, order.OreWeights, world.Registry);
+            List<SpatialNode> catchment = FindMineCatchment(hub, ownedNodes, tuning, order.OreWeights, world.Registry,
+                false, pass.ForeignNodes(_roster, st, world, tuning));
             int inFlight = pass.InFlightToward(st, hubNodeId);
             var walk = new MineCatchmentWalk
             {

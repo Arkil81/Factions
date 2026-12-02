@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AWL Mod Adjustments: NiteOwl Battery Pack (2787601872) Large Energy Storage Tank as a reserve block (docs/energy-storage-tank.md).
+     Applied by ModAdjusterV2 at LoadData, on the server and every client. MyBatteryBlock reads all four values from its
+     definition when the block initialises, so placed tanks take them on the next load. -->
+<Definitions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <CubeBlocks>
+    <!-- Its 1000 power cells arranged for capacity: 6x the capacity and 1/6 the output of a vanilla Large Battery's per-cell rate (37.5 MWh / 150 MW). Recipe and size stay NiteOwl's. -->
+    <Definition xsi:type="MyObjectBuilder_BatteryBlockDefinition">
+      <Id>
+        <TypeId>BatteryBlock</TypeId>
+        <SubtypeId>Energy_Storage_Container</SubtypeId>
+      </Id>
+      <Description>Reserve power. Stores far more energy than batteries built from the same power cells, but delivers and accepts it slowly: 225 MWh at 25 MW. Built to carry a base through the night, not a ship through a fight.</Description>
+      <MaxStoredPower>225</MaxStoredPower>
+      <MaxPowerOutput>25</MaxPowerOutput>
+      <RequiredPowerInput>25</RequiredPowerInput>
+      <InitialStoredPowerRatio>0.05</InitialStoredPowerRatio>
+    </Definition>
+  </CubeBlocks>
+</Definitions>

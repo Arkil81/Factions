@@ -138,10 +138,10 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
             new float[DesignColumns] { 0.28f, 0.10f, 0.10f, 0.10f, 0.09f, 0.13f, 0.20f });
         _designs.SetColumnName(0, new StringBuilder("Design"));
         _designs.SetColumnName(1, new StringBuilder("Kind"));
-        _designs.SetColumnName(2, new StringBuilder("Site"));
+        _designs.SetColumnName(2, new StringBuilder("Built for"));
         _designs.SetColumnName(3, new StringBuilder("Blocks"));
-        _designs.SetColumnName(4, new StringBuilder("DPS"));
-        _designs.SetColumnName(5, new StringBuilder("Refit BOM"));
+        _designs.SetColumnName(4, new StringBuilder("Damage/s"));
+        _designs.SetColumnName(5, new StringBuilder("Bill (units)"));
         _designs.SetColumnName(6, new StringBuilder("Status"));
         _designs.ItemSelected += OnDesignSelected;
         Controls.Add(_designs);
@@ -270,9 +270,9 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
             return;
         }
 
-        _heading.Text = _nodeId + "  -  standing as '"
-                        + (string.IsNullOrEmpty(refit.CurrentPrefabId) ? "(unknown)" : refit.CurrentPrefabId)
-                        + "'  (" + refit.Site + ")";
+        _heading.Text = PlaceNames.Of(_nodeId) + "  -  stands as "
+                        + (string.IsNullOrEmpty(refit.CurrentPrefabId) ? "an unknown design" : UiText.Design(null, refit.CurrentPrefabId))
+                        + "  (" + SiteWord(refit.Site) + ")";
         RebuildRows(refit);
         RefreshDetail(refit);
         RefreshButtons(refit);
@@ -283,7 +283,7 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
     /// can survive any of them.</summary>
     private void WriteUnavailable(string message)
     {
-        if (_heading != null) _heading.Text = _nodeId;
+        if (_heading != null) _heading.Text = PlaceNames.Of(_nodeId);
         if (_designs != null) _designs.Clear();
         if (_detail != null) { _detail.Clear(); _detail.AppendText(message); }
         _selectedPrefabId = null;
@@ -291,24 +291,30 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
         if (_status != null) _status.Text = message;
     }
 
+    /// <summary>Rebuilt on every snapshot (about every 2 s) with the scroll offset put back
+    /// (<see cref="TableRows"/>): past a screenful of designs the list must not jump to the top.</summary>
     private void RebuildRows(WireStationRefit refit)
     {
-        _designs.Clear();
-        WireStationRefitCandidate[] candidates = refit.Candidates ?? new WireStationRefitCandidate[0];
-        for (int i = 0; i < candidates.Length; i++)
+        TableRows.PreservingScroll(_designs, () =>
         {
-            WireStationRefitCandidate c = candidates[i];
-            var row = new MyGuiControlTable.Row(c);
-            row.AddCell(new MyGuiControlTable.Cell(c.Id));
-            row.AddCell(new MyGuiControlTable.Cell(c.Kind));
-            row.AddCell(new MyGuiControlTable.Cell(c.Site));
-            row.AddCell(new MyGuiControlTable.Cell(c.BlockCount.ToString(CultureInfo.InvariantCulture)));
-            row.AddCell(new MyGuiControlTable.Cell(c.Dps.ToString("0", CultureInfo.InvariantCulture)));
-            row.AddCell(new MyGuiControlTable.Cell(BomText(c)));
-            row.AddCell(new MyGuiControlTable.Cell(ShortStatus(refit, c), null, LongStatus(refit, c)));
-            _designs.Add(row);
-        }
-        RestoreSelection();
+            _designs.Clear();
+            WireStationRefitCandidate[] candidates = refit.Candidates ?? new WireStationRefitCandidate[0];
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                WireStationRefitCandidate c = candidates[i];
+                var row = new MyGuiControlTable.Row(c);
+                row.AddCell(new MyGuiControlTable.Cell(UiText.Design(null, c.Id), null, "Design id " + c.Id));
+                row.AddCell(new MyGuiControlTable.Cell(UiText.Sentence(c.Kind ?? "")));
+                row.AddCell(new MyGuiControlTable.Cell(SiteWord(c.Site)));
+                row.AddCell(new MyGuiControlTable.Cell(UiText.Number(c.BlockCount)));
+                row.AddCell(new MyGuiControlTable.Cell(UiText.Number((long)Math.Round(c.Dps)), null,
+                    "Damage per second of the design's weapons: what a raid meets once the rebuild stands."));
+                row.AddCell(new MyGuiControlTable.Cell(BomText(c)));
+                row.AddCell(new MyGuiControlTable.Cell(ShortStatus(refit, c), null, LongStatus(refit, c)));
+                _designs.Add(row);
+            }
+            RestoreSelection();
+        });
     }
 
     private void RestoreSelection()
@@ -342,10 +348,11 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
             return;
         }
 
-        AppendLine(selected.Id + "  (" + selected.Kind + ", " + selected.Site + ")");
-        AppendLine("Blocks " + selected.BlockCount.ToString(CultureInfo.InvariantCulture)
-                   + "   DPS " + selected.Dps.ToString("0", CultureInfo.InvariantCulture)
-                   + "   value " + selected.Cost.ToString(CultureInfo.InvariantCulture));
+        AppendLine(UiText.Design(null, selected.Id) + "  (" + UiText.Sentence(selected.Kind ?? "").ToLowerInvariant()
+                   + ", " + SiteWord(selected.Site) + ")");
+        AppendLine("Blocks: " + UiText.Number(selected.BlockCount)
+                   + "   Damage per second: " + UiText.Number((long)Math.Round(selected.Dps))
+                   + "   Book value: " + UiText.Credits(selected.Cost));
         AppendLine("");
         AppendLine(LongStatus(refit, selected));
         AppendLine("");
@@ -362,18 +369,16 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
             return;
         }
 
-        AppendLine("Refit bill (" + selected.NetBomTotal.ToString(CultureInfo.InvariantCulture)
-                   + " units):");
+        AppendLine("Refit bill (" + UiText.Number(selected.NetBomTotal) + " units):");
         for (int i = 0; i < selected.NetBom.Length; i++)
         {
             WireBuildComponent component = selected.NetBom[i];
             // Have is only ever non-zero on the design this station is already collecting toward,
             // so a plain "need" line is the normal case and the pair is the exception.
-            AppendLine("  " + component.Key + "  "
+            AppendLine("  " + ItemNames.Describe(component.Key) + "  "
                        + (component.Have > 0
-                           ? component.Have.ToString(CultureInfo.InvariantCulture) + " / "
-                             + component.Need.ToString(CultureInfo.InvariantCulture)
-                           : "x" + component.Need.ToString(CultureInfo.InvariantCulture)));
+                           ? UiText.Number(component.Have) + " of " + UiText.Number(component.Need)
+                           : "x " + UiText.Number(component.Need)));
         }
     }
 
@@ -384,15 +389,15 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
         bool said = false;
         if (!string.IsNullOrEmpty(refit.CollectingPrefabId))
         {
-            AppendLine("Collecting toward '" + refit.CollectingPrefabId + "': "
-                       + refit.CollectedUnits.ToString(CultureInfo.InvariantCulture) + " of "
-                       + refit.CollectingBomUnits.ToString(CultureInfo.InvariantCulture) + " units.");
+            AppendLine("Collecting toward " + UiText.Design(null, refit.CollectingPrefabId) + ": "
+                       + UiText.Number(refit.CollectedUnits) + " of "
+                       + UiText.Number(refit.CollectingBomUnits) + " units.");
             said = true;
         }
         if (!string.IsNullOrEmpty(refit.PendingPrefabId))
         {
-            AppendLine("'" + refit.PendingPrefabId + "' is paid for and waiting to be stood up"
-                       + (refit.Observed ? " — somebody is at the station, so it is being held."
+            AppendLine(UiText.Design(null, refit.PendingPrefabId) + " is paid for and waiting to be stood up"
+                       + (refit.Observed ? ". Somebody is at the station, so it is being held."
                                          : "."));
             said = true;
         }
@@ -440,18 +445,18 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
             && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
                < StationRefitComponent.CommandMessageSeconds)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
+            _status.Text = OneLine(PlaceNames.InText(component.LastCommandMessage));
             return;
         }
         if (!string.IsNullOrEmpty(refit.Message))
         {
-            _status.Text = OneLine(refit.Message);
+            _status.Text = OneLine(PlaceNames.InText(refit.Message));
             return;
         }
 
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
         int count = refit.Candidates == null ? 0 : refit.Candidates.Length;
-        _status.Text = count + " design(s) for this site   -   updated " + age + "s ago";
+        _status.Text = count + " design(s) for this node   -   updated " + UiText.Ago(age);
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -506,12 +511,18 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
 
     // ---- Formatting ---------------------------------------------------------------------------
 
+    /// <summary>"Surface" or "Space" as the lower-case word a sentence carries.</summary>
+    private static string SiteWord(string site)
+    {
+        return string.IsNullOrEmpty(site) ? "unknown" : site.ToLowerInvariant();
+    }
+
     /// <summary>The net bill as one number. -1 is not zero: the first is a design nothing can price,
     /// the second one this station already stands as everything of.</summary>
     private static string BomText(WireStationRefitCandidate candidate)
     {
         if (candidate.NetBomTotal < 0) return "n/a";
-        return candidate.NetBomTotal.ToString(CultureInfo.InvariantCulture);
+        return UiText.Number(candidate.NetBomTotal);
     }
 
     private static string ShortStatus(WireStationRefit refit, WireStationRefitCandidate candidate)
@@ -536,8 +547,8 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
                    + "to have it swapped immediately.";
         if (Matches(refit.CollectingPrefabId, candidate.Id))
             return "This station is collecting toward this design: "
-                   + refit.CollectedUnits.ToString(CultureInfo.InvariantCulture) + " of "
-                   + refit.CollectingBomUnits.ToString(CultureInfo.InvariantCulture) + " units.";
+                   + UiText.Number(refit.CollectedUnits) + " of "
+                   + UiText.Number(refit.CollectingBomUnits) + " units.";
         if (candidate.NetBomTotal < 0)
             return "This design has no build recipe, so there is no bill to charge for the rebuild.";
         if (refit.SiegeBlocked)

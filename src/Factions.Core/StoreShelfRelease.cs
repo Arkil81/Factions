@@ -49,6 +49,11 @@ namespace Factions.Core
         public const string ReasonBanned = "banned";
         /// <summary>A design decommissioned by its owner or an admin (<see cref="FleetDecommission"/>).</summary>
         public const string ReasonDecommission = "decommission";
+        /// <summary>SE encounter content (<see cref="StoreShelfPlan.IsEncounter"/>): written off, not
+        /// handed back. A Random Encounter is a staged derelict and flies no role, so handing one to
+        /// the fleet pool would leave it to be drawn by stats alone, as a hauler that spawns as a
+        /// wreck.</summary>
+        public const string ReasonEncounter = "encounter";
 
         /// <summary>Which hull the over-target release chose, logged as <c>pick=</c> beside the
         /// reason. A node need steers this and nothing else — keeping the two words apart is what
@@ -84,6 +89,11 @@ namespace Factions.Core
                 foreach (string prefabId in Keys(node.ListedForSale))
                 {
                     if (released >= budget) break;
+                    if (StoreShelfPlan.IsEncounter(world.PrefabCatalogue, prefabId))
+                    {
+                        released += WriteOff(node, prefabId, state.Tag, log);
+                        continue;
+                    }
                     if (Sellable(world, tuning, prefabId, storeStations)) continue;
                     released += HandBack(node, prefabId, 1, state.Tag, ReasonUnsellable, null, world, log);
                 }
@@ -310,6 +320,23 @@ namespace Factions.Core
                         + " units=" + take + " reason=" + reason
                         + (pick != null ? " pick=" + pick : ""));
             return take;
+        }
+
+        /// <summary>Takes one listed hull off both the shelf and the stock, as a sale does
+        /// (<see cref="StoreShipSale.SellListed"/>) but with nobody paying. Returns the units taken.</summary>
+        internal static int WriteOff(SpatialNode node, string prefabId, string factionTag, List<string> log)
+        {
+            int taken = HandBack(node, prefabId, 1, factionTag, ReasonEncounter, null, null, log);
+            if (taken <= 0) return 0;
+            int stock;
+            node.ShipStock.TryGetValue(prefabId, out stock);
+            int after = Math.Max(0, stock - taken);
+            if (after > 0) node.ShipStock[prefabId] = after;
+            else node.ShipStock.Remove(prefabId);
+            if (log != null)
+                log.Add(factionTag + " STORE_SHELF_WRITTEN_OFF prefab=" + prefabId + " node=" + node.Id
+                        + " units=" + taken + " stock=" + stock + "->" + after);
+            return taken;
         }
 
         /// <summary>A snapshot of the keys, because a hand-back mutates the dictionary.</summary>

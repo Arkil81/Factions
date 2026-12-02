@@ -416,5 +416,57 @@ namespace Factions.Core.Tests
             st.CampaignFoci.Add(focus);
             return world;
         }
+        // FAC-552: production SPRT drew UNGD's N602 and N034 every tempo and was refused 1,512 times
+        // in fifteen hours. A refused node is remembered, so the next tempo moves down the list.
+        [Fact]
+        public void ARefusedNode_IsRemembered_AndTheNextTempoTriesTheNextCandidate()
+        {
+            SpatialNode origin, target; FactionState st;
+            WorldModel world = Campaign(out origin, out target, out st, defenceDps: 60000);
+            origin.ShipStock["Fighter"] = 30;                // 30,000 Dps: refused at MARK
+            SpatialNode soft = world.Graph.Add(new Vec3(4000, 100, 0), 0.6, "SOFT");
+            soft.OwnerFactionTag = "B"; soft.HoldStrength = 1.0; soft.Radius = 40;
+            soft.StationWeapons = new List<WeaponBand> { new WeaponBand { Dps = 1000, RangeM = 800 } };
+            CampaignObjective objective = st.CampaignFoci[0].Objectives[0];
+            objective.TargetNodeId = null;
+            objective.Candidates.Add("SOFT");                // ranked below MARK
+
+            var log = new List<string>();
+            new FleetManager().Tick(new List<FactionState> { st }, world, world.Tuning, log);
+            Assert.Contains(log, l => l.Contains("RAID_REFUSED") && l.Contains("targetNode=MARK"));
+            Assert.Empty(st.PendingFleets);
+            Assert.True(RaidReach.RecentlyRefused(st, "MARK", world.UtcNow, world.Tuning));
+
+            world.UtcNow = world.UtcNow + world.Tuning.OffensiveTempo + TimeSpan.FromSeconds(1);
+            log.Clear();
+            new FleetManager().Tick(new List<FactionState> { st }, world, world.Tuning, log);
+
+            Assert.DoesNotContain(log, l => l.Contains("RAID_REFUSED") && l.Contains("targetNode=MARK"));
+            Assert.Contains(st.PendingFleets, f => f.TargetNodeId == "SOFT");
+        }
+
+        // The control: with the memory off the manager re-draws the refused node, which is the
+        // behaviour the test above must be distinguishable from.
+        [Fact]
+        public void WithTheMemoryOff_TheRefusedNodeIsDrawnAgain()
+        {
+            SpatialNode origin, target; FactionState st;
+            WorldModel world = Campaign(out origin, out target, out st, defenceDps: 60000);
+            world.Tuning.RaidRefusalMemory = TimeSpan.Zero;
+            origin.ShipStock["Fighter"] = 30;
+            SpatialNode soft = world.Graph.Add(new Vec3(4000, 100, 0), 0.6, "SOFT");
+            soft.OwnerFactionTag = "B"; soft.HoldStrength = 1.0; soft.Radius = 40;
+            CampaignObjective objective = st.CampaignFoci[0].Objectives[0];
+            objective.TargetNodeId = null;
+            objective.Candidates.Add("SOFT");
+
+            new FleetManager().Tick(new List<FactionState> { st }, world, world.Tuning, new List<string>());
+            world.UtcNow = world.UtcNow + world.Tuning.OffensiveTempo + TimeSpan.FromSeconds(1);
+            var log = new List<string>();
+            new FleetManager().Tick(new List<FactionState> { st }, world, world.Tuning, log);
+
+            Assert.Contains(log, l => l.Contains("RAID_REFUSED") && l.Contains("targetNode=MARK"));
+            Assert.Empty(st.PendingFleets);
+        }
     }
 }

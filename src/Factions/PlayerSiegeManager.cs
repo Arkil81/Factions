@@ -102,6 +102,11 @@ namespace Factions
         private HitInterceptor _interceptor;
         private bool _registered;
         private Func<Vec3, double, bool> _anyPlayerWithinKm;
+        // This tick's players on silent agents (null: none); and the nodes held for one, so the
+        // hold is logged when it starts and when it ends rather than every tick.
+        private IList<RemotePlayer> _silentPlayers;
+        private readonly HashSet<string> _heldForSilence = new HashSet<string>(StringComparer.Ordinal);
+        private readonly HashSet<string> _heldThisTick = new HashSet<string>(StringComparer.Ordinal);
         // TEMPORARY (v0.154.2): bounded so a burst of autocannon fire cannot flood the log.
         private int _diagRemaining = 40;
 
@@ -114,6 +119,11 @@ namespace Factions
         /// <summary>Set by the runtime: whether a raid of faction <c>tag</c> is still on its dwell at
         /// <c>node</c>. What holds a breach a raid made, as a player's presence holds theirs.</summary>
         public Func<string, string, bool> RaidDwellingAt { get; set; }
+
+        /// <summary>Set by the runtime: the faction state a tag names, or null. Lets raid fire on a
+        /// player faction's station meet its shield (<see cref="StationShield"/>). Null: no station
+        /// has one, and raid fire charges the ordinary pool.</summary>
+        public Func<string, FactionState> FactionByTag { get; set; }
 
         /// <summary>Set by the runtime: the HUD status panel. Null, or a player whose client does not
         /// draw it, falls back to the notification.</summary>
@@ -137,6 +147,11 @@ namespace Factions
         /// <summary>Whether a player is at this node's station on a Nexus agent, where the station
         /// stands and this server's materialiser holds no zone.</summary>
         public Func<string, bool> ObservedOnAgent { get; set; }
+
+        /// <summary>Set by the plugin on a Nexus authority: the players last reported by an agent that
+        /// has since stopped reporting, where that report placed them. Their presence is unknown, so a
+        /// siege they were holding is held as it stands rather than lapsed. Null: none.</summary>
+        public Func<IList<RemotePlayer>> SilentPlayers { get; set; }
 
         // nodeId -> whether the agent standing the station read it unpowered at its last flush.
         private readonly Dictionary<string, bool> _remotePoweredDown =
@@ -392,12 +407,16 @@ namespace Factions
             try
             {
                 _anyPlayerWithinKm = anyPlayerWithinKm;
+                Func<IList<RemotePlayer>> silent = SilentPlayers;
+                _silentPlayers = silent != null ? silent() : null;
+                _heldThisTick.Clear();
                 FlushZoneDamage();
                 FlushRaidZoneDamage();
                 FlushBlockDamage();
                 MaintainAndApply();
                 TickOwnerChanges();
                 TickPresenceRaids();
+                LogSilenceHolds();
                 if (Panel != null) Panel.Flush(_world.UtcNow);
             }
             catch (Exception ex)
@@ -472,14 +491,25 @@ namespace Factions
                 SpatialNode n;
                 if (!_world.Graph.Nodes.TryGetValue(kv.Key.node, out n)) continue;
                 if (PlayerSiege.IsOwnersFire(n, kv.Key.tag)) continue;
+                Func<string, FactionState> byTag = FactionByTag;
+                if (byTag != null && StationShield.Applies(n, byTag(n.OwnerFactionTag), _tuning))
+                    StationShield.Arm(n, _tuning);
                 PlayerSiege.SiegeStep step = PlayerSiege.AbsorbZoneDamage(n, _tuning, _world.UtcNow, kv.Value, kv.Key.tag);
                 if (!_attackerByNode.ContainsKey(kv.Key.node)) _raidSiegeByNode[kv.Key.node] = kv.Key.tag;
                 if (step.SiegeStarted)
                     Log.Info("SIEGE_BEGAN node=" + kv.Key.node + " owner=" + (n.OwnerFactionTag ?? "?")
                              + " raid=" + kv.Key.tag + " pool=" + step.Integrity.ToString("0"));
                 if (step.Breached)
+                {
                     Log.Info("SIEGE_BREACHED node=" + kv.Key.node + " owner=" + (n.OwnerFactionTag ?? "?")
-                             + " raid=" + kv.Key.tag);
+                             + " raid=" + kv.Key.tag + (n.ZoneShieldPool > 0 ? " shield=True" : ""));
+                    if (n.ZoneShieldPool > 0)
+                        _world.PendingShieldNotices.Add(new ShieldNotice
+                        {
+                            Kind = ShieldNoticeKind.Broken, NodeId = n.Id, OwnerTag = n.OwnerFactionTag,
+                            AttackerTag = kv.Key.tag,
+                        });
+                }
             }
             _raidZoneScratch.Clear();
         }
@@ -545,7 +575,8 @@ namespace Factions
                 _maintained.Add(nodeId);
 
                 bool attackerPresent = AttackerNear(n);
-                if (PlayerSiege.Maintain(n, _tuning, _world.UtcNow, attackerPresent))
+                if (PlayerSiege.Maintain(n, _tuning, _world.UtcNow, attackerPresent,
+                                         !attackerPresent && PresenceUnknown(n)))
                 {
                     _raidSiegeByNode.Remove(nodeId);
                     LogLapse(n, true);
@@ -575,7 +606,8 @@ namespace Factions
             foreach (SpatialNode n in _world.Graph.Nodes.Values)
             {
                 if (!PlayerSiege.HasStationSiege(n) || _maintained.Contains(n.Id)) continue;
-                if (PlayerSiege.Maintain(n, _tuning, _world.UtcNow, AttackerNear(n)))
+                bool near = AttackerNear(n);
+                if (PlayerSiege.Maintain(n, _tuning, _world.UtcNow, near, !near && PresenceUnknown(n)))
                 {
                     _raidSiegeByNode.Remove(n.Id);
                     LogLapse(n, false);
@@ -762,8 +794,10 @@ namespace Factions
                 _attackerByNode.TryGetValue(node.Id, out attacker);
                 long holder = attacker != 0 ? HolderOf(node, attacker, holdKm * holdKm) : 0L;
                 bool held = holder != 0;
+                bool unknown = !held && attacker != 0 && SilentHolderNear(node, attacker, holdKm * holdKm);
+                if (unknown) _heldThisTick.Add(node.Id);
 
-                if (PlayerSiege.Maintain(node, _tuning, _world.UtcNow, held))
+                if (PlayerSiege.Maintain(node, _tuning, _world.UtcNow, held, unknown))
                 {
                     _attackerByNode.Remove(node.Id);
                     _nextStatusUtc.Remove(node.Id);
@@ -990,6 +1024,64 @@ namespace Factions
             // and the band we remember having sent cannot disagree.
             f = (float)Math.Round(f * ColorSteps) / ColorSteps;
             return new Vector3(1f - f, 0.09f + 0.3f * f, 0.196f * f);
+        }
+
+        /// <summary>Whether a player on a silent agent was last reported within the observation
+        /// radius of a station siege: whether its attacker may still be there unseen. A siege only an
+        /// NPC raid has fed is the simulation's, which no agent's silence hides.</summary>
+        private bool PresenceUnknown(SpatialNode n)
+        {
+            IList<RemotePlayer> silent = _silentPlayers;
+            if (silent == null || silent.Count == 0 || !PlayerSiege.HasStationSiege(n)) return false;
+            if (!_attackerByNode.ContainsKey(n.Id) && _raidSiegeByNode.ContainsKey(n.Id)) return false;
+            double r2 = _tuning.ObservationRadiusKm * _tuning.ObservationRadiusKm;
+            for (int i = 0; i < silent.Count; i++)
+                if (KmOf(silent[i]).DistanceSquaredTo(n.Position) <= r2)
+                {
+                    _heldThisTick.Add(n.Id);
+                    return true;
+                }
+            return false;
+        }
+
+        /// <summary>Whether the presence raid's attacker, or one of their faction, was last reported by
+        /// a silent agent within the hold radius: the same people <see cref="HolderOf"/> counts.</summary>
+        private bool SilentHolderNear(SpatialNode node, long attackerIdentityId, double holdKm2)
+        {
+            IList<RemotePlayer> silent = _silentPlayers;
+            if (silent == null || silent.Count == 0) return false;
+            long attackerFactionId = FactionIdOf(attackerIdentityId);
+            for (int i = 0; i < silent.Count; i++)
+            {
+                RemotePlayer p = silent[i];
+                if (p.IdentityId == 0) continue;
+                if (p.IdentityId != attackerIdentityId
+                    && (attackerFactionId == 0 || FactionIdOf(p.IdentityId) != attackerFactionId)) continue;
+                if (KmOf(p).DistanceSquaredTo(node.Position) <= holdKm2) return true;
+            }
+            return false;
+        }
+
+        private static Vec3 KmOf(RemotePlayer p)
+        {
+            return new Vec3(p.PositionM.X / 1000.0, p.PositionM.Y / 1000.0, p.PositionM.Z / 1000.0);
+        }
+
+        /// <summary>Logs each siege the moment it starts being held for a silent agent, and the moment
+        /// that ends, whichever way: the agent reported again or the hold ran out.</summary>
+        private void LogSilenceHolds()
+        {
+            foreach (string id in _heldThisTick)
+                if (_heldForSilence.Add(id))
+                    Log.Info("SIEGE_HELD node=" + id + " reason=agent_silent");
+            if (_heldForSilence.Count == _heldThisTick.Count) return;
+            var ended = new List<string>();
+            foreach (string id in _heldForSilence) if (!_heldThisTick.Contains(id)) ended.Add(id);
+            for (int i = 0; i < ended.Count; i++)
+            {
+                _heldForSilence.Remove(ended[i]);
+                Log.Info("SIEGE_HOLD_ENDED node=" + ended[i]);
+            }
         }
 
         private bool AttackerNear(SpatialNode n)

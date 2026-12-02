@@ -15,19 +15,21 @@ internal static class DemandText
         return kind != null && kind.StartsWith("Item:", StringComparison.Ordinal) ? kind.Substring(5) : null;
     }
 
-    /// <summary>The item's name, or "<role> hull to <destination>" for a hull.</summary>
+    /// <summary>The item's name, or "<Role> ship to <destination>" for a ship.</summary>
     internal static string Label(string kind, string destination)
     {
         string key = ItemKey(kind);
         if (key != null) return ItemNames.Describe(key);
         if (kind != null && kind.StartsWith("Ship:", StringComparison.Ordinal))
-            return kind.Substring(5) + " hull" + (string.IsNullOrEmpty(destination) ? "" : " to " + destination);
+            return UiText.Role(kind.Substring(5)) + " ship" + (string.IsNullOrEmpty(destination) ? "" : " to " + destination);
         return kind ?? "";
     }
 
     internal static string Tooltip(string kind, bool destinedForSale)
     {
-        return kind + (destinedForSale ? "\nWanted to stock a store." : "");
+        // The raw kind ("Item:Ore:Iron", "Ship:Trade") was the whole tooltip; the label says it in words.
+        string what = Label(kind, null);
+        return what + (destinedForSale ? "\nWanted to stock a Store line." : "");
     }
 
     /// <summary>The smoothed use per hour, blank when there is none.</summary>
@@ -43,7 +45,7 @@ internal static class DemandText
     {
         switch (why)
         {
-            case WireDemandClass.Catalog: return "standing stock";
+            case WireDemandClass.Catalog: return "stock to keep";
             case WireDemandClass.StoreStock: return "store stock";
             case WireDemandClass.RecipeInput: return "production";
             case WireDemandClass.Fuel: return "fuel and ammo";
@@ -59,15 +61,15 @@ internal static class DemandText
         switch (why)
         {
             case WireDemandClass.Catalog: return "A standing top-up: stock the faction likes to keep, not something blocked without it.";
-            case WireDemandClass.StoreStock: return "Stock for a store listing players can buy.";
+            case WireDemandClass.StoreStock: return "Stock for a Store line players can buy.";
             case WireDemandClass.RecipeInput: return "An input a refinery or assembler is short of.";
-            case WireDemandClass.Fuel: return "Fuel or ammunition for the hulls that depart from the station.";
+            case WireDemandClass.Fuel: return "Fuel or ammunition for the ships that depart from the station.";
             case WireDemandClass.Install: return "Part of the bill for a capability being installed, or a station being founded.";
-            case WireDemandClass.ShipBuild: return "Part of the bill for a hull on a shipyard queue.";
+            case WireDemandClass.ShipBuild: return "Part of the bill for a ship on a shipyard queue.";
             case WireDemandClass.Upkeep: return "Food for the workers living in the station's Habitat, a few hours ahead.";
             default:
                 return kind != null && kind.StartsWith("Ship:", StringComparison.Ordinal)
-                    ? "A hull of this role is wanted, for a fleet that could not leave without one."
+                    ? "A ship of this role is wanted, for a fleet that could not leave without one."
                     : null;
         }
     }
@@ -75,8 +77,8 @@ internal static class DemandText
     internal static string EndedTooltip(bool consumed)
     {
         return consumed
-            ? "Met: the shipyard delivered it, or hulls already standing at the station covered it."
-            : "Lapsed: nothing asked for it again before it expired. Usually the shortfall was "
+            ? "Met: the shipyard delivered it, or ships already waiting at the station covered it."
+            : "Expired: nothing asked for it again before it expired. Usually the shortfall was "
               + "covered and its poster stopped asking; it can also mean what wanted it stopped.";
     }
 }

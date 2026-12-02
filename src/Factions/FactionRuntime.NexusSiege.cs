@@ -14,6 +14,7 @@ namespace Factions
         private readonly NexusSiegeInbox _agentSiege = new NexusSiegeInbox();
         private Action<long, string, string, int, bool> _remoteSiegeNotice;
         private Func<IList<RemotePlayer>> _remoteSiegePlayers;
+        private Func<IList<RemotePlayer>> _silentSiegePlayers;
         // home -> when it last reported, and the nodes a player was at there.
         private readonly Dictionary<byte, KeyValuePair<DateTime, HashSet<string>>> _agentObserved =
             new Dictionary<byte, KeyValuePair<DateTime, HashSet<string>>>();
@@ -40,14 +41,17 @@ namespace Factions
 
         /// <summary>Hands the siege manager the way to reach players on agents. Arrives from the
         /// plugin; a siege manager built later still picks it up.</summary>
-        internal void AttachNexusSiege(Action<long, string, string, int, bool> notice, Func<IList<RemotePlayer>> players)
+        internal void AttachNexusSiege(Action<long, string, string, int, bool> notice, Func<IList<RemotePlayer>> players,
+                                       Func<IList<RemotePlayer>> silentPlayers)
         {
             _remoteSiegeNotice = notice;
             _remoteSiegePlayers = players;
+            _silentSiegePlayers = silentPlayers;
             if (_playerSiege != null)
             {
                 _playerSiege.RemoteNotice = notice;
                 _playerSiege.RemotePlayers = players;
+                _playerSiege.SilentPlayers = silentPlayers;
             }
         }
 

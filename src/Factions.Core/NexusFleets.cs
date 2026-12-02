@@ -168,6 +168,8 @@ namespace Factions.Core
         public DateTime Hit;
         public long HitBy;
         public long HitByOwner;
+        /// <summary>Whether a human player is behind <see cref="HitByOwner"/>, as this agent judged it.</summary>
+        public bool HitByHuman;
         public string HitByTag;
         public bool HitByPlaced;
         public double HitByX, HitByY, HitByZ;
@@ -240,6 +242,7 @@ namespace Factions.Core
         {
             public Vec3? PosKm;
             public long Owner;
+            public bool Human;
             public string Tag;
             public DateTime SeenUtc;
         }
@@ -604,6 +607,7 @@ namespace Factions.Core
         /// <summary>A grid an agent reported firing on one of ours: where it was, and who owns it.</summary>
         public Vec3? ContactPositionKm(long eid) { Contact c; return _contacts.TryGetValue(eid, out c) ? c.PosKm : null; }
         public long ContactOwner(long eid) { Contact c; return _contacts.TryGetValue(eid, out c) ? c.Owner : 0; }
+        public bool ContactHuman(long eid) { Contact c; return _contacts.TryGetValue(eid, out c) && c.Human; }
         public string ContactTag(long eid) { Contact c; return _contacts.TryGetValue(eid, out c) ? c.Tag : null; }
 
         /// <summary>True when grids under <paramref name="munitionsId"/> stand on an agent and every
@@ -976,7 +980,7 @@ namespace Factions.Core
                             _contacts[r.HitBy] = new Contact
                             {
                                 PosKm = r.HitByPlaced ? new Vec3(r.HitByX, r.HitByY, r.HitByZ) : (Vec3?)null,
-                                Owner = r.HitByOwner, Tag = r.HitByTag, SeenUtc = nowUtc,
+                                Owner = r.HitByOwner, Human = r.HitByHuman, Tag = r.HitByTag, SeenUtc = nowUtc,
                             };
                     }
                     Grid g;

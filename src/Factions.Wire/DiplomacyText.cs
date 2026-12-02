@@ -177,8 +177,8 @@ namespace Factions.Wire
         public static string GiftLine(WireDiplomacyRow row, long giftCost, long treasury, long nowTicks)
         {
             if (row.Implacable) return row.NpcTag + " cannot be swayed by gifts.";
-            string head = "Gift: " + giftCost.ToString("N0", CultureInfo.InvariantCulture) + " credits from the faction treasury ("
-                          + treasury.ToString("N0", CultureInfo.InvariantCulture) + " held)";
+            string head = "Gift: " + UiText.Credits(giftCost) + " from the faction treasury ("
+                          + UiText.Credits(treasury) + " held)";
             if (row.GiftReadyTicks > nowTicks)
                 return head + ". The next one can go in " + Remaining(row.GiftReadyTicks, nowTicks) + ".";
             if (treasury < giftCost) return head + ". The treasury cannot pay it.";

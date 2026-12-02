@@ -2878,7 +2878,9 @@ namespace Factions.Wire
         /// <summary>Bound on the develop menu. One row per capability, so this is the enum's length
         /// with room to grow, not a payload-shaped guess.</summary>
         private const int MaxDevelopOptionsPerNode = 64;
-        private const int MaxStockItemsPerNode = 1024;
+        /// <summary>Bound on one node's Stock rows. The host sends every row up to this
+        /// (<c>PlayerNodeDetailManager.DescribeStock</c>), so it is internal rather than private.</summary>
+        internal const int MaxStockItemsPerNode = 1024;
         /// <summary>Bound on one transfer listing. Deliberately the same as the node window's stock
         /// list: it is the same stock, read through a different surface.</summary>
         private const int MaxTransferRowsPerNode = 1024;

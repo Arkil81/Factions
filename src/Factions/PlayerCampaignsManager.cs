@@ -207,7 +207,7 @@ namespace Factions
             string resultFocusId;
             bool ok;
             string message = Run(steamId, command, nodeId, kind, regionScope, focusId, out ok, out resultFocusId);
-            _uplink.Send(steamId, FactionsWire.WriteCampaignCommandResult(ok, message, resultFocusId));
+            _uplink.Send(steamId, FactionsWire.WriteCampaignCommandResult(ok, UiText.GuiReply(message), resultFocusId));
             // The mutation moved the signature; the next Tick sends the new list.
             _sentSignature.Remove(steamId);
             Tick();

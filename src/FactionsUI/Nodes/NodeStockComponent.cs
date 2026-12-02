@@ -92,6 +92,8 @@ public class NodeStockComponent : MySessionComponentBase
     private bool _transferDeposit;
     private long _transferAsked;
     private long _transferMoved;
+    /// <summary>The server's words on the last leg that answered ok, for the summary line.</summary>
+    private string _lastLegReply;
     private DateTime _legSentUtc;
 
     /// <summary>True while a transfer's legs are still going out. The buttons are held down for the
@@ -304,6 +306,7 @@ public class NodeStockComponent : MySessionComponentBase
         _transferDeposit = deposit;
         _transferAsked = amount;
         _transferMoved = 0;
+        _lastLegReply = null;
         LastResultMessage = null;
         Revision++;
 
@@ -367,6 +370,12 @@ public class NodeStockComponent : MySessionComponentBase
             return;
         }
 
+        // Kept for the summary: an ok leg that came up short says why ("the inventory filled up"),
+        // and it is the only place that reason exists (FAC-571, audit STO-14).
+        // Only a reply that carries a reason: a later full leg ("Moved 40 SteelPlate.") must not
+        // erase an earlier short one's.
+        if (PartialText.ShortfallReason(message) != null) _lastLegReply = message;
+
         // Advanced even when the leg moved nothing: a full hold or an empty container is a legal
         // answer, and asking it again would be a loop rather than a retry.
         _leg++;
@@ -395,7 +404,7 @@ public class NodeStockComponent : MySessionComponentBase
         string verb = deposit ? "Deposited " : "Withdrew ";
         if (string.IsNullOrEmpty(refusal))
         {
-            LastResultMessage = verb + moved + " of " + asked + " " + key + ".";
+            LastResultMessage = PartialText.Transfer(deposit, moved, asked, key, _lastLegReply, ItemNames.Describe(key));
         }
         else
         {

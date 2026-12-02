@@ -57,7 +57,7 @@ Respawning at a medical room, survival kit or in your suit works exactly as in t
 ## Install the client plugin
 
 Much of what Factions does is only visible with the **Factions UI** client plugin: the scanner
-display, the map, the station windows, the traffic-control radio voice and respawning at your own
+display, the map, the node windows, the traffic-control radio voice and respawning at your own
 stations. Without it you still get the economy and the chat messages, but you are working half
 blind.
 
@@ -89,7 +89,7 @@ plugin update itself.
    (**K**, then the **Factions** tab).
 6. **Look ahead to owning a node.** A node is a site or station your faction owns. It produces ore,
    refines and builds for you, and is a free respawn point. See [Your first node](first-node.md) for
-   the three ways to get one.
+   the four ways to get one.
 
 ## Messages you will receive
 
@@ -100,6 +100,7 @@ everyone near an event. The common ones:
 |---|---|
 | *You have entered (faction) space…* | A faction's traffic control has detected you. The rest of the message tells you whether you are welcome. |
 | *A [TAG] raiding fleet has launched, bound for (place)!* | A real NPC fleet near you is on its way somewhere. Raids attack; convoys trade. |
+| *[TAG] raiders are on their way to your base…* | An NPC faction is raiding your base, and why. See [Raids on your base](fleets-and-combat.md#raids-on-your-base). |
 | *Our scouts report an unclaimed site… Claim it for [TAG]? Reply yes or no.* | You can take this node for your faction for free. Reply `yes` or `no` in chat. |
 | *(Owner) will not trade with you* or *…trade refused* | That station's owner is hostile to you or has an embargo against you. Its store and services are closed to you. |
 | *(Station): stores were raided. They restock in N minutes.* | Someone has emptied that station's loot recently. |

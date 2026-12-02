@@ -86,6 +86,22 @@ namespace Factions.Core
         /// <summary>Node stock to carry into or out of a block for a player connected to this agent,
         /// re-sent until the agent's report acknowledges it.</summary>
         public List<NexusStockMove> StockMoves;
+        /// <summary>Guard bounties for this agent's standing stations, priced now; the agent replaces
+        /// its offers with these. Null for none.</summary>
+        public List<NexusBountyOffer> Bounties;
+        /// <summary>How bounties the agent holds ended, re-sent until its report stops listing them.</summary>
+        public List<NexusBountyOutcome> BountyOutcomes;
+        /// <summary>Reinforce-via-Repair contracts for this agent's standing stations, priced now; the
+        /// agent replaces its offers with these. Null for none.</summary>
+        public List<NexusRepairOffer> Repairs;
+        /// <summary>Acquisition candidates for this agent's standing stations, priced now. Null for none.</summary>
+        public List<NexusAcquisitionOffer> Acquisitions;
+        /// <summary>Haul contracts for this agent's standing stations whose drop-off it also stands. Null for none.</summary>
+        public List<NexusHaulOffer> Hauls;
+        /// <summary>The contract budget left to each faction owning one of this agent's stations.</summary>
+        public List<NexusContractBudget> ContractBudgets;
+        /// <summary>Contract events booked through this sequence number; 0 when none were sent.</summary>
+        public long ContractsThrough;
         public bool IsEmpty
         {
             get
@@ -97,7 +113,13 @@ namespace Factions.Core
                     && (Orders == null || Orders.Count == 0) && (Held == null || Held.Count == 0)
                     && (Traffic == null || Traffic.Count == 0)
                     && (Combat == null || Combat.Count == 0)
-                    && (StockMoves == null || StockMoves.Count == 0);
+                    && (StockMoves == null || StockMoves.Count == 0)
+                    && (Bounties == null || Bounties.Count == 0)
+                    && (BountyOutcomes == null || BountyOutcomes.Count == 0)
+                    && (Repairs == null || Repairs.Count == 0) && ContractsThrough == 0
+                    && (Acquisitions == null || Acquisitions.Count == 0)
+                    && (ContractBudgets == null || ContractBudgets.Count == 0)
+                    && (Hauls == null || Hauls.Count == 0);
             }
         }
 

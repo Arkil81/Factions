@@ -28,8 +28,6 @@ namespace FactionsUI.Patches;
 /// </summary>
 internal static class RespawnScreenNodeRowsPatch
 {
-    private const string RowTooltip = "Arrive in a suit beside your faction's station.";
-
     private static bool _resolved;
     private static bool _ok;
     private static FieldInfo _table;
@@ -275,21 +273,20 @@ internal static class RespawnScreenNodeRowsPatch
 
     private static MyGuiControlTable.Row BuildRow(NodeSpawnRowData row, DateTime now)
     {
-        Color? colour = row.Blocked(now) ? Color.Gray : (Color?)null;
-        var r = new MyGuiControlTable.Row(row, RowTooltip);
+        bool blocked = row.Blocked(now);
+        Color? colour = blocked ? Color.Gray : (Color?)null;
+        // Per state: a grey row says why, and a ready one states the shared cooldown and who is listed.
+        string tooltip = RespawnRowText.Tooltip(blocked ? row.Wire.Block : (byte)0);
+        var r = new MyGuiControlTable.Row(row, tooltip);
         r.AddCell(new MyGuiControlTable.Cell(row.Wire.DisplayName + " (" + SiteText(row.Wire.Site) + ")",
-            null, RowTooltip, colour));
-        r.AddCell(new MyGuiControlTable.Cell(row.Status(now), null, RowTooltip, colour));
+            null, tooltip, colour));
+        r.AddCell(new MyGuiControlTable.Cell(row.Status(now), null, tooltip, colour));
         return r;
     }
 
     private static string SiteText(byte site)
     {
-        switch (site)
-        {
-            case 2:  return "surface";
-            case 1:  return "orbit";
-            default: return "space";
-        }
+        // One site-class word set, the one Expand uses.
+        return Factions.Wire.UiText.SiteClass(site == 2 ? "surface" : site == 1 ? "orbit" : "space");
     }
 }

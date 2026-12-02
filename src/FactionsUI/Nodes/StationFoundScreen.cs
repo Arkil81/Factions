@@ -200,12 +200,12 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
         WireNodeDetail detail = component.Detail;
         if (!detail.Exists)
         {
-            WriteUnavailable("This claim is no longer on the server's map.");
+            WriteUnavailable(NodeDetailComponent.NotOnMapText);
             return;
         }
         if (!detail.Owned)
         {
-            WriteUnavailable("Only your own faction's claims can be founded on.");
+            WriteUnavailable("Only your own faction's nodes can be founded on.");
             return;
         }
 
@@ -232,26 +232,27 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
     private void RefreshDetail(WireNodeDetail detail)
     {
         _detail.Clear();
-        AppendLine("This claim has no station on it. Founding one plants a real station on the node, "
+        AppendLine("This node has no station on it. Founding one plants a real station on the node, "
                    + "which is what makes it eligible for capabilities, a store and contracts.");
         AppendLine("");
-        AppendLine("Cost:     " + detail.FoundCost + " credits");
-        AppendLine("Treasury: " + detail.FoundHave + " credits");
+        AppendLine("Cost:     " + UiText.Credits(detail.FoundCost));
+        AppendLine("Treasury: " + UiText.Credits(detail.FoundHave));
         AppendLine("");
 
         switch ((WireFoundBlock)detail.FoundBlock)
         {
             case WireFoundBlock.None:
-                AppendLine("Pick a style below. The style is the station's look and cannot be changed "
-                           + "afterwards; it does not change what the station can do or what it costs.");
+                AppendLine("Pick a style below. The style is the station's look; it does not change what "
+                           + "the station can do or what it costs. Refit... in the station window can "
+                           + "rebuild it as another design later, for a component bill.");
                 break;
             case WireFoundBlock.AlreadyFounded:
                 AppendLine("This node already has a station.");
                 break;
             case WireFoundBlock.InsufficientTreasury:
-                AppendLine("Your faction is " + (detail.FoundCost - detail.FoundHave)
-                           + " credits short. The faction treasury pays for this, not your own wallet "
-                           + "— trade at your stations, or deposit to the faction account on the "
+                AppendLine("Your faction is " + UiText.Credits(detail.FoundCost - detail.FoundHave)
+                           + " short. The faction treasury pays for this, not your own wallet: "
+                           + "trade at your stations, or deposit to the faction account on the "
                            + "faction terminal.");
                 break;
         }
@@ -269,12 +270,12 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
             && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
                < NodeDetailComponent.CommandMessageSeconds)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
+            _status.Text = OneLine(PlaceNames.InText(component.LastCommandMessage));
             return;
         }
 
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = "updated " + age + "s ago";
+        _status.Text = "updated " + UiText.Ago(age);
     }
 
     private static string OneLine(string text)

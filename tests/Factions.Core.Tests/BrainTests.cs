@@ -44,6 +44,7 @@ namespace Factions.Core.Tests
                     if (kv.Value > 0) return true;
             return false;
         }
+        public IPrefabCatalogue PrefabCatalogue { get; set; }
         public IEnumerable<SpatialNode> SuitableShipOrigins(string factionTag, ActionKind kind)
         {
             return Graph.OwnedBy(factionTag).Where(n => n.ShipStock.Values.Any(v => v > 0));

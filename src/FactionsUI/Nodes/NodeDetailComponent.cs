@@ -45,6 +45,12 @@ public class NodeDetailComponent : MySessionComponentBase
     internal string LastCommandMessage { get; private set; }
     internal DateTime LastCommandUtc { get; private set; }
 
+    /// <summary>Every reply this session to the station window and its sub-windows, newest last.
+    /// The status line shows one reply for <see cref="CommandMessageSeconds"/>; this is where it can
+    /// still be read afterwards, in full and with its line breaks (FAC-571, audit STN-24). Kept here
+    /// rather than on a screen so it survives the window closing.</summary>
+    internal readonly ReplyLog Replies = new ReplyLog();
+
     public override void LoadData()
     {
         Instance = this;
@@ -67,6 +73,24 @@ public class NodeDetailComponent : MySessionComponentBase
             UplinkComponent uplink = UplinkComponent.Instance;
             return uplink != null && uplink.HasFeature(WireFeatures.NodeDetail);
         }
+    }
+
+    /// <summary>What a window says when the server answers that the node does not exist for this
+    /// viewer: it is gone, or this faction has never discovered it. The server sends the same answer
+    /// for both, so the text names both rather than calling an undiscovered node a lost one.</summary>
+    internal const string NotOnMapText =
+        "Not on your map: this node is gone, or your faction has not discovered it.";
+
+    /// <summary>The empty state of a sub-window that reads this component's snapshot for
+    /// <paramref name="nodeId"/>: not linked, waiting, or not on the map. Without the first and the
+    /// last, "Waiting for this node..." stood forever on a client with no link.</summary>
+    internal static string WaitingText(NodeDetailComponent component, string nodeId)
+    {
+        if (!Available) return "Not linked to a Factions server.";
+        if (component == null || !component.HasSnapshot) return "Waiting for the server...";
+        WireNodeDetail detail = component.Detail;
+        if (!detail.Exists && string.Equals(detail.Id, nodeId, StringComparison.Ordinal)) return NotOnMapText;
+        return "Waiting for this node...";
     }
 
     /// <summary>
@@ -118,6 +142,7 @@ public class NodeDetailComponent : MySessionComponentBase
             Plugin.Log("node command (" + command + ") failed: " + ex);
             LastCommandMessage = "Could not reach the server.";
             LastCommandUtc = DateTime.UtcNow;
+            Replies.Add(LastCommandMessage, LastCommandUtc);
             Revision++;
         }
     }
@@ -158,6 +183,7 @@ public class NodeDetailComponent : MySessionComponentBase
         }
         LastCommandMessage = message;
         LastCommandUtc = DateTime.UtcNow;
+        Replies.Add(message, LastCommandUtc);
         Revision++;
     }
 }

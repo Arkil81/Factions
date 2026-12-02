@@ -41,6 +41,12 @@ namespace Factions
         /// <summary>Factions day-log writer, wired by the plugin.</summary>
         internal static Action<string> Sink;
 
+        /// <summary>A human outsider ground a hull with a faction: identity, their SE faction id (0 for
+        /// none), the hull's faction tag, and the hull. Raised once per hull and player, when the
+        /// player is first marked an intruder on it. Wired to the runtime on the authority and to the
+        /// agent's report on a Nexus agent (docs/player-base-raids.md §2).</summary>
+        internal static Action<long, long, string, long> GrindSink;
+
         private static void EnsureHandler()
         {
             var system = MyDamageSystem.Static;
@@ -147,6 +153,8 @@ namespace Factions
             if (Sink != null)
                 Sink("CREW_INTRUDER hull=" + act.Hull + " identity=" + act.Identity + " faction=" + faction
                     + " side=" + (side != null ? side.Tag : "none") + " act=" + act.Type);
+            Action<long, long, string, long> grind = GrindSink;
+            if (grind != null && side != null && act.Type == "Grind") grind(act.Identity, faction, side.Tag, act.Hull);
         }
 
         internal static bool IsIntruder(MyCubeGrid hull, MyCharacter character)

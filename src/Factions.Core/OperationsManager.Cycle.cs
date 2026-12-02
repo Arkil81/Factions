@@ -125,8 +125,10 @@ namespace Factions.Core
         /// <summary>Extraction orders done: rank the Haul vectors and enter the vector pass.
         /// <para>Called from both exits of <see cref="OperationsCyclePhase.DispatchingExtraction"/>
         /// (no orders at all, and the last order), so the two cannot drift apart.</para></summary>
-        private static void StartDispatching(OperationsCycleState cycle, FactionTuning tuning)
+        private static void StartDispatching(OperationsCycleState cycle, WorldModel world, FactionTuning tuning)
         {
+            // A metal order's sibling rows: only the cheapest per unit of metal flies (MetalOrders).
+            cycle.PendingVectors = MetalOrders.DropSiblingVectors(world, cycle.PendingVectors, null);
             SortByUrgency(cycle.PendingVectors);
             cycle.VectorPool = new HaulVectorPool(cycle.PendingVectors, tuning);
             cycle.VectorIndex = 0;
@@ -151,6 +153,7 @@ namespace Factions.Core
         public bool TryAdvance(IList<FactionState> states, WorldModel world, FactionTuning tuning,
             FrameDeadline deadline, List<string> log)
         {
+            _roster = states;
             if (_sweep == null)
             {
                 _sweep = new OperationsSweepCursor { FactionTagOrder = new List<string>(), NextIndex = 0 };
@@ -401,6 +404,7 @@ namespace Factions.Core
                     foreach (DemandEntry d in itemDemands)
                     {
                         if (d.NodeId == null) continue;
+                        if (MetalOrders.SiblingClaimed(world, d.NodeId, subTypeId, cycle.InFlightHaulPairs)) continue;
                         if (!cycle.InFlightHaulPairs.Contains((d.NodeId, subTypeId))) pending.Add(d);
                         else (flying ?? (flying = new List<DemandEntry>())).Add(d);
                     }
@@ -442,7 +446,7 @@ namespace Factions.Core
                     {
                         if (cycle.ExtractionIndex >= cycle.ExtractionOrders.Count)
                         {
-                            StartDispatching(cycle, tuning);
+                            StartDispatching(cycle, world, tuning);
                             return false;
                         }
                         cycle.ExtractionWalk = BeginExtractionWalk(cycle.State,
@@ -455,7 +459,7 @@ namespace Factions.Core
                         return false;
                     cycle.ExtractionWalk = null;
                     cycle.ExtractionIndex++;
-                    if (cycle.ExtractionIndex >= cycle.ExtractionOrders.Count) StartDispatching(cycle, tuning);
+                    if (cycle.ExtractionIndex >= cycle.ExtractionOrders.Count) StartDispatching(cycle, world, tuning);
                     return false;
                 }
                 case OperationsCyclePhase.DispatchingVectors:

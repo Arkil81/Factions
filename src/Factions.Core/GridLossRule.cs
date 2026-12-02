@@ -31,5 +31,20 @@ namespace Factions.Core
             if (closedByUs || !lastDamageUtc.HasValue) return false;
             return nowUtc - lastDamageUtc.Value <= DamageWindow;
         }
+
+        /// <summary>Whether a materialised grid the stall detector has found at rest is a wreck, so its
+        /// hull is written off, rather than a hull that merely stopped, which dematerialises carrying
+        /// its measured integrity and flies its leg on abstractly. Only how damaged it is decides:
+        /// <paramref name="integrity"/> (the grid's reading, null when unmeasured) below
+        /// <see cref="HullDamage.MinSurvivingIntegrity"/>, the floor no surviving hull is left under.
+        /// Anything above it is a damaged hull, which lands for repair like any other; where the grid
+        /// stopped says nothing about whether it is wrecked.
+        /// <para>Provenance: FAC-500. Undamaged grids came to rest 1.0-1.5 km from their first
+        /// observed position on SE's cruise autopilot and were written off on distance alone, most
+        /// of all stall losses on production.</para></summary>
+        public static bool IsStallDebris(double? integrity)
+        {
+            return integrity.HasValue && integrity.Value < HullDamage.MinSurvivingIntegrity;
+        }
     }
 }

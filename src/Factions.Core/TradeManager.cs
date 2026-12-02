@@ -175,6 +175,9 @@ namespace Factions.Core
             List<UnservedDemand> rows = DedupUnserved(st.UnservedDemands);
             if (rows.Count == 0) return;
             _lastTelemetry.UnservedSeen += rows.Count;
+            // A metal order's sibling rows, cheapest per unit of metal first: the first to find a
+            // seller claims the group (MetalOrders).
+            MetalOrders.OrderRows(world, rows);
 
             // The partners this pass may buy from, decided once rather than per row: the bar and the
             // seller's own switch are properties of the pair, not of the row.
@@ -184,7 +187,8 @@ namespace Factions.Core
             foreach (UnservedDemand row in rows)
             {
                 if (inFlight >= tuning.MaxTradeFleets) break;
-                if ((row.Partial ? tradeClaims : claims).Contains((row.NodeId, row.ItemKey))) { _lastTelemetry.Claimed++; continue; }
+                if ((row.Partial ? tradeClaims : claims).Contains((row.NodeId, row.ItemKey))
+                    || MetalOrders.SiblingClaimed(world, row.NodeId, row.ItemKey, claims)) { _lastTelemetry.Claimed++; continue; }
                 SpatialNode needNode;
                 if (!world.Graph.Nodes.TryGetValue(row.NodeId, out needNode)) continue;
 
@@ -278,7 +282,8 @@ namespace Factions.Core
                 var partialRows = new HashSet<string>(StringComparer.Ordinal);
                 foreach (UnservedDemand row in rows)
                 {
-                    if ((row.Partial ? tradeClaims : claims).Contains((row.NodeId, row.ItemKey))) { _lastTelemetry.Claimed++; continue; }
+                    if ((row.Partial ? tradeClaims : claims).Contains((row.NodeId, row.ItemKey))
+                        || MetalOrders.SiblingClaimed(world, row.NodeId, row.ItemKey, claims)) { _lastTelemetry.Claimed++; continue; }
                     SpatialNode needNode;
                     if (!world.Graph.Nodes.TryGetValue(row.NodeId, out needNode)) continue;
 
@@ -313,6 +318,11 @@ namespace Factions.Core
                     if (row.Partial) partialRows.Add(RowKey(row.NodeId, row.ItemKey));
                 }
                 if (vectors.Count == 0) continue;
+                // Of a metal order's sibling rows this seller can serve, only the cheapest per
+                // unit of metal at its source flies; the others' bookings come back.
+                var droppedSiblings = new List<MaterialVector>();
+                vectors = MetalOrders.DropSiblingVectors(world, vectors, _oracle, droppedSiblings);
+                foreach (MaterialVector d in droppedSiblings) ledger.Release(d.SourceNodeId, d.ItemKey, d.Quantity);
                 _lastTelemetry.Vectors += vectors.Count;
                 OperationsManager.SortByUrgency(vectors);
 
@@ -420,7 +430,8 @@ namespace Factions.Core
                 MaterialVector v = pool[i];
                 var claim = (v.DeliverNodeId, v.ItemKey);
                 bool partial = partialRows != null && partialRows.Contains(RowKey(v.DeliverNodeId, v.ItemKey));
-                if ((partial ? tradeClaims : claims).Contains(claim))
+                if ((partial ? tradeClaims : claims).Contains(claim)
+                    || MetalOrders.SiblingClaimed(world, v.DeliverNodeId, v.ItemKey, claims))
                 {
                     _lastTelemetry.Claimed++;
                     pool.Consume(i);

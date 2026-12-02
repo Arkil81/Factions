@@ -256,6 +256,13 @@ namespace Factions
             if (cause == "faction")
                 _uplink.Send(steamId, FactionsWire.WriteExpandStatus(++_quoteSeq, false, 0, 0, 0, 0, 0, 0, 0, false,
                                                                      true, WireExpandVerdict.NoFaction, null));
+            // A member of a faction the brain runs: the same wait, answered the same way (FAC-569,
+            // audit HUD-12). NotLeader rather than a new verdict, so no wire change: its members do
+            // not command the faction, and a client that predates this reads it as its not-a-leader
+            // notice; a current one, seeing it unprompted and before any quote, names the cause.
+            else if (cause != null && cause.StartsWith("npc:", StringComparison.Ordinal))
+                _uplink.Send(steamId, FactionsWire.WriteExpandStatus(++_quoteSeq, false, 0, 0, 0, 0, 0, 0, 0, false,
+                                                                     true, WireExpandVerdict.NotLeader, null));
             if (UplinkManager.DebugTraffic)
                 _uplink.WriteTraffic("EXPAND_UNRESOLVED steam=" + steamId + " identity=" + identityId
                                      + " remote=" + (_uplink.IsRemote(steamId) ? "yes" : "no") + " cause=" + cause);

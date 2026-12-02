@@ -49,6 +49,9 @@ namespace Factions
         private const double HoldInViewMarginKm = 2.0;
 
         private readonly StationQueues _stationQueues = new StationQueues();
+        /// <summary>How near a player a station runs its queue, set each plan
+        /// (<see cref="TrafficPresence.StationQueueRadiusKm"/>).</summary>
+        private double _queueRadiusKm;
         private readonly Dictionary<string, Vec3> _queuedStations = new Dictionary<string, Vec3>(StringComparer.Ordinal);
         /// <summary>Where each candidate sits in the faction lists, for acting on the plan it was in.</summary>
         private readonly Dictionary<string, KeyValuePair<FactionState, int>> _presenceIndex =
@@ -126,9 +129,12 @@ namespace Factions
             }
             if (_presencePlan != null && now - _presencePlanAt < PresencePlanInterval) return;
 
+            // Only a station a player is at queues. A refused arrival at one farther off stays abstract
+            // and keeps its schedule, which the queue's hold would stop.
+            _queueRadiusKm = TrafficPresence.StationQueueRadiusKm(SessionRanges.SyncDistanceM(), _tuning.ObservationRadiusKm);
             _queuedStations.Clear();
             foreach (SpatialNode node in _world.Graph.Nodes.Values)
-                    if (!string.IsNullOrEmpty(node.OwnerFactionTag) && isPlayerWithin(node.Position, _tuning.ObservationRadiusKm))
+                    if (!string.IsNullOrEmpty(node.OwnerFactionTag) && isPlayerWithin(node.Position, _queueRadiusKm))
                         _queuedStations[node.Id] = node.Position;
 
             _presenceCandidates.Clear();
@@ -351,7 +357,7 @@ namespace Factions
                 SpatialNode node;
                 string name = _world.Graph.Nodes.TryGetValue(station.Key, out node) && !string.IsNullOrEmpty(node.DisplayName)
                     ? node.DisplayName : station.Key;
-                foreach (ulong steamId in _playersWithin(station.Value, _tuning.ObservationRadiusKm))
+                foreach (ulong steamId in _playersWithin(station.Value, _queueRadiusKm))
                 {
                     if (SpeaksTraffic != null && SpeaksTraffic(steamId)) continue;
                     string key = steamId.ToString(CultureInfo.InvariantCulture) + "|" + station.Key;

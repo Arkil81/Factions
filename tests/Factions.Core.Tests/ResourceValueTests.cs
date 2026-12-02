@@ -402,7 +402,7 @@ namespace Factions.Core.Tests
             FactionTuning t = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 35, \"SurveyTargetShare\": 0.05, \"SurveyDurationHours\": 168.0 }");
 
-            Assert.Equal(58, t.TuneVersion);
+            Assert.Equal(59, t.TuneVersion);
             Assert.Equal(0.0008, t.SurveyTargetShare, 9);
             Assert.Equal(48.0, t.SurveyDurationHours, 6);
             Assert.False(SurveyMath.IsSurveyed(20878, t.SurveyTargetShare),
@@ -654,7 +654,7 @@ namespace Factions.Core.Tests
             FactionTuning t = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 38, \"ResourceValueSaturationPerProbe\": 2.0 }");
 
-            Assert.Equal(58, t.TuneVersion);
+            Assert.Equal(59, t.TuneVersion);
             Assert.Equal(140.0, t.ResourceValueSaturationPerProbe, 9);
         }
 
@@ -666,12 +666,12 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 56, \"ResourceValueSaturationPerProbe\": 9000.0, \"RareDepositValueRatio\": 4.0 }");
-            Assert.Equal(58, migrated.TuneVersion);
+            Assert.Equal(59, migrated.TuneVersion);
             Assert.Equal(140.0, migrated.ResourceValueSaturationPerProbe, 9);
             Assert.Equal(2.0, migrated.RareDepositValueRatio, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 58, \"RareDepositValueRatio\": 2.5 }");
+                "{ \"TuneVersion\": 59, \"RareDepositValueRatio\": 2.5 }");
             Assert.Equal(2.5, kept.RareDepositValueRatio, 9);
         }
     }

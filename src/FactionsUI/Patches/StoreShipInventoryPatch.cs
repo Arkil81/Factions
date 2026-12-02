@@ -2,11 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Reflection;
+using System.Text;
 using FactionsUI.Trade;
 using HarmonyLib;
 using Sandbox.Game.Entities.Blocks;
 using Sandbox.Game.Screens.Models;
 using Sandbox.Game.Screens.ViewModels;
+using Sandbox.Graphics.GUI;
 using VRage;
 using VRage.Game.Entity;
 using VRage.Game.ObjectBuilders.Definitions;
@@ -224,7 +226,11 @@ internal static class StoreShipInventoryPatch
 
                 // Gas and ships have no hold to spread across; the entry carries the character's
                 // entity id, so vanilla handles those exactly as if Character were selected.
-                if (item.ItemType != ItemTypes.PhysicalItem) return true;
+                if (item.ItemType != ItemTypes.PhysicalItem)
+                {
+                    NonCargoNotice.ShowOnce();
+                    return true;
+                }
 
                 if (!__instance.IsSellEnabled) return false;
 
@@ -269,7 +275,11 @@ internal static class StoreShipInventoryPatch
 
                 MyStoreItemModel item = __instance.SelectedOfferItem;
                 if (item == null) return true;
-                if (item.ItemType != ItemTypes.PhysicalItem) return true;
+                if (item.ItemType != ItemTypes.PhysicalItem)
+                {
+                    NonCargoNotice.ShowOnce();
+                    return true;
+                }
 
                 // Vanilla's own affordability gate; the server re-checks per chunk anyway.
                 if (!__instance.IsBuyEnabled) return false;
@@ -332,6 +342,42 @@ internal static class StoreShipInventoryPatch
         private static void Postfix()
         {
             ShipInventory.Reset();
+        }
+    }
+}
+
+/// <summary>
+/// Says once per game launch that "Ship inventory" does not apply to gas or ships. Those trades fall
+/// back to vanilla's single-target request, which carries the character, so a player who picked
+/// "Ship inventory" to fill the ship's tanks had suit gas bought instead with no word about it
+/// (FAC-571, audit STO-13). Once, not per click: after the first time it is known, and a box on
+/// every purchase would be the bigger cost.
+/// </summary>
+internal static class NonCargoNotice
+{
+    private static bool _shown;
+
+    internal static void ShowOnce()
+    {
+        if (_shown) return;
+        _shown = true;
+        try
+        {
+            MyGuiSandbox.AddScreen(MyGuiSandbox.CreateMessageBox(
+                MyMessageBoxStyleEnum.Info,
+                buttonType: MyMessageBoxButtonsType.OK,
+                messageText: new StringBuilder(
+                    "'" + ShipInventory.Label + "' moves cargo items only. Gas and ships are traded as if "
+                    + "'Character' were selected: oxygen and hydrogen go to or from your suit, other gas "
+                    + "uses the tanks chosen in the store, and a bought ship appears by the station.\n\n"
+                    + "This is not shown again until the game restarts."),
+                messageCaption: new StringBuilder("SHIP INVENTORY"),
+                canHideOthers: false,
+                useOpacity: false));
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log("ship-inventory non-cargo notice failed: " + ex);
         }
     }
 }

@@ -1,5 +1,10 @@
+using System;
+using System.Reflection;
 using HarmonyLib;
+using Sandbox.Definitions;
+using VRage.Game.Entity;
 using Sandbox.Game.Entities.Blocks;
+using Sandbox.Game.Entities.Character;
 using Sandbox.Game.World;
 using VRage.Game;
 using VRage.Game.ModAPI;
@@ -25,20 +30,67 @@ namespace Factions
     /// <para>Patched on <c>BuyGasStation</c> rather than <c>BuyGasInternal</c> because only the
     /// former carries the <see cref="IMyFactionStation"/>; the mutation it delegates to still
     /// happens inside the wrapped call, so the prefix/postfix amount diff works the same.</para>
+    ///
+    /// <para>The prefix also refuses a purchase into the buyer's suit that the suit cannot hold
+    /// (see <c>OverfillsSuit</c>). A refused call leaves <c>Amount</c> untouched, so the postfix
+    /// books nothing.</para>
     /// </summary>
     [HarmonyPatch(typeof(MyStoreBlock), "BuyGasStation")]
     static class BuyGasStationPatch
     {
+        /// <summary>SE's private <c>SendBuyItemResult(long id, int amount, MyStoreBuyItemResults)</c>,
+        /// which answers the requesting client. Null if it did not resolve: the refusal still stands,
+        /// and the client only misses the reason.</summary>
+        private static readonly MethodInfo SendBuyItemResult = AccessTools.Method(typeof(MyStoreBlock),
+            "SendBuyItemResult", new[] { typeof(long), typeof(int), typeof(MyStoreBuyItemResults) });
+
         [HarmonyPrefix]
-        static void Prefix(MyStoreItem storeItem, IMyFactionStation station, out StoreTxState __state)
+        static bool Prefix(MyStoreBlock __instance, MyStoreItem storeItem, int amount, MyPlayer player,
+                           IMyFactionStation station, MyEntity entity, MyDefinitionId gasId,
+                           out StoreTxState __state)
         {
             __state = new StoreTxState { Amount = -1, Balance = 0 };
-            if (storeItem == null || station == null) return;
+            if (storeItem == null || station == null) return true;
+
+            if (OverfillsSuit(amount, player, entity, gasId))
+            {
+                if (SendBuyItemResult != null)
+                    SendBuyItemResult.Invoke(__instance,
+                        new object[] { storeItem.Id, amount, MyStoreBuyItemResults.NotEnoughSpaceInTank });
+                return false;
+            }
+
             __state = new StoreTxState
             {
                 Amount  = storeItem.Amount,
                 Balance = StoreTransactionHelpers.GetBalance(station.FactionId),
             };
+            return true;
+        }
+
+        /// <summary>A purchase aimed at the buyer's own suit that is larger than the suit's free space.
+        ///
+        /// <para>SE refuses a tank purchase that does not fit, but its suit branch only checks that the
+        /// suit is below full, then clamps the fill, discards the rest and charges for all of it. One
+        /// store unit is 1,000 L and a vanilla suit holds 30 L of oxygen, so without this every
+        /// station gas purchase into a suit destroyed gas the buyer paid for. This applies SE's tank
+        /// rule to the suit. A suit that a mod makes big enough still buys.</para>
+        ///
+        /// <para>Provenance: FAC-568.</para></summary>
+        private static bool OverfillsSuit(int amount, MyPlayer player, MyEntity entity, MyDefinitionId gasId)
+        {
+            MyCharacter character = player != null ? player.Character : null;
+            if (character == null || entity != character || character.OxygenComponent == null) return false;
+            MyCharacterDefinition def = character.Definition;
+            if (def == null || def.SuitResourceStorage == null) return false;
+            foreach (SuitResourceDefinition storage in def.SuitResourceStorage)
+            {
+                if ((MyDefinitionId)storage.Id != gasId) continue;
+                double fill = character.OxygenComponent.GetGasFillLevel(gasId);
+                double free = Math.Max(0.0, (1.0 - fill) * storage.MaxCapacity);
+                return !GasStoreUnits.Fits(amount, free);
+            }
+            return false;
         }
 
         [HarmonyPostfix]

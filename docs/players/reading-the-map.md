@@ -5,7 +5,8 @@
 > **colour** is who owns it, and **dots above it** are how well it is defended. **Grey means nobody
 > you know of**: either unclaimed, or not yet identified. Click it, and the panel tells you which.
 
-Press **M** to open the map (client plugin only). Fleets have markers of their own, explained in
+Press **M** to open the map (client plugin only). The map has this legend built in: press **L** on
+the map to show or hide it. Fleets have markers of their own, explained in
 [Reading a fleet marker](finding-your-way.md#reading-a-fleet-marker).
 
 ## What is there: the picture in the middle
@@ -97,11 +98,16 @@ map then draws dots above the marker, and remembers them after you leave.
 | Orange-red, pulsing | Under attack. |
 | Red | Under attack, and its shield is down. |
 | Amber, steady | Its safe zone is off after a raid. |
+| Violet, steady | Defenders are holding it. |
 
 ## On your HUD
 
 The scanner draws places on your HUD with simpler markers, coloured the same way: blue yours, green
 friendly, white neutral, red enemy, grey unclaimed or unidentified. Hold **Alt** to see their names.
+
+**SIG** at the bottom of the HUD is how far away you can be detected, with a word for it: *quiet*
+below 0.5, *normal* up to 1.5, *loud* up to 4, and *lit up* above that. 1.0 is a typical ship.
+Thrust, antennas, weapons and jump drives raise it.
 
 | Marker | Place |
 |---|---|

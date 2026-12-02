@@ -223,14 +223,14 @@ namespace Factions.Core.Tests
                     string oreKey = "Ore:" + ore;
                     var weights = new Dictionary<string, double>(StringComparer.Ordinal) { { oreKey, 1.0 } };
                     var expected = (List<SpatialNode>)perCall.Invoke(null,
-                        new object[] { hub, owned, tuning, weights, world.Registry, true });
+                        new object[] { hub, owned, tuning, weights, world.Registry, true, null });
                     var actual = (List<SpatialNode>)indexed.Invoke(pass,
-                        new object[] { hub, oreKey, weights, owned, tuning, world.Registry });
+                        new object[] { hub, oreKey, weights, owned, tuning, world.Registry, null });
                     Assert.Equal(expected.Select(n => n.Id), actual.Select(n => n.Id));
                     compared++;
                     if (expected.Count > 0) nonEmpty++;
                     var whole = (List<SpatialNode>)perCall.Invoke(null,
-                        new object[] { hub, owned, unbounded, weights, world.Registry, true });
+                        new object[] { hub, owned, unbounded, weights, world.Registry, true, null });
                     if (expected.Count > 0 && expected.Count < whole.Count) cut++;
                 }
             Assert.True(nonEmpty > compared / 2, "most catchments must be non-empty for the comparison to mean anything");

@@ -39,6 +39,17 @@ namespace Factions.Core
             return spare > 0 ? spare : 0;
         }
 
+        /// <summary>Whether vanilla's Deploy will accept a stored grid held <paramref name="distanceM"/>
+        /// metres from the terminal pulling it, under the world's <c>GridStorageMaxDistance</c>
+        /// (<paramref name="maxDistanceM"/>; zero or less is unlimited). The same squared comparison
+        /// vanilla's retrieval and deploy checks make, so a withdrawal is refused up front rather than
+        /// converted into a personal stored grid that Deploy then turns away.</summary>
+        public static bool WithinStorageReach(double distanceM, double maxDistanceM)
+        {
+            if (maxDistanceM <= 0.0) return true;
+            return distanceM * distanceM <= maxDistanceM * maxDistanceM;
+        }
+
         /// <summary>Every prefab at one node with at least one hull spare, in the stock's own
         /// enumeration order.
         ///

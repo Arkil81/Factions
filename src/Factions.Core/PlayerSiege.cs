@@ -34,14 +34,22 @@ namespace Factions.Core
             public bool SiegeStarted;
         }
 
-        /// <summary>Full pool for this node, or 0 when the mechanic is switched off.
-        /// <para>Takes the node although it does not yet read it: a capability that reinforces a
-        /// station's zone is planned, and it belongs here as a per-node term. Having the parameter
-        /// now makes that a one-line change rather than a signature change through every call site
-        /// and test.</para></summary>
+        /// <summary>Full pool for this node, or 0 when the mechanic is switched off. A player station
+        /// under an NPC raid runs on its shield (<see cref="SpatialNode.ZoneShieldPool"/>, FAC-563);
+        /// every other siege on <see cref="FactionTuning.RaidZoneIntegrityPool"/>.</summary>
         public static double MaxIntegrity(SpatialNode n, FactionTuning t)
         {
-            return t == null || t.RaidZoneIntegrityPool <= 0 ? 0.0 : t.RaidZoneIntegrityPool;
+            if (t == null) return 0.0;
+            if (n != null && n.ZoneShieldPool > 0) return n.ZoneShieldPool;
+            return t.RaidZoneIntegrityPool <= 0 ? 0.0 : t.RaidZoneIntegrityPool;
+        }
+
+        /// <summary>Empty-to-full regeneration time of this node's pool: a player station's shield
+        /// (<see cref="SpatialNode.ZoneShieldPool"/>) refills on its own, slower clock.</summary>
+        public static double RegenSeconds(SpatialNode n, FactionTuning t)
+        {
+            if (t == null) return 0.0;
+            return n != null && n.ZoneShieldPool > 0 ? t.RaidZonePlayerShieldRegenSeconds : t.RaidZoneIntegrityRegenSeconds;
         }
 
         /// <summary>The pool right now. Full for a node that has never been besieged, frozen while
@@ -54,7 +62,7 @@ namespace Factions.Core
             if (n.ZoneIntegrity < 0) return max;                       // never besieged
             if (n.ZoneBreachedUtc != default(DateTime)) return n.ZoneIntegrity;   // frozen in phase 2
 
-            double regenSeconds = t.RaidZoneIntegrityRegenSeconds;
+            double regenSeconds = RegenSeconds(n, t);
             if (regenSeconds <= 0) return max;
             double elapsed = (now - n.ZoneIntegrityAtUtc).TotalSeconds;
             if (elapsed <= 0) return Clamp(n.ZoneIntegrity, 0, max);
@@ -120,7 +128,23 @@ namespace Factions.Core
         /// frozen and cannot lapse.</para></summary>
         public static bool Maintain(SpatialNode n, FactionTuning t, DateTime now, bool attackerPresent)
         {
+            return Maintain(n, t, now, attackerPresent, false);
+        }
+
+        /// <summary><see cref="Maintain(SpatialNode, FactionTuning, DateTime, bool)"/>, where
+        /// <paramref name="presenceUnknown"/> says the attacker's presence cannot be read: the server
+        /// they were last reported on has stopped reporting. Unknown is not absent, so the siege is
+        /// held as it stands: a breach stays open, a presence raid is kept, and the lapse clock is
+        /// cleared so it counts from the first tick presence can be read again. Known presence wins.</summary>
+        public static bool Maintain(SpatialNode n, FactionTuning t, DateTime now, bool attackerPresent,
+                                    bool presenceUnknown)
+        {
             if (n == null || t == null) return false;
+            if (!attackerPresent && presenceUnknown)
+            {
+                n.SiegeLapseSinceUtc = default(DateTime);
+                return false;
+            }
 
             // A presence raid is answered before anything reads the pool: the node has no zone, so
             // the pool is not what expresses "the attacker is still here" and its size must not
@@ -373,6 +397,7 @@ namespace Factions.Core
             n.PlayerRaidSucceededUtc = default(DateTime);
             n.PlayerPresenceStripUtc = default(DateTime);
             n.PresenceStrips = 0;
+            n.ZoneShieldPool = 0;
         }
 
         /// <summary>What a station's protection is doing right now, as one reading for every

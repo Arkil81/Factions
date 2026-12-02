@@ -135,6 +135,7 @@ namespace Factions.Core
             if (node == null || into == null || policy == null || prices == null) return;
 
             AppendOffers(node, oracle, prices, policy, into, offersNeedWeighted);
+            StoreOnlyStock.AppendOffers(node, prices, policy, into, MinBasePrice);
 
             // Candidates are the faction type's OrdersList plus every key the faction demands where
             // this station can answer it. The list is flavour and demand is need, so a need off the

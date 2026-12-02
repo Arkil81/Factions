@@ -74,7 +74,14 @@ namespace Factions
                     a.Name = new StringBuilder(WingActions.Name(command));
                     a.Icon = IconFor(command);
                     a.ValidForGroups = false;
-                    a.Enabled = b => b is IMyRadioAntenna;
+                    // Protect me is a station's call (the server refuses it from a ship), so on a
+                    // ship's antenna it is offered disabled rather than as a press that only fails
+                    // (FAC-569, audit HUD-22). Disabled, not left out: a slot already holding it still
+                    // resolves when the grid is made static.
+                    if (c == WireWingCommand.ProtectMe)
+                        a.Enabled = b => b is IMyRadioAntenna && b.CubeGrid != null && b.CubeGrid.IsStatic;
+                    else
+                        a.Enabled = b => b is IMyRadioAntenna;
                     a.Action = b => Press(b, c);
                     a.Writer = (b, sb) => { };
                     actions.Add(a);

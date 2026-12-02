@@ -199,12 +199,16 @@ public class AtcComponent : MySessionComponentBase
     private static bool? _preferenceSent;
 
     /// <summary>Tells the server whether this player wants the voice, once per link and again when
-    /// the setting changes: off, the server sends the fleet chat whispers again.</summary>
+    /// the setting changes: off, the server sends the fleet chat whispers again.
+    ///
+    /// <para>"Wants" means can hear it: the channel switched on, the voice library loaded and the
+    /// voice volume above zero. Sending the switch alone took the chat whispers away from a player who
+    /// would hear no voice either (FAC-569, audit HUD-6).</para></summary>
     private static void SendPreference()
     {
         UplinkComponent link = UplinkComponent.Instance;
         if (link == null || !link.HasFeature(WireFeatures.TrafficVoice)) { _preferenceSent = null; return; }
-        bool want = Config.Current.TrafficVoice;
+        bool want = Config.Current.TrafficVoice && AtcLibrary.Ready && Config.Current.VoiceVolume > 0.001f;
         if (_preferenceSent == want) return;
         try
         {

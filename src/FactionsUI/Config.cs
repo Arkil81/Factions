@@ -19,6 +19,7 @@ public class Config : INotifyPropertyChanged
     #region Options
 
     private bool enabled = true;
+    private bool welcomeNotice = true;
     private bool debugLogging = false;
     private bool rockContactPhysics = false;
     private bool trafficVoice = true;
@@ -34,6 +35,7 @@ public class Config : INotifyPropertyChanged
     private bool mapShowEmptyNodes = false;
     private bool mapShowSeparation = false;
     private bool mapShowBodies = true;
+    private bool mapShowLegend = true;
 
     #endregion
 
@@ -41,9 +43,28 @@ public class Config : INotifyPropertyChanged
 
     public readonly string Title = "Factions UI";
 
+    // Read-only properties are not serialised (XmlSerializer writes read/write members only), so the
+    // two lines below are display, not settings. Both are read when the dialog opens.
+
+    [Separator("Link")]
+
+    [Note]
+    public string LinkStatus => UplinkComponent.StatusLine();
+
+    [Note(lines: 3)]
+    public string HoverHint => "Hover a setting to read what it does. Click a key to set it, holding Ctrl, Alt or Shift for a chord; right-click clears it.";
+
+    [Checkbox(label: "Welcome notice", description: "On joining a Factions server, list what this plugin adds and which keys reach it: the map, the scanner's Alt detail and the terminal's Assets and Events tabs. Once per session.")]
+    public bool WelcomeNotice
+    {
+        get => welcomeNotice;
+        set => SetField(ref welcomeNotice, value);
+    }
+
     [Separator("Scanner")]
 
-    [Checkbox(description: "Show Factions scanner contacts on the HUD")]
+    /// <summary>Named <c>Enabled</c> for the saved file's sake; the label says what it enables.</summary>
+    [Checkbox(label: "Scanner contacts", description: "Show Factions scanner contacts on the HUD while you sit at a ship's controls. Hold Alt for names and detail.")]
     public bool Enabled
     {
         get => enabled;
@@ -59,13 +80,11 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref mapKey, value);
     }
 
-    [Separator("Market")]
-
-    [Keybind(label: "Open the market", description: "Prices at every station your faction knows, and the trades they imply. Unbound by default \u2014 pick a key that does not clash with your build binds.")]
-    public Binding MarketKey
+    [Checkbox(label: "Map legend", description: "Explain the map's colours, shapes, marks and rings in a panel on its right edge. L toggles it on the map.")]
+    public bool MapShowLegend
     {
-        get => marketKey;
-        set => SetField(ref marketKey, value);
+        get => mapShowLegend;
+        set => SetField(ref mapShowLegend, value);
     }
 
     [Checkbox(label: "Station labels", description: "Names beside stations on the map. The nearest few dozen are labelled; beyond that the text would overlap into noise.")]
@@ -96,30 +115,39 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref mapShowBodies, value);
     }
 
-    [Checkbox(label: "Exclusion sphere", description: "Draw the volume that decides your next Expand: everything within the separation in force where you are standing. Nothing may be inside it, so any node caught within is exactly what would refuse you, and those are ringed. Green when the site is clear, red when it is taken. Centred on where the node would actually LAND \u2014 over a planet that is the ground below you, not the ship. Off by default.")]
+    [Checkbox(label: "Exclusion sphere", description: "Draw the volume that decides your next Expand: everything within the separation in force where you are standing. Nothing may be inside it, so any node caught within is exactly what would refuse you, and those are ringed. Green when the site is clear, red when it is taken. Centred on where the node would actually LAND - over a planet that is the ground below you, not the ship. Off by default; always drawn while the placement readout is open.")]
     public bool MapShowSeparation
     {
         get => mapShowSeparation;
         set => SetField(ref mapShowSeparation, value);
     }
 
+    [Separator("Market")]
+
+    [Keybind(label: "Open the market", description: "Prices at every station your faction knows, and the trades they imply. Unbound by default - pick a key that does not clash with your build binds.")]
+    public Binding MarketKey
+    {
+        get => marketKey;
+        set => SetField(ref marketKey, value);
+    }
+
     [Separator("Expand")]
 
-    [Keybind(label: "Placement readout", description: "Toggle the readout that says whether a node may be created where you are standing, what it costs, and where it would actually settle. Unbound by default \u2014 the server answers only while it is open.")]
+    [Keybind(label: "Placement readout", description: "Toggle the readout that says whether a node may be created where you are standing, what it costs, and where it would actually settle. Unbound by default; the map's Expand here button opens it too. The server answers only while it is open.")]
     public Binding ExpandKey
     {
         get => expandKey;
         set => SetField(ref expandKey, value);
     }
 
-    [Keybind(label: "Create node here", description: "Ask to create a node at your position. Only acts while the placement readout is open and says CLEAR, and always asks for confirmation first \u2014 it is the largest single purchase in the game and cannot be undone.")]
+    [Keybind(label: "Create node here", description: "Ask to create a node at your position. Only acts while the placement readout is open and says CLEAR, and always asks for confirmation first - it is the largest single purchase in the game and cannot be undone. Unbound by default; the map's Create node button does the same.")]
     public Binding ExpandCommitKey
     {
         get => expandCommitKey;
         set => SetField(ref expandCommitKey, value);
     }
 
-    [Separator("Radio")]
+    [Separator("Radio (on or off: K > Comms > Radio...)")]
 
     /// <summary>The Station ATC channel. Switched from the Radio window on the Comms page
     /// (<see cref="Radio.RadioScreen"/>), not from this settings screen; still saved here.</summary>
@@ -129,7 +157,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref trafficVoice, value);
     }
 
-    [Slider(0f, 1f, 0.05f, SliderAttribute.SliderType.Float, label: "Voice volume", description: "On top of the game's Sound volume, which the radio also follows.")]
+    [Slider(0f, 1f, 0.05f, SliderAttribute.SliderType.Float, label: "Voice volume", description: "On top of the game's Sound volume, which the radio also follows. At zero the server goes back to sending the fleet chat messages the voice replaces.")]
     public float VoiceVolume
     {
         get => voiceVolume;

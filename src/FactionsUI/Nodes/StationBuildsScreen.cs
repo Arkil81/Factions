@@ -60,6 +60,21 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
     /// selection out from under the action buttons.</summary>
     private string _selectedEntryId;
 
+    /// <summary>The builds the last snapshot listed, by id, so one that drops out can be named
+    /// instead of just disappearing (PRD-5).</summary>
+    private readonly System.Collections.Generic.Dictionary<string, WireNodeBuild> _lastBuilds =
+        new System.Collections.Generic.Dictionary<string, WireNodeBuild>(StringComparer.Ordinal);
+
+    /// <summary>Builds this window was asked to cancel, so their departure reads as a cancel.</summary>
+    private readonly System.Collections.Generic.HashSet<string> _cancelledHere =
+        new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+
+    private string _leftQueueLine;
+    private DateTime _leftQueueUtc;
+
+    /// <summary>How long the last-change line stays on the status bar.</summary>
+    private const double LeftQueueSeconds = 300.0;
+
     private StationBuildsScreen(string nodeId)
         : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
                MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
@@ -133,8 +148,8 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         // re-flowed offsets confirmed in-game.
         _newBuild = AddActionButton(new Vector2(left + 0.84f - 0.19f, top - 0.005f),
             new Vector2(0.19f, 0.04f), "New build...",
-            "Queue one hull at this shipyard. It is built once; the fleet doctrine decides what is "
-            + "built on its own.",
+            "Queue one ship at this shipyard. It is built once. What is built on its own is your "
+            + "fleet doctrine: K menu > Assets > Fleet.",
             OnNewBuildClicked);
 
         // VisibleRowsCount, not Size.Y, decides how tall a MyGuiControlTable ends up — its
@@ -152,12 +167,12 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         _builds.SetCustomColumnWidths(
             new float[BuildColumns] { 0.11f, 0.26f, 0.15f, 0.08f, 0.11f, 0.17f, 0.12f });
         _builds.SetColumnName(0, new StringBuilder("Build"));
-        _builds.SetColumnName(1, new StringBuilder("Prefab"));
+        _builds.SetColumnName(1, new StringBuilder("Design"));
         _builds.SetColumnName(2, new StringBuilder("Collected"));
         _builds.SetColumnName(3, new StringBuilder("Done"));
         _builds.SetColumnName(4, new StringBuilder("Short"));
         _builds.SetColumnName(5, new StringBuilder("Slot"));
-        _builds.SetColumnName(6, new StringBuilder("Prio"));
+        _builds.SetColumnName(6, new StringBuilder("Priority"));
         _builds.ItemSelected += OnBuildSelected;
         Controls.Add(_builds);
 
@@ -183,7 +198,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         _components.SetColumnName(2, new StringBuilder("Have"));
         _components.SetColumnName(3, new StringBuilder("Short"));
         _components.SetColumnName(4, new StringBuilder("Here"));
-        _components.SetColumnName(5, new StringBuilder("Estate"));
+        _components.SetColumnName(5, new StringBuilder("Elsewhere"));
         _components.SetColumnName(6, new StringBuilder("Inbound"));
         Controls.Add(_components);
 
@@ -220,7 +235,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         _priorityUp = AddActionButton(new Vector2(left + buttonGap * 2f, buttonTop), buttonSize,
             "Priority +1",
             "Raise the selected build's claim on a contested component. Higher wins, and the claim "
-            + "order decides which build holds the yard's working slot.",
+            + "order decides which build holds the shipyard's working slot.",
             OnPriorityUpClicked);
         _priorityDown = AddActionButton(new Vector2(left + buttonGap * 3f, buttonTop), buttonSize,
             "Priority -1",
@@ -296,7 +311,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         WireNodeDetail detail = component.Detail;
         if (!detail.Exists)
         {
-            WriteUnavailable("This station is no longer on the server's map.");
+            WriteUnavailable(NodeDetailComponent.NotOnMapText);
             return;
         }
         if (!detail.Owned)
@@ -308,8 +323,14 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         _heading.Text = (string.IsNullOrEmpty(detail.DisplayName) ? detail.Id : detail.DisplayName)
                         + "  -  " + detail.Id
                         + (detail.ShipyardPaused ? "  (shipyard paused)" : "");
-        RebuildBuilds(detail);
-        RefreshComponents();
+        // A snapshot lands every few seconds; neither table may throw the player back to row 0
+        // (TableRows). The component list keeps its place only while it is still the same entry's.
+        string selectedBefore = _selectedEntryId;
+        TableRows.PreservingScroll(_builds, () => RebuildBuilds(detail));
+        if (string.Equals(selectedBefore, _selectedEntryId, StringComparison.Ordinal))
+            TableRows.PreservingScroll(_components, RefreshComponents);
+        else
+            RefreshComponents();
         RefreshDetail(detail);
         RefreshButtons(detail);
         RefreshStatus(component, detail);
@@ -332,14 +353,15 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
     {
         _builds.Clear();
         WireNodeBuild[] builds = detail.Builds ?? new WireNodeBuild[0];
+        NoteDepartures(builds);
         for (int i = 0; i < builds.Length; i++)
         {
             WireNodeBuild build = builds[i];
             var row = new MyGuiControlTable.Row(build);
             row.AddCell(new MyGuiControlTable.Cell(build.Id, null, BuildLabel(build)));
             row.AddCell(new MyGuiControlTable.Cell(
-                string.IsNullOrEmpty(build.PrefabId) ? "(free build)" : build.PrefabId,
-                null, build.PrefabId));
+                string.IsNullOrEmpty(build.PrefabId) ? "(free build)" : UiText.Design(null, build.PrefabId),
+                null, string.IsNullOrEmpty(build.PrefabId) ? null : "Design id " + build.PrefabId));
             row.AddCell(new MyGuiControlTable.Cell(build.Collected + " / " + build.BomTotal));
             row.AddCell(new MyGuiControlTable.Cell(PercentOf(build)));
             row.AddCell(new MyGuiControlTable.Cell(ShortCountText(build), null, ShortTooltip(build)));
@@ -355,7 +377,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
             var row = new MyGuiControlTable.Row(repair);
             row.AddCell(new MyGuiControlTable.Cell(
                 repair.Count > 1 ? "Repair x" + repair.Count : "Repair", null,
-                "Damaged hull" + (repair.Count > 1 ? "s" : "") + " in repair, served "
+                "Damaged ship" + (repair.Count > 1 ? "s" : "") + " in repair, served "
                 + ServedText(repair) + ". Smallest outstanding bill first."));
             row.AddCell(new MyGuiControlTable.Cell(
                 (repair.PrefabId ?? "?") + "  " + IntegrityText(repair.Integrity), null, repair.PrefabId));
@@ -365,10 +387,31 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
             row.AddCell(new MyGuiControlTable.Cell(ShortCountText(repair.Bill), null, ShortTooltip(repair.Bill)));
             row.AddCell(new MyGuiControlTable.Cell(RepairStateText(repair), null, RepairStateTooltip(repair)));
             row.AddCell(new MyGuiControlTable.Cell("#" + repair.Position, null,
-                "Served " + ServedText(repair) + " of " + detail.RepairHulls + " hull(s) in repair here."));
+                "Served " + ServedText(repair) + " of " + detail.RepairHulls + " ship(s) in repair here."));
             _builds.Add(row);
         }
         RestoreSelection();
+    }
+
+    /// <summary>Names a build that was in the last snapshot and is not in this one. The client
+    /// cannot tell an abandonment from someone else's cancel, so the line says only what it saw.
+    /// The first snapshot of a window seeds the set and names nothing.</summary>
+    private void NoteDepartures(WireNodeBuild[] builds)
+    {
+        var present = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+        for (int i = 0; i < builds.Length; i++) if (builds[i].Id != null) present.Add(builds[i].Id);
+        foreach (System.Collections.Generic.KeyValuePair<string, WireNodeBuild> seen in _lastBuilds)
+        {
+            if (present.Contains(seen.Key)) continue;
+            WireNodeBuild gone = seen.Value;
+            _leftQueueLine = ConfirmText.LeftQueueLine(gone.Id, gone.PrefabId, gone.Collected, gone.BomTotal,
+                _cancelledHere.Contains(gone.Id));
+            _leftQueueUtc = DateTime.UtcNow;
+            _cancelledHere.Remove(gone.Id);
+        }
+        _lastBuilds.Clear();
+        for (int i = 0; i < builds.Length; i++)
+            if (builds[i].Id != null) _lastBuilds[builds[i].Id] = builds[i];
     }
 
     /// <summary>Selection key of a repair row: stable while the row's hulls stay in the queue, which
@@ -451,24 +494,39 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         {
             bool empty = (detail.Builds == null || detail.Builds.Length == 0)
                          && (detail.Repairs == null || detail.Repairs.Length == 0);
+            // A station without a Shipyard opened onto "nothing is queued at this shipyard", as if
+            // the yard were idle (FAC-571, audit PRD-20).
+            if (empty && !NodeDetailScreen.HasShipyard(detail))
+            {
+                AppendLine("This station has no Shipyard, so nothing is built here.");
+                AppendLine("");
+                AppendLine("Develop, in the station window, shows what installing one costs and what "
+                           + "is stopping it.");
+                return;
+            }
             AppendLine(empty
                 ? "Nothing is queued at this shipyard."
                 : "Pick a build to see what it is short of.");
             AppendLine("");
-            AppendLine("A yard works one build at a time. The rest of the queue waits its turn and "
+            AppendLine("A shipyard works one build at a time. The rest of the queue waits its turn and "
                        + "absorbs nothing while it does, however short it looks.");
+            if (!string.IsNullOrEmpty(_leftQueueLine))
+            {
+                AppendLine("");
+                AppendLine(_leftQueueLine);
+            }
             return;
         }
 
         AppendLine(selected.Id + "  (" + BuildLabel(selected) + ")");
-        AppendLine(string.IsNullOrEmpty(selected.PrefabId) ? "Free build, no BOM" : selected.PrefabId);
+        AppendLine(string.IsNullOrEmpty(selected.PrefabId) ? "Free build, no bill of components" : UiText.Design(null, selected.PrefabId));
         AppendLine("");
         AppendLine(SlotTooltip(selected, detail));
         AppendLine("");
         AppendLine("Queued " + Ago(selected.CreatedUtcTicks) + " ago.");
         AppendLine(selected.StalledSeconds > 0
-            ? "Nothing has landed in it for " + Duration(selected.StalledSeconds) + "."
-            : "It is absorbing components now.");
+            ? ConfirmText.StallConsequence(selected.StalledSeconds)
+            : "It is absorbing components now. " + ConfirmText.StallConsequence(0));
 
         WireBuildComponent blocker;
         if (TryGetBlocker(selected, out blocker))
@@ -491,13 +549,13 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
 
     private void RefreshRepairDetail(WireNodeRepair repair, WireNodeDetail detail)
     {
-        AppendLine((repair.Count > 1 ? repair.Count + " x " : "") + (repair.PrefabId ?? "?")
+        AppendLine((repair.Count > 1 ? repair.Count + " x " : "") + (string.IsNullOrEmpty(repair.PrefabId) ? "unknown design" : UiText.Design(null, repair.PrefabId))
                    + " in repair, " + IntegrityText(repair.Integrity) + " intact");
         AppendLine("Served " + ServedText(repair) + " of " + detail.RepairHulls + ".");
         AppendLine("");
         AppendLine(RepairStateTooltip(repair));
         AppendLine("");
-        AppendLine("Bill " + repair.BillTotal + " units per hull, " + repair.Collected + " collected.");
+        AppendLine("Bill " + UiText.Number(repair.BillTotal) + " units per ship, " + UiText.Number(repair.Collected) + " collected.");
         AppendLine("Came home " + Ago(repair.QueuedUtcTicks) + " ago.");
 
         WireBuildComponent blocker;
@@ -509,7 +567,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
             AppendLine(SupplyVerdict(blocker));
         }
         AppendLine("");
-        AppendLine("The yard serves the smallest outstanding bill first, and takes parts a hull "
+        AppendLine("The shipyard serves the smallest outstanding bill first, and takes parts a ship "
                    + "further down the queue is holding when one ahead of it needs them.");
     }
 
@@ -524,6 +582,12 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         _pause.Text = detail.ShipyardPaused ? "Resume shipyard" : "Pause shipyard";
         WireNodeBuild selected;
         SetButtonsEnabled(detail.Owned, detail.Owned && TryGetSelected(out selected));
+        UplinkComponent uplink = UplinkComponent.Instance;
+        bool yard = NodeDetailScreen.HasShipyard(detail);
+        DisabledReason.Apply(_newBuild, detail.Owned && yard && StationBuildComponent.Available,
+            !detail.Owned ? "Only your own faction's shipyards take builds."
+            : !yard ? "This station has no Shipyard."
+            : StatusText.NotOffered(uplink != null && uplink.Linked, "one-off builds"));
     }
 
     private void SetButtonsEnabled(bool shipyardActions, bool entryActions)
@@ -545,15 +609,22 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
             && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
                < NodeDetailComponent.CommandMessageSeconds)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
+            _status.Text = OneLine(PlaceNames.InText(component.LastCommandMessage));
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_leftQueueLine)
+            && (DateTime.UtcNow - _leftQueueUtc).TotalSeconds < LeftQueueSeconds)
+        {
+            _status.Text = _leftQueueLine;
             return;
         }
 
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
         int builds = detail.Builds == null ? 0 : detail.Builds.Length;
         _status.Text = builds + " build(s) queued"
-                       + (detail.RepairHulls > 0 ? ", " + detail.RepairHulls + " hull(s) in repair" : "")
-                       + "   -   updated " + age + "s ago";
+                       + (detail.RepairHulls > 0 ? ", " + detail.RepairHulls + " ship(s) in repair" : "")
+                       + "   -   updated " + UiText.Ago(age);
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -585,9 +656,22 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
             null, 0);
     }
 
+    /// <summary>A cancel loses the build's place and progress, so it is asked first with what comes
+    /// back (PRD-7).</summary>
     private void OnCancelClicked(MyGuiControlButton button)
     {
-        Send(WireNodeCommand.QueueCancel, 0);
+        WireNodeBuild selected;
+        if (!TryGetSelected(out selected)) return;
+        string buildId = selected.Id;
+        Confirm.Ask("Cancel build",
+            ConfirmText.CancelBuildBody(buildId, selected.PrefabId, selected.Collected, selected.BomTotal),
+            "Cancel build", delegate
+            {
+                NodeDetailComponent component = NodeDetailComponent.Instance;
+                if (component == null) return;
+                _cancelledHere.Add(buildId);
+                component.SendCommand(WireNodeCommand.QueueCancel, buildId, 0);
+            });
     }
 
     private void OnPriorityUpClicked(MyGuiControlButton button)
@@ -664,22 +748,25 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         if (c.EnRoute > 0) return c.EnRoute + " of it is already on its way here.";
         if (c.AtNode > 0)
             return c.AtNode + " is sitting in this station's own stock - a paused shipyard or a "
-                   + "waiting build is what leaves it there.";
+                   + "waiting build is what leaves it there. Resume the shipyard, or raise this "
+                   + "build's Priority.";
         if (c.Elsewhere > 0)
-            return c.Elsewhere + " is held at your other stations, and nothing is moving it yet.";
+            return c.Elsewhere + " is held at your other stations, and nothing is moving it yet. To "
+                   + "bring it yourself, withdraw it with Transfer at the station that holds it and "
+                   + "deposit it here.";
         if (c.Unserved)
             return "Nothing in your faction has any, and the last supply pass found no source for "
                    + "it. It has to be made, bought or hauled in.";
-        return "Your faction holds none of it anywhere.";
+        return "Your faction holds none of it anywhere. It has to be made, bought or hauled in.";
     }
 
     private static string ComponentTooltip(WireBuildComponent c)
     {
         long outstanding = c.Need > c.Have ? c.Need - c.Have : 0L;
         if (outstanding == 0)
-            return c.Key + ": complete, " + c.Have + " of " + c.Need + " absorbed.";
-        return c.Key + ": " + c.Have + " of " + c.Need + " absorbed, " + outstanding + " short."
-               + "  Here " + c.AtNode + ", elsewhere in your estate " + c.Elsewhere
+            return ItemNames.Describe(c.Key) + ": complete, " + c.Have + " of " + c.Need + " absorbed.";
+        return ItemNames.Describe(c.Key) + ": " + c.Have + " of " + c.Need + " absorbed, " + outstanding + " short."
+               + "  Here " + c.AtNode + ", at your other stations " + c.Elsewhere
                + ", inbound " + c.EnRoute + "."
                + (c.Unserved ? "  The last supply pass found no source for it." : "");
     }
@@ -707,7 +794,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
     {
         WireBuildComponent blocker;
         if (!TryGetBlocker(rows, out blocker)) return "Every component of this bill is collected.";
-        return "Largest shortfall: " + blocker.Key + ", " + (blocker.Need - blocker.Have) + " short.";
+        return "Largest shortfall: " + ItemNames.Describe(blocker.Key) + ", " + (blocker.Need - blocker.Have) + " short.";
     }
 
     /// <summary>A yard works <c>SpatialNode.BuildSlotCount()</c> of its queue at a time. A waiting entry
@@ -717,7 +804,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
     {
         if (detail.ShipyardPaused) return "paused";
         if (!build.Working) return "waiting (" + build.WaitingBehind + ")";
-        return build.StalledSeconds > 0 ? "stalled" : "working";
+        return build.StalledSeconds > 0 ? ConfirmText.StalledCell(build.StalledSeconds) : "working";
     }
 
     private static string SlotTooltip(WireNodeBuild build, WireNodeDetail detail)
@@ -729,9 +816,9 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
                    + "holds nothing back while it waits - the claim order decides, and Priority "
                    + "moves it.";
         return build.StalledSeconds > 0
-            ? "Holds the yard's working slot, but nothing has landed in it for "
+            ? "Holds the shipyard's working slot, but nothing has landed in it for "
               + Duration(build.StalledSeconds) + "."
-            : "Holds the yard's working slot and is absorbing components.";
+            : "Holds the shipyard's working slot and is absorbing components.";
     }
 
     private static string ServedText(WireNodeRepair repair)
@@ -763,14 +850,14 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         switch ((WireRepairState)repair.State)
         {
             case WireRepairState.Repairing:
-                return "The parts are in and the yard is working the hull. Back in stock in "
+                return "The parts are in and the shipyard is working the ship. Back in stock in "
                        + Until(repair.DoneUtcTicks) + ".";
             case WireRepairState.NoShipyard:
                 return "This station has no Shipyard, so nothing here is repaired.";
             case WireRepairState.YardPaused:
                 return "The shipyard is paused: no repair here collects parts or progresses.";
             default:
-                return "Waiting for parts. The yard starts work once the whole bill is collected.";
+                return "Waiting for parts. The shipyard starts work once the whole bill is collected.";
         }
     }
 
@@ -800,7 +887,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
     /// line named by hull, which carries no role.</summary>
     private static string BuildLabel(WireNodeBuild build)
     {
-        return string.IsNullOrEmpty(build.Role) ? "ordered build" : build.Role + " build";
+        return string.IsNullOrEmpty(build.Role) ? "ordered build" : UiText.Role(build.Role) + " build";
     }
 
     private static string Ago(long utcTicks)
@@ -812,10 +899,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
 
     private static string Duration(double seconds)
     {
-        if (seconds < 60) return (int)seconds + "s";
-        if (seconds < 3600) return (int)(seconds / 60) + "m";
-        var span = TimeSpan.FromSeconds(seconds);
-        return (int)span.TotalHours + "h " + span.Minutes + "m";
+        return UiText.Duration((long)seconds);
     }
 
     /// <summary>The runtime's replies are written for chat and can carry newlines; the status line

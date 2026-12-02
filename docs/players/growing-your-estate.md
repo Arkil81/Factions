@@ -17,7 +17,7 @@ This is step 4 of [the path through Factions](README.md#your-path-through-factio
 - **Visit.** Half an hour within 5 km, in one stay or several, tops a node up to full hold. Your other
   nodes up to three steps away gain too, at half the rate per step. **Keep your nodes close together**
   and one visit looks after several.
-- **Pay for hold you cannot visit for.** In the station window, **Hold…**, or
+- **Pay for hold you cannot visit for.** In the node window, **Hold…**, or
   `!factions station hold` (**leader**), pays automatically to keep chosen nodes' hold up.
   `!factions station budget` caps what this may spend.
 - **Watch the account.** Each founded station costs about 30,000 credits an hour. A faction that runs
@@ -34,20 +34,20 @@ This is step 4 of [the path through Factions](README.md#your-path-through-factio
 This is what "loading up a node with iron" means: putting raw material where the station's industry
 can use it.
 
-1. **Develop a refinery.** Station window, **Develop…**, or
+1. **Develop a refinery.** Node window, **Develop…**, or
    `!factions station develop Refinery` (**leader**). An upgrade costs 25,000 credits plus materials,
    which are taken from your faction's stock. The window shows what is missing.
 2. **Load the node.** Fly ore to the station, dock a ship of your faction within 5 km, press
-   **Stock…** and deposit it. The site's own deposit adds ore by itself as well.
-3. **Say what you want.** Station window, **Orders…**, or for example
+   **Transfer…** and deposit it. The site's own deposit adds ore by itself as well.
+3. **Say what you want.** Node window, **Orders…**, or for example
    `!factions station orders stock N123 Ingot:Iron 20000` (**leader**). The station now keeps
    20,000 iron ingots on hand: the refinery makes them from the ore in stock, and nobody hauls or sells
    them away.
-4. **Collect.** **Stock…**, withdraw the ingots into your ship.
+4. **Collect.** **Transfer…**, withdraw the ingots into your ship.
 
 > **Why is my refinery idle?** Your station's industry only makes what something is asking for:
 > a stock order, a ship being built, or an upgrade being installed. Ore with nothing asking for its
-> ingots stays ore. The station window's **Demand** tab shows what your station is asking for.
+> ingots stays ore. The node window's **Demand** tab shows what your station is asking for.
 
 The basic **Refinery** handles the common metals. **Refinery II** refines the full set of ingots.
 
@@ -76,7 +76,7 @@ anywhere in your faction, not only at the same station.
 > **In short:** turn on convoy trade and NPC factions start buying your surplus and bringing what
 > your stations need.
 
-- **Trade…** in the station window, or `!factions station trade both on` (**leader**). Buying also
+- **Trade…** in the node window, or `!factions station trade both on` (**leader**). Buying also
   tells neighbouring NPC factions what your stations need, so their convoys bring it.
 - `!factions station tradebudget` (**leader**) sets how much the faction may spend.
 
@@ -90,7 +90,7 @@ More in [Trading as a faction](trading.md#trading-as-a-faction).
 1. **Develop a Shipyard** (it needs a Manufactory in your faction first).
 2. **Open the Fleet window** (terminal **K**, **Assets**, **Fleet**) and add a line with **New line…**:
    a design and how many you want. The count includes ships you already have.
-3. **Watch it build.** **Shipyard…** in the station window shows what is being built and what parts
+3. **Watch it build.** **Shipyard…** in the node window shows what is being built and what parts
    are missing. Deposit the missing parts, or let the refinery and manufactory make them.
 4. **Use your own designs.** `!factions ship capture own (name)` adds the ship you are looking at to
    your faction's designs. `!factions station scan own (name)` does the same for a station, which you
@@ -104,7 +104,7 @@ from a resource site to a station. Details: [Fleets and combat](fleets-and-comba
 > **In short:** grow outwards from what you hold. Nodes close together share the hold you build by
 > visiting, and each new station adds upkeep.
 
-- Get more nodes the [same three ways](first-node.md#three-ways-to-get-a-node).
+- Get more nodes the [same four ways](first-node.md#four-ways-to-get-a-node).
 - A **sensor array** shows what is coming: raids, convoys and intruders, further out.
 - A stock order at one station can be filled from another of your stations' surplus.
 

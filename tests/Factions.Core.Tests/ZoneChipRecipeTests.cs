@@ -54,8 +54,11 @@ namespace Factions.Core.Tests
         {
             CapabilityRecipesConfig cfg = CapabilityRecipesConfig.Defaults();
 
-            Assert.Single(cfg.SyntheticRecipesFor("ManufactoryII"));
-            Assert.Equal("SynthZoneChip", cfg.SyntheticRecipesFor("ManufactoryII")[0].BlueprintId);
+            var chips = new List<ConversionRecipe>();
+            foreach (ConversionRecipe recipe in cfg.SyntheticRecipesFor("ManufactoryII"))
+                if (recipe.Outputs[0].SubTypeId == "ZoneChip") chips.Add(recipe);
+            Assert.Single(chips);
+            Assert.Equal("SynthZoneChip", chips[0].BlueprintId);
 
             foreach (var entry in cfg.SyntheticRecipes)
             {
@@ -129,7 +132,11 @@ namespace Factions.Core.Tests
             var old = new CapabilityRecipesConfig();
             old.SyntheticRecipes["PrototechForge"] = new List<ConversionRecipe>
             {
-                new ConversionRecipe { BlueprintId = "OperatorsOwnScrapRecipe" },
+                new ConversionRecipe
+                {
+                    BlueprintId = "OperatorsOwnScrapRecipe",
+                    Outputs     = new[] { Ingredient("MyObjectBuilder_Ingot", "PrototechScrap", 1) },
+                },
             };
 
             List<string> added = CapabilityRecipesConfig.MergeDefaults(old);
@@ -137,8 +144,11 @@ namespace Factions.Core.Tests
             Assert.Contains("SyntheticRecipes.ManufactoryII", added);
             Assert.Equal("SynthZoneChip", old.SyntheticRecipesFor("ManufactoryII")[0].BlueprintId);
 
-            Assert.DoesNotContain("SyntheticRecipes.PrototechForge", added);
+            // The operator's scrap recipe replaces the default one; the frame it does not replace
+            // is backfilled behind it.
             Assert.Equal("OperatorsOwnScrapRecipe", old.SyntheticRecipesFor("PrototechForge")[0].BlueprintId);
+            Assert.DoesNotContain("SyntheticRecipes.PrototechForge.SynthPrototechScrap", added);
+            Assert.Contains("SyntheticRecipes.PrototechForge.SynthPrototechFrame", added);
         }
     }
 }

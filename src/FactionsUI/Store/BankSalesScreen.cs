@@ -40,6 +40,9 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    private string _blocked;
     private MyGuiControlTextbox _filter;
     private MyGuiControlTable _table;
     private MyGuiControlButton _sell;
@@ -252,7 +255,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
             // as soon as it is.
             component.SetStreaming(true);
             if (_drawnRevision != component.Revision) Rebuild(component);
-            else RefreshStatus(component);
+            RefreshStatus(component);
         }
         return base.Draw();
     }
@@ -261,6 +264,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
     {
         if (component == null) return;
         _drawnRevision = component.Revision;
+        _blocked = null;
 
         if (!BankSalesComponent.Available)
         {
@@ -274,7 +278,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
@@ -300,7 +304,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
                     row.AddCell(new MyGuiControlTable.Cell(name, name, name + "  (" + r.Key + ")"));
                     row.AddCell(new MyGuiControlTable.Cell(type, type, null));
                     row.AddCell(CountCell(r.Held, " held across your stations"));
-                    row.AddCell(CountCell(r.UnitValue, " credits per unit, before the bank's scarcity adjustment"));
+                    row.AddCell(CountCell(r.UnitValue, " cr per unit, before the bank's scarcity adjustment"));
                     row.AddCell(new MyGuiControlTable.Cell(
                         bank, (double)RuleOrder(r), RuleTooltip(r),
                         r.Mode == WireDontSell ? DontSellColor
@@ -314,7 +318,6 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
             Reselect();
         }
         RefreshButtons();
-        RefreshStatus(component);
     }
 
     private void WriteUnavailable(string message)
@@ -324,7 +327,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         _drawn = null;
         _selectedKey = null;
         SetEnabled(false, false);
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     private void RefreshButtons()
@@ -350,18 +353,23 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         if (_aboveTargetShown != null) _aboveTargetShown.Enabled = shown;
     }
 
+    /// <summary>The newest of the server's reply and this window's own validation message while
+    /// fresh, else why the window is empty, else the idle line. The validation text used to be
+    /// overwritten here on the next frame (FAC-571, audit STO-9).</summary>
     private void RefreshStatus(BankSalesComponent component)
     {
-        if (_status == null || component == null || !component.HasSnapshot) return;
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds < BankSalesComponent.CommandMessageSeconds)
+        if (_status == null || component == null) return;
+        DateTime now = DateTime.UtcNow;
+        string idle = "";
+        if (component.HasSnapshot)
         {
-            _status.Text = component.LastCommandMessage.Replace("\r", " ").Replace("\n", " ").Trim();
-            return;
+            int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
+            idle = "The bank buys only what a station holds far past its needs; a rule only narrows that"
+                   + "   -   updated " + Factions.Wire.UiText.Ago(age);
         }
-        int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = "The bank buys only what a station holds far past its needs; a rule only narrows that"
-                       + "   -   updated " + age + "s ago";
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            BankSalesComponent.CommandMessageSeconds, _blocked, idle);
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, null);
     }
 
     private static string Signature(BankSalesComponent component, string filter)
@@ -444,6 +452,14 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
             var r = (WireBankSalesRow)row.UserData;
             if (r.Mode != mode || (mode == WireAboveTarget && r.Target != target)) keys.Add(r.Key);
         }
+        if (keys.Count == 0)
+        {
+            // Sending nothing used to look exactly like a click that did not register.
+            _line.Flash(_table.RowsCount == 0
+                ? "No rows are shown; clear the filter first."
+                : "Every row shown already has that rule.", DateTime.UtcNow);
+            return;
+        }
         Send(mode, target, keys);
     }
 
@@ -457,7 +473,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         if (long.TryParse(text, System.Globalization.NumberStyles.Integer,
                           System.Globalization.CultureInfo.InvariantCulture, out target) && target > 0)
             return true;
-        if (_status != null) _status.Text = "Type a target of at least 1 in the Target box first.";
+        _line.Flash("Type a target of at least 1 in the Target box first.", DateTime.UtcNow);
         return false;
     }
 

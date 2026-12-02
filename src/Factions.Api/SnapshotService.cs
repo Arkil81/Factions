@@ -613,6 +613,7 @@ namespace Factions.Api
             catch { return; }
             ApplyDouble(root, "RaidZoneIntegrityPool", v => tuning.RaidZoneIntegrityPool = v);
             ApplyDouble(root, "RaidZoneIntegrityRegenSeconds", v => tuning.RaidZoneIntegrityRegenSeconds = v);
+            ApplyDouble(root, "RaidZonePlayerShieldRegenSeconds", v => tuning.RaidZonePlayerShieldRegenSeconds = v);
             ApplyDouble(root, "RaidZoneSiegeDwellSeconds", v => tuning.RaidZoneSiegeDwellSeconds = v);
             ApplyDouble(root, "PlayerRaidBlockDamageForSuccess", v => tuning.PlayerRaidBlockDamageForSuccess = v);
         }

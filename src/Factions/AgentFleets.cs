@@ -601,7 +601,9 @@ namespace Factions
                     row.HitBy = by;
                     if (by != 0)
                     {
-                        row.HitByOwner = _spawner.OwnerIdentityOf(by);
+                        long shooter;
+                        row.HitByHuman = _spawner.HostileActor(g.Eid, by, out shooter);
+                        row.HitByOwner = shooter;
                         row.HitByTag = _spawner.GetGridOwnerFactionTag(by);
                         Vec3? at = _spawner.GetGridPositionKm(by);
                         if (at.HasValue) { row.HitByPlaced = true; row.HitByX = at.Value.X; row.HitByY = at.Value.Y; row.HitByZ = at.Value.Z; }

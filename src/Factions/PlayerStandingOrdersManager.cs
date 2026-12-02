@@ -150,10 +150,8 @@ namespace Factions
                 w.StationHaves = new long[applied.Count];
                 for (int i = 0; i < applied.Count; i++)
                 {
-                    long have;
-                    applied[i].Inventory.TryGetValue(order.ItemKey, out have);
                     w.StationIds[i] = applied[i].Id;
-                    w.StationHaves[i] = have;
+                    w.StationHaves[i] = StockOrders.HaveAt(applied[i], order.ItemKey, _runtime.World);
                 }
                 return w;
             }
@@ -198,9 +196,7 @@ namespace Factions
             if (_runtime.World == null || string.IsNullOrEmpty(order.NodeId) || string.IsNullOrEmpty(order.ItemKey)) return 0;
             SpatialNode node;
             if (!_runtime.World.Graph.Nodes.TryGetValue(order.NodeId, out node) || node == null) return 0;
-            long have;
-            node.Inventory.TryGetValue(order.ItemKey, out have);
-            return have;
+            return StockOrders.HaveAt(node, order.ItemKey, _runtime.World);
         }
 
         /// <summary>Where an all-stations order sets the target, and that target; empty before the
@@ -228,8 +224,7 @@ namespace Factions
                 long target;
                 foreach (SpatialNode station in AppliedStations(owner, order, out target))
                 {
-                    long have;
-                    station.Inventory.TryGetValue(order.ItemKey, out have);
+                    long have = StockOrders.HaveAt(station, order.ItemKey, _runtime.World);
                     unchecked
                     {
                         signature = signature * 31 + StringComparer.Ordinal.GetHashCode(station.Id);
@@ -331,7 +326,9 @@ namespace Factions
                     Key = item.Key,
                     Name = item.Name ?? item.Key,
                     Category = item.Category ?? "Other",
-                    Source = StockItemSources.Describe(source),
+                    Source = MetalYieldTable.IsMetalKey(item.Key)
+                        ? _runtime.DescribeMetalSource(item.Key)
+                        : StockItemSources.Describe(source),
                     Flags = flags,
                 });
             }
@@ -361,7 +358,7 @@ namespace Factions
             // refused, so "ok" here means the command was dispatched at all, not that it changed
             // anything. The snapshot that follows is the authoritative answer either way.
             _uplink.Send(steamId, FactionsWire.WriteStandingOrderCommandResult(
-                message != null, message ?? "No such command."));
+                message != null, UiText.GuiReply(message ?? "No such command.")));
 
             // Every mutator bumps StandingOrdersRevision, so the next Tick sends the new list
             // without any owed-snapshot bookkeeping of its own.
@@ -428,7 +425,7 @@ namespace Factions
 
             string message = RunCreate(steamId, kind, nodeId, periodSeconds, oreWeights, itemKey, quantity);
             _uplink.Send(steamId, FactionsWire.WriteStandingOrderCommandResult(
-                message != null, message ?? "No such command."));
+                message != null, UiText.GuiReply(message ?? "No such command.")));
 
             _sentRevision.Remove(steamId);
             Tick();

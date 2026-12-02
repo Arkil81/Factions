@@ -895,13 +895,19 @@ namespace Factions
             SpatialNode node;
             if (!_world.Graph.Nodes.TryGetValue(nodeId, out node)) return;
 
+            // The store-only shelf (StoreOnlyStock) sells first; only the rest comes out of the
+            // economy's stock, so a shelf sale moves nothing an NPC system reads.
+            long fromStock = StoreOnlyStock.TakeSold(node, invKey, amount);
             long cur;
             node.Inventory.TryGetValue(invKey, out cur);
-            node.Inventory[invKey] = Math.Max(0, cur - amount);
+            long after = Math.Max(0, cur - fromStock);
+            if (fromStock > 0) node.Inventory[invKey] = after;
             // The player buying FROM the station is the station selling: the sale term in
-            // PriceOracle's target-stock ranking, bounded by the player's own wallet.
-            _world.RecordUnitsSold(nodeId, invKey, amount);
-            Log.Info("Player bought " + amount + " " + invKey + " at " + nodeId + " (" + cur + " -> " + node.Inventory[invKey] + ")");
+            // PriceOracle's target-stock ranking, bounded by the player's own wallet. A shelf sale is
+            // not one: nothing in the economy stocks the shelf, so it must not raise a target.
+            if (fromStock > 0) _world.RecordUnitsSold(nodeId, invKey, fromStock);
+            Log.Info("Player bought " + amount + " " + invKey + " at " + nodeId + " (" + cur + " -> " + after
+                + (fromStock < amount ? ", " + (amount - fromStock) + " from the store-only shelf" : "") + ")");
             _recordActivity?.Invoke(nodeId);
         }
 

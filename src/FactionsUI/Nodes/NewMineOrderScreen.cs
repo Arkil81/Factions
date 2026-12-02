@@ -101,12 +101,12 @@ internal sealed class NewMineOrderScreen : MyGuiScreenBase
         float row = topLeft.Y + 0.10f;
         const float rowStep = 0.055f;
 
-        AddLabel(new Vector2(left, row + 0.008f), "Hub", 0.75f);
+        AddLabel(new Vector2(left, row + 0.008f), "Station", 0.75f);
         // A label, not a picker: this dialog is opened ON the hub.
-        AddLabel(new Vector2(fieldLeft, row + 0.008f), _hubLabel ?? _hubNodeId, 0.75f);
+        AddLabel(new Vector2(fieldLeft, row + 0.008f), Factions.Wire.UiText.Place(_hubLabel, _hubNodeId), 0.75f);
 
         row += rowStep;
-        AddLabel(new Vector2(left, row + 0.008f), "Period (s)", 0.75f);
+        AddLabel(new Vector2(left, row + 0.008f), "Check every (s)", 0.75f);
         _period = AddTextbox(new Vector2(fieldLeft, row), fieldSize, "NewMinePeriod", "120");
 
         row += rowStep;
@@ -120,8 +120,8 @@ internal sealed class NewMineOrderScreen : MyGuiScreenBase
 
         row += rowStep;
         AddLabel(new Vector2(left, row),
-            "The period is a CEILING on the fallback poll rate, not a floor: a deposit coming off "
-            + "cooldown is scanned sooner.", 0.65f);
+            "The station checks for deposits at least this often; a deposit that becomes free "
+            + "again is checked sooner.", 0.65f);
 
         var buttonSize = new Vector2(0.16f, 0.04f);
         float buttonTop = -topLeft.Y - 0.10f;
@@ -130,7 +130,7 @@ internal sealed class NewMineOrderScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: buttonSize,
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Create the order. The server validates every field.",
+            toolTip: "Create the order.",
             text: new StringBuilder("Create"),
             textScale: 0.7f,
             onButtonClick: OnCreateClicked);
@@ -182,7 +182,7 @@ internal sealed class NewMineOrderScreen : MyGuiScreenBase
         double period;
         if (!TryParseNumber(_period.Text, out period) || period <= 0)
         {
-            _status.Text = "Period must be a positive number of seconds.";
+            _status.Text = "Check every must be a positive number of seconds.";
             return;
         }
 

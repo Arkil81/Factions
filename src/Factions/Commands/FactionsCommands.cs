@@ -305,6 +305,21 @@ namespace Factions.Commands
             Context.Respond(runtime.ForceStationRespawn(tag, nodeId));
         }
 
+        [Command("factions givenode", "Give a node to a faction, NPC or player, at full hold: !factions givenode <tag> <nodeId>")]
+        [Permission(MyPromoteLevel.Admin)]
+        public void GiveNode(string tag = null, string nodeId = null)
+        {
+            if (FactionsPlugin.Instance == null) { Context.Respond("Factions plugin not initialised."); return; }
+            if (string.IsNullOrEmpty(tag) || string.IsNullOrEmpty(nodeId))
+            {
+                Context.Respond("Usage: !factions givenode <tag> <nodeId>");
+                return;
+            }
+            FactionRuntime runtime = FactionsPlugin.Instance.Runtime;
+            if (runtime == null) { Context.Respond("Runtime not started (no session loaded)."); return; }
+            Context.Respond(runtime.AdminGiveNode(tag, nodeId));
+        }
+
         [Command("factions livery capture", "Capture the ship you're looking at for one faction, under its livery: !factions livery capture <tag> <name>")]
         [Permission(MyPromoteLevel.Admin)]
         public void LiveryCapture(string tag = null, string name = null)

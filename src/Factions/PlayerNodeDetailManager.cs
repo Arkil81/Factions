@@ -25,10 +25,6 @@ namespace Factions
     /// </summary>
     internal sealed class PlayerNodeDetailManager
     {
-        /// <summary>Longest a stock listing gets before it is trimmed to the largest holdings. A
-        /// node can carry a long tail of single units; the window is not a manifest.</summary>
-        private const int MaxStockRows = 40;
-
         private readonly FactionRuntime _runtime;
         private readonly UplinkManager _uplink;
 
@@ -392,9 +388,11 @@ namespace Factions
         }
 
         /// <summary>
-        /// Routable and reserved stock in one list, largest first, trimmed to
-        /// <see cref="MaxStockRows"/>. Reserved-only entries are included: stock a build cannot
-        /// spend is exactly what a player looking at a stalled queue needs to see.
+        /// Routable and reserved stock in one list, largest first, and all of it
+        /// (<see cref="NodeStockRows"/>): the window counts its tab and its for-sale line from these
+        /// rows. Bounded only by the wire's own ceiling on one node's stock. Reserved-only entries
+        /// are included: stock a build cannot spend is exactly what a player looking at a stalled
+        /// queue needs to see.
         ///
         /// <para>Each row also says what the store sells of it — the offer rows a refuel or rearm at
         /// this station's terminal draws on, so the window and the terminal cannot disagree — and
@@ -405,26 +403,13 @@ namespace Factions
         {
             if (node.Inventory.Count == 0 && node.ReservedInventory.Count == 0) return null;
 
-            var merged = new Dictionary<string, WireNodeStockItem>(StringComparer.Ordinal);
-            foreach (KeyValuePair<string, long> pair in node.Inventory)
-            {
-                if (pair.Value <= 0) continue;
-                merged[pair.Key] = new WireNodeStockItem { Key = pair.Key, Quantity = pair.Value };
-            }
-            foreach (KeyValuePair<string, long> pair in node.ReservedInventory)
-            {
-                if (pair.Value <= 0) continue;
-                WireNodeStockItem existing;
-                merged.TryGetValue(pair.Key, out existing);
-                existing.Key = pair.Key;
-                existing.Reserved = pair.Value;
-                merged[pair.Key] = existing;
-            }
-            if (merged.Count == 0) return null;
+            List<StockHolding> holdings = NodeStockRows.Merge(
+                node.Inventory, node.ReservedInventory, FactionsWire.MaxStockItemsPerNode);
+            if (holdings.Count == 0) return null;
 
-            var rows = new List<WireNodeStockItem>(merged.Values);
-            rows.Sort((a, b) => (b.Quantity + b.Reserved).CompareTo(a.Quantity + a.Reserved));
-            if (rows.Count > MaxStockRows) rows.RemoveRange(MaxStockRows, rows.Count - MaxStockRows);
+            var rows = new List<WireNodeStockItem>(holdings.Count);
+            foreach (StockHolding h in holdings)
+                rows.Add(new WireNodeStockItem { Key = h.Key, Quantity = h.Quantity, Reserved = h.Reserved });
 
             PriceOracle oracle = _runtime.TargetOracle;
             for (int i = 0; i < rows.Count; i++)
@@ -708,7 +693,7 @@ namespace Factions
             // The runtime's player-facing entry points answer in prose whether they succeeded or
             // refused, so "ok" here means the command was dispatched at all, not that it changed
             // anything. The snapshot that follows is the authoritative answer either way.
-            _uplink.Send(steamId, FactionsWire.WriteNodeCommandResult(message != null, message ?? "No such command."));
+            _uplink.Send(steamId, FactionsWire.WriteNodeCommandResult(message != null, UiText.GuiReply(message ?? "No such command.")));
 
             // Show the effect now rather than at the next cadence tick.
             if (_watching.ContainsKey(steamId)) _owesSnapshot.Add(steamId);
@@ -798,7 +783,7 @@ namespace Factions
             }
 
             string message = RunBuild(steamId, nodeId, prefabId);
-            _uplink.Send(steamId, FactionsWire.WriteBuildResult(message != null, message ?? "No such command."));
+            _uplink.Send(steamId, FactionsWire.WriteBuildResult(message != null, UiText.GuiReply(message ?? "No such command.")));
 
             // Show the queued entry now rather than at the next cadence tick.
             if (_watching.ContainsKey(steamId)) _owesSnapshot.Add(steamId);

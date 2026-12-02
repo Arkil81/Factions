@@ -55,7 +55,6 @@ namespace Factions
 
         /// <summary>Fallbacks for when the session settings cannot be read. The live world's own
         /// values, so behaviour degrades to the right shape rather than to zero.</summary>
-        private const double DefaultSyncDistanceM = 3000.0;
         private const double DefaultViewDistanceM = 15000.0;
 
         /// <summary>A rock this materialiser built and still owns. The plan is kept alongside the
@@ -488,7 +487,7 @@ namespace Factions
         /// <see cref="FactionTuning.FeatureRockViewKm"/>, or SE's ViewDistance when that is 0, never below SyncDistance.</summary>
         public static double ViewRadiusKm(FactionTuning tuning)
         {
-            double syncKm = SessionSyncDistanceM() / 1000.0;
+            double syncKm = SessionRanges.SyncDistanceM() / 1000.0;
             double viewKm = tuning != null && tuning.FeatureRockViewKm > 0
                 ? tuning.FeatureRockViewKm
                 : SessionViewDistanceM() / 1000.0;
@@ -1512,18 +1511,6 @@ namespace Factions
             double dy = posKm.Y < loY ? loY - posKm.Y : (posKm.Y > hiY ? posKm.Y - hiY : 0);
             double dz = posKm.Z < loZ ? loZ - posKm.Z : (posKm.Z > hiZ ? posKm.Z - hiZ : 0);
             return Math.Sqrt(dx * dx + dy * dy + dz * dz);
-        }
-
-        /// <summary>The world's own replication distance. Read from the session rather than tuned
-        /// here so Factions and SE cannot disagree about how far "near" is.</summary>
-        private static double SessionSyncDistanceM()
-        {
-            try
-            {
-                double v = MySession.Static.Settings.SyncDistance;
-                return v > 0 ? v : DefaultSyncDistanceM;
-            }
-            catch { return DefaultSyncDistanceM; }
         }
 
         private static double SessionViewDistanceM()

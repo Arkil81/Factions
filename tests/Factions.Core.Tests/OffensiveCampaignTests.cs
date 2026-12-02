@@ -535,5 +535,141 @@ namespace Factions.Core.Tests
             Assert.Equal(now.AddMinutes(-7), loaded.LastDispatchUtc);
             Assert.Empty(loaded.Candidates);
         }
+        // ---- FAC-552: nomination skips ground no squadron of ours could pass ---------------------
+
+        /// <summary>A defence no 24-hull squadron of 500-Dps raiders survives: the shape of UNGD's N602
+        /// on production (2.84M against SPRT's 299k ceiling).</summary>
+        private static void Fortify(SpatialNode n)
+        {
+            n.StationWeapons = new List<WeaponBand> { new WeaponBand { Dps = 10000000, RangeM = 800 } };
+        }
+
+        private static FakeWorld ArmedTwoRegionWorld()
+        {
+            FakeWorld w = TwoRegionWorld();
+            var cat = new Cat();
+            cat.Armed.Add("Raid");
+            w.PrefabCatalogue = cat;
+            return w;
+        }
+
+        // The defect: SPRT nominated UNGD's fortress body every campaign, the commit gate refused it
+        // 1,512 times in a day, and no raid flew. The paired control is the poor body, whose
+        // nomination must survive the same filter.
+        [Fact]
+        public void Nominator_SkipsARegionNoSquadronCouldPass_AndStillNominatesTheOneItCan()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            Fortify(w.Graph.Nodes["RICH0"]);
+            Fortify(w.Graph.Nodes["RICH1"]);
+            var t = TestSupport.Tuning();
+            t.RaidReachThreshold = 0;
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+
+            Decision d = new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
+
+            Assert.Null(CampaignNomination.Raid(d, w, "RICH0"));
+            Assert.Null(CampaignNomination.Conquest(d, w, "RICH0"));
+            Assert.NotNull(CampaignNomination.Raid(d, w, "POOR0"));
+        }
+
+        // The control on the fixture: the same world without the fortress nominates the rich body,
+        // so the test above fails for the defence and not for some other gate.
+        [Fact]
+        public void Nominator_NominatesTheRichRegion_WhenItIsNotFortified()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            var t = TestSupport.Tuning();
+            t.RaidReachThreshold = 0;
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+
+            Decision d = new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
+
+            Assert.NotNull(CampaignNomination.Raid(d, w, "RICH0"));
+            Assert.NotNull(CampaignNomination.Conquest(d, w, "RICH0"));
+        }
+
+        /// <summary>A raid objective on the rich body, as the brain or a player would have placed it.</summary>
+        private static CampaignObjective RichObjective()
+        {
+            var objective = new CampaignObjective { Kind = CampaignObjectiveKind.Terrorise };
+            NodeRegion.Body("PRICH", StationSite.Surface).ApplyTo(objective);
+            return objective;
+        }
+
+        // An objective already running when its top node is a fortress: the ranking drops it, so the
+        // manager's pick moves to the node it can take instead of re-drawing the refused one.
+        [Fact]
+        public void Ranking_DropsAFortressFromABrainIssuedObjective()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            Fortify(w.Graph.Nodes["RICH1"]);
+            w.Graph.Nodes["RICH1"].ResourceValue = 0.95;   // the node it would otherwise rank first
+            w.Graph.Nodes["RICH0"].ResourceValue = 0.2;
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+            CampaignObjective objective = RichObjective();
+
+            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+
+            Assert.Equal(new[] { "RICH0" }, objective.Candidates.ToArray());
+        }
+
+        // A player chose the node: their directive keeps it, and the commit gate's refusal is what
+        // tells them why nothing flies (FAC-376).
+        [Fact]
+        public void Ranking_KeepsAFortressInAPlayerDirective()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            Fortify(w.Graph.Nodes["RICH1"]);
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            CampaignObjective objective = RichObjective();
+
+            FactionBrain.RankCampaignCandidates(s, objective, true, w, t);
+
+            Assert.Contains("RICH1", objective.Candidates);
+            Assert.Contains("RICH0", objective.Candidates);
+        }
+
+        // The switch it mirrors: with the commit gate off every squadron flies, so nothing is
+        // uncontestable either.
+        [Fact]
+        public void Ranking_KeepsAFortress_WhenTheCommitGateIsOff()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            Fortify(w.Graph.Nodes["RICH1"]);
+            var t = TestSupport.Tuning();
+            t.RaidCommitRatio = 0;
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+            CampaignObjective objective = RichObjective();
+
+            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+
+            Assert.Contains("RICH1", objective.Candidates);
+        }
+        // What the bound cannot see -- a defence held up by the guard response from the owner's other
+        // nodes -- the gate says once, and the ranking honours it until the memory lapses.
+        [Fact]
+        public void Ranking_DropsARecentlyRefusedNode_UntilTheMemoryLapses()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+            RaidReach.RecordRefusal(s, "RICH1", w.UtcNow, t);
+            CampaignObjective objective = RichObjective();
+
+            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+            Assert.Equal(new[] { "RICH0" }, objective.Candidates.ToArray());
+
+            w.UtcNow = w.UtcNow + t.RaidRefusalMemory;
+            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+            Assert.Contains("RICH1", objective.Candidates);
+        }
     }
 }

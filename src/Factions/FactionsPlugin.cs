@@ -279,6 +279,8 @@ namespace Factions
             PredictionFlagGuard.TryPatch(_harmony);
             // NGPlugin's grid transfer and loose-character send, bound by name; nothing without Nexus.
             NexusLeftoverPilotGuard.TryPatch(_harmony);
+            // VoteRewards' top-voter lookup, bound by name; nothing without VoteRewards.
+            VoteRewardsTopVoterPatch.TryPatch(_harmony);
             // MyLandingGear lock/reattach/release: 'factions debug landing'. The client runs the same probe.
             LandingProbe.TryPatch(_harmony, "server", () => DebugTraces.Landing, line => Log.Info(line),
                                   new[] { 0.25, 1.0 });
@@ -461,6 +463,7 @@ namespace Factions
                              + _tuning.FreeMinerCargoSubTypeId + "'; free ore yield disabled.");
 
                 string decisionLogDir = Path.Combine(StorageDir, "logs");
+                _decisionLogDir = decisionLogDir;
                 _decisionLog = new DecisionLog(decisionLogDir);
                 _kits = new KitService(true, () => StorageDir, InstanceDir, null, null,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
@@ -807,13 +810,17 @@ namespace Factions
                           | Factions.Wire.WireFeatures.BlockPause,
                     line => { if (_decisionLog != null) _decisionLog.Write("uplink " + line); });
                 _runtime.AttachStatusPanel(new StatusPanelPublisher(_uplinkManager) { RemotePlayers = RemotePlayersNow });
-                _runtime.AttachNexusSiege(QueueRemoteNotice, RemotePlayersNow);
+                _runtime.AttachNexusSiege(QueueRemoteNotice, RemotePlayersNow, SilentRemotePlayersNow);
                 _blockPauseNotices = new BlockPauseNotices(_uplinkManager);
                 _gridSpeedManager = new GridSpeedManager(_tuning, _uplinkManager,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 _munitionSpeedManager = new MunitionSpeedManager(_tuning, _uplinkManager,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 CrewIntruders.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
+                CrewIntruders.GrindSink = (identity, faction, victim, hull) =>
+                {
+                    if (_runtime != null) _runtime.RecordGrind(identity, faction, victim, hull);
+                };
                 _offlineRaidMonitor = new OfflineRaidMonitor(_runtime, _playerIndexWriter,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 _playerScannerManager = new PlayerScannerManager(_runtime, StorageDir, _uplinkManager);
@@ -977,7 +984,13 @@ namespace Factions
                     tag => _runtime.FindFaction(tag));
                 StoreShipSaleMarks.ShelfSold = _storeManager.OnPlayerBoughtShip;
                 _runtime.CanonicaliseItemKey = _storeManager.TryCanonicaliseItemKey;
-                _runtime.ListOrderableItems = _storeManager.OrderableItems;
+                // The store's definition map, plus one metal-order entry per metal (Metal:Iron).
+                _runtime.ListOrderableItems = () =>
+                {
+                    List<FactionRuntime.OrderableItem> orderable = _storeManager.OrderableItems();
+                    orderable.AddRange(_runtime.MetalOrderableItems());
+                    return orderable;
+                };
 
                 _debrisAbsorbManager = new DebrisAbsorbManager(
                     _runtime.World, _tuning, _decisionLog,
@@ -1054,7 +1067,12 @@ namespace Factions
                 // lifecycle drives success/failure, not vanilla's own AI-block-watching (never
                 // populated since we never set Targets — see GenerateGuardBountyContract).
                 _runtime.PlayerContactSupplier = BuildPlayerContacts;
-                _runtime.OnPvEBountyTargetDestroyed = FactionContractStrategy.HandleBountyTargetDestroyed;
+                _runtime.PlayerPresenceSupplier = BuildPlayerPresence;
+                _runtime.OnPvEBountyTargetDestroyed = fleetId =>
+                {
+                    FactionContractStrategy.HandleBountyTargetDestroyed(fleetId);
+                    BookAgentBounties(_bountyLedger.Destroyed(fleetId, DateTime.UtcNow));
+                };
                 _runtime.OnFleetResolved = FactionContractStrategy.HandleFleetResolved;
             }
             else if (state == TorchSessionState.Unloading)
@@ -2023,6 +2041,15 @@ namespace Factions
             NexusLogOutbox outbox = _agentLogOutbox;
             _decisionLog = new DecisionLog((at, line) => outbox.Add(at, line));
             CrewIntruders.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
+            CrewIntruders.GrindSink = (identity, faction, victim, hull) =>
+            {
+                if (_agentActs.Count >= AgentActQueueCap) return;
+                _agentActs.Add(new NexusPlayerAct
+                {
+                    Identity = identity, Faction = faction, Victim = victim,
+                    Kind = Factions.Core.PlayerActKind.HullGround.ToString(), Hull = hull,
+                });
+            };
             try
             {
                 _uplinkManager = new UplinkManager(
@@ -2073,6 +2100,7 @@ namespace Factions
                 _authorityOnline = false;
                 StartAgentChatCommands();
                 StartAgentHands();
+                StartAgentContracts();
                 StartAgentKits();
                 Log.Info("Factions agent: relaying client uplinks to Nexus server " + _tuning.NexusAuthorityServerId
                          + " (this is server " + _nexusServerId + "); serving GridSpeed locally; relay "
@@ -2188,6 +2216,23 @@ namespace Factions
             return _remoteNow;
         }
 
+        private static readonly IList<RemotePlayer> NoRemotePlayers = new RemotePlayer[0];
+
+        /// <summary>Authority: the players last reported by an agent that has since gone silent, for
+        /// up to SiegeSilentAgentHoldSeconds after its last report, minus anyone connected here or
+        /// reported by an agent that still reports. Their presence is unknown, not absent.</summary>
+        private IList<RemotePlayer> SilentRemotePlayersNow()
+        {
+            if (!_remotePlayers.AnySilent) return NoRemotePlayers;
+            FactionTuning t = _runtime != null ? _runtime.Tuning : _tuning;
+            double holdSeconds = t != null ? t.SiegeSilentAgentHoldSeconds : 0.0;
+            var known = new HashSet<ulong>();
+            foreach (CachedPlayer p in _cachedPlayers) known.Add(p.SteamId);
+            IList<RemotePlayer> live = RemotePlayersNow();
+            for (int i = 0; i < live.Count; i++) known.Add(live[i].SteamId);
+            return _remotePlayers.Silent(DateTime.UtcNow, TimeSpan.FromSeconds(Math.Max(0.0, holdSeconds)), known);
+        }
+
         /// <summary>Authority: where a player on an agent stands, by its last report, and which agent.</summary>
         private bool RemotePositionOf(ulong steamId, out VRageMath.Vector3D worldM, out byte home)
         {
@@ -2278,32 +2323,30 @@ namespace Factions
             return false;
         }
 
-        /// <summary>The distance in km from <paramref name="posKm"/> to the nearest player that
-        /// <see cref="AnyPlayerOrFlownWithinKm"/> would count; positive infinity when there is none.</summary>
-        private double NearestPlayerOrFlownKm(Factions.Core.Vec3 posKm)
+        /// <summary>Every player that <see cref="AnyPlayerOrFlownWithinKm"/> would count, with their
+        /// motion, for chase intent (<see cref="ChaseIntent"/>).</summary>
+        private void FillPlayerOrFlownMotions(List<PlayerMotion> into)
         {
-            double best2 = double.PositiveInfinity;
             CachedPlayer[] players = _cachedPlayers;
             foreach (CachedPlayer p in players)
-            {
-                double dx = p.Pos.X / 1000.0 - posKm.X, dy = p.Pos.Y / 1000.0 - posKm.Y, dz = p.Pos.Z / 1000.0 - posKm.Z;
-                double d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 < best2) best2 = d2;
-            }
-            if (_nexusRole == NexusRole.Authority)
-            {
-                IList<RemotePlayer> remote = RemotePlayersNow();
-                DateTime now = DateTime.UtcNow;
-                for (int i = 0; i < remote.Count; i++)
+                into.Add(new PlayerMotion
                 {
-                    if (!_fleetRegistry.CanFly(remote[i].HomeServerId, now)) continue;
-                    Vec3 m = remote[i].PositionM;
-                    double dx = m.X / 1000.0 - posKm.X, dy = m.Y / 1000.0 - posKm.Y, dz = m.Z / 1000.0 - posKm.Z;
-                    double d2 = dx * dx + dy * dy + dz * dz;
-                    if (d2 < best2) best2 = d2;
-                }
+                    PosKm = new Factions.Core.Vec3(p.Pos.X / 1000.0, p.Pos.Y / 1000.0, p.Pos.Z / 1000.0),
+                    VelMps = new Factions.Core.Vec3(p.Vel.X, p.Vel.Y, p.Vel.Z),
+                });
+            if (_nexusRole != NexusRole.Authority) return;
+            IList<RemotePlayer> remote = RemotePlayersNow();
+            DateTime now = DateTime.UtcNow;
+            for (int i = 0; i < remote.Count; i++)
+            {
+                if (!_fleetRegistry.CanFly(remote[i].HomeServerId, now)) continue;
+                Vec3 m = remote[i].PositionM;
+                into.Add(new PlayerMotion
+                {
+                    PosKm = new Factions.Core.Vec3(m.X / 1000.0, m.Y / 1000.0, m.Z / 1000.0),
+                    VelMps = remote[i].Velocity,
+                });
             }
-            return Math.Sqrt(best2);
         }
 
         private int FlownRemoteCount()
@@ -2532,6 +2575,7 @@ namespace Factions
                 _agentHands = new AgentHands(_tuning, features, planets, customPrefabs, fleetSpawner);
                 _agentHands.LoadReader = ReadAgentLoad;
                 _agentHands.ContactsReader = ReadAgentContacts;
+                _agentHands.ActsReader = DrainAgentActs;
                 _agentHands.OwnedGridsReader = ReadAgentOwnedGrids;
                 _agentHands.ScannerGridsReader = ReadAgentScannerGrids;
                 FactionWalletTransferPatch.AgentSink = (from, to, amount) =>
@@ -2870,6 +2914,7 @@ namespace Factions
             bool first = !_agentHands.HasSnapshot;
             if (_agentHands.ApplySnapshot(snapshot, DateTime.UtcNow) && first)
                 Log.Info("NEXUS_SNAPSHOT state=first nodes=" + _agentHands.NodeCount + " bytes=" + payload.Length);
+            if (_agentContracts != null) _agentContracts.RefreshTags();
             // From the first snapshot on, the station claims exist, so the cell generator can be kept
             // off Factions stations. Before it, vanilla places them as it always has here.
             if (_agentHands.ClaimsSeeded) SimulationGate.Hands = true;
@@ -2918,6 +2963,9 @@ namespace Factions
             report.Log = _agentLogOutbox.Pending();
             report.Docked = DockedSeats();
             report.Muted = _agentWing != null ? _agentWing.MutedNodes() : null;
+            report.Bounties = _agentContracts != null ? FactionContractStrategy.HeldBounties() : null;
+            report.ContractEvents = _agentContracts != null ? _agentContracts.PendingEvents() : null;
+            report.Deliveries = _agentContracts != null ? FactionContractStrategy.HeldDeliveries() : null;
             byte[] frame = Factions.Wire.NexusRelayWire.Write(Factions.Wire.RelayKind.AgentReport,
                 (byte)_nexusServerId, 0UL, report.Encode());
             _nexusRelay.TrySend((byte)_tuning.NexusAuthorityServerId, frame);
@@ -2978,9 +3026,16 @@ namespace Factions
                 Log.Warn("NEXUS_REPORT_UNREADABLE home=" + homeServerId + " bytes=" + (payload == null ? 0 : payload.Length));
                 return;
             }
-            if (report.Load != null) _agentLoads[homeServerId] = new KeyValuePair<NexusAgentLoad, DateTime>(report.Load, DateTime.UtcNow);
-            if (report.Load != null && report.Load.PrefabCosts != null) _agentPrefabCosts[homeServerId] = report.Load.PrefabCosts;
+            // Prefab costs ride only on the report after a fresh learning window; a report without
+            // them still carries the agent's budget. An else on the prefab test removed that budget on
+            // every other report, and the plan then treated the agent as unlimited (FAC-547).
+            if (report.Load != null)
+            {
+                _agentLoads[homeServerId] = new KeyValuePair<NexusAgentLoad, DateTime>(report.Load, DateTime.UtcNow);
+                if (report.Load.PrefabCosts != null) _agentPrefabCosts[homeServerId] = report.Load.PrefabCosts;
+            }
             else _agentLoads.Remove(homeServerId);
+            if (_runtime != null) _runtime.RecordAgentActs(report.Acts, homeServerId);
             if (report.Contacts != null)
                 _agentContacts[homeServerId] = new KeyValuePair<List<NexusPlayerContact>, DateTime>(report.Contacts, DateTime.UtcNow);
             _agentOwnedGrids.Update(homeServerId, report.OwnedGrids, DateTime.UtcNow);
@@ -3016,6 +3071,7 @@ namespace Factions
             BookAgentStoreEvents(homeServerId, report, reply);
             FileAgentLog(homeServerId, report, reply);
             FillShelves(homeServerId, report, reply);
+            FillAgentContracts(homeServerId, report, reply);
             reply.Notices = _noticeOutbox.Pending(homeServerId, report.Session, report.NoticesThrough,
                                                   DateTime.UtcNow, RemoteNoticeHold);
             reply.StockMoves = PendingStockMoves(homeServerId, report);
@@ -3074,6 +3130,7 @@ namespace Factions
                 return;
             }
             _agentHands.ApplyStationReply(reply);
+            if (_agentContracts != null) _agentContracts.Apply(reply, DateTime.UtcNow);
             ApplyAgentStockMoves(reply.StockMoves);
             _agentLogOutbox.Ack(reply.LogThrough);
             PlayAgentTraffic(reply.Traffic);
@@ -3289,7 +3346,7 @@ namespace Factions
                         Steam = m.Steam,
                     });
                 if (_uplinkManager != null)
-                    _uplinkManager.Send(m.Steam, Factions.Wire.FactionsWire.WriteNodeTransferResult(ok, moved, message));
+                    _uplinkManager.Send(m.Steam, Factions.Wire.FactionsWire.WriteNodeTransferResult(ok, moved, Factions.Wire.UiText.GuiReply(message)));
             }
         }
 
@@ -3355,6 +3412,7 @@ namespace Factions
             snapshot.Munitions = _runtime.StationGunsFromStock;
             snapshot.Loot = FeatureSwitch.IsOn(FeatureSwitch.StationLoot);
             snapshot.Captures = _runtime.CaptureGeneration;
+            _runtime.RestorePlayerStationRecords();   // before Fill, so the mirror carries what it rebuilds
             StationRecordMirror.Fill(snapshot);
             NexusNodeSnapshot.FillTradeBars(snapshot, _runtime.States, _runtime.Tuning);
             ulong hash = Fnv64(snapshot.Encode());
@@ -4244,6 +4302,7 @@ namespace Factions
                 _gridWeapons.Remove(id);
                 _gridSampledAt.Remove(id);
                 _gridMotion.Remove(id);
+                _gridValue.Remove(id);
             }
         }
 
@@ -4415,6 +4474,41 @@ namespace Factions
         /// <para>A player not seated at a ship controller is not a contact. That mirrors the scanner's
         /// own rule that out of the seat is out of the sensor, and it keeps this slice to grids;
         /// detecting a character on foot is a separate question.</para></summary>
+        /// <summary>Every player who can be placed: the ones here, from the per-tick cache, and on the
+        /// authority the ones on agents by their last report. A site raid's owner-near gate reads it
+        /// (docs/player-base-raids.md, decision 1). Bench phantoms are left out: a phantom is no owner.</summary>
+        private List<Factions.Core.PlayerPresence> BuildPlayerPresence()
+        {
+            var list = new List<Factions.Core.PlayerPresence>();
+            var factions = MySession.Static != null ? MySession.Static.Factions : null;
+            CachedPlayer[] here = _cachedPlayers;
+            for (int i = 0; i < here.Length; i++)
+            {
+                if (here[i].Phantom || here[i].IdentityId == 0) continue;
+                list.Add(PresenceOf(factions, here[i].IdentityId, here[i].Pos.X, here[i].Pos.Y, here[i].Pos.Z));
+            }
+            IList<RemotePlayer> remote = RemotePlayersNow();
+            for (int i = 0; i < remote.Count; i++)
+            {
+                if (remote[i].IdentityId == 0) continue;
+                list.Add(PresenceOf(factions, remote[i].IdentityId,
+                                    remote[i].PositionM.X, remote[i].PositionM.Y, remote[i].PositionM.Z));
+            }
+            return list;
+        }
+
+        private static Factions.Core.PlayerPresence PresenceOf(MyFactionCollection factions, long identityId,
+                                                                double xM, double yM, double zM)
+        {
+            var faction = factions != null ? factions.TryGetPlayerFaction(identityId) : null;
+            return new Factions.Core.PlayerPresence
+            {
+                IdentityId = identityId,
+                FactionId = faction != null ? faction.FactionId : 0,
+                PositionKm = new Factions.Core.Vec3(xM / 1000.0, yM / 1000.0, zM / 1000.0),
+            };
+        }
+
         private List<Factions.Core.PlayerContact> BuildPlayerContacts()
         {
             var contacts = new List<Factions.Core.PlayerContact>();
@@ -4435,13 +4529,25 @@ namespace Factions
                 double broadcastKm;
                 if (!_gridBroadcastKm.TryGetValue(pair.Key, out broadcastKm)) broadcastKm = 0;
 
+                WeaponSample weapons;
+                bool isStatic = IsStaticOrOnStatic(grid);
+                var faction = MySession.Static.Factions != null ? MySession.Static.Factions.TryGetPlayerFaction(identityId) : null;
+
                 contacts.Add(new Factions.Core.PlayerContact
                 {
                     IdentityId = identityId,
                     GridEntityId = pair.Key,
                     PositionKm = new Factions.Core.Vec3(pos.X / 1000.0, pos.Y / 1000.0, pos.Z / 1000.0),
                     Signature = pair.Value,
-                    BroadcastRadiusKm = broadcastKm
+                    BroadcastRadiusKm = broadcastKm,
+                    Dps = _gridWeapons.TryGetValue(pair.Key, out weapons) ? weapons.Dps : 0,
+                    IsStatic = isStatic,
+                    Value = isStatic ? GridBookValue(grid) : 0,
+                    OwnerFactionId = faction != null ? faction.FactionId : 0,
+                    // A base no weapon can hurt is never raided (docs/player-base-raids.md §4). SE's own
+                    // answer, so it covers a player zone, a station's and the global setting alike.
+                    InSafeZone = isStatic && !MySessionComponentSafeZones.IsActionAllowed(
+                        grid, VRage.Game.ObjectBuilders.Components.MySafeZoneAction.Damage),
                 });
             }
 
@@ -4458,6 +4564,67 @@ namespace Factions
             return contacts;
         }
 
+        /// <summary>The grid is static, or its physical hierarchy's root is: a rotor head or a piston
+        /// top on a base is part of the base.</summary>
+        private static bool IsStaticOrOnStatic(MyCubeGrid grid)
+        {
+            if (grid.IsStatic) return true;
+            MyGridPhysicalHierarchy h = MyGridPhysicalHierarchy.Static;
+            MyCubeGrid root = h != null ? h.GetRoot(grid) : null;
+            return root != null && root.IsStatic;
+        }
+
+        private struct ValueSample
+        {
+            public int Blocks;
+            public long Value;
+        }
+
+        /// <summary>Per-grid book value, recomputed when the block count changes.</summary>
+        private readonly Dictionary<long, ValueSample> _gridValue = new Dictionary<long, ValueSample>();
+
+        /// <summary>Per-definition component value, so a base of one block type is priced once.</summary>
+        private readonly Dictionary<MyDefinitionId, long> _blockDefValue = new Dictionary<MyDefinitionId, long>();
+
+        /// <summary>Book value of a live grid's blocks, priced from each block definition's components
+        /// as a prefab's book value is: the item catalogue's base price, else SE's
+        /// <c>MinimalPricePerUnit</c>.</summary>
+        private long GridBookValue(MyCubeGrid grid)
+        {
+            ValueSample cached;
+            if (_gridValue.TryGetValue(grid.EntityId, out cached) && cached.Blocks == grid.BlocksCount) return cached.Value;
+
+            IItemPriceCatalogue prices = _runtime != null && _runtime.ItemPrices != null ? _runtime.ItemPrices : _agentPrices;
+            long total = 0;
+            foreach (var slim in grid.GetBlocks())
+            {
+                MyCubeBlockDefinition def = slim != null ? slim.BlockDefinition : null;
+                if (def == null) continue;
+                long v;
+                if (!_blockDefValue.TryGetValue(def.Id, out v))
+                {
+                    v = 0;
+                    if (def.Components != null)
+                        foreach (MyCubeBlockDefinition.Component comp in def.Components)
+                        {
+                            if (comp == null || comp.Count <= 0 || comp.Definition == null) continue;
+                            string sub = comp.Definition.Id.SubtypeName;
+                            long unit = prices != null && !string.IsNullOrEmpty(sub) ? prices.BasePrice(sub) : 0;
+                            if (unit <= 0)
+                            {
+                                var physical = comp.Definition as MyPhysicalItemDefinition;
+                                if (physical != null && physical.MinimalPricePerUnit > 0) unit = physical.MinimalPricePerUnit;
+                            }
+                            if (unit > 0) v += (long)comp.Count * unit;
+                        }
+                    _blockDefValue[def.Id] = v;
+                }
+                total += v;
+            }
+            _gridValue[grid.EntityId] = new ValueSample { Blocks = grid.BlocksCount, Value = total };
+            return total;
+        }
+
         /// <summary>Authority: each agent's latest player contacts and when they arrived.</summary>
         private readonly Dictionary<byte, KeyValuePair<List<NexusPlayerContact>, DateTime>> _agentContacts =
             new Dictionary<byte, KeyValuePair<List<NexusPlayerContact>, DateTime>>();
@@ -4471,6 +4638,18 @@ namespace Factions
 
         /// <summary>Agent: the grids sampled here, for the next report; null when nothing was sampled
         /// since the last one.</summary>
+        /// <summary>Agent: player acts judged here, waiting for the next report.</summary>
+        private readonly List<NexusPlayerAct> _agentActs = new List<NexusPlayerAct>();
+        private const int AgentActQueueCap = 64;
+
+        private List<NexusPlayerAct> DrainAgentActs()
+        {
+            if (_agentActs.Count == 0) return null;
+            var list = new List<NexusPlayerAct>(_agentActs);
+            _agentActs.Clear();
+            return list;
+        }
+
         private List<NexusPlayerContact> ReadAgentContacts()
         {
             if (!_agentContactsSampled) return null;
@@ -5262,6 +5441,160 @@ namespace Factions
         }
 
         /// <summary>Authority: the store contents of the agent's standing stations that are due.</summary>
+        /// <summary>Authority: Guard bounties held on agents, over every agent.</summary>
+        private readonly NexusBountyLedger _bountyLedger = new NexusBountyLedger();
+
+        /// <summary>Agent: this server's contract boards; null on the authority.</summary>
+        private AgentContracts _agentContracts;
+
+        /// <summary>Authority: contract completions on agents, booked once per agent session.</summary>
+        private readonly NexusInbox<NexusContractEvent> _contractInbox = new NexusInbox<NexusContractEvent>();
+
+        /// <summary>Authority: the (node, item) pairs players on agents hold with an accepted delivery.</summary>
+        private readonly NexusDeliveryClaims _deliveryClaims = new NexusDeliveryClaims();
+
+        /// <summary>Agent: wraps the Guard bounty and Reinforce-via-Repair strategies so this server's
+        /// Factions stations post the authority's offers. The other contract types stay vanilla here.</summary>
+        private void StartAgentContracts()
+        {
+            try
+            {
+                var contracts = new AgentContracts(() => _agentHands, () => _tuning);
+                contracts.RefreshTags();
+                FactionContractStrategy.InjectStrategies(contracts.RegisteredTags, null, null, null, null, contracts);
+                _agentContracts = contracts;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(ex, "Factions agent: contract strategies not wrapped; boards here are vanilla.");
+                _agentContracts = null;
+            }
+        }
+
+        /// <summary>Authority: books one agent's contract completions and settles the bounties it
+        /// holds, then prices the contracts its standing stations offer and the outcomes it is owed.</summary>
+        private void FillAgentContracts(byte home, NexusAgentReport report, NexusStationReply reply)
+        {
+            if (_runtime == null || _runtime.World == null) return;
+            DateTime now = DateTime.UtcNow;
+            long through;
+            List<NexusContractEvent> fresh = _contractInbox.Accept(home, report.Session, report.ContractEvents, out through);
+            reply.ContractsThrough = through;
+            BookAgentContractEvents(home, fresh);
+            ClaimAgentDeliveries(report.Deliveries, home);
+            BookAgentBounties(_bountyLedger.Report(home, report.Bounties, _runtime.HasPendingFleet, now));
+            reply.BountyOutcomes = _bountyLedger.OutcomesFor(home);
+            if (report.Stations == null) return;
+            List<NexusBountyOffer> bounties = null;
+            List<NexusRepairOffer> repairs = null;
+            List<NexusAcquisitionOffer> acquisitions = null;
+            Dictionary<string, List<DemandEntry>> demandsByTag = null;
+            List<NexusContractBudget> budgets = null;
+            List<NexusHaulOffer> hauls = null;
+            // A Haul is offered only when the drop-off is a station this agent stands too: the player
+            // completes the delivery against this agent's world.
+            var standing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < report.Stations.Count; i++)
+            {
+                NexusStationState s = report.Stations[i];
+                if (s != null && !s.Closed && s.Node != null) standing.Add(s.Node);
+            }
+            Func<string, bool> needHere = standing.Contains;
+            for (int i = 0; i < report.Stations.Count; i++)
+            {
+                NexusStationState s = report.Stations[i];
+                if (s == null || s.Closed || s.Node == null) continue;
+                NexusBountyOffer bounty = _runtime.GuardBountyOffer(s.Node);
+                if (bounty != null) (bounties ?? (bounties = new List<NexusBountyOffer>())).Add(bounty);
+                SpatialNode node;
+                if (!_runtime.World.Graph.Nodes.TryGetValue(s.Node, out node)) continue;
+                NexusRepairOffer repair = _runtime.RepairOffer(s.Node, node.OwnerFactionTag);
+                if (repair != null) (repairs ?? (repairs = new List<NexusRepairOffer>())).Add(repair);
+                string tag = node.OwnerFactionTag;
+                if (tag == null) continue;
+                if (demandsByTag == null) demandsByTag = new Dictionary<string, List<DemandEntry>>(StringComparer.OrdinalIgnoreCase);
+                List<DemandEntry> demands;
+                if (!demandsByTag.TryGetValue(tag, out demands))
+                {
+                    demandsByTag[tag] = demands = _runtime.World.Demand.SnapshotItemDemands(tag);
+                    (budgets ?? (budgets = new List<NexusContractBudget>())).Add(new NexusContractBudget
+                    {
+                        Faction = tag, Remaining = FactionContractStrategy.ContractRewardBudget(_runtime.World, _runtime, tag),
+                    });
+                }
+                WorldModel w = _runtime.World;
+                List<NexusAcquisitionOffer> offers = NexusAcquisitionOffer.For(s.Node, tag, demands,
+                    key => _runtime.ItemPrices != null ? _runtime.ItemPrices.BasePrice(key) : 0,
+                    (key, units) => FactionContractStrategy.RowScarcityAt(w, s.Node, key, units),
+                    NexusAcquisitionOffer.MaxPerNode);
+                if (offers != null) (acquisitions ?? (acquisitions = new List<NexusAcquisitionOffer>())).AddRange(offers);
+                NexusHaulOffer haul = _runtime.HaulOffer(tag, s.Node, needHere);
+                if (haul != null) (hauls ?? (hauls = new List<NexusHaulOffer>())).Add(haul);
+            }
+            reply.Bounties = bounties;
+            reply.Repairs = repairs;
+            reply.Acquisitions = acquisitions;
+            reply.ContractBudgets = budgets;
+            reply.Hauls = hauls;
+        }
+
+        /// <summary>Authority: holds against its own haulers the (node, item) pairs players on agents
+        /// have accepted a delivery for, and lets go of those no agent holds any more.</summary>
+        private void ClaimAgentDeliveries(List<NexusHeldDelivery> held, byte home)
+        {
+            var claimed = new List<NexusHeldDelivery>();
+            var released = new List<NexusHeldDelivery>();
+            _deliveryClaims.Report(home, held, claimed, released);
+            foreach (NexusHeldDelivery d in claimed) _runtime.ClaimHaulTarget(d.Faction, d.Node, d.Item);
+            foreach (NexusHeldDelivery d in released) _runtime.ReleaseHaulTarget(d.Faction, d.Node, d.Item);
+        }
+
+        /// <summary>Authority: applies contract completions a player made on an agent.</summary>
+        private void BookAgentContractEvents(byte home, List<NexusContractEvent> fresh)
+        {
+            WorldModel world = _runtime.World;
+            for (int i = 0; i < fresh.Count; i++)
+            {
+                NexusContractEvent e = fresh[i];
+                if (e.Faction == null || e.Node == null) continue;
+                if (e.Kind == NexusContractEventKind.AcquisitionPosted || e.Kind == NexusContractEventKind.HaulPosted)
+                {
+                    FactionContractStrategy.RecordContractPromise(world, e.Faction, e.Reward);
+                    continue;
+                }
+                if (e.Kind == NexusContractEventKind.AcquisitionFinished || e.Kind == NexusContractEventKind.HaulFinished)
+                {
+                    if (e.Item == null || e.Quantity <= 0) continue;
+                    world.AddNodeInventory(e.Node, e.Item, e.Quantity);
+                    Log.Info("Contract completed [" + (e.Kind == NexusContractEventKind.HaulFinished ? "Haul" : "Acquisition")
+                             + "] faction=" + e.Faction + " node=" + e.Node + " item=" + e.Item
+                             + " qty=" + e.Quantity + " server=" + home + " contract=" + e.Contract);
+                    continue;
+                }
+                if (e.Kind != NexusContractEventKind.RepairFinished) continue;
+                long cost = world.Tuning.ReinforceCost;
+                world.Spend(e.Faction, cost);
+                world.Reinforce(e.Faction, e.Node);
+                Log.Info("Contract completed [Reinforce-via-Repair] faction=" + e.Faction + " node=" + e.Node
+                         + " cost=" + cost + " server=" + home + " contract=" + e.Contract);
+            }
+        }
+
+        /// <summary>Authority: the issuer pays the Guard cost for each bounty a player on an agent earned.</summary>
+        private void BookAgentBounties(List<NexusBountySettlement> settled)
+        {
+            if (settled == null || settled.Count == 0 || _runtime == null || _runtime.World == null) return;
+            long cost = _runtime.World.Tuning.GuardCost;
+            for (int i = 0; i < settled.Count; i++)
+            {
+                NexusBountySettlement s = settled[i];
+                if (s.Faction == null) continue;
+                _runtime.World.Spend(s.Faction, cost);
+                Log.Info("Contract completed [Guard-via-PvEBounty] faction=" + s.Faction + " fleet=" + s.Fleet
+                         + " cost=" + cost + " server=" + s.Home + " contract=" + s.Contract);
+            }
+        }
+
         private void FillShelves(byte home, NexusAgentReport report, NexusStationReply reply)
         {
             if (_storeManager == null || _runtime == null || _runtime.World == null || report.Stations == null) return;
@@ -5316,6 +5649,49 @@ namespace Factions
         /// <summary>An agent's budget older than this is not planned against: its server is planned
         /// as one that reported none. Reports come every second.</summary>
         private static readonly TimeSpan AgentLoadMaxAge = TimeSpan.FromSeconds(30);
+
+        /// <summary>Authority, for <c>factions nexus</c>: each agent's last load report and the presence
+        /// plan's neighbourhoods by server (FAC-547).</summary>
+        private string DescribeTrafficPlan(DateTime now)
+        {
+            var reports = new List<TrafficPlanReport.ServerReport>();
+            foreach (KeyValuePair<byte, KeyValuePair<NexusAgentLoad, DateTime>> kv in _agentLoads)
+            {
+                NexusAgentLoad load = kv.Value.Key;
+                if (load == null) continue;
+                reports.Add(new TrafficPlanReport.ServerReport
+                {
+                    Server = kv.Key,
+                    AgeSeconds = (now - kv.Value.Value).TotalSeconds,
+                    BudgetMs = load.BudgetMs,
+                    KCivilian = load.KCivilian,
+                    KCombat = load.KCombat,
+                });
+            }
+            FactionRuntime runtime = _runtime;
+            return TrafficPlanReport.Describe(reports, runtime != null ? runtime.PresencePlan : null,
+                                              AgentLoadMaxAge.TotalSeconds);
+        }
+
+        /// <summary>Agent, for <c>factions nexus</c>: the load this server reports to the authority,
+        /// and the measured window it is computed from (FAC-547).</summary>
+        private string DescribeAgentTrafficReport()
+        {
+            ServerPerfMonitor perf = _serverPerf;
+            if (perf == null) return "traffic report: none (server perf off)";
+            TrafficBudget b = perf.Traffic;
+            if (!b.HasWindow) return "traffic report: none (no measured window yet)";
+            CultureInfo ic = CultureInfo.InvariantCulture;
+            return "traffic report: budget=" + b.FactionsBudgetMs.ToString("0.00", ic) + "ms"
+                 + " kCiv=" + b.CivilianMultiplier.ToString("0.00", ic)
+                 + " kCombat=" + b.CombatMultiplier.ToString("0.00", ic)
+                 + " | from: target=" + b.TargetMs.ToString("0.00", ic) + "ms"
+                 + " busy=" + b.LastBusyMs.ToString("0.00", ic) + "ms"
+                 + " fleetMeasured=" + b.LastFleetMeasuredMs.ToString("0.00", ic) + "ms"
+                 + " unmatched=" + b.LastUnmatchedFleetMs.ToString("0.00", ic) + "ms"
+                 + " spawnStall=" + b.SpawnStallLoadMs.ToString("0.00", ic) + "ms"
+                 + " civSamples=" + b.CivilianSamples + " combatSamples=" + b.CombatSamples;
+        }
 
         /// <summary>Agent: this server's traffic budget for the authority, from its own frame; null
         /// before the first measured window or with server perf off.</summary>
@@ -5721,7 +6097,7 @@ namespace Factions
 
                         actorStart = Stopwatch.GetTimestamp(); AllocProbe.SectionStart();
                         StallWatchdog.Enter("fleetObservation");
-                        if (runtime.NearestPlayerKm == null) runtime.NearestPlayerKm = NearestPlayerOrFlownKm;
+                        if (runtime.FillPlayerMotions == null) runtime.FillPlayerMotions = FillPlayerOrFlownMotions;
                         try { runtime.UpdateObservation(AnyPlayerOrFlownWithinKm, PlayersWithinKm, _playerPositionsKm.Count + FlownRemoteCount()); }
                         finally { fleetObservationTicks = Stopwatch.GetTimestamp() - actorStart; AllocProbe.SectionEnd("fleetObservation"); }
 
@@ -6350,6 +6726,10 @@ namespace Factions
             "grids", "debris", "debug", "reload", "serverperf", "weapons",
         };
 
+        /// <summary>Where this server's DecisionLog writes; null on an agent, whose lines the
+        /// authority files.</summary>
+        private string _decisionLogDir;
+
         public bool TryRunFactionsVerb(string line, out string result)
         {
             result = null;
@@ -6380,7 +6760,9 @@ namespace Factions
                        + (_nexusRole == NexusRole.Authority && _snapshotPayload != null
                             ? " | snapshot#" + _snapshotSequence + " bytes=" + _snapshotPayload.Length
                               + " agentStations=" + (_runtime != null ? _runtime.AgentStationCount : 0)
-                              + " agentFleets=" + _fleetRegistry.LiveCount + "/" + _fleetRegistry.SpawningCount + "spawning" : "");
+                              + " agentFleets=" + _fleetRegistry.LiveCount + "/" + _fleetRegistry.SpawningCount + "spawning" : "")
+                       + (_nexusRole == NexusRole.Authority ? " | " + DescribeTrafficPlan(DateTime.UtcNow) : "")
+                       + (_nexusRole == NexusRole.Agent ? " | " + DescribeAgentTrafficReport() : "");
                 return true;
             }
 
@@ -6703,6 +7085,53 @@ namespace Factions
                 {
                     result = _runtime == null ? "factionintel: runtime not started (no session loaded)."
                                               : _runtime.DescribeFactionIntel();
+                    return true;
+                }
+                case "acts":
+                {
+                    result = _runtime == null ? "acts: runtime not started (no session loaded)."
+                                              : _runtime.DescribePlayerActs(t.Length > 2 ? t[2] : null);
+                    return true;
+                }
+                case "threat":
+                {
+                    result = _runtime == null ? "threat: runtime not started (no session loaded)."
+                                              : _runtime.DescribePlayerThreat(t.Length > 2 ? t[2] : null);
+                    return true;
+                }
+                case "sites":
+                {
+                    result = _runtime == null ? "sites: runtime not started (no session loaded)."
+                                              : _runtime.DescribePlayerSites(t.Length > 2 ? t[2] : null);
+                    return true;
+                }
+                case "log":
+                {
+                    if (arg == null || !arg.Equals("grep", StringComparison.OrdinalIgnoreCase))
+                    {
+                        result = "log: use 'factions log grep <text> [n]' (the last n DecisionLog lines containing text, default "
+                                 + DecisionLogGrep.DefaultCount + ", at most " + DecisionLogGrep.MaxCount + ").";
+                        return true;
+                    }
+                    if (_decisionLogDir == null)
+                    {
+                        result = "log grep: this server keeps no DecisionLog of its own; run it on the authority.";
+                        return true;
+                    }
+                    string text; int count;
+                    var rest = new List<string>();
+                    for (int i = 3; i < t.Length; i++) rest.Add(t[i]);
+                    DecisionLogGrep.ParseArgs(rest, out text, out count);
+                    if (text == null) { result = "log grep: give the text to find."; return true; }
+                    List<string> hits = DecisionLogGrep.Search(_decisionLogDir, DateTime.Now, text, count);
+                    result = "log grep '" + text + "': " + hits.Count + " line(s)"
+                             + (hits.Count > 0 ? "\n" + string.Join("\n", hits) : "");
+                    return true;
+                }
+                case "raids":
+                {
+                    result = _runtime == null ? "raids: runtime not started (no session loaded)."
+                                              : _runtime.HandleRaids(t.Length > 2 ? t[2] : null, t.Length > 3 ? t[3] : null);
                     return true;
                 }
                 case "fight":

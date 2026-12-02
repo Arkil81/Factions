@@ -47,6 +47,10 @@ internal sealed class AssetsPage
     /// <summary>Opens the selected station in <see cref="NodeDetailScreen"/>. Only ever enabled for
     /// a station row: a convoy and a player-built grid are not nodes and have no window.</summary>
     private readonly MyGuiControlButton _openNode;
+    private MyGuiControlButton _showOnMap;
+    private MyGuiControlButton _gps;
+    /// <summary>The row the GPS button's caption describes; any other selection resets it.</summary>
+    private string _gpsCaptionFor;
     /// <summary>Opens the faction's Fleet window. Unlike <see cref="_openNode"/> it acts on no row
     /// — a faction has one doctrine — so it is enabled purely on the server granting the feature.</summary>
     private readonly MyGuiControlButton _openFleet;
@@ -140,8 +144,8 @@ internal sealed class AssetsPage
         // Keys are the category constants, plus -1 for "everything", so the selected key IS the
         // filter and no lookup table is needed to turn one into the other.
         filter.AddItem(FilterAll, "All assets", null, null, false);
-        filter.AddItem(CategoryStation, "Stations", null, null, false);
-        filter.AddItem(CategoryFleet, "Convoys", null, null, false);
+        filter.AddItem(CategoryStation, "Nodes", null, null, false);
+        filter.AddItem(CategoryFleet, "Fleets", null, null, false);
         filter.AddItem(CategoryGrid, "Ships & grids", null, null, false);
         filter.SelectItemByKey(FilterAll, false);
         page.Controls.Add(filter);
@@ -158,7 +162,7 @@ internal sealed class AssetsPage
         table.SetCustomColumnWidths(new float[4] { 0.44f, 0.17f, 0.23f, 0.16f });
         table.SetColumnName(0, new StringBuilder("Asset"));
         table.SetColumnName(1, new StringBuilder("Type"));
-        table.SetColumnName(2, new StringBuilder("Status"));
+        table.SetColumnName(2, new StringBuilder("State"));
         table.SetColumnName(3, new StringBuilder("Distance"));
         table.SetHeaderColumnMargin(0, new Thickness(0.01f, 0f, 0f, 0f));
         table.SetHeaderColumnMargin(1, new Thickness(0.005f, 0f, 0.005f, 0f));
@@ -168,7 +172,7 @@ internal sealed class AssetsPage
 
         var detail = new MyGuiControlMultilineText(
             position: new Vector2(0.166f, -0.297f),
-            size: new Vector2(0.285f, 0.56f),
+            size: new Vector2(0.285f, 0.52f),
             backgroundColor: null,
             font: "Blue",
             textScale: 0.75f,
@@ -186,7 +190,36 @@ internal sealed class AssetsPage
         };
         page.Controls.Add(detail);
 
-        // Sits in the gap between the detail panel's lower edge (-0.297 + 0.56) and the status
+        // Where the selected row is, on the map and in the GPS list (FAC-570, KM-15/17). The detail
+        // panel gave up 0.04 of height for the row; every other control stays where it was.
+        var showOnMap = new MyGuiControlButton(
+            position: new Vector2(0.166f, 0.228f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.14f, 0.032f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Close this menu and show the selected station, fleet or ship on the map.",
+            text: new StringBuilder("Show on map"),
+            textScale: 0.7f)
+        {
+            Name = "AssetsShowOnMap",
+            Enabled = false,
+        };
+        page.Controls.Add(showOnMap);
+        var gps = new MyGuiControlButton(
+            position: new Vector2(0.311f, 0.228f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.14f, 0.032f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Add a GPS marker for the selected row. A fleet or ship is marked where it is now.",
+            text: new StringBuilder("GPS"),
+            textScale: 0.7f)
+        {
+            Name = "AssetsGps",
+            Enabled = false,
+        };
+        page.Controls.Add(gps);
+
+        // Sits in the gap between the detail panel's lower edge (-0.297 + 0.52) and the status
         // line, so it appears under what it acts on without moving a single existing control.
         // Half-width since the Demand button took the right half of this row: there is no fourth
         // row to put it on (see Fleet below).
@@ -195,8 +228,8 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Open this station's own window: stock, build queue and shipyard controls.",
-            text: new StringBuilder("Open station"),
+            toolTip: "Open this node's own window: stock, shipyard, development and hold.",
+            text: new StringBuilder("Open node"),
             textScale: 0.7f)
         {
             Name = "AssetsOpenNode",
@@ -211,7 +244,7 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Everything your faction is asking for, at every station and faction-wide, "
+            toolTip: "Everything your faction is asking for, at every node and faction-wide, "
                      + "and what it stopped asking for lately.",
             text: new StringBuilder("Demand"),
             textScale: 0.7f)
@@ -237,8 +270,8 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "What your fleet is made of: the hulls your faction builds and keeps, what is "
-                     + "waiting on hulls, and what you already own.",
+            toolTip: "Your fleet doctrine: the ship designs your faction builds and keeps, what is "
+                     + "waiting on ships, and what you already own.",
             text: new StringBuilder("Fleet"),
             textScale: 0.7f)
         {
@@ -252,8 +285,8 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "What your shop sells: the hulls you keep on sale, and what is on the shelf "
-                     + "right now — including stock no line of yours asked for.",
+            toolTip: "Your faction's Store: the ship designs you keep on sale, and what is for sale "
+                     + "right now, including ships no store line of yours asked for.",
             text: new StringBuilder("Store"),
             textScale: 0.7f)
         {
@@ -287,7 +320,8 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Your faction's raid and conquest campaigns. Place one from the map; cancel yours here.",
+            toolTip: "Your faction's raid, conquer and defend campaigns. Start one on the map (M): select a "
+                     + "node, then Raid or Conquer, or Defend on your own. Cancel yours here.",
             text: new StringBuilder("Campaigns"),
             textScale: 0.7f)
         {
@@ -307,6 +341,10 @@ internal sealed class AssetsPage
         var instance = new AssetsPage(tabs, table, detail, heading, status, openNode, openFleet, openStore,
                                       openMarket, openCampaigns, openDemand);
         openNode.ButtonClicked += _ => instance.OpenSelectedNode();
+        instance._showOnMap = showOnMap;
+        instance._gps = gps;
+        showOnMap.ButtonClicked += _ => instance.ShowSelectedOnMap();
+        gps.ButtonClicked += _ => instance.AddSelectedGps();
         openFleet.ButtonClicked += _ => Fleet.FleetDoctrineScreen.Open();
         openStore.ButtonClicked += _ => Store.ShelfScreen.Open();
         openMarket.ButtonClicked += _ => Market.MarketScreen.Open();
@@ -379,7 +417,8 @@ internal sealed class AssetsPage
     {
         if (_drawnRevision != assets.World.Revision)
         {
-            Rebuild();
+            // A snapshot, not a choice the player made: their place in the list stays put.
+            TableRows.PreservingScroll(_table, Rebuild);
             return;   // Rebuild already wrote fresh numbers and status
         }
 
@@ -425,30 +464,51 @@ internal sealed class AssetsPage
     private void AddNodeRow(AssetsWorld.AssetNode node, Vector3D here)
     {
         var row = new MyGuiControlTable.Row(new RowRef(CategoryStation, node, "n:" + node.Id));
-        row.AddCell(new MyGuiControlTable.Cell(node.DisplayName, null, node.Id));
-        row.AddCell(new MyGuiControlTable.Cell(NodeLabels.Describe(
-            node.DominantOre, node.Surveyed, node.CapabilityNames, node.HasStation)));
+        row.AddCell(new MyGuiControlTable.Cell(UiText.Place(node.DisplayName, node.Id), null, UiText.PlaceTip(node.Id)));
+        row.AddCell(new MyGuiControlTable.Cell(NodeType(node), null, NodeTypeTip));
         row.AddCell(new MyGuiControlTable.Cell(
-            (node.HasStation ? "Hold " + Percent(node.HoldStrength) : "Claimed, not founded")
+            (node.HasStation ? "Hold " + UiText.Percent(node.HoldStrength) : "No station yet")
             + (node.ShipsInRepair > 0 ? ", " + node.ShipsInRepair + " in repair" : ""),
             null,
             node.ShipsInRepair > 0
-                ? node.ShipsInRepair + " damaged hull(s) waiting here for repair. Open station, then Builds..."
-                : null));
+                ? node.ShipsInRepair + " damaged ship(s) waiting here for repair. Open node, then Shipyard..."
+                : (node.HasStation ? HoldTip : NoStationTip)));
         row.AddCell(new MyGuiControlTable.Cell(Distance(here, node.PositionM)));
         _table.Add(row);
     }
 
+    /// <summary>The Type cell for a node row: whether a station stands on it, then what it is
+    /// ("Node, Iron", "Station, Shipyard"). The bare ore name read as the node's kind.</summary>
+    private static string NodeType(AssetsWorld.AssetNode node)
+    {
+        string what = NodeLabels.Describe(node.DominantOre, node.Surveyed, node.CapabilityNames, node.HasStation);
+        if (node.HasStation) return what == "Station" ? "Station" : "Station, " + what;
+        return "Node, " + what;
+    }
+
+    private const string NodeTypeTip =
+        "A node is a place a faction can own; a station is a node with a station built on it. "
+        + "After the comma: its main ore, else its most important capability.";
+
+    /// <summary>What "hold" means, in the players' guide's words.</summary>
+    internal const string HoldTip =
+        "Hold: how firmly your faction holds this node. It fades while no member visits, "
+        + "and the node is lost at 0%.";
+
+    private const string NoStationTip =
+        "Your faction holds this node, but no station is built on it yet. "
+        + "A leader can found one from the node window.";
+
     private void AddFleetRow(AssetsWorld.AssetFleet fleet, Vector3D here)
     {
         string name = string.IsNullOrEmpty(fleet.DestinationName)
-            ? FleetKindLabel(fleet.Kind) + " convoy"
+            ? FleetKindLabel(fleet.Kind) + " fleet"
             : FleetKindLabel(fleet.Kind) + " -> " + fleet.DestinationName;
 
         var row = new MyGuiControlTable.Row(new RowRef(CategoryFleet, fleet, "f:" + fleet.Key));
         row.AddCell(new MyGuiControlTable.Cell(name));
-        row.AddCell(new MyGuiControlTable.Cell("Convoy"));
-        row.AddCell(new MyGuiControlTable.Cell(EtaLabel(fleet.EtaUtc)));
+        row.AddCell(new MyGuiControlTable.Cell("Fleet"));
+        row.AddCell(new MyGuiControlTable.Cell(EtaState(fleet.EtaUtc)));
         row.AddCell(new MyGuiControlTable.Cell(Distance(here, fleet.PositionM)));
         _table.Add(row);
     }
@@ -460,7 +520,7 @@ internal sealed class AssetsPage
         row.AddCell(new MyGuiControlTable.Cell(
             (grid.GridSize == 1 ? "Small " : "Large ") + (grid.IsStatic ? "station" : "ship")));
         row.AddCell(new MyGuiControlTable.Cell(
-            grid.OwnedPersonally ? grid.BlockCount + " blocks" : grid.OwnerName));
+            grid.OwnedPersonally ? grid.BlockCount + " blocks" : "Owner: " + grid.OwnerName));
         row.AddCell(new MyGuiControlTable.Cell(Distance(here, grid.PositionM)));
         _table.Add(row);
     }
@@ -488,7 +548,7 @@ internal sealed class AssetsPage
             if (reference.Category != CategoryFleet) continue;
             MyGuiControlTable.Cell eta = row.GetCell(2);
             if (eta != null && eta.Text != null)
-                eta.Text.Clear().Append(EtaLabel(((AssetsWorld.AssetFleet)reference.Item).EtaUtc));
+                eta.Text.Clear().Append(EtaState(((AssetsWorld.AssetFleet)reference.Item).EtaUtc));
         }
     }
 
@@ -511,29 +571,43 @@ internal sealed class AssetsPage
         RefreshOpenButton(null);
     }
 
-    /// <summary>Only a station has a window, and only while the server offers one.</summary>
+    /// <summary>Only a station has a window, and only while the server offers one. A greyed button's
+    /// tooltip says which of the two it is (FAC-571, audit PRD-20).</summary>
     private void RefreshOpenButton(RowRef reference)
     {
-        if (_openNode != null)
+        UplinkComponent uplink = UplinkComponent.Instance;
+        bool linked = uplink != null && uplink.Linked;
+        bool station = reference != null && reference.Category == CategoryStation;
+        DisabledReason.Apply(_openNode, station && NodeDetailComponent.Available,
+            !station ? "Select a station in the list first."
+                     : StatusText.NotOffered(linked, "station windows"));
+        DisabledReason.Apply(_showOnMap, reference != null && Map.MapLinks.Available,
+            reference == null ? "Select a row in the list first."
+                              : StatusText.NotOffered(linked, "the map"));
+        if (_gps != null)
         {
-            _openNode.Enabled = reference != null
-                                && reference.Category == CategoryStation
-                                && NodeDetailComponent.Available;
+            DisabledReason.Apply(_gps, reference != null, "Select a row in the list first.");
+            string key = reference != null ? reference.Key : null;
+            if (key != _gpsCaptionFor)
+            {
+                _gps.Text = "GPS";
+                _gpsCaptionFor = null;
+            }
         }
         // Deliberately not gated on a selection: the doctrine belongs to the faction, not to
         // whichever row happens to be highlighted.
-        if (_openFleet != null)
-            _openFleet.Enabled = Fleet.FleetDoctrineComponent.Available;
+        DisabledReason.Apply(_openFleet, Fleet.FleetDoctrineComponent.Available,
+            StatusText.NotOffered(linked, "the fleet window"));
         // Same reasoning: the shelf belongs to the faction, not to the highlighted row.
-        if (_openStore != null)
-            _openStore.Enabled = Store.ShelfComponent.Available;
+        DisabledReason.Apply(_openStore, Store.ShelfComponent.Available,
+            StatusText.NotOffered(linked, "the store window"));
         // Same reasoning: the market is faction-wide, so it never takes the highlighted row.
-        if (_openMarket != null)
-            _openMarket.Enabled = Market.MarketComponent.Available;
-        if (_openCampaigns != null)
-            _openCampaigns.Enabled = Campaigns.CampaignsComponent.Available;
-        if (_openDemand != null)
-            _openDemand.Enabled = Demand.FactionDemandComponent.Available;
+        DisabledReason.Apply(_openMarket, Market.MarketComponent.Available,
+            StatusText.NotOffered(linked, "the market window"));
+        DisabledReason.Apply(_openCampaigns, Campaigns.CampaignsComponent.Available,
+            StatusText.NotOffered(linked, "the campaigns window"));
+        DisabledReason.Apply(_openDemand, Demand.FactionDemandComponent.Available,
+            StatusText.NotOffered(linked, "the demand window"));
     }
 
     private void OnFilterChanged(MyGuiControlCombobox filter)
@@ -564,6 +638,63 @@ internal sealed class AssetsPage
     {
         AssetsWorld.AssetNode node = SelectedNode();
         if (node != null) NodeDetailScreen.Open(node.Id);
+    }
+
+    private RowRef SelectedRow()
+    {
+        MyGuiControlTable.Row row = _table != null ? _table.SelectedRow : null;
+        return row != null ? row.UserData as RowRef : null;
+    }
+
+    /// <summary>A station by its node id, so the map selects it; a fleet or ship by where it is.</summary>
+    private void ShowSelectedOnMap()
+    {
+        RowRef reference = SelectedRow();
+        if (reference == null) return;
+        if (reference.Category == CategoryStation)
+        {
+            var node = (AssetsWorld.AssetNode)reference.Item;
+            Map.MapLinks.ShowNode(node.Id, node.PositionM, node.DisplayName, null);
+            return;
+        }
+        Map.MapLinks.ShowPosition(reference.Position, GpsName(reference), null);
+    }
+
+    private void AddSelectedGps()
+    {
+        RowRef reference = SelectedRow();
+        if (reference == null || _gps == null) return;
+        Map.GpsResult result;
+        if (reference.Category == CategoryStation)
+        {
+            var node = (AssetsWorld.AssetNode)reference.Item;
+            result = Map.MapLinks.AddGps(string.IsNullOrEmpty(node.DisplayName) ? node.Id : node.DisplayName,
+                "Factions node " + node.Id, node.PositionM);
+        }
+        else
+        {
+            result = Map.MapLinks.AddGps(GpsName(reference), "Where it was at "
+                + DateTime.Now.ToString("HH:mm") + "; it moves on.", reference.Position);
+        }
+        _gps.Text = Map.MapLinks.GpsButtonText(result);
+        _gpsCaptionFor = reference.Key;
+    }
+
+    private static string GpsName(RowRef reference)
+    {
+        if (reference.Category == CategoryFleet)
+        {
+            var fleet = (AssetsWorld.AssetFleet)reference.Item;
+            string what = FleetIcons.Label(fleet.Kind);
+            return string.IsNullOrEmpty(fleet.DestinationName) ? what : what + " to " + fleet.DestinationName;
+        }
+        if (reference.Category == CategoryGrid)
+        {
+            var grid = (AssetsWorld.AssetGrid)reference.Item;
+            return string.IsNullOrEmpty(grid.Name) ? "Grid " + grid.EntityId : grid.Name;
+        }
+        var node = (AssetsWorld.AssetNode)reference.Item;
+        return string.IsNullOrEmpty(node.DisplayName) ? node.Id : node.DisplayName;
     }
 
     private AssetsWorld.AssetNode SelectedNode()
@@ -597,32 +728,30 @@ internal sealed class AssetsPage
 
     private void WriteNodeDetail(AssetsWorld.AssetNode node)
     {
-        _detail.AppendText(node.DisplayName);
-        _detail.AppendLine();
-        _detail.AppendText(node.Id);
+        _detail.AppendText(UiText.Place(node.DisplayName, node.Id));
         _detail.AppendLine();
         _detail.AppendLine();
         _detail.AppendText(NodeLabels.Describe(
             node.DominantOre, node.Surveyed, node.CapabilityNames, node.HasStation)
-            + " - " + ZoneLabel(node.Zone));
+            + ", " + ZoneLabel(node.Zone));
         _detail.AppendLine();
 
         if (!node.HasStation)
         {
-            _detail.AppendText("Claimed, not yet founded.");
+            _detail.AppendText("No station built here yet.");
             _detail.AppendLine();
             if (node.FoundCost > 0)
             {
-                _detail.AppendText("Founding: " + node.FoundCost + " credits");
+                _detail.AppendText("Founding a station costs " + UiText.Credits(node.FoundCost));
                 _detail.AppendLine();
             }
         }
 
-        _detail.AppendText("Hold: " + Percent(node.HoldStrength));
+        _detail.AppendText("Hold: " + UiText.Percent(node.HoldStrength) + " (fades without visits; lost at 0%)");
         _detail.AppendLine();
-        _detail.AppendText("Worth: " + Percent(node.ResourceValue));
+        _detail.AppendText("Worth: " + UiText.Percent(node.ResourceValue) + " (what the ground is worth to mine)");
         _detail.AppendLine();
-        _detail.AppendText("Ore density: " + Percent(node.Richness));
+        _detail.AppendText("Ore density: " + UiText.Percent(node.Richness) + " (how much ore; sets the mining rate)");
         _detail.AppendLine();
 
         if (node.Capabilities.Length > 0)
@@ -632,7 +761,7 @@ internal sealed class AssetsPage
             _detail.AppendLine();
             foreach (WireAssetCapability cap in node.Capabilities)
             {
-                _detail.AppendText("  " + cap.Cap + (cap.Level > 1 ? " x" + cap.Level : ""));
+                _detail.AppendText("  " + UiText.Capability(cap.Cap) + (cap.Level > 1 ? " level " + cap.Level : ""));
                 _detail.AppendLine();
             }
         }
@@ -659,7 +788,7 @@ internal sealed class AssetsPage
 
     private void WriteFleetDetail(AssetsWorld.AssetFleet fleet)
     {
-        _detail.AppendText(FleetKindLabel(fleet.Kind) + " convoy");
+        _detail.AppendText(FleetKindLabel(fleet.Kind) + " fleet");
         _detail.AppendLine();
         _detail.AppendLine();
         // The mark itself, not a name for it: this pane is where a player decodes what they saw
@@ -737,11 +866,11 @@ internal sealed class AssetsPage
         int age = (int)Math.Max(0, (DateTime.UtcNow - world.LastSnapshotUtc).TotalSeconds);
         int inRepair = 0;
         foreach (AssetsWorld.AssetNode node in world.Nodes) inRepair += node.ShipsInRepair;
-        _status.Text = world.Nodes.Count + " station(s), "
-                       + world.Fleets.Count + " convoy(s), "
+        _status.Text = world.Nodes.Count + " node(s), "
+                       + world.Fleets.Count + " fleet(s), "
                        + world.Grids.Count + " grid(s)"
-                       + (inRepair > 0 ? ", " + inRepair + " hull(s) in repair" : "")
-                       + "   -   updated " + age + "s ago";
+                       + (inRepair > 0 ? ", " + inRepair + " ship(s) in repair" : "")
+                       + "   -   updated " + UiText.Ago(age);
     }
 
     // ---- Formatting ------------------------------------------------------------------------
@@ -775,27 +904,23 @@ internal sealed class AssetsPage
         }
     }
 
-    private static string Percent(double fraction)
-    {
-        return (fraction * 100.0).ToString("0") + "%";
-    }
-
     private static string Distance(Vector3D from, Vector3D to)
     {
-        double metres = Vector3D.Distance(from, to);
-        if (metres < 1000.0) return metres.ToString("0") + " m";
-        double km = metres / 1000.0;
-        if (km < 1000.0) return km.ToString("0.0") + " km";
-        return (km / 1000.0).ToString("0.0") + " Mm";
+        return UiText.Distance(Vector3D.Distance(from, to));
     }
 
     private static string EtaLabel(DateTime etaUtc)
     {
-        TimeSpan remaining = etaUtc - DateTime.UtcNow;
-        if (remaining.TotalSeconds <= 0) return "arriving";
-        if (remaining.TotalMinutes < 1) return (int)remaining.TotalSeconds + "s";
-        if (remaining.TotalHours < 1) return (int)remaining.TotalMinutes + "m";
-        return (int)remaining.TotalHours + "h " + remaining.Minutes + "m";
+        long seconds = (long)(etaUtc - DateTime.UtcNow).TotalSeconds;
+        return seconds <= 0 ? "arriving" : UiText.In(seconds);
+    }
+
+    /// <summary>The State cell for a fleet row: says what the number is ("arrives in 5 min"),
+    /// because the same column holds a node's hold and a grid's block count.</summary>
+    private static string EtaState(DateTime etaUtc)
+    {
+        long seconds = (long)(etaUtc - DateTime.UtcNow).TotalSeconds;
+        return seconds <= 0 ? "arriving" : "arrives " + UiText.In(seconds);
     }
 
     private static string ZoneLabel(byte zone)

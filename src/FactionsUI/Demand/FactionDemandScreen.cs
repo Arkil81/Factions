@@ -40,6 +40,12 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
     private MyGuiControlLabel _endedCaption;
     private MyGuiControlTable _ended;
     private MyGuiControlLabel _note;
+    private MyGuiControlButton _openStation;
+    private MyGuiControlButton _showOnMap;
+    /// <summary>The station the selected row (in either table) is at; null for none or for a
+    /// faction-wide row.</summary>
+    private string _selectedNodeId;
+    private string _selectedNodeName;
 
     private int _drawnRevision = -1;
     private string _drawnOpen;
@@ -127,6 +133,36 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
         };
         _filter.ItemSelected += OnFilterChanged;
         Controls.Add(_filter);
+
+        // A demand row names a station; these go there (FAC-570, KM-2). Left of the filter, on the
+        // heading's row, so the tables keep their measured places.
+        _openStation = new MyGuiControlButton(
+            position: new Vector2(right - 0.5f, top),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.1f, 0.04f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Open the window of the node the selected row is at.",
+            text: new StringBuilder("Open node"),
+            textScale: 0.65f,
+            onButtonClick: _ => OpenSelectedStation())
+        {
+            Enabled = false,
+        };
+        Controls.Add(_openStation);
+        _showOnMap = new MyGuiControlButton(
+            position: new Vector2(right - 0.395f, top),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.1f, 0.04f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Close this window and show the selected row's station on the map.",
+            text: new StringBuilder("Show on map"),
+            textScale: 0.65f,
+            onButtonClick: _ => ShowSelectedOnMap())
+        {
+            Enabled = false,
+        };
+        Controls.Add(_showOnMap);
+        _selectedNodeId = null;
         _stationIds.Clear();
         _drawnStations = null;
         FillFilter(new List<WireNamedNode>());
@@ -142,6 +178,7 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
             ColumnsCount = OpenColumns,
             VisibleRowsCount = 8,
         };
+        _open.ItemSelected += (t, a) => OnRowSelected(t);
         _open.SetCustomColumnWidths(new float[OpenColumns] { 0.24f, 0.16f, 0.09f, 0.09f, 0.09f, 0.15f, 0.16f, EdgeGap });
         _open.SetColumnName(0, new StringBuilder("Wanted"));
         _open.SetColumnName(1, new StringBuilder("At"));
@@ -170,6 +207,7 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
             ColumnsCount = EndedColumns,
             VisibleRowsCount = 5,
         };
+        _ended.ItemSelected += (t, a) => OnRowSelected(t);
         _ended.SetCustomColumnWidths(new float[EndedColumns] { 0.24f, 0.16f, 0.09f, 0.15f, 0.12f, 0.22f, EdgeGap });
         _ended.SetColumnName(0, new StringBuilder("Wanted then"));
         _ended.SetColumnName(1, new StringBuilder("At"));
@@ -237,7 +275,7 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
         WireFactionDemand s = component.Snapshot;
         if (string.IsNullOrEmpty(s.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
@@ -270,7 +308,8 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
               + (s.EndedTotal > allEnded ? " (newest " + allEnded + " of " + s.EndedTotal + ")" : "") + ":";
         _note.Text = open.Count == 0
             ? "Nothing is wanted" + (_filterKey == FilterAll ? "" : " here") + " now."
-            : "Most urgent first. A faction-wide row's Have and Used /h are the sum over all your stations.";
+            : "Most urgent first. Select a row, then Open node or Show on map above. Faction-wide "
+              + "Have and Used /h sum all your stations.";
 
         WriteOpen(open, names);
         WriteEnded(ended, names);
@@ -407,7 +446,7 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
                 string key = DemandText.ItemKey(e.Kind);
                 var why = (WireDemandClass)e.Class;
                 string wasOpen = e.FirstPostedUtcTicks > 0 && e.EndedUtcTicks > e.FirstPostedUtcTicks
-                    ? Duration(new TimeSpan(e.EndedUtcTicks - e.FirstPostedUtcTicks)) : "";
+                    ? UiText.Duration((long)new TimeSpan(e.EndedUtcTicks - e.FirstPostedUtcTicks).TotalSeconds) : "";
                 var row = new MyGuiControlTable.Row(e);
                 row.AddCell(new MyGuiControlTable.Cell(DemandText.Label(e.Kind, Name(names, e.DestNodeId)), null,
                     DemandText.Tooltip(e.Kind, e.DestinedForSale)));
@@ -417,7 +456,7 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
                 row.AddCell(new MyGuiControlTable.Cell(DemandText.ClassLabel(why, e.Kind), null,
                     DemandText.ClassTooltip(why, e.Kind)));
                 row.AddCell(new MyGuiControlTable.Cell(wasOpen));
-                row.AddCell(new MyGuiControlTable.Cell((e.Consumed ? "met " : "lapsed ") + ages[i], null,
+                row.AddCell(new MyGuiControlTable.Cell((e.Consumed ? "met " : "expired ") + ages[i], null,
                     DemandText.EndedTooltip(e.Consumed), e.Consumed ? Produced : (Color?)null));
                 row.AddCell(new MyGuiControlTable.Cell(""));
                 _ended.Add(row);
@@ -425,19 +464,57 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
         });
     }
 
+    /// <summary>A row in either table chooses the station both buttons act on, and clears the other
+    /// table's selection so the two cannot disagree about which row is meant.</summary>
+    private void OnRowSelected(MyGuiControlTable table)
+    {
+        MyGuiControlTable other = table == _open ? _ended : _open;
+        if (other != null) other.SelectedRowIndex = null;
+        MyGuiControlTable.Row row = table.SelectedRow;
+        string nodeId = null;
+        string name = null;
+        if (row != null && row.UserData is WireNodeDemand)
+        {
+            var d = (WireNodeDemand)row.UserData;
+            nodeId = string.IsNullOrEmpty(d.AtNodeId) ? d.DestNodeId : d.AtNodeId;
+        }
+        else if (row != null && row.UserData is WireNodeEndedDemand)
+        {
+            var e = (WireNodeEndedDemand)row.UserData;
+            nodeId = string.IsNullOrEmpty(e.AtNodeId) ? e.DestNodeId : e.AtNodeId;
+        }
+        if (string.IsNullOrEmpty(nodeId)) nodeId = null;
+        if (nodeId != null && row.GetCell(1) != null && row.GetCell(1).Text != null)
+            name = row.GetCell(1).Text.ToString();
+        _selectedNodeId = nodeId;
+        _selectedNodeName = name;
+        if (_openStation != null) _openStation.Enabled = nodeId != null && Nodes.NodeDetailComponent.Available;
+        if (_showOnMap != null) _showOnMap.Enabled = nodeId != null && Map.MapLinks.Available;
+    }
+
+    private void OpenSelectedStation()
+    {
+        if (_selectedNodeId != null) Nodes.NodeDetailScreen.Open(_selectedNodeId);
+    }
+
+    private void ShowSelectedOnMap()
+    {
+        if (_selectedNodeId != null) Map.MapLinks.ShowNode(_selectedNodeId, null, _selectedNodeName, this);
+    }
+
     private static MyGuiControlTable.Cell AtCell(string atNodeId, Dictionary<string, string> names)
     {
         if (string.IsNullOrEmpty(atNodeId))
             return new MyGuiControlTable.Cell("faction-wide", null,
                 "Owed at no station in particular: any of your stations' stock can meet it.", Muted);
-        return new MyGuiControlTable.Cell(Name(names, atNodeId), null, atNodeId);
+        return new MyGuiControlTable.Cell(Name(names, atNodeId), null, UiText.PlaceTip(atNodeId));
     }
 
     private static string Name(Dictionary<string, string> names, string nodeId)
     {
         if (string.IsNullOrEmpty(nodeId)) return "";
         string name;
-        return names.TryGetValue(nodeId, out name) ? name : nodeId;
+        return names.TryGetValue(nodeId, out name) ? UiText.Place(name, nodeId) : PlaceNames.Of(nodeId);
     }
 
     // ---- Formatting ---------------------------------------------------------------------------
@@ -445,28 +522,20 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
     private static string WindowLabel(int seconds)
     {
         if (seconds <= 0) return "recent past";
-        if (seconds % 60 == 0) return "last " + (seconds / 60) + (seconds == 60 ? " minute" : " minutes");
-        return "last " + seconds + " seconds";
+        return "last " + UiText.Duration(seconds);
     }
 
     private static string Since(long utcTicks)
     {
         if (utcTicks <= 0) return "";
         TimeSpan age = DateTime.UtcNow - new DateTime(utcTicks, DateTimeKind.Utc);
-        return age.TotalSeconds < 1 ? "just now" : Duration(age);
+        return age.TotalSeconds < 1 ? "just now" : UiText.Duration((long)age.TotalSeconds);
     }
 
     private static string Ago(long utcTicks)
     {
         if (utcTicks <= 0) return "";
         TimeSpan age = DateTime.UtcNow - new DateTime(utcTicks, DateTimeKind.Utc);
-        return age.TotalSeconds < 1 ? "just now" : Duration(age) + " ago";
-    }
-
-    private static string Duration(TimeSpan span)
-    {
-        if (span.TotalHours >= 1.0) return ((int)span.TotalHours) + "h " + span.Minutes + "m";
-        if (span.TotalMinutes >= 1.0) return ((int)span.TotalMinutes) + "m " + span.Seconds + "s";
-        return ((int)span.TotalSeconds) + "s";
+        return UiText.Ago((long)age.TotalSeconds);
     }
 }

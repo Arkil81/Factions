@@ -63,7 +63,19 @@ public class ScannerComponent : MySessionComponentBase
     protected override void UnloadData()
     {
         _contacts.Clear();
+        _toldUnseated = false;
         Instance = null;
+    }
+
+    /// <summary>Whether the player has been told, this session, that the scanner runs only from a
+    /// ship's controls. Leaving the seat clears every contact, and nothing used to say why
+    /// (FAC-569, audit HUD-19). Once is enough: after that the vanishing is expected.</summary>
+    private bool _toldUnseated;
+
+    private static bool Seated()
+    {
+        try { return Sandbox.ModAPI.MyAPIGateway.Session?.ControlledObject is Sandbox.ModAPI.IMyShipController; }
+        catch { return true; }
     }
 
     private void OnConfig(byte[] data)
@@ -87,7 +99,15 @@ public class ScannerComponent : MySessionComponentBase
         double now = NowSeconds();
         // The server has dropped its record of what we hold, so this message is the whole truth.
         // Anything not in it is gone for good and would otherwise never be named for removal.
-        if (reset) _contacts.Clear();
+        if (reset)
+        {
+            if (!_toldUnseated && _contacts.Count > 0 && present.Count == 0 && Config.Current.Enabled && !Seated())
+            {
+                _toldUnseated = true;
+                Plugin.Notify("Scanner off: it runs only while you sit at a ship's controls.", 6000);
+            }
+            _contacts.Clear();
+        }
         foreach (WireContact w in present)
         {
             Contact c;
@@ -157,7 +177,7 @@ public class ScannerComponent : MySessionComponentBase
         string rest = label.Substring(word.Length);
         if (rest.StartsWith(PhraseSeparator, StringComparison.Ordinal))
             rest = rest.Substring(PhraseSeparator.Length);
-        return rest;
+        return rest.TrimStart();
     }
 
     private static string KindName(byte kind)
@@ -668,7 +688,14 @@ public class ScannerComponent : MySessionComponentBase
             return art ?? FleetFallbackTexture;
         }
 
-        switch (c.Kind)
+        return KindTexture(c.Kind);
+    }
+
+    /// <summary>A place contact's marker by its <c>ScannerContactKind</c>. The map legend draws its
+    /// HUD row from this, so the two cannot disagree.</summary>
+    internal static string KindTexture(byte kind)
+    {
+        switch (kind)
         {
             case 0: return "Textures\\HUD\\marker_scenario.dds";             // Station
             case 1: return "Textures\\HUD\\marker_neutral.dds";              // Outpost

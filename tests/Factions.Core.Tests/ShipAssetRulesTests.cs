@@ -172,5 +172,16 @@ namespace Factions.Core.Tests
             Assert.False(ShipAssetRules.IsAcceptedCargoKey(""));
             Assert.False(ShipAssetRules.IsAcceptedCargoKey(null));
         }
+
+        /// <summary>FAC-574 (audit SVC-8): a withdrawal past the world's GridStorageMaxDistance is
+        /// refused before the one-way conversion, not after Deploy turns the stored grid away.</summary>
+        [Fact]
+        public void Storage_reach_follows_the_world_setting_and_zero_is_unlimited()
+        {
+            Assert.True(ShipAssetRules.WithinStorageReach(9000000.0, 0.0));
+            Assert.True(ShipAssetRules.WithinStorageReach(50000.0, 50000.0));
+            Assert.False(ShipAssetRules.WithinStorageReach(50000.5, 50000.0));
+            Assert.True(ShipAssetRules.WithinStorageReach(150.0, 50000.0));
+        }
     }
 }

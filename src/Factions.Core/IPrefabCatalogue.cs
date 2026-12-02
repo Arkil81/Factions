@@ -121,6 +121,42 @@ namespace Factions.Core
         string Site(string prefabId);
     }
 
+    /// <summary>Optional: which prefabs are SE encounter content — anything the scanner found under
+    /// <c>Prefabs/RandomEncounters</c>, <c>GlobalEncounters</c> or <c>PlanetaryEncounters</c>, and
+    /// so carries one of <see cref="EncounterRoles.All"/>. Kept off <see cref="IPrefabCatalogue"/>
+    /// for the reason <see cref="IStationPrefabCatalogue"/> is: C# 7.3 has no default interface
+    /// methods, and every test fake would otherwise grow a member it has no concept of.
+    ///
+    /// <para><b>An absent implementation means "not encounter content".</b> The only caller that
+    /// acts on a true answer is the shelf, which then refuses the hull; failing open leaves a shelf
+    /// exactly as it was before this interface existed.</para></summary>
+    public interface IEncounterPrefabCatalogue
+    {
+        /// <summary>True when <paramref name="prefabId"/> carries an encounter role. False for an
+        /// unknown id.</summary>
+        bool IsEncounterPrefab(string prefabId);
+    }
+
+    /// <summary>The folder-fixed encounter roles <c>PrefabCatalogueScanner</c> assigns: spawn-table
+    /// membership, which a faction never owns (<see cref="EstateShips.KnownRoles"/>) and never
+    /// sells (<see cref="StoreShelfPlan.IsEncounter"/>).</summary>
+    public static class EncounterRoles
+    {
+        public const string Random = "Encounter";
+        public const string Global = "GlobalEncounter";
+        public const string Planetary = "PlanetaryEncounter";
+
+        public static readonly string[] All = { Random, Global, Planetary };
+
+        public static bool IsEncounterRole(string role)
+        {
+            if (string.IsNullOrEmpty(role)) return false;
+            foreach (string r in All)
+                if (string.Equals(r, role, System.StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+    }
+
     /// <summary>What a hull can hold of each fuel — the capacity side of docs/fuel-plan.md, beside
     /// the burn side (<see cref="ThrustBand.MaxPowerMw"/> and friends). Gas tank litres are already
     /// on <see cref="IPrefabCatalogue.GasTankLiters"/>; this adds the electric store. Every value is

@@ -455,6 +455,9 @@ namespace Factions
             FactionTuning tuning = _runtime.Tuning;
             bool recorded = FightLedger.RecordOccupation(owner, attacker, e.Node, e.Taken,
                 _runtime.World.UtcNow, tuning != null ? tuning.FightHistoryCap : 1);
+            // The holder is the player standing in the station: an occupation has no other kind.
+            _runtime.RecordPlayerAct(owner, e.HolderIdentityId, -1, PlayerActKind.Occupation, e.Node.Id,
+                                     "taken=" + (e.Taken ? "1" : "0"));
             if (_decisionLog != null)
                 _decisionLog("OCCUPATION_ENDED " + owner.Tag
                              + " node=" + e.Node.Id

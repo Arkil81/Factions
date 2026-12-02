@@ -965,6 +965,10 @@ namespace Factions.Core
                 (p.Traits.Aggression - t.RaidPredationAggressionFloor)
                 / Math.Max(0.0001, 1.0 - t.RaidPredationAggressionFloor));
             List<SpatialNode> origins = world.SuitableShipOrigins(s.Tag, ActionKind.Raid).ToList();
+            // Ground no squadron of ours could pass is not a target, however rich or loosely held,
+            // and nor is ground the commit gate refused us at within RaidRefusalMemory: either way it
+            // would be refused every tempo for the life of the campaign (FAC-552).
+            double ceilingDps = RaidReach.CeilingDps(owned, world.PrefabCatalogue, t);
 
             var picks = new Dictionary<string, RegionPick>(StringComparer.Ordinal);
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
@@ -980,6 +984,7 @@ namespace Factions.Core
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);                   // can we project force there?
                 if (reach < t.RaidReachThreshold) continue;
+                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (1.0 - 0.5 * belief.HoldStrength); // value, easier if weakly held
                 if (!hostileOwner)
                 {
@@ -1054,6 +1059,7 @@ namespace Factions.Core
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);
                 if (reach < t.RaidReachThreshold) continue;
+                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (1.0 - 0.5 * belief.HoldStrength);
                 if (hostileOwner) score *= t.RetaliateHostileTargetQualityBoost;
                 if (score <= 0) continue;
@@ -1112,6 +1118,8 @@ namespace Factions.Core
             if (p.Traits.Implacable) return;   // raids only, never conquest
             List<SpatialNode> owned = world.Graph.OwnedBy(s.Tag).ToList();
             if (owned.Count == 0) return;
+            // A conquest softens with raids first, so it is bounded by the same squadron (FAC-552).
+            double ceilingDps = RaidReach.CeilingDps(owned, world.PrefabCatalogue, t);
 
             var picks = new Dictionary<string, RegionPick>(StringComparer.Ordinal);
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
@@ -1126,6 +1134,7 @@ namespace Factions.Core
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);
                 if (reach < t.RaidReachThreshold) continue;
+                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
                 double weakness = 1.0 - Clamp01(belief.HoldStrength / Math.Max(0.0001, t.ConquerHoldCeiling));
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (0.5 + 0.5 * weakness);
                 score *= WarWeariness(fat, t);                                // weary discourages; it never forbids
@@ -1413,12 +1422,20 @@ namespace Factions.Core
             if (s == null || objective == null || world == null || t == null) return;
             objective.Candidates.Clear();
             bool conquest = objective.Kind == CampaignObjectiveKind.SeizeRegion;
+            // A brain-issued campaign drops the nodes no squadron of ours could pass, and the ones the
+            // commit gate refused inside RaidRefusalMemory, so the manager's pick moves on to one it
+            // can take instead of re-drawing the fortress every tempo. A
+            // player's directive keeps every node: the player chose it, and the commit gate tells them
+            // why it refuses (FAC-552).
+            double ceilingDps = playerIssued ? 0
+                : RaidReach.CeilingDps(world.Graph.OwnedBy(s.Tag), world.PrefabCatalogue, t);
             var ranked = new List<KeyValuePair<string, double>>();
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
             {
                 SpatialNode n = belief.Node;
                 if (!OffensiveCampaigns.Advances(objective, n, s.Tag)) continue;
                 if (!OffensiveCampaigns.IsCampaignTarget(s, n, t, world.UtcNow, playerIssued)) continue;
+                if (!playerIssued && !RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
                 string owner = belief.OwnerTag;
                 if (owner == null) continue;
                 if (conquest)

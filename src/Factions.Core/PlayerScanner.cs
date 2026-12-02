@@ -299,7 +299,7 @@ namespace Factions.Core
                     string label;
                     Classify(node, tuning, prices, registry, out kind, out label);
                     bool unclaimed = NeutralFaction.IsClaimable(node.OwnerFactionTag);
-                    if (unclaimed) label += "(free)";
+                    if (unclaimed) label += " (free)";
                     result.Add(new ScannerContact
                     {
                         Key = "node:" + node.Id,
@@ -513,15 +513,15 @@ namespace Factions.Core
 
             if (NodeContent.IsIce(node, tuning))
             {
-                kind = ScannerContactKind.IceField; label = "IceField"; return;
+                kind = ScannerContactKind.IceField; label = "Ice field"; return;
             }
             if (NodeContent.IsRare(node, tuning, prices, registry))
             {
-                kind = ScannerContactKind.RareOreField; label = "RareOreField"; return;
+                kind = ScannerContactKind.RareOreField; label = "Rare ore field"; return;
             }
             if (NodeContent.IsMineable(node))
             {
-                kind = ScannerContactKind.OreField; label = "OreField"; return;
+                kind = ScannerContactKind.OreField; label = "Ore field"; return;
             }
             kind = ScannerContactKind.Outpost; label = "Outpost";
         }
@@ -536,7 +536,7 @@ namespace Factions.Core
             return node.DisplayName;
         }
 
-        /// <summary>A node's own name for a label, falling back to its id. The graph is already in
+        /// <summary>A node's own name for a label, or "an unnamed node" -- an id means nothing on the HUD. The graph is already in
         /// hand for the node sweep above, so this needs no host round trip -- and an engagement
         /// broadcast is very often about a node the viewer has never been near, whose id would mean
         /// nothing to them.</summary>
@@ -545,8 +545,8 @@ namespace Factions.Core
             if (nodes != null)
                 foreach (SpatialNode n in nodes)
                     if (n != null && n.Id == nodeId)
-                        return string.IsNullOrEmpty(n.DisplayName) ? nodeId : n.DisplayName;
-            return nodeId;
+                        return NodeName(n) ?? "an unnamed node";
+            return "an unnamed node";
         }
 
         private static double DistanceSquared(Vec3 a, Vec3 b)

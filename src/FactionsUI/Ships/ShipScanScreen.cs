@@ -33,7 +33,17 @@ namespace FactionsUI.Ships;
 /// </summary>
 internal sealed class ShipScanScreen : MyGuiScreenBase
 {
-    private static readonly Vector2 WindowSize = new Vector2(0.62f, 0.52f);
+    private static readonly Vector2 WindowSize = new Vector2(0.62f, 0.64f);
+
+    /// <summary>The server's name rule (<c>FactionRuntime.SanitizePrefabId</c>), stated before the
+    /// scan because the server applies it silently.</summary>
+    private const string NameRule = "The name keeps only letters, digits, - and _, and at most 60 "
+                                    + "characters; anything else is dropped.";
+
+    /// <summary>The block ceiling is server tuning (<c>ShipCaptureMaxBlocks</c>,
+    /// <c>StationCaptureMaxBlocks</c>) and is not on the wire, so the dialog names the default.</summary>
+    private const string CostAndCap = "Scanning is free. A design may have at most 5,000 blocks "
+                                      + "(the default cap; a server can set another).";
 
     private const int ScopeFaction = 0;
     private const int ScopeAll = 1;
@@ -56,9 +66,16 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
     private MyGuiControlLabel _modeNote;
     private MyGuiControlTextbox _name;
     private MyGuiControlCombobox _scope;
+    private MyGuiControlLabel _scopeNote;
     private MyGuiControlButton _scan;
 
     private int _drawnInfoRevision = -1;
+
+    /// <summary>When the dialog asked which design this is. The answer normally lands within a
+    /// second; past <see cref="LookupTimeoutSeconds"/> the note stops promising one (SVC-27).</summary>
+    private DateTime _openedUtc = DateTime.UtcNow;
+    private bool _infoArrived;
+    private const double LookupTimeoutSeconds = 10.0;
     private WireDesignVersionInfo _offer;
     private bool _hasOffer;
 
@@ -91,10 +108,11 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         TerminalShipAssetsComponent terminal = TerminalShipAssetsComponent.Instance;
         long terminalEntityId = terminal != null ? terminal.TerminalEntityId : 0L;
         Open(terminalEntityId, gridEntityId, false, "Scan this ship",
-            "Records this hull as a prefab your stations can build and store. A ship only sends to "
-            + "a node once its blocks match a prefab exactly, so scan it first if Send to Node says "
-            + "there is no match.",
-            "Send this ship's blueprint to the server as a new prefab.",
+            "Records this ship as a design your stations can build and store. A ship only sends to "
+            + "a node once its blocks match a design exactly, so scan it first if Send to Node says "
+            + "there is no match. The ship must be within 200 m of this terminal. " + CostAndCap + " "
+            + NameRule,
+            "Send this ship's blueprint to the server as a new design.",
             defaultName,
             (scope, name) =>
             {
@@ -112,7 +130,10 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         Open(terminalEntityId, 0L, true, "Scan this station",
             "Records this station as a design your founded nodes can be rebuilt as. It needs a "
             + "Store block, a Contract block and a Services Terminal, every grid static, and it can "
-            + "only be used at nodes on the same side of the ground/space split it was scanned on.",
+            + "only be used at nodes on the same side of the ground/space split it was scanned on. "
+            + "Scanning your own node's station also makes that node stand as what you scanned: it is "
+            + "what the node respawns as from then on. "
+            + CostAndCap + " " + NameRule,
             "Send this station's blueprint to the server as a new design.",
             defaultName,
             (scope, name) =>
@@ -169,7 +190,10 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         var fieldSize = new Vector2(0.36f, 0.04f);
         float row = topLeft.Y + 0.10f;
 
-        AddLabel(new Vector2(left, row + 0.008f), "Publish as");
+        // Without the version feature there is only one choice, so the row is not shown (SVC-27).
+        bool versions = DesignVersionComponent.Available;
+        MyGuiControlLabel modeLabel = AddLabel(new Vector2(left, row + 0.008f), "Publish as");
+        modeLabel.Visible = versions;
         _mode = new MyGuiControlCombobox
         {
             Position = new Vector2(fieldLeft, row),
@@ -180,6 +204,7 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         _mode.AddItem(ModeNew, "New design", null, null, false);
         _mode.SelectItemByKey(ModeNew, false);
         _mode.ItemSelected += OnModeSelected;
+        _mode.Visible = versions;
         Controls.Add(_mode);
         _modeNote = new MyGuiControlLabel(
             new Vector2(fieldLeft, row + 0.045f), null,
@@ -196,6 +221,7 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
             Size = fieldSize,
             Name = "ScanName",
         };
+        _name.SetToolTip(NameRule);
         Controls.Add(_name);
 
         row += 0.06f;
@@ -210,17 +236,24 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         _scope.AddItem(ScopeFaction, "This faction only", null, null, false);
         _scope.AddItem(ScopeAll, "Every faction", null, null, false);
         _scope.SelectItemByKey(ScopeFaction, false);
+        _scope.SetToolTip(ConfirmText.ScopeOwnExplained + "\n" + ConfirmText.ScopeAllExplained);
+        _scope.ItemSelected += UpdateScopeNote;
         Controls.Add(_scope);
+        _scopeNote = new MyGuiControlLabel(
+            new Vector2(fieldLeft, row + 0.045f), null, "", null, 0.6f, "Blue",
+            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        Controls.Add(_scopeNote);
+        UpdateScopeNote();
 
         row += 0.08f;
         var hint = new MyGuiControlMultilineText(
-            new Vector2(left, row), new Vector2(WindowSize.X - 0.06f, 0.12f), null, "Blue", 0.75f,
+            new Vector2(left, row), new Vector2(WindowSize.X - 0.06f, 0.20f), null, "Blue", 0.75f,
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
         };
         hint.Text = new StringBuilder(_hint);
-        hint.Size = new Vector2(WindowSize.X - 0.06f, 0.10f);
+        hint.Size = new Vector2(WindowSize.X - 0.06f, 0.20f);
         Controls.Add(hint);
 
         _scan = new MyGuiControlButton(
@@ -233,13 +266,35 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
             textScale: 0.7f,
             onButtonClick: OnScanClicked);
         Controls.Add(_scan);
+
+        Controls.Add(new MyGuiControlButton(
+            position: new Vector2(left + 0.18f, -topLeft.Y - 0.09f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.16f, 0.04f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Close without scanning.",
+            text: new StringBuilder("Cancel"),
+            textScale: 0.7f,
+            onButtonClick: b => CloseScreen()));
     }
 
-    private void AddLabel(Vector2 position, string text)
+    private MyGuiControlLabel AddLabel(Vector2 position, string text)
     {
-        Controls.Add(new MyGuiControlLabel(
+        var label = new MyGuiControlLabel(
             position, null, text, null, 0.75f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP));
+            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        Controls.Add(label);
+        return label;
+    }
+
+    /// <summary>What the chosen scope means, under the combo: the choice is fixed for the design's
+    /// life, which the two labels alone do not say (SVC-11).</summary>
+    private void UpdateScopeNote()
+    {
+        if (_scopeNote == null || _scope == null) return;
+        _scopeNote.Text = _scope.GetSelectedKey() == ScopeAll
+            ? "Any faction, NPCs included. Fixed for the design's life."
+            : "Your faction only. Fixed for the design's life.";
     }
 
     // ---- Publish as ---------------------------------------------------------------------------
@@ -252,6 +307,12 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
             _drawnInfoRevision = versions.Revision;
             if (versions.HasInfo) ApplyInfo(versions.Info);
         }
+        if (!_infoArrived && _modeNote != null && DesignVersionComponent.Available
+            && (DateTime.UtcNow - _openedUtc).TotalSeconds > LookupTimeoutSeconds)
+        {
+            _infoArrived = true;
+            _modeNote.Text = "No answer about this design - scanning makes a new one.";
+        }
         return base.Draw();
     }
 
@@ -261,6 +322,7 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
     {
         long expected = _station ? _terminalEntityId : _gridEntityId;
         if (info.EntityId != expected || _mode == null) return;
+        _infoArrived = true;
 
         if (info.Offered && !string.IsNullOrEmpty(info.Family))
         {
@@ -293,6 +355,7 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
             if (version) _scope.SelectItemByKey(_offer.ScopeAll ? ScopeAll : ScopeFaction, false);
             _scope.Enabled = !version;
         }
+        UpdateScopeNote();
     }
 
     // ---- Action -------------------------------------------------------------------------------
@@ -311,9 +374,29 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
             }
 
             string name = _name == null ? "" : _name.Text;
-            string scope = _scope != null && _scope.GetSelectedKey() == ScopeAll ? "all" : "own";
-            _submit(scope, name);
-            CloseScreen();
+            bool scopeAll = _scope != null && _scope.GetSelectedKey() == ScopeAll;
+            string scope = scopeAll ? "all" : "own";
+            bool version = _hasOffer && _mode != null && _mode.GetSelectedKey() == ModeVersion;
+            bool nameIsFamily = _hasOffer && !string.IsNullOrEmpty(_offer.Family)
+                && string.Equals((name ?? "").Trim(), _offer.Family, StringComparison.OrdinalIgnoreCase);
+
+            // A scan that publishes a version, publishes to every faction, or changes what a station
+            // respawns as is asked first; a plain new design for this faction is not (SVC-10).
+            string body = ConfirmText.ScanBody(_station, version, _hasOffer ? _offer.Family : null,
+                _hasOffer ? _offer.NextId : null, scopeAll, nameIsFamily);
+            if (body == null)
+            {
+                _submit(scope, name);
+                CloseScreen();
+                return;
+            }
+            Action<string, string> submit = _submit;
+            Confirm.Ask(_station ? "Scan this station" : "Scan this ship", body, version || nameIsFamily ? "Publish" : "Scan",
+                delegate
+                {
+                    submit(scope, name);
+                    CloseScreen();
+                });
         }
         catch (Exception ex)
         {

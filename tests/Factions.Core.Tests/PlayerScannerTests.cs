@@ -27,7 +27,7 @@ namespace Factions.Core.Tests
             ScannerContact contact = Assert.Single(contacts);
             Assert.Equal("node:N1", contact.Key);
             Assert.Equal(ScannerContactKind.OreField, contact.Kind);
-            Assert.Equal("OreField", contact.Label);
+            Assert.Equal("Ore field", contact.Label);
         }
 
         [Fact]
@@ -48,7 +48,7 @@ namespace Factions.Core.Tests
             Assert.Collection(contacts,
                 c => { Assert.Equal("Outpost", c.Label); Assert.Equal(ScannerContactKind.Outpost, c.Kind); },
                 c => { Assert.Equal("Station", c.Label); Assert.Equal(ScannerContactKind.Station, c.Kind); },
-                c => { Assert.Equal("OreField", c.Label); Assert.Equal(ScannerContactKind.OreField, c.Kind); });
+                c => { Assert.Equal("Ore field", c.Label); Assert.Equal(ScannerContactKind.OreField, c.Kind); });
         }
 
         [Fact]
@@ -64,10 +64,10 @@ namespace Factions.Core.Tests
                 new[] { neverOwned, derelict, founded, owned }, null, TestSupport.Tuning());
 
             Assert.Collection(contacts,
-                c => { Assert.Equal("OreField(free)", c.Label); Assert.True(c.Unclaimed); },
-                c => { Assert.Equal("OreField(free)", c.Label); Assert.True(c.Unclaimed); },
-                c => { Assert.Equal("Station(free)", c.Label); Assert.True(c.Unclaimed); },
-                c => { Assert.Equal("OreField", c.Label); Assert.False(c.Unclaimed); });
+                c => { Assert.Equal("Ore field (free)", c.Label); Assert.True(c.Unclaimed); },
+                c => { Assert.Equal("Ore field (free)", c.Label); Assert.True(c.Unclaimed); },
+                c => { Assert.Equal("Station (free)", c.Label); Assert.True(c.Unclaimed); },
+                c => { Assert.Equal("Ore field", c.Label); Assert.False(c.Unclaimed); });
         }
 
         [Fact]
@@ -367,7 +367,7 @@ namespace Factions.Core.Tests
                 // A name that is only the id is no name: the map labels neither of these.
                 c => { Assert.Equal("Station", c.Label); Assert.Null(c.DisplayName); },
                 c => { Assert.Equal("Station", c.Label); Assert.Null(c.DisplayName); },
-                c => { Assert.Equal("Station(free)", c.Label); Assert.Equal("Broadmoor", c.DisplayName); },
+                c => { Assert.Equal("Station (free)", c.Label); Assert.Equal("Broadmoor", c.DisplayName); },
                 c => { Assert.Equal("Fleet", c.Label); Assert.Null(c.DisplayName); });
         }
 

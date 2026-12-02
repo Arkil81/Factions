@@ -17,12 +17,21 @@
 
   <FriendlyName>Factions UI</FriendlyName>
   <Author>Arkil81</Author>
-  <Tooltip>Client UI for the Factions NPC-faction overhaul.</Tooltip>
-  <Description>Client-side companion to the Factions server plugin — the NPC-faction economic
-    overhaul for the AWL Space Engineers server.
+  <Tooltip>Map, scanner and faction windows for servers running the Factions plugin.</Tooltip>
+  <Description>Client-side companion to the Factions server plugin, the NPC-faction economic
+    overhaul for the AWL Space Engineers server. Does nothing unless connected to a server running
+    the Factions plugin; on joining one it lists its keys on screen.
 
-    Renders Factions data the server currently has to squeeze through GPS markers and chat, starting
-    with the ship scanner. Does nothing unless connected to a server running the Factions plugin.
+    M opens the Factions map: stations, fleets and claims, raid, conquer and defend orders, and
+    Expand here to create a node where you are.
+    In a ship's seat: scanner contacts on the HUD (hold Alt for names and detail) and SIG, how loud
+    your ship is to sensors.
+    Terminal (K): the Assets and Events tabs, Radio... on the Comms tab, Diplomacy... on the Factions
+    tab.
+    Station blocks: Ship inventory trading and station stock at stores; refuel, rearm, restore and
+    stored ships at the Services Terminal. Respawn at your faction's founded stations.
+    Toolbar actions: Wing: on antennas, Crew: on seats.
+    Keys and options: main menu, Plugins, Factions UI.
   </Description>
 
   <!-- Only these directories are compiled. Everything else in the repo is server-side. -->
@@ -50,6 +59,6 @@
 
   <!-- The ref Pulsar compiles for a GitHub install. Empty here; the public export
        (scripts/public-export) sets it to the release tag. Unused by a dev folder. -->
-  <Commit>v0.636.4</Commit>
+  <Commit>v0.670.0</Commit>
 
 </PluginData>

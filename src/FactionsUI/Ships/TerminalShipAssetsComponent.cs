@@ -88,6 +88,42 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         Instance = null;
     }
 
+    /// <summary>Pull, Send and Scan each answer with a dialog. A reply lost on the way used to leave
+    /// nothing on screen at all; this says so once the wait is clearly too long (FAC-571, audit
+    /// SVC-17).</summary>
+    private readonly PendingReplies _pending = new PendingReplies();
+
+    private const string PullKind = "pull request";
+    private const string SendKind = "send-to-node request";
+    private const string ScanKind = "scan request";
+
+    /// <summary>True while a Send or Scan has had no answer; the two hull buttons hold meanwhile.</summary>
+    internal bool HullRequestPending
+    {
+        get { return _pending.IsPending(SendKind) || _pending.IsPending(ScanKind); }
+    }
+
+    private void Begin(string kind)
+    {
+        _pending.Begin(kind, DateTime.UtcNow);
+        ShipAssetButtons.RefreshCurrent();
+    }
+
+    private void End(string kind)
+    {
+        _pending.End(kind);
+        ShipAssetButtons.RefreshCurrent();
+    }
+
+    public override void UpdateAfterSimulation()
+    {
+        if (!_pending.Any) return;
+        List<string> expired = _pending.TakeExpired(DateTime.UtcNow, PendingReplies.Timeout);
+        if (expired == null) return;
+        ShipAssetButtons.RefreshCurrent();
+        for (int i = 0; i < expired.Count; i++) ShowMessage("NO ANSWER", PendingReplies.NoAnswer(expired[i]));
+    }
+
     /// <summary>True when the server has granted the ship-asset feature to this client. Its own bit
     /// rather than NodeDetail's: this one spawns and despawns hulls, so a server must be able to
     /// withhold it while still granting the node window.</summary>
@@ -157,32 +193,37 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
     internal void RequestWithdraw(WireShipAssetRow row)
     {
         if (!Available || TerminalEntityId == 0) return;
-        Send(FactionsWire.WriteShipWithdrawRequest(TerminalEntityId, row.NodeId ?? "", row.PrefabId ?? ""),
-            "ship withdraw request");
+        if (Send(FactionsWire.WriteShipWithdrawRequest(TerminalEntityId, row.NodeId ?? "", row.PrefabId ?? ""),
+                "ship withdraw request"))
+            Begin(PullKind);
     }
 
     internal void RequestSend(long gridEntityId)
     {
         if (!Available || TerminalEntityId == 0) return;
-        Send(FactionsWire.WriteShipSendRequest(TerminalEntityId, gridEntityId), "ship send request");
+        if (Send(FactionsWire.WriteShipSendRequest(TerminalEntityId, gridEntityId), "ship send request"))
+            Begin(SendKind);
     }
 
     internal void RequestScan(long gridEntityId, string scope, string name)
     {
         if (!Available || TerminalEntityId == 0) return;
-        Send(FactionsWire.WriteShipScanRequest(TerminalEntityId, gridEntityId, scope ?? "", name ?? ""),
-            "ship scan request");
+        if (Send(FactionsWire.WriteShipScanRequest(TerminalEntityId, gridEntityId, scope ?? "", name ?? ""),
+                "ship scan request"))
+            Begin(ScanKind);
     }
 
-    private static void Send(byte[] payload, string what)
+    private static bool Send(byte[] payload, string what)
     {
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId, payload, true);
+            return true;
         }
         catch (Exception ex)
         {
             Plugin.Log(what + " failed: " + ex);
+            return false;
         }
     }
 
@@ -255,7 +296,9 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             Plugin.Log("SHIP_WITHDRAW_RESULT unreadable");
             return;
         }
+        End(PullKind);
 
+        bool retrievalStarted = false;
         if (ok && guid != Guid.Empty)
         {
             IMyGridStorageProxy proxy = _proxy;
@@ -272,6 +315,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
                     // From here it is vanilla: the retrieval queue, its countdown, its fee and its
                     // Enroute panel. Nothing of ours runs again until the next snapshot.
                     proxy.TryRetrieveGrid(guid, delayed: true);
+                    retrievalStarted = true;
                 }
                 catch (Exception ex)
                 {
@@ -280,7 +324,8 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             }
         }
 
-        ShowMessage(ok ? "WITHDRAW" : "WITHDRAW REFUSED", message);
+        // The server's sentence tells the player to pull the hull; the retrieval above already has.
+        ShowMessage(ok ? "WITHDRAW" : "WITHDRAW REFUSED", ok ? ConfirmText.WithdrawLandedText(message, retrievalStarted) : message);
         RefreshStoredGrids(requestVanillaList: true);
         RequestSnapshot();
     }
@@ -295,6 +340,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             Plugin.Log("SHIP_SEND_RESULT unreadable");
             return;
         }
+        End(SendKind);
         // The prefab is named separately because it is the half the player did not know: the match
         // is a block fingerprint, not the grid's name, so "it went in as X" is the useful part.
         string body = message ?? "";
@@ -302,7 +348,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             && body.IndexOf(prefabId, StringComparison.OrdinalIgnoreCase) < 0)
         {
             body = (body.Length == 0 ? "" : body + Environment.NewLine + Environment.NewLine)
-                   + "Matched prefab: " + prefabId;
+                   + "Matched design: " + Factions.Wire.UiText.Design(null, prefabId);
         }
         ShowMessage(ok ? "SEND TO NODE" : "SEND REFUSED", body);
         RefreshActiveGrids();
@@ -318,6 +364,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             Plugin.Log("SHIP_SCAN_RESULT unreadable");
             return;
         }
+        End(ScanKind);
         ShowMessage(ok ? "SCAN" : "SCAN REFUSED", message);
         RefreshActiveGrids();
         RequestSnapshot();
@@ -396,7 +443,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         var model = new MyGridStorageItemModel
         {
             Icon = IsSmallGrid(row.GridSize) ? IconSmall.Value : IconLarge.Value,
-            Name = (row.PrefabId ?? "?") + " x" + row.Count.ToString(CultureInfo.InvariantCulture),
+            Name = Factions.Wire.UiText.Design(null, row.PrefabId ?? "?") + " x " + row.Count.ToString(CultureInfo.InvariantCulture),
             Blocks = row.Blocks,
             PCU = row.Pcu,
             Owner = OwnerText(row),
@@ -411,7 +458,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             var kind = new OwnershipKindItemModel
             {
                 OwnershipKind = (MyStoredGridOwnershipKind)value,
-                Label = value.ToString(),
+                Label = Factions.Wire.UiText.Sentence(value.ToString()),
             };
             kinds.Add(kind);
             if (kind.OwnershipKind == MyStoredGridOwnershipKind.FactionShare) model.SelectedOwnershipKind = kind;
@@ -435,9 +482,9 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
     {
         string tag = LocalFactionTag();
         var sb = new StringBuilder();
-        if (!string.IsNullOrEmpty(tag)) sb.Append('[').Append(tag).Append("] · ");
+        if (!string.IsNullOrEmpty(tag)) sb.Append('[').Append(tag).Append("] - ");
         sb.Append(string.IsNullOrEmpty(row.NodeName) ? (row.NodeId ?? "?") : row.NodeName);
-        sb.Append(" · ").Append(row.DistanceKm.ToString("0.#", CultureInfo.InvariantCulture)).Append(" km");
+        sb.Append(" - ").Append(row.DistanceKm.ToString("0.#", CultureInfo.InvariantCulture)).Append(" km");
         return sb.ToString();
     }
 
@@ -532,31 +579,10 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         }
     }
 
+    /// <summary>Kept for the callers that predate <see cref="Confirm"/>; it is the same box.</summary>
     /// <param name="yesLabel">What the confirming button says; each caller names its own action.</param>
     internal static void ConfirmYesNo(string caption, string body, Action onYes, string yesLabel = "Send")
     {
-        try
-        {
-            MyGuiScreenBase box = MyGuiSandbox.CreateMessageBox(
-                MyMessageBoxStyleEnum.Info,
-                buttonType: MyMessageBoxButtonsType.YES_NO,
-                messageText: new StringBuilder(body),
-                messageCaption: new StringBuilder(caption),
-                yesButtonText: MyStringId.GetOrCompute(string.IsNullOrEmpty(yesLabel) ? "Send" : yesLabel),
-                noButtonText: MyStringId.GetOrCompute("Cancel"),
-                callback: delegate(MyGuiScreenMessageBox.ResultEnum result)
-                {
-                    if (result != MyGuiScreenMessageBox.ResultEnum.YES) return;
-                    try { onYes(); }
-                    catch (Exception ex) { Plugin.Log("terminal ship-asset confirmation failed: " + ex); }
-                },
-                canHideOthers: false,
-                useOpacity: false);
-            MyGuiSandbox.AddScreen(box);
-        }
-        catch (Exception ex)
-        {
-            Plugin.Log("terminal ship-asset confirmation box failed: " + ex);
-        }
+        Confirm.Ask(caption, body, string.IsNullOrEmpty(yesLabel) ? "Send" : yesLabel, onYes);
     }
 }

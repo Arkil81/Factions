@@ -20,6 +20,15 @@ namespace Factions.Core
             return raw / 1000 * 1000;
         }
 
+        /// <summary>0 for a node held at or above <paramref name="holdMaintenanceThreshold"/>, rising to
+        /// 1 as its hold approaches 0: how urgently the faction needs it defended or reinforced.</summary>
+        public static double HoldUrgency(double holdMaintenanceThreshold, double holdStrength)
+        {
+            if (holdMaintenanceThreshold <= 0) return 0.0;
+            double urgency = (holdMaintenanceThreshold - holdStrength) / holdMaintenanceThreshold;
+            return Math.Max(0.0, Math.Min(1.0, urgency));
+        }
+
         /// <summary>
         /// The largest quantity of an item a faction can afford to offer a contract for, given
         /// <paramref name="unitReward"/> per unit and <paramref name="budgetRemaining"/> credits of

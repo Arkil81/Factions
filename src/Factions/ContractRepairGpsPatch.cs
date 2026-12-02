@@ -22,7 +22,6 @@ namespace Factions
         [HarmonyPostfix]
         static void Postfix(MyContractRepair __instance, ref MyGps __result)
         {
-            if (SimulationGate.Deferred) return;
             if (__result == null) return;
             if (!FactionContractStrategy.IsHookedRepairContract(__instance.Id)) return;
             __result.Description = __result.Description + "\n" + ReinforcementNote;

@@ -81,9 +81,9 @@ internal static class StoreNodeTransferPatch
                 var items = tabs.ItemsSource as ObservableCollection<object>;
                 if (items == null) return;
 
-                _withdrawTab = BuildTab("Withdraw",
+                _withdrawTab = BuildTab("Withdraw goods",
                     "Take this station's own stock out into your ship.");
-                _depositTab = BuildTab("Deposit",
+                _depositTab = BuildTab("Deposit goods",
                     "Put goods into this station's own stock. No money changes hands.");
                 items.Add(_withdrawTab);
                 items.Add(_depositTab);
@@ -200,7 +200,7 @@ internal static class StoreNodeTransferPatch
             Width = 320f,
             Height = 44f,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Content = "Open station stock",
+            Content = "Open Transfer",
             Command = new RelayCommand(OnOpenClicked),
         };
         panel.Children.Add(button);

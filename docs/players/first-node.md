@@ -5,8 +5,8 @@
 > station you found there refines, manufactures and builds ships from its stock, with no
 > blocks for you to build. In return it needs **visits** (left alone, a new node is lost in about two
 > hours), **money** (a founded station has upkeep), and it can be **raided or captured**. There are
-> three ways to get one: **claim** an abandoned site for free, **create** one for 1,000,000 credits,
-> or **take** one by force.
+> four ways to get one: **claim** an abandoned site for free, **create** one for 1,000,000 credits,
+> **buy** one from the NPC faction that holds it, or **take** one by force.
 
 This is step 3 of [the path through Factions](README.md#your-path-through-factions). It assumes you
 are in a player faction and have the [Factions UI](../install-client.md) client plugin.
@@ -33,16 +33,17 @@ are in a player faction and have the [Factions UI](../install-client.md) client 
 - [ ] **Be in a player faction.** Terminal (**K**), **Factions** tab, then create or join one.
 - [ ] **Have a leader available.** Only a leader or founder can accept a node, pay for one, or found
   a station. Every member can do everything else.
-- [ ] **Put money in the faction account** if you will create a node or found a station. Terminal
+- [ ] **Put money in the faction account** if you will create or buy a node, or found a station. Terminal
   (**K**), **Factions** tab, select your faction, **Deposit**. The faction pays, not you.
 
-## Three ways to get a node
+## Four ways to get a node
 
 | Way | Cost | How often you get the chance | You need |
 |---|---|---|---|
 | [Claim an abandoned site](#way-1-claim-an-abandoned-site) | Free | Rarely, and only for 8 hours | To be within 5 km of it |
 | [Create a new node](#way-2-create-a-new-node) | 1,000,000 credits | Any time, anywhere far enough from other nodes | A spot that is clear |
-| [Take one by force](#way-3-take-one-by-force) | A fight, and your reputation with the owner | Whenever you are strong enough | Ships or a fleet, and a node to target |
+| [Buy one from an NPC faction](#way-3-buy-one-from-an-npc-faction) | A price set by the seller: the ground, the station, its capabilities and stock | Whenever the owner is willing to sell | To be within 3 km of it, and on trading terms with the owner |
+| [Take one by force](#way-4-take-one-by-force) | A fight, and your reputation with the owner | Whenever you are strong enough | Ships or a fleet, and a node to target |
 
 ### Way 1: claim an abandoned site
 
@@ -62,7 +63,7 @@ NPC factions claim abandoned sites next to their own territory, so you are compe
    | ![Grey rock](../images/nodes/field-unclaimed.png) | ![Filled grey hexagon](../images/nodes/stage-settlement-unclaimed.png) | ![Grey hexagon outline](../images/nodes/stage-settlement-unidentified.png) |
 
    On the HUD, the scanner shows it in grey too, such as ![Grey ore outline](../images/nodes/hud-ore-unclaimed.png).
-   Without the client plugin it appears as a GPS marker ending in `(free)`, such as `OreField(free)`,
+   Without the client plugin it appears as a GPS marker ending in `(free)`, such as `Ore field (free)`,
    while you are seated at a ship's controls. More on markers: [Reading the map](reading-the-map.md).
 
 2. **Fly within 5 km of it.** In a ship or on foot, it does not matter.
@@ -119,7 +120,37 @@ NPC factions claim abandoned sites next to their own territory, so you are compe
 4. **Create it.** Set and press the **Expand commit** key, and confirm. By chat, a leader types
    `!factions expand confirm`. The node appears on your map in blue, at half hold.
 
-### Way 3: take one by force
+### Way 3: buy one from an NPC faction
+
+> **In short:** fly within 3 km of a site or station an NPC faction holds, ask for the price with
+> `!factions station buy`, and have a leader type `!factions station buy confirm` within 5 minutes.
+
+1. **Pick a node.** Any site or station held by an NPC faction you are on trading terms with. A node
+   is not for sale if it is the owner's last node or its home, while it is under attack, or for
+   12 hours after the owner last sold one. Player factions' nodes are never for sale.
+
+2. **Ask the price.** Within 3 km of it, type `!factions station buy`. The reply names the price and
+   what makes it up:
+
+   > *[SELL] will sell N123 for 4,812,000 cr — ground 310,000 cr, station 4,100,000 cr, ...*
+
+   The price is higher when the owner dislikes you or depends on the node, and lower when the owner
+   is short of money. If the node is not for sale, the reply says why.
+
+3. **Fund it.** The faction pays, from its account. If it is short, the reply says how much to
+   deposit (terminal **K**, **Factions**, your faction, **Deposit**).
+
+4. **Buy it.** A leader types `!factions station buy confirm` within 5 minutes of the quote. If the
+   price has gone up in the meantime, nothing is charged and you are told the new price; confirm
+   again to pay it.
+
+5. **Done.** You are told *[TAG] now holds N123, bought from [SELL]*. The node arrives at full hold
+   with its station, stock and capabilities. The seller's ships fly home. A bought station costs
+   upkeep like a founded one.
+
+The full price breakdown is in [Owning stations](owning-stations.md#buy-a-node-from-an-npc-faction-paid).
+
+### Way 4: take one by force
 
 > **In short:** besiege a station, or sit on an enemy's unbuilt site until it gives way, then accept
 > the offer to claim it. It is an act of war, and it costs you reputation with the owner.
@@ -149,14 +180,14 @@ The details are in [Fleets and combat](fleets-and-combat.md#attacking-a-station-
    | Falling | Nobody has been by for half an hour or more. A full node lasts about four hours from then. |
    | 0 % | The node is lost and becomes unclaimed. |
 
-   `!factions station status` lists your nodes and their hold. The station window's **Overview** tab
-   shows it too: open the map, select the node, **Open station**.
+   `!factions station status` lists your nodes and their hold. The node window's **Overview** tab
+   shows it too: open the map, select the node, **Open node**.
 
 2. **Collect its ore.** The site fills its stock with ore from its deposit. Dock a ship that belongs
-   to your faction within 5 km, open the station window, press **Stock…** and withdraw into your ship.
+   to your faction within 5 km, open the node window, press **Transfer…** and withdraw into your ship.
    You can deposit ore, ingots, components and seeds the same way. Transfers are free.
 
-3. **Found a station** when you are ready to pay upkeep. Open the station window and press
+3. **Found a station** when you are ready to pay upkeep. Open the node window and press
    **Found…**, or have a leader type `!factions station found`. It costs 100,000 credits, and you
    choose a style, which cannot be changed later:
 

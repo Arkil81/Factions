@@ -21,6 +21,7 @@ namespace Factions
     /// <c>MyFactionTypeDefinition.GridsForSale</c> or prefab-name keyword matching.</para>
     /// </summary>
     public sealed class SePrefabCatalogue : IPrefabCatalogue, IOwnedPrefabCatalogue, IStationPrefabCatalogue,
+                                            IEncounterPrefabCatalogue,
                                             IFuelPrefabCatalogue,
                                             IHullFramePrefabCatalogue,
                                             IMunitionPrefabCatalogue,
@@ -306,6 +307,19 @@ namespace Factions
             if (string.IsNullOrEmpty(prefabId) || !_entries.TryGetValue(prefabId, out e) || e == null)
                 return false;
             return string.Equals(e.Kind, "Station", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // ---- IEncounterPrefabCatalogue ----------------------------------------------------------
+
+        public bool IsEncounterPrefab(string prefabId)
+        {
+            Entry e;
+            if (string.IsNullOrEmpty(prefabId) || !_entries.TryGetValue(prefabId, out e) || e == null
+                || e.Roles == null)
+                return false;
+            foreach (string role in e.Roles)
+                if (EncounterRoles.IsEncounterRole(role)) return true;
+            return false;
         }
 
         /// <summary>The site a station design was measured at, or null for a ship hull / unknown

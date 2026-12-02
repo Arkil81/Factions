@@ -46,6 +46,11 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _target;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    private string _blocked;
+    /// <summary>What the transfer in flight is doing, shown while the component is busy.</summary>
+    private string _pending;
     private MyGuiControlTable _rows;
     private MyGuiControlTextbox _amount;
     private MyGuiControlButton _withdraw;
@@ -143,7 +148,7 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
     public override void RecreateControls(bool constructor)
     {
         base.RecreateControls(constructor);
-        AddCaption("Station stock");
+        AddCaption("Transfer");
 
         Vector2 topLeft = -WindowSize * 0.5f;
         float left = topLeft.X + 0.02f;
@@ -168,9 +173,9 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
         };
         _rows.SetCustomColumnWidths(new float[Columns] { 0.40f, 0.20f, 0.20f, 0.20f });
         _rows.SetColumnName(0, new StringBuilder("Item"));
-        _rows.SetColumnName(1, new StringBuilder("At station"));
+        _rows.SetColumnName(1, new StringBuilder("Can withdraw"));
         _rows.SetColumnName(2, new StringBuilder("Reserved"));
-        _rows.SetColumnName(3, new StringBuilder("To hand"));
+        _rows.SetColumnName(3, new StringBuilder("In target"));
         _rows.ItemSelected += OnRowSelected;
         Controls.Add(_rows);
 
@@ -257,6 +262,7 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
             // behind a build that is draining the same stock.
             component.Query(_stationId, _nodeId, force: false);
             if (component.Revision != _drawnRevision) Rebuild(component);
+            RefreshStatus(component);
         }
         return base.Draw();
     }
@@ -264,6 +270,7 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
     private void Rebuild(NodeStockComponent component)
     {
         _drawnRevision = component.Revision;
+        _blocked = null;
 
         if (!NodeStockComponent.Available)
         {
@@ -283,16 +290,24 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
             return;
         }
 
-        _heading.Text = string.IsNullOrEmpty(component.NodeName) ? component.NodeId : component.NodeName;
+        _heading.Text = UiText.Place(component.NodeName, component.NodeId);
 
         _resolved = TransferTarget.Resolve();
-        _target.Text = "Target: " + (string.IsNullOrEmpty(_resolved.Label)
-            ? "nothing reachable -- fly a ship here or select an inventory"
-            : _resolved.Label);
+        _target.Text = TargetLine(_resolved);
 
         RebuildRows(component, _resolved.Held());
         RefreshButtons(component);
-        RefreshStatus(component);
+    }
+
+    /// <summary>The target, and where it is chosen: this window reads it and cannot change it.</summary>
+    private static string TargetLine(TransferTarget target)
+    {
+        bool none = string.IsNullOrEmpty(target.Label);
+        if (string.IsNullOrEmpty(target.Hint))
+            return none ? "Target: none - fly a ship here or select an inventory" : "Target: " + target.Label;
+        return none
+            ? "Target: none - " + target.Hint
+            : "Target: " + target.Label + "   (" + target.Hint + ")";
     }
 
     /// <summary>Every state with nothing to act on, through one path, so no half-populated list can
@@ -300,14 +315,14 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
     private void WriteUnavailable(string message)
     {
         if (_heading != null)
-            _heading.Text = _nodeId.Length > 0 ? _nodeId : "Station stock";
+            _heading.Text = _nodeId.Length > 0 ? PlaceNames.Of(_nodeId) : "Transfer";
         if (_rows != null) _rows.Clear();
         _drawnRows = null;
         _selectedKey = null;
         _resolved = null;
         if (_target != null) _target.Text = "";
         SetButtonsEnabled(false, false);
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     /// <summary>
@@ -361,12 +376,16 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
         var data = new Row(key, available, reserved, toHand);
         var row = new MyGuiControlTable.Row(data);
         row.AddCell(new MyGuiControlTable.Cell(
-            string.IsNullOrEmpty(label) ? key : label, null, key));
-        row.AddCell(new MyGuiControlTable.Cell(available.ToString(CultureInfo.InvariantCulture)));
+            string.IsNullOrEmpty(label) ? ItemNames.Describe(key) : label, null, ItemNames.Describe(key)));
+        row.AddCell(new MyGuiControlTable.Cell(Quantities.Item(key, available), null,
+            "What the station will release now: " + Quantities.ItemExact(key, available)
+            + ". Stock a build or an install has claimed is not counted."));
         row.AddCell(new MyGuiControlTable.Cell(
-            reserved > 0 ? reserved.ToString(CultureInfo.InvariantCulture) : "-"));
+            reserved > 0 ? Quantities.Item(key, reserved) : "-", null,
+            reserved > 0 ? "Claimed by a build or an install here; it cannot be withdrawn." : null));
         row.AddCell(new MyGuiControlTable.Cell(
-            toHand > 0 ? toHand.ToString(CultureInfo.InvariantCulture) : "-"));
+            toHand > 0 ? Quantities.Item(key, toHand) : "-", null,
+            toHand > 0 ? "Held in the target inventory: " + Quantities.ItemExact(key, toHand) : null));
         _rows.Add(row);
     }
 
@@ -412,20 +431,31 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
         if (_depositMax != null) _depositMax.Enabled = deposit;
     }
 
+    /// <summary>Every frame: the transfer in flight while there is one, else the newest of its result
+    /// and this window's own message while fresh, else why the window is empty, else the row count.
+    /// Validation texts used to last until the next 2 s poll and "Withdrawing N..." one frame,
+    /// because only the poll's rebuild wrote this line (FAC-571, audit STO-15).</summary>
     private void RefreshStatus(NodeStockComponent component)
     {
-        // A transfer's reply outranks the age line for as long as it is fresh: it is the only place
-        // a partial move or a refusal is ever shown.
-        if (!string.IsNullOrEmpty(component.LastResultMessage)
-            && (DateTime.UtcNow - component.LastResultUtc).TotalSeconds
-               < NodeStockComponent.ResultMessageSeconds)
+        if (_status == null) return;
+        DateTime now = DateTime.UtcNow;
+        string text;
+        if (component.IsBusy && !string.IsNullOrEmpty(_pending))
         {
-            _status.Text = OneLine(component.LastResultMessage);
-            return;
+            text = _pending;
         }
-
-        int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = _rows.RowsCount + " item(s)   -   updated " + age + "s ago";
+        else
+        {
+            string idle = "";
+            if (component.HasSnapshot && _rows != null)
+            {
+                int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
+                idle = _rows.RowsCount + " item(s)   -   updated " + UiText.Ago(age);
+            }
+            text = _line.Pick(now, component.LastResultMessage, component.LastResultUtc,
+                NodeStockComponent.ResultMessageSeconds, _blocked, idle);
+        }
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, null);
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -476,7 +506,7 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
         if (!long.TryParse(_amount.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out amount)
             || amount <= 0)
         {
-            _status.Text = "Type how many to move first.";
+            _line.Flash("Type how many to move first.", DateTime.UtcNow);
             return;
         }
 
@@ -484,27 +514,24 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
         if (amount > ceiling) amount = ceiling;
         if (amount <= 0)
         {
-            _status.Text = deposit
-                ? "Nothing of that to hand."
-                : "The station will not release any of that right now.";
+            _line.Flash(deposit
+                ? "The target inventory holds none of that."
+                : "The station will not release any of that right now.", DateTime.UtcNow);
             return;
         }
 
         List<long> targets = deposit ? _resolved.DepositFrom : _resolved.WithdrawInto;
         if (!component.BeginTransfer(deposit, selected.Key, amount, new List<long>(targets)))
         {
-            _status.Text = "Could not send that.";
+            _line.Flash("Could not send that.", DateTime.UtcNow);
             return;
         }
 
         SetButtonsEnabled(false, false);
-        _status.Text = (deposit ? "Depositing " : "Withdrawing ") + amount + " " + selected.Key + "...";
-    }
-
-    /// <summary>The server's replies can carry newlines; the status line is a single label.</summary>
-    private static string OneLine(string text)
-    {
-        return text.Replace("\r", " ").Replace("\n", " ").Trim();
+        // A flash would lose to the result when it lands; this is shown only while the run is busy.
+        _line.ClearFlash();
+        _pending = (deposit ? "Depositing " : "Withdrawing ") + Quantities.ItemExact(selected.Key, amount) + " "
+                   + ItemNames.Describe(selected.Key) + "...";
     }
 
     /// <summary>One listed key, carried on the table row so a click reads the numbers the row was

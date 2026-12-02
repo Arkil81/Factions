@@ -142,11 +142,11 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         _lines.SetCustomColumnWidths(new float[LineColumns]
             { 0.08f, 0.30f, 0.10f, 0.10f, 0.11f, 0.09f, 0.22f });
         _lines.SetColumnName(0, new StringBuilder("Id"));
-        _lines.SetColumnName(1, new StringBuilder("Hull"));
-        _lines.SetColumnName(2, new StringBuilder("Sells as"));
+        _lines.SetColumnName(1, new StringBuilder("Design"));
+        _lines.SetColumnName(2, new StringBuilder("Listed as"));
         _lines.SetColumnName(3, new StringBuilder("On sale"));
         _lines.SetColumnName(4, new StringBuilder("Building"));
-        _lines.SetColumnName(5, new StringBuilder("Target"));
+        _lines.SetColumnName(5, new StringBuilder("Keep on sale"));
         _lines.SetColumnName(6, new StringBuilder("State"));
         _lines.ItemSelected += OnLineSelected;
         Controls.Add(_lines);
@@ -157,34 +157,36 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         const float buttonGap = 0.17f;
         float buttonTop = linesTop + _lines.Size.Y + 0.015f;
         _newLine = AddActionButton(new Vector2(left, buttonTop), buttonSize, "New line...",
-            "Sell a hull: pick one and say how many to keep on sale.",
+            "Add a store line: pick a design and say how many ships of it to keep on sale.",
             OnNewClicked);
         _remove = AddActionButton(new Vector2(left + buttonGap, buttonTop), buttonSize, "Remove",
-            "Stop selling this hull. Copies already on sale are handed back to your fleet over the "
-            + "next few store passes rather than destroyed.",
+            "Stop selling this design. Ships already on sale are handed back to your fleet over the "
+            + "next few minutes rather than destroyed.",
             OnRemoveClicked);
         _pause = AddActionButton(new Vector2(left + buttonGap * 2f, buttonTop), buttonSize, "Pause",
-            "Stop restocking this line. It keeps what it already holds on sale — pausing is not the "
+            "Stop restocking this line. It keeps what it already holds on sale - pausing is not the "
             + "same as removing.",
             OnPauseClicked);
         _targetUp = AddActionButton(new Vector2(left, buttonTop + 0.05f), buttonSize, "Target +1",
-            "Keep one more of this hull on sale.",
+            "Keep one more ship of this design on sale.",
             OnTargetUpClicked);
         _targetDown = AddActionButton(new Vector2(left + buttonGap, buttonTop + 0.05f), buttonSize,
             "Target -1",
-            "Keep one fewer. The excess is handed back over the next few store passes.",
+            "Keep one fewer. The extra ship is handed back to your fleet over the next few minutes.",
             OnTargetDownClicked);
         _stocking = AddActionButton(new Vector2(left + buttonGap * 2f, buttonTop + 0.05f), buttonSize,
             "Stop restocking",
-            "Stop your yards building anything for the shop. What is already on sale stays on sale.",
+            "Stop your shipyards building anything for the Store. What is already on sale stays on sale. "
+            + "Store builds already queued are cancelled within a few minutes, and the components "
+            + "they had collected go back to the station.",
             OnStockingClicked);
         // A fourth column on the second row only: the row has room for it, and it belongs beside
         // restocking -- both decide what leaves the faction through a sale. Opens its own window
         // because the choice is per item, over a list far longer than this one.
         _bankSales = AddActionButton(new Vector2(left + buttonGap * 3f, buttonTop + 0.05f), buttonSize,
             "Bank sales...",
-            "Choose which components, weapons, ammo and consumables the central bank may buy from "
-            + "you. Keep an item to stockpile it; the rest sells as before.",
+            "Choose which components, weapons, ammo and consumables the bank may buy from your "
+            + "stations. Keep an item to stockpile it; the rest sells as before.",
             OnBankSalesClicked);
 
         float censusTop = buttonTop + 0.105f;
@@ -200,14 +202,18 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             VisibleRowsCount = 5,
         };
         _census.SetCustomColumnWidths(new float[CensusColumns] { 0.45f, 0.15f, 0.40f });
-        _census.SetColumnName(0, new StringBuilder("Hull"));
+        _census.SetColumnName(0, new StringBuilder("Design"));
         _census.SetColumnName(1, new StringBuilder("On sale"));
         _census.SetColumnName(2, new StringBuilder(""));
         Controls.Add(_census);
 
+        // One line, with no room under the census for a second: a status longer than the window is
+        // cut with an ellipsis and carried whole in the tooltip (SetStatus), rather than running
+        // past the frame.
         _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+            position: new Vector2(left, -topLeft.Y - 0.05f), text: "", textScale: 0.7f, font: "Blue",
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            isAutoEllipsisEnabled: true, maxWidth: 0.86f);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -261,7 +267,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
 
         if (!ShelfComponent.Available)
         {
-            WriteUnavailable("This server does not offer the store shelf to the client.");
+            WriteUnavailable("This server does not offer the Store window to the client.");
             return;
         }
         if (!component.HasSnapshot)
@@ -271,15 +277,16 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
         _heading.Text = "[" + component.FactionTag + "]  " + component.Lines.Count
-                        + "/" + component.Cap + " shelf lines"
+                        + "/" + component.Cap + " store lines"
                         + (component.StockingOff ? "   -   RESTOCKING OFF" : "");
-        RebuildLines(component);
-        RebuildCensus(component);
+        // Every snapshot rebuilds both tables; neither may throw the player back to row 0.
+        TableRows.PreservingScroll(_lines, () => RebuildLines(component));
+        TableRows.PreservingScroll(_census, () => RebuildCensus(component));
         RefreshButtons();
         RefreshStatus(component);
     }
@@ -293,7 +300,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         if (_census != null) _census.Clear();
         _selectedLineId = null;
         SetButtonsEnabled(false);
-        if (_status != null) _status.Text = message;
+        SetStatus(message);
     }
 
     private void RebuildLines(ShelfComponent component)
@@ -304,8 +311,9 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             WireShelfLine l = component.Lines[i];
             var row = new MyGuiControlTable.Row(l);
             row.AddCell(new MyGuiControlTable.Cell(l.Id ?? ""));
-            row.AddCell(new MyGuiControlTable.Cell(l.PrefabId ?? "", null, l.Id + "  " + l.PrefabId));
-            row.AddCell(new MyGuiControlTable.Cell(string.IsNullOrEmpty(l.Role) ? "?" : l.Role));
+            row.AddCell(new MyGuiControlTable.Cell(Factions.Wire.UiText.Design(null, l.PrefabId ?? ""), null, "Design id " + l.PrefabId));
+            row.AddCell(new MyGuiControlTable.Cell(string.IsNullOrEmpty(l.Role) ? "?" : Factions.Wire.UiText.Role(l.Role), null,
+                "The kind of ship players see it listed as in the store."));
             row.AddCell(new MyGuiControlTable.Cell(l.OnSale.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(l.Building.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(l.TargetCount.ToString()));
@@ -323,12 +331,13 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         {
             WireShelfCensusRow c = component.Census[i];
             var row = new MyGuiControlTable.Row(c);
-            row.AddCell(new MyGuiControlTable.Cell(c.PrefabId ?? "", null, c.PrefabId ?? ""));
+            row.AddCell(new MyGuiControlTable.Cell(Factions.Wire.UiText.Design(null, c.PrefabId ?? ""), null, "Design id " + c.PrefabId));
             row.AddCell(new MyGuiControlTable.Cell(c.OnSale.ToString()));
             // The marker is the point of this table: stock nothing named is what the shop is holding
             // that the player never asked for, and it is invisible everywhere else.
             row.AddCell(new MyGuiControlTable.Cell(
-                c.Unlined ? "no line - Remove hands it back" : ""));
+                c.Unlined ? "no store line" : "", null,
+                c.Unlined ? "No store line asks for this design. It is handed back to your fleet over the next few minutes." : null));
             _census.Add(row);
         }
     }
@@ -352,7 +361,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         switch (reason)
         {
             case "unclassed":  return "no cargo, guns or drills - nothing can class it";
-            case "route":      return "no yard it can fly out of";
+            case "route":      return "no shipyard it can fly out of";
             case "unsellable": return "no station of yours could offer it";
             default:           return reason;
         }
@@ -397,22 +406,34 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
                < ShelfComponent.CommandMessageSeconds)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
+            SetStatus(OneLine(PlaceNames.InText(component.LastCommandMessage)));
             return;
         }
 
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
         if (component.StockingOff)
         {
-            _status.Text = "Restocking is off: nothing is built for the shop. What is listed stays "
-                           + "listed   -   updated " + age + "s ago";
+            SetStatus("Restocking is off: nothing is built for the Store   -   updated " + Factions.Wire.UiText.Ago(age),
+                      "Restocking is off: nothing is built for the Store. What is listed stays listed.");
             return;
         }
-        _status.Text = component.Lines.Count == 0
-            ? "No shelf lines: Factions picks what your shop stocks. Add one and it becomes the only "
-              + "thing that does   -   updated " + age + "s ago"
-            : "Your shelf is the only thing that stocks the shop. A hull your fleet owns is never on "
-              + "sale   -   updated " + age + "s ago";
+        if (component.Lines.Count == 0)
+            SetStatus("No store lines: Factions picks what your Store sells   -   updated " + Factions.Wire.UiText.Ago(age),
+                      "No store lines: Factions picks what your Store sells. Add one and it becomes the "
+                      + "only thing that does.");
+        else
+            SetStatus("Your store lines alone stock the Store   -   updated " + Factions.Wire.UiText.Ago(age),
+                      "Your store lines are the only thing that stocks the Store. A ship your fleet uses is never "
+                      + "on sale.");
+    }
+
+    /// <summary>The status line and its tooltip. The tooltip carries the whole text, or the longer
+    /// explanation the line is short for, because the line itself ellipses at the window's width.</summary>
+    private void SetStatus(string text, string tooltip = null)
+    {
+        if (_status == null) return;
+        _status.Text = text ?? "";
+        _status.SetToolTip(string.IsNullOrEmpty(tooltip) ? (string.IsNullOrEmpty(text) ? null : text) : tooltip);
     }
 
     // ---- Actions ------------------------------------------------------------------------------

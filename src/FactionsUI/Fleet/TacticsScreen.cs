@@ -125,7 +125,7 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         _opponents.SetColumnName(1, new StringBuilder("Leans to"));
         _opponents.SetColumnName(2, new StringBuilder("Confidence"));
         _opponents.SetColumnName(3, new StringBuilder("Fights"));
-        _opponents.SetColumnName(4, new StringBuilder("Last fought (UTC)"));
+        _opponents.SetColumnName(4, new StringBuilder("Last fought"));
         _opponents.ItemSelected += OnOpponentSelected;
         Controls.Add(_opponents);
 
@@ -154,8 +154,8 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         _contexts.SetCustomColumnWidths(new float[ContextColumns] { 0.34f, 0.36f, 0.15f, 0.15f });
         _contexts.SetColumnName(0, new StringBuilder("Range Pace Guns"));
         _contexts.SetColumnName(1, new StringBuilder("Tactic"));
-        _contexts.SetColumnName(2, new StringBuilder("Mean"));
-        _contexts.SetColumnName(3, new StringBuilder("n"));
+        _contexts.SetColumnName(2, new StringBuilder("Expected"));
+        _contexts.SetColumnName(3, new StringBuilder("Fights"));
         Controls.Add(_contexts);
 
         _reviews = new MyGuiControlTable
@@ -170,11 +170,11 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         _reviews.SetCustomColumnWidths(new float[ReviewColumns] { 0.13f, 0.11f, 0.10f, 0.26f, 0.13f, 0.13f, 0.14f });
         _reviews.SetColumnName(0, new StringBuilder("When"));
         _reviews.SetColumnName(1, new StringBuilder("vs"));
-        _reviews.SetColumnName(2, new StringBuilder("Sit."));
+        _reviews.SetColumnName(2, new StringBuilder("Situation"));
         _reviews.SetColumnName(3, new StringBuilder("Tactic"));
-        _reviews.SetColumnName(4, new StringBuilder("Pred."));
+        _reviews.SetColumnName(4, new StringBuilder("Expected"));
         _reviews.SetColumnName(5, new StringBuilder("Got"));
-        _reviews.SetColumnName(6, new StringBuilder("Reward"));
+        _reviews.SetColumnName(6, new StringBuilder("Score"));
         Controls.Add(_reviews);
 
         _status = new MyGuiControlLabel(
@@ -216,15 +216,21 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         WireTacticsHeader h = component.Header;
         if (string.IsNullOrEmpty(h.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
         _heading.Text = "[" + h.FactionTag + "]  " + component.Opponents.Count + " opponent(s)  -  starts from "
                         + Tactic(h.PriorArm, h.PriorBreakOff) + "  -  " + h.Updates + " fight(s) learned from";
-        RebuildOpponents(component);
-        RebuildContexts(component);
-        RebuildReviews(component);
+        // Every snapshot rebuilds all three tables; none may throw the player back to row 0. The
+        // situations keep their place only while they are still the same opponent's.
+        string selectedBefore = _selectedTag;
+        TableRows.PreservingScroll(_opponents, () => RebuildOpponents(component));
+        if (string.Equals(selectedBefore, _selectedTag, StringComparison.Ordinal))
+            TableRows.PreservingScroll(_contexts, () => RebuildContexts(component));
+        else
+            RebuildContexts(component);
+        TableRows.PreservingScroll(_reviews, () => RebuildReviews(component));
         RefreshStatus(component);
     }
 
@@ -249,10 +255,10 @@ internal sealed class TacticsScreen : MyGuiScreenBase
             string leans = Tactic(o.Preferred.Arm, o.Preferred.BreakOff)
                            + (o.Preferred.Evidence < 0.05f ? "  (default)" : "");
             row.AddCell(new MyGuiControlTable.Cell(leans, null,
-                "Best posterior mean against " + o.Tag + " over every situation. \"(default)\": nothing it has "
-                + "learned beats its starting tactic yet."));
+                "The tactic expected to do best against " + o.Tag + " over every situation. \"(default)\": "
+                + "nothing it has learned beats its starting tactic yet."));
             row.AddCell(new MyGuiControlTable.Cell(Pct(o.Preferred.Mean), null,
-                "Expected share of the damage traded, n=" + Num(o.Preferred.Evidence)));
+                "Expected share of the damage traded, from about " + Num(o.Preferred.Evidence) + " fight(s)."));
             row.AddCell(new MyGuiControlTable.Cell(Num(o.Evidence)));
             row.AddCell(new MyGuiControlTable.Cell(When(o.LastUtcTicks)));
             _opponents.Add(row);
@@ -285,8 +291,9 @@ internal sealed class TacticsScreen : MyGuiScreenBase
                     ? new MyGuiControlTable.Cell(ContextShort(ctx.Context), null, ContextLong(ctx.Context))
                     : new MyGuiControlTable.Cell(""));
                 row.AddCell(new MyGuiControlTable.Cell(Tactic(c.Arm, c.BreakOff)));
-                row.AddCell(new MyGuiControlTable.Cell(Pct(c.Mean)));
-                row.AddCell(new MyGuiControlTable.Cell(Num(c.Evidence)));
+                row.AddCell(new MyGuiControlTable.Cell(Pct(c.Mean), null, "Expected share of the damage traded."));
+                row.AddCell(new MyGuiControlTable.Cell(Num(c.Evidence), null,
+                    "Fights this is learned from. Older fights count for less, so the count can fall."));
                 _contexts.Add(row);
             }
         }
@@ -301,8 +308,9 @@ internal sealed class TacticsScreen : MyGuiScreenBase
             var row = new MyGuiControlTable.Row(r);
             string detail = "vs " + r.Opponent + ", " + ContextLong(r.Context) + ", " + Tactic(r.Arm, r.BreakOff)
                             + ": predicted " + (float.IsNaN(r.Predicted) ? "none" : Pct(r.Predicted))
-                            + ", got " + Pct(r.Actual) + " of the damage, " + r.HullsLost + "/" + r.HullsBrought
-                            + " hulls lost" + (r.Mistake ? " - a mistake, learned from twice over" : "");
+                            + ", got " + Pct(r.Actual) + " of the damage, " + r.HullsLost + " of " + r.HullsBrought
+                            + " ships lost" + (r.Mistake ? " - a mistake, learned from twice over" : "")
+                            + ". Score: the damage share, less a penalty for ships lost.";
             row.AddCell(new MyGuiControlTable.Cell(When(r.UtcTicks), null, detail));
             row.AddCell(new MyGuiControlTable.Cell(r.Opponent ?? ""));
             row.AddCell(new MyGuiControlTable.Cell(ContextShort(r.Context)));
@@ -319,9 +327,9 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         if (_status == null || !component.HasSnapshot || string.IsNullOrEmpty(component.Header.FactionTag)) return;
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
         string learning = component.Header.Learning
-            ? "Your hulls learn from every fight they are in"
-            : "Learning is off on this server: only staged test fights teach your hulls";
-        _status.Text = learning + ". Read-only for now   -   updated " + age + "s ago";
+            ? "Your ships learn from every fight they are in"
+            : "Learning is off on this server: only staged test fights teach your ships";
+        _status.Text = learning + ". Read-only for now   -   updated " + UiText.Ago(age);
     }
 
     // ---- Selection ----------------------------------------------------------------------------
@@ -349,7 +357,16 @@ internal sealed class TacticsScreen : MyGuiScreenBase
 
     private static string Tactic(byte arm, byte breakOff)
     {
-        return WireTactics.Arm(arm) + ", leave " + WireTactics.BreakOff(breakOff).ToLowerInvariant();
+        // Break-off is the surviving share at which a losing squadron leaves: High leaves early.
+        string leave;
+        switch (breakOff)
+        {
+            case 0: leave = "leaves late"; break;
+            case 1: leave = "leaves midway"; break;
+            case 2: leave = "leaves early"; break;
+            default: leave = "leaves ?"; break;
+        }
+        return UiText.Role(WireTactics.Arm(arm)) + ", " + leave;
     }
 
     private static string Pct(float share)
@@ -359,13 +376,13 @@ internal sealed class TacticsScreen : MyGuiScreenBase
 
     private static string Num(float n)
     {
-        return n.ToString("0.0", CultureInfo.InvariantCulture);
+        return Math.Round(n).ToString("0", CultureInfo.InvariantCulture);
     }
 
     private static string When(long utcTicks)
     {
         if (utcTicks <= 0) return "-";
-        return new DateTime(utcTicks, DateTimeKind.Utc).ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+        return UiText.Ago((long)Math.Max(0, (DateTime.UtcNow - new DateTime(utcTicks, DateTimeKind.Utc)).TotalSeconds));
     }
 
     /// <summary>The server's context key — range, pace, guns, each <c>+ = -</c> from this faction's

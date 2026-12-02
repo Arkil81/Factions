@@ -75,6 +75,13 @@ internal sealed class RearmScreen : MyGuiScreenBase
     private MyGuiControlButton _cycle;
     private readonly List<MyGuiControlButton> _steps = new List<MyGuiControlButton>();
     private MyGuiControlButton _rearm;
+    private MyGuiControlLabel _age;
+
+    /// <summary>When the survey this window shows arrived. Stock, prices, balance and free cargo are
+    /// a snapshot; the window says how old it is and offers a fresh one rather than going stale
+    /// silently.</summary>
+    private readonly DateTime _surveyedUtc = DateTime.UtcNow;
+    private int _drawnAgeSeconds = -1;
 
     private RearmScreen(long gridEntityId, long balance, double cargoFreeLitres,
         WireRearmMagazine[] magazines, WireRearmGroup[] groups, string shipName)
@@ -179,10 +186,10 @@ internal sealed class RearmScreen : MyGuiScreenBase
         _groupTable.SetCustomColumnWidths(new float[GroupColumns] { 0.08f, 0.30f, 0.08f, 0.28f, 0.12f, 0.14f });
         _groupTable.SetColumnName(0, new StringBuilder("Load"));
         _groupTable.SetColumnName(1, new StringBuilder("Weapon"));
-        _groupTable.SetColumnName(2, new StringBuilder("Guns"));
+        _groupTable.SetColumnName(2, new StringBuilder("Blocks"));
         _groupTable.SetColumnName(3, new StringBuilder("Magazine"));
         _groupTable.SetColumnName(4, new StringBuilder("Mags"));
-        _groupTable.SetColumnName(5, new StringBuilder("Cost"));
+        _groupTable.SetColumnName(5, new StringBuilder("Cost (cr)"));
         _groupTable.ItemSelected += (table, args) => RefreshButtons();
         _groupTable.ItemDoubleClicked += (table, args) => OnToggle(null);
         Controls.Add(_groupTable);
@@ -210,9 +217,9 @@ internal sealed class RearmScreen : MyGuiScreenBase
         _reserveTable.SetColumnName(0, new StringBuilder("Magazine"));
         _reserveTable.SetColumnName(1, new StringBuilder("In stock"));
         _reserveTable.SetColumnName(2, new StringBuilder("To guns"));
-        _reserveTable.SetColumnName(3, new StringBuilder("Price"));
+        _reserveTable.SetColumnName(3, new StringBuilder("Each (cr)"));
         _reserveTable.SetColumnName(4, new StringBuilder("Reserve"));
-        _reserveTable.SetColumnName(5, new StringBuilder("Cost"));
+        _reserveTable.SetColumnName(5, new StringBuilder("Cost (cr)"));
         _reserveTable.ItemSelected += (table, args) => RefreshButtons();
         Controls.Add(_reserveTable);
         y += _reserveTable.Size.Y + 0.01f;
@@ -235,8 +242,38 @@ internal sealed class RearmScreen : MyGuiScreenBase
         _rearm = AddButton(new Vector2(left, -topLeft.Y - 0.08f), 0.16f, "Rearm",
             "Buy and load the selection. You pay no more than the total shown.", OnRearm);
         AddButton(new Vector2(left + 0.17f, -topLeft.Y - 0.08f), 0.16f, "Cancel", null, b => CloseScreen());
+        AddButton(new Vector2(left + 0.34f, -topLeft.Y - 0.08f), 0.16f, "Refresh",
+            "Ask the station again for its stock, prices, your balance and the ship's free cargo. "
+            + "The window reopens with the new survey; picks made here are not kept.", OnRefresh);
+        _age = AddLabel(new Vector2(left + 0.52f, -topLeft.Y - 0.072f), "", 0.65f);
+        _drawnAgeSeconds = -1;
 
         Rebuild();
+    }
+
+    public override bool Update(bool hasFocus)
+    {
+        if (_age != null)
+        {
+            int seconds = (int)Math.Max(0, (DateTime.UtcNow - _surveyedUtc).TotalSeconds);
+            if (seconds != _drawnAgeSeconds)
+            {
+                _drawnAgeSeconds = seconds;
+                _age.Text = seconds < 60
+                    ? "Survey " + seconds + "s old"
+                    : "Survey " + (seconds / 60) + " min old - Refresh for current prices";
+            }
+        }
+        return base.Update(hasFocus);
+    }
+
+    private void OnRefresh(MyGuiControlButton button)
+    {
+        DockSupplyComponent component = DockSupplyComponent.Instance;
+        if (component == null) return;
+        PendingShipName = _shipName;
+        component.RequestRearmSurvey(_gridEntityId);
+        _status.Text = "Asking the station for a fresh survey...";
     }
 
     private MyGuiControlLabel AddLabel(Vector2 position, string text, float scale)

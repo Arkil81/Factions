@@ -15,32 +15,61 @@ namespace Factions
     /// that keep a fleet abstract near a player (the station queue, the traffic presence budget, the
     /// load governor) no longer apply, and the spawn goes to the head of the spawn queue. A held fleet
     /// is therefore not refused for good: the player has to come closer.</para>
+    ///
+    /// <para><b>Only for a chase (FAC-544).</b> Both act only on a fleet a player is going after
+    /// (<see cref="ChaseIntent"/>). A player who is parked, or crossing a lane, does not draw the
+    /// lane's traffic in, and does not spawn it past the budget.</para>
     /// </summary>
     public sealed partial class FactionRuntime
     {
-        /// <summary>Set by the host: distance in km from a point to the nearest player whose presence
-        /// can spawn a fleet (the same set <c>isPlayerWithin</c> counts). Positive infinity when there
-        /// is none. Null leaves the brake off.</summary>
-        public Func<Vec3, double> NearestPlayerKm { get; set; }
+        /// <summary>Set by the host: fills the list with every player whose presence can spawn a fleet
+        /// (the same set <c>isPlayerWithin</c> counts), with their motion. Null leaves the brake and the
+        /// force radius off.</summary>
+        public Action<List<PlayerMotion>> FillPlayerMotions { get; set; }
 
         private readonly Dictionary<string, DateTime> _chaseBrakedAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         private DateTime _chaseBrakePruneUtc;
+        private readonly ChaseIntent _chaseIntent = new ChaseIntent();
+        private readonly List<PlayerMotion> _playerMotions = new List<PlayerMotion>();
 
-        /// <summary>Whether a player is within the force radius of <paramref name="posKm"/>.</summary>
-        private bool ForcesSpawn(Vec3 posKm, Func<Vec3, double, bool> isPlayerWithin)
+        /// <summary>Fleets a player was seen going after within the grace.</summary>
+        public int ChasedFleetCount { get { return _chaseIntent.Count; } }
+
+        /// <summary>Reads the players' motion once per observation pass.</summary>
+        private void RefreshPlayerMotions(DateTime now)
         {
-            return _tuning.ForceSpawnRadiusKm > 0 && isPlayerWithin(posKm, _tuning.ForceSpawnRadiusKm);
+            _playerMotions.Clear();
+            Action<List<PlayerMotion>> fill = FillPlayerMotions;
+            if (fill != null) fill(_playerMotions);
+            _chaseIntent.Prune(now, _tuning);
+        }
+
+        /// <summary>Whether a player is going after this fleet, marking it chased if one is now.</summary>
+        private bool IsChased(PendingFleetAction fleet, Vec3 posKm, DateTime now)
+        {
+            string id = fleet.FleetId ?? fleet.LogId;
+            if (id == null) return false;
+            _chaseIntent.BrakeDistanceKm(id, posKm, _playerMotions, now, _tuning);
+            return _chaseIntent.IsChased(id, now, _tuning);
+        }
+
+        /// <summary>Whether a player going after the fleet at <paramref name="posKm"/> is within the
+        /// force radius of it.</summary>
+        private bool ForcesSpawn(PendingFleetAction fleet, Vec3 posKm, Func<Vec3, double, bool> isPlayerWithin, DateTime now)
+        {
+            return _tuning.ForceSpawnRadiusKm > 0 && isPlayerWithin(posKm, _tuning.ForceSpawnRadiusKm)
+                && IsChased(fleet, posKm, now);
         }
 
         /// <summary>Slows the abstract fleet at <paramref name="fi"/> for the time since it was last
-        /// braked, if it is moving faster than the cap at its distance from the nearest player. True
+        /// braked, if it is moving faster than the cap at its distance from the player going after it. True
         /// when its schedule was pushed back, and the caller rereads it.</summary>
         private bool ApplyChaseBrake(FactionState st, int fi, PendingFleetAction fleet, Vec3 posKm, DateTime now)
         {
-            Func<Vec3, double> nearest = NearestPlayerKm;
-            if (nearest == null || fleet.FleetId == null || fleet.IsBench || _tuning.ChaseBrakeStartKm <= 0) return false;
+            if (FillPlayerMotions == null || fleet.FleetId == null || fleet.IsBench || _tuning.ChaseBrakeStartKm <= 0) return false;
 
-            double cap = ChaseBrake.SpeedCapKmPerMin(nearest(posKm), _tuning);
+            double cap = ChaseBrake.SpeedCapKmPerMin(
+                _chaseIntent.BrakeDistanceKm(fleet.FleetId, posKm, _playerMotions, now, _tuning), _tuning);
             if (double.IsInfinity(cap)) { _chaseBrakedAt.Remove(fleet.FleetId); return false; }
 
             DateTime last;
@@ -64,6 +93,15 @@ namespace Factions
             DateTime at;
             if (_queueHeldAt.TryGetValue(fleetId, out at) && Recent(at, now)) return true;
             return _combatHeldAt.TryGetValue(fleetId, out at) && Recent(at, now);
+        }
+
+        /// <summary>Whether a hold stopped or slowed this fleet in the last few seconds: the chase brake,
+        /// or any hold <see cref="HeldElsewhere"/> names.</summary>
+        private bool HeldWhenOrdered(string fleetId, DateTime now)
+        {
+            if (string.IsNullOrEmpty(fleetId)) return false;
+            DateTime at;
+            return HeldElsewhere(fleetId, now) || (_chaseBrakedAt.TryGetValue(fleetId, out at) && Recent(at, now));
         }
 
         private static bool Recent(DateTime at, DateTime now)

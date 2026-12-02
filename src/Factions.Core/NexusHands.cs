@@ -266,6 +266,22 @@ namespace Factions.Core
         public List<PrefabCostLearner.Estimate> PrefabCosts;
     }
 
+    /// <summary>A player act an agent judged (<see cref="PlayerActKind"/>), for the authority to
+    /// record against the NPC faction it was done to. Sent once, on the next report.</summary>
+    public sealed class NexusPlayerAct
+    {
+        /// <summary>The human player who did it, as judged on the agent.</summary>
+        public long Identity;
+        /// <summary>Their SE faction id; 0 for none.</summary>
+        public long Faction;
+        /// <summary>Tag of the faction it was done to.</summary>
+        public string Victim;
+        /// <summary><see cref="PlayerActKind"/> by name.</summary>
+        public string Kind;
+        public string Place;
+        public long Hull;
+    }
+
     /// <summary>
     /// A player-owned grid on an agent as NPC sensors find it: the agent samples its signature with
     /// the same walk the authority runs on its own grids, and the authority's factions sense it
@@ -279,6 +295,18 @@ namespace Factions.Core
         public double X, Y, Z;
         public double Signature;
         public double BroadcastKm;
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public double Dps;
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public bool Static;
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public long Value;
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public long Faction;
+        /// <summary>The agent's own safe-zone answer for the grid: a site raid never targets a base no
+        /// weapon can hurt, and only the shard the base stands on can tell.</summary>
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public bool SafeZone;
 
         public PlayerContact ToContact()
         {
@@ -286,6 +314,7 @@ namespace Factions.Core
             {
                 IdentityId = Identity, GridEntityId = Grid, PositionKm = new Vec3(X, Y, Z),
                 Signature = Signature, BroadcastRadiusKm = BroadcastKm,
+                Dps = Dps, IsStatic = Static, Value = Value, OwnerFactionId = Faction, InSafeZone = SafeZone,
             };
         }
 
@@ -296,6 +325,8 @@ namespace Factions.Core
                 Identity = c.IdentityId, Grid = c.GridEntityId,
                 X = Math.Round(c.PositionKm.X, 3), Y = Math.Round(c.PositionKm.Y, 3), Z = Math.Round(c.PositionKm.Z, 3),
                 Signature = Math.Round(c.Signature, 4), BroadcastKm = Math.Round(c.BroadcastRadiusKm, 3),
+                Dps = Math.Round(c.Dps, 1), Static = c.IsStatic, Value = c.Value, Faction = c.OwnerFactionId,
+                SafeZone = c.InSafeZone,
             };
         }
     }
@@ -530,6 +561,16 @@ namespace Factions.Core
         public List<string> Muted;
         /// <summary>DecisionLog lines written here and not yet acknowledged: a slice, oldest first.</summary>
         public List<NexusLogLine> Log;
+        /// <summary>Player acts judged here since the last report, for the authority to record
+        /// against the faction they were done to; null for none.</summary>
+        public List<NexusPlayerAct> Acts;
+        /// <summary>Every Guard bounty accepted here and not yet finished, in full each report; null
+        /// for none.</summary>
+        public List<NexusHeldBounty> Bounties;
+        /// <summary>Contract completions made here and not yet acknowledged, oldest first.</summary>
+        public List<NexusContractEvent> ContractEvents;
+        /// <summary>Accepted Acquisition and Haul contracts still open here.</summary>
+        public List<NexusHeldDelivery> Deliveries;
         private static readonly JsonSerializerSettings Settings = new JsonSerializerSettings
         {
             NullValueHandling = NullValueHandling.Ignore,
@@ -546,7 +587,10 @@ namespace Factions.Core
                     && (Siege == null || Siege.Count == 0)
                     && (Grids == null || Grids.Count == 0) && (SpawnFailed == null || SpawnFailed.Count == 0)
                     && (SpawnQueued == null || SpawnQueued.Count == 0)
-                    && (Transfers == null || Transfers.Count == 0) && (StoreEvents == null || StoreEvents.Count == 0);
+                    && (Transfers == null || Transfers.Count == 0) && (StoreEvents == null || StoreEvents.Count == 0)
+                    && (Acts == null || Acts.Count == 0) && (Bounties == null || Bounties.Count == 0)
+                    && (ContractEvents == null || ContractEvents.Count == 0)
+                    && (Deliveries == null || Deliveries.Count == 0);
             }
         }
 

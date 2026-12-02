@@ -154,15 +154,32 @@ namespace Factions.Core
         /// deep-space one.</para>
         ///
         /// <para>An unscanned hull is never excluded (<see cref="ShipPool.IsRouteFeasible"/> returns
-        /// true at <c>DryMassKg == 0</c>), so missing scan data cannot empty a shelf.</para></summary>
+        /// true at <c>DryMassKg == 0</c>), so missing scan data cannot empty a shelf.</para>
+        ///
+        /// <para>Encounter content is refused before any physics, wherever the station stands
+        /// (<see cref="IsEncounter"/>).</para></summary>
         public static bool IsShelfableAt(IPrefabCatalogue catalogue, string prefabId,
             IPlanetCatalogue planets, Vec3 stationPosKm, double minDryTwr)
         {
             if (catalogue == null || string.IsNullOrEmpty(prefabId)) return false;
+            if (IsEncounter(catalogue, prefabId)) return false;
             if (planets == null) return true;   // no planet data wired: gate nothing, same as the builder
             ShipPool.RouteEnvironment here = ShipPool.RouteEnvironment.From(
                 planets, stationPosKm, stationPosKm, minDryTwr);
             return ShipPool.IsRouteFeasible(catalogue, prefabId, here);
+        }
+
+        /// <summary>Whether <paramref name="prefabId"/> is SE encounter content, which a shelf never
+        /// builds or offers. The folder is SE's own statement of what a prefab is for: a Random
+        /// Encounter is a staged derelict whose first grid can be loose debris (RE08's is named
+        /// "Debris"), and none carries the prefab-level name, icon or picture SE's store draws an
+        /// offer from. A capability role does not change that, so this reads the encounter role, not
+        /// the stats. False when the catalogue cannot say (<see cref="IEncounterPrefabCatalogue"/>).
+        /// <para>Provenance: FAC-558, ISBT selling RE08_LostTradeRunner as "Debris" for 102M.</para></summary>
+        public static bool IsEncounter(IPrefabCatalogue catalogue, string prefabId)
+        {
+            var encounters = catalogue as IEncounterPrefabCatalogue;
+            return encounters != null && encounters.IsEncounterPrefab(prefabId);
         }
 
         private static double Clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }

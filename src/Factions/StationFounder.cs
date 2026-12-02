@@ -53,6 +53,13 @@ namespace Factions
         internal static readonly MethodInfo StationNameSetter =
             AccessTools.PropertySetter(typeof(MyFactionStation), "Name");
 
+        // MyFactionStation.FactionId is { get; private set; } and is the account SE's store settles
+        // against: SellToStation's solvency check and BuyFromStation's credit both read it. It is the
+        // record's own field, independent of which faction's m_stations dict holds the record, so a
+        // transfer that moves only the dict leaves the previous owner paying (FAC-546).
+        private static readonly MethodInfo StationFactionIdSetter =
+            AccessTools.PropertySetter(typeof(MyFactionStation), "FactionId");
+
         // MyFactionStation.IsDeepSpaceStation is get-only over this private field. We deliberately
         // never want it true (see ClearDeepSpaceFlags) so a plain field write in place is enough --
         // no need for the full object-replace machinery MigrateMismatchedStationPrefabs uses for
@@ -350,6 +357,58 @@ namespace Factions
 
             PopulateStoreItemsVanilla(faction);
             return true;
+        }
+
+        /// <summary>Rebuilds the SE station record a founded node names and its owner no longer
+        /// holds, keeping the node's station id, name and design, so the materialiser can stand it
+        /// again. Sited on the node and typed by its site, as <see cref="FoundStation"/> founds one.
+        /// The node itself is not changed. See <see cref="StationRecordHeal"/>.</summary>
+        public bool RestoreStationRecord(SpatialNode node, FactionState owner, out string detail)
+        {
+            detail = null;
+            if (MySession.Static == null) { detail = "no session loaded"; return false; }
+            if (node == null || node.StableStationId == 0) { detail = "no founded station"; return false; }
+            if (string.IsNullOrEmpty(node.StationPrefabId)) { detail = "no design"; return false; }
+            MyFaction faction = FindFaction(node.OwnerFactionTag);
+            if (faction == null) { detail = "no SE faction '" + node.OwnerFactionTag + "'"; return false; }
+            if (faction.GetStationById(node.StableStationId) != null) { detail = "already held"; return false; }
+
+            StationSite site = SiteFor(node);
+            MyStationTypeEnum type = StationTypeEnumFor(site);
+            string style = StationStyle.ForPersonality(owner != null ? owner.PersonalityId : null);
+            string sePrefabName = SeFacingPrefabName(null, node.StationPrefabId, site, style);
+            if (string.IsNullOrEmpty(sePrefabName)) { detail = "no SE prefab for '" + node.StationPrefabId + "'"; return false; }
+
+            var station = new MyFactionStation(
+                node.StableStationId,
+                string.IsNullOrEmpty(node.DisplayName) ? FallbackStationName : node.DisplayName,
+                new Vector3D(node.Position.X * 1000.0, node.Position.Y * 1000.0, node.Position.Z * 1000.0),
+                type,
+                faction,
+                sePrefabName,
+                generatedItemsContainerTypeId: ResolveContainerTypeId(type),
+                up:      null,
+                forward: null,
+                isDeep:  false);   // as FoundStation: never vanilla's deep-space bonus
+            faction.AddStation(station);
+            StationMaterializer.MarkClaimsDirty();
+            detail = "prefab=" + sePrefabName + " type=" + type;
+            return true;
+        }
+
+        /// <summary>Every station id any SE faction on this server holds.</summary>
+        internal static HashSet<long> HeldStationIds()
+        {
+            var held = new HashSet<long>();
+            if (MySession.Static == null || MySession.Static.Factions == null) return held;
+            if (StationsDictField == null) return held;
+            foreach (KeyValuePair<long, MyFaction> kv in MySession.Static.Factions)
+            {
+                if (kv.Value == null) continue;
+                var dict = StationsDictField.GetValue(kv.Value) as Dictionary<long, IMyFactionStation>;
+                if (dict != null) foreach (long id in dict.Keys) held.Add(id);
+            }
+            return held;
         }
 
         /// <summary>
@@ -1175,6 +1234,56 @@ namespace Factions
 
             var toDict = StationsDictField.GetValue(newFaction) as Dictionary<long, IMyFactionStation>;
             if (toDict != null) toDict[stationId] = station;
+            SetStationFactionId(station, newFaction.FactionId);
+        }
+
+        /// <summary>
+        /// Sets every station record's own <c>FactionId</c> to the faction whose <c>m_stations</c>
+        /// dict holds it. Heals records an ownership transfer moved before
+        /// <see cref="MigrateStationRegistration"/> also set the field (FAC-546): those still settle
+        /// store trades against the previous owner's wallet. The dict is the source of truth -- every
+        /// Factions transfer moves it, and vanilla never lets the two differ. Idempotent; logs one line
+        /// per record changed. Game thread.
+        /// </summary>
+        internal static int AlignStationFactionIds()
+        {
+            if (StationsDictField == null || StationFactionIdSetter == null || MySession.Static?.Factions == null)
+                return 0;
+            int aligned = 0;
+            foreach (KeyValuePair<long, MyFaction> kv in MySession.Static.Factions)
+            {
+                MyFaction holder = kv.Value;
+                if (holder == null) continue;
+                var dict = StationsDictField.GetValue(holder) as Dictionary<long, IMyFactionStation>;
+                if (dict == null) continue;
+                foreach (IMyFactionStation entry in dict.Values)
+                {
+                    var station = entry as MyFactionStation;
+                    if (station == null || station.FactionId == holder.FactionId) continue;
+                    long was = station.FactionId;
+                    if (!SetStationFactionId(station, holder.FactionId)) continue;
+                    aligned++;
+                    IMyFaction previous = MySession.Static.Factions.TryGetFactionById(was);
+                    FactionsPlugin.Log.Info("STATION_FACTION_ALIGNED station=" + station.Id + " tag=" + holder.Tag
+                        + " was=" + (previous != null ? previous.Tag : was.ToString()));
+                }
+            }
+            return aligned;
+        }
+
+        private static bool SetStationFactionId(MyFactionStation station, long factionId)
+        {
+            if (station == null || StationFactionIdSetter == null || station.FactionId == factionId) return false;
+            try
+            {
+                StationFactionIdSetter.Invoke(station, new object[] { factionId });
+                return true;
+            }
+            catch (Exception ex)
+            {
+                FactionsPlugin.Log.Warn("Could not set FactionId on MyFactionStation " + station.Id + ": " + ex.Message);
+                return false;
+            }
         }
 
         internal static MyFaction FindFaction(string tag)

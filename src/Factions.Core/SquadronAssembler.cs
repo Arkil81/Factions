@@ -127,6 +127,45 @@ namespace Factions.Core
             return (squadron, missingLargeCombat, missingCargo, sources);
         }
 
+        /// <summary>Draws a squadron sized to <paramref name="targetDps"/> and no more: each slot takes
+        /// the <b>weakest</b> combat hull that alone covers what is still missing, and only when none
+        /// does, the strongest one left. It stops once the summed Dps reaches the target or at
+        /// <paramref name="maxHulls"/>. No posture floor, no large-grid lead and no cargo slot: the
+        /// squadron answers the target's guns, nothing else. Same pool, route and muster gates as
+        /// <see cref="Assemble"/>. Empty when nothing eligible has any combat power or the target is
+        /// not above zero.
+        /// <para>Provenance: FAC-562. A player-site raid went through <see cref="Assemble"/>, whose
+        /// posture floor and strongest-first draw sent five hulls with 65,108 Dps at bases with no
+        /// guns.</para></summary>
+        public static (List<string> Squadron, bool MissingLargeCombat, bool MissingCargo, List<string> SourceNodeIds)
+            AssembleSized(SpatialNode node, IPrefabCatalogue catalogue, ShipPool.RouteEnvironment? route,
+                          int maxHulls, double targetDps,
+                          IReadOnlyList<SpatialNode> reinforcements = null, List<string> contributingNodeIds = null,
+                          Func<SpatialNode, ShipPool.RouteEnvironment?> musterRoute = null)
+        {
+            var squadron = new List<string>();
+            var sources = new List<string>();
+            if (node == null || catalogue == null || targetDps <= 0)
+                return (squadron, false, false, sources);
+            if (maxHulls < 1) maxHulls = 1;
+            var pool = new DrawPool(node, reinforcements, catalogue, route, musterRoute);
+            Func<string, bool> armed = id => ShipPool.IsCombatSuitable(catalogue, id) && TotalDps(catalogue, id) > 0;
+
+            double dps = 0;
+            while (squadron.Count < maxHulls && dps < targetDps)
+            {
+                double missing = targetDps - dps;
+                bool took = pool.TakeBest(id => armed(id) && TotalDps(catalogue, id) >= missing,
+                                          id => -TotalDps(catalogue, id), squadron, sources)
+                            || pool.TakeBest(armed, id => TotalDps(catalogue, id), squadron, sources);
+                if (!took) break;
+                dps += TotalDps(catalogue, squadron[squadron.Count - 1]);
+            }
+
+            if (contributingNodeIds != null) pool.CollectContributors(contributingNodeIds);
+            return (squadron, false, false, sources);
+        }
+
         /// <summary>The stock a raid squadron draws from: the origin first, then each reinforcement,
         /// each with the route gates its hulls must clear. Picks are deterministic — best score, then
         /// the earlier source, then the lower prefab id — whatever order a node's stock dictionary

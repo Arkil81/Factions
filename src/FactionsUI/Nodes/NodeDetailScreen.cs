@@ -129,6 +129,12 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private MyGuiControlTable _ended;
     private MyGuiControlLabel _demandNote;
     private MyGuiControlLabel _status;
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    /// <summary>Why the window has nothing to show, or null. Kept so the per-frame status refresh
+    /// can say it after a reply has expired instead of falling back to the idle line.</summary>
+    private string _blocked;
+    /// <summary>The idle line's first half, from the last snapshot drawn.</summary>
+    private string _idleSummary = "";
 
     private MyGuiControlButton _overviewTab;
     private MyGuiControlButton _stockTab;
@@ -230,7 +236,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     public override void RecreateControls(bool constructor)
     {
         base.RecreateControls(constructor);
-        AddCaption("Station");
+        AddCaption("Node");
 
         _heading = new MyGuiControlLabel(
             new Vector2(Left, Top), null, "", null, 0.9f, "White",
@@ -254,7 +260,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         _stockTab = AddTabButton(1, "Stock", "What this station holds, what its store sells, and why the rest is kept.", Tab.Stock);
         _demandTab = AddTabButton(2, "Demand",
             "What this station is asking for now, and what it asked for recently.", Tab.Demand);
-        _shipsTab = AddTabButton(3, "Ships", "Hulls standing at this station.", Tab.Ships);
+        _shipsTab = AddTabButton(3, "Ships", "Ships waiting at this station.", Tab.Ships);
         _historyTab = AddTabButton(4, "History",
             "What this station actually refined and built recently, and what it used up doing it.", Tab.History);
 
@@ -331,7 +337,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             VisibleRowsCount = TableRowsVisible,
         });
         _ships.SetCustomColumnWidths(new float[ShipColumns] { 0.6f, 0.18f, 0.2f, EdgeGap });
-        _ships.SetColumnName(0, new StringBuilder("Hull"));
+        _ships.SetColumnName(0, new StringBuilder("Design"));
         _ships.SetColumnName(1, new StringBuilder("Ready"));
         _ships.SetColumnName(2, new StringBuilder("For sale"));
         RightAlign(_ships, 1);
@@ -353,7 +359,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         _stock.SetColumnName(2, new StringBuilder("For sale"));
         _stock.SetColumnName(3, new StringBuilder("Kept"));
         _stock.SetColumnName(4, new StringBuilder("Kept for"));
-        _stock.SetColumnName(5, new StringBuilder("Install"));
+        _stock.SetColumnName(5, new StringBuilder("For install"));
         RightAlign(_stock, 1);
         RightAlign(_stock, 2);
         RightAlign(_stock, 3);
@@ -376,7 +382,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         _history.SetCustomColumnWidths(new float[HistoryColumns] { 0.04f, 0.36f, 0.28f, 0.14f, 0.16f, EdgeGap });
         _history.SetColumnName(1, new StringBuilder("Item"));
         _history.SetColumnName(2, new StringBuilder("Recipe"));
-        _history.SetColumnName(3, new StringBuilder("Qty"));
+        _history.SetColumnName(3, new StringBuilder("Quantity"));
         _history.SetColumnName(4, new StringBuilder("Last seen"));
         RightAlign(_history, 3);
         RightAlign(_history, 4);
@@ -397,7 +403,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         });
         _demand.SetCustomColumnWidths(new float[DemandColumns] { 0.30f, 0.11f, 0.11f, 0.11f, 0.18f, 0.17f, EdgeGap });
         _demand.SetColumnName(0, new StringBuilder("Wanted here"));
-        _demand.SetColumnName(1, new StringBuilder("Qty"));
+        _demand.SetColumnName(1, new StringBuilder("Quantity"));
         _demand.SetColumnName(2, new StringBuilder("Have"));
         _demand.SetColumnName(3, new StringBuilder("Used /h"));
         _demand.SetColumnName(4, new StringBuilder("For"));
@@ -442,15 +448,11 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         // behind each, and pause, cancel, priority and new build. Owned rather than "has a build
         // queued": the pause switch and the reason a yard is empty are both worth reaching when
         // nothing is queued.
-        _shipyard = AddActionButton(Slot(0, gap), ActionBarTop, "Shipyard...",
-            "This station's shipyard: every build and repair on its queue, what each is short of, and "
-            + "the controls to pause it, queue a hull, cancel or reorder.",
+        _shipyard = AddActionButton(Slot(0, gap), ActionBarTop, "Shipyard...", ShipyardTip,
             b => StationBuildsScreen.Open(_nodeId));
         // Mine orders are anchored at a hub and worked from it, so the station IS the subject of the
         // list (docs/fleet-doctrine-plan.md, decision 4).
-        _mine = AddActionButton(Slot(1, gap), ActionBarTop, "Orders...",
-            "Standing orders at this station: what to mine around here, and what to keep in stock.",
-            OnMineClicked);
+        _mine = AddActionButton(Slot(1, gap), ActionBarTop, "Orders...", OrdersTip, OnMineClicked);
         // On a claim that has no station yet the same button offers the step before it -- founding
         // one -- rather than sitting greyed out beside the only thing the player can actually do.
         _develop = AddActionButton(Slot(2, gap), ActionBarTop, "Develop...",
@@ -458,7 +460,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             + "its own.",
             OnDevelopClicked);
         _refit = AddActionButton(Slot(3, gap), ActionBarTop, "Refit...",
-            "Rebuild this station as another design — a vanilla one, or a station you scanned. The "
+            "Rebuild this station as another design: a vanilla one, or a station you scanned. The "
             + "components are a bill this station collects, like a ship build.",
             b => StationRefitScreen.Open(_nodeId));
         // Faction-wide despite sitting on a node: this is where the player is standing when they
@@ -468,15 +470,16 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             + "set what that may spend.",
             b => StationTradeScreen.Open(_nodeId));
         // The only way in at a claim with no station: there is no store block to hang a tab off.
-        _transfer = AddActionButton(Slot(1, gap), row2, "Stock...",
-            "Take goods out of this node's own stock, or put goods into it. You have to be at the "
-            + "node.",
+        _transfer = AddActionButton(Slot(1, gap), row2, "Transfer...",
+            "Take goods out of this node's own stock, or put goods into it. You have to be within "
+            + "5 km of the node.",
             b => StationTransferScreen.OpenForNode(_nodeId));
         _hold = AddActionButton(Slot(2, gap), row2, "Hold...",
             "Keep this node's hold up while you are away, and set what upkeep may spend.",
             b => StationHoldScreen.Open(_nodeId));
         _recruit = AddActionButton(Slot(3, gap), row2, "Recruit...",
-            "Recruit workers into this station's Habitat. Workers are recruited on Tellus.",
+            "Recruit workers into this station's Habitat. Workers are recruited on Tellus. They do "
+            + "not yet change what the station produces.",
             b => StationRecruitScreen.Open(_nodeId));
 
         Controls.Add(rules);
@@ -489,6 +492,14 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         ShowTab(_lastTab, false);
         _drawnRevision = -1;
     }
+
+    private const string ShipyardTip =
+        "This station's shipyard: every build and repair on its queue, what each is short of, and "
+        + "the controls to pause it, queue a ship, cancel or reorder.";
+
+    private const string OrdersTip =
+        "Standing orders at this station: mine orders (which ore to mine around here) and stock "
+        + "orders (how much of an item to keep here).";
 
     private static float Slot(int column, float gap)
     {
@@ -522,7 +533,11 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
     /// <summary>Shows one tab's controls and hides the rest. Stock, Demand, Ships and History are only offered
     /// on the player's own stations — the server sends none of them for anyone else's — so a window with
-    /// nothing to put in them stays on Overview without forgetting the player's choice.</summary>
+    /// nothing to put in them stays on Overview without forgetting the player's choice.
+    ///
+    /// <para>On someone else's node those four tab buttons are hidden, not greyed: a greyed button
+    /// is how the current tab is marked, so greying the unavailable ones as well left a foreign
+    /// node's window with five identical grey tabs and no way to tell which was showing.</para></summary>
     private void ShowTab(Tab tab, bool owned)
     {
         if (!owned) tab = Tab.Overview;
@@ -531,6 +546,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         SetVisible(_shipsControls, tab == Tab.Ships);
         SetVisible(_historyControls, tab == Tab.History);
         SetVisible(_demandControls, tab == Tab.Demand);
+        foreach (MyGuiControlButton ownerTab in new[] { _stockTab, _shipsTab, _historyTab, _demandTab })
+            if (ownerTab != null) ownerTab.Visible = owned;
         if (_overviewTab != null) _overviewTab.Enabled = tab != Tab.Overview;
         if (_stockTab != null) _stockTab.Enabled = owned && tab != Tab.Stock;
         if (_shipsTab != null) _shipsTab.Enabled = owned && tab != Tab.Ships;
@@ -610,6 +627,9 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             // before the uplink was granted would otherwise stay blank until it was reopened.
             component.Watch(_nodeId);
             if (_drawnRevision != component.Revision) Rebuild(component);
+            // Every frame, not only on a new snapshot: a reply has to leave the line when it expires,
+            // and the age has to count.
+            WriteStatus(component);
         }
         return base.Draw();
     }
@@ -617,6 +637,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private void Rebuild(NodeDetailComponent component)
     {
         _drawnRevision = component.Revision;
+        _blocked = null;
 
         if (!NodeDetailComponent.Available)
         {
@@ -632,13 +653,17 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         WireNodeDetail detail = component.Detail;
         if (!detail.Exists)
         {
-            WriteUnavailable("This station is no longer on the server's map.");
+            WriteUnavailable(NodeDetailComponent.NotOnMapText);
             return;
         }
 
         _heading.Text = HeadingFor(detail);
-        _subtitle.Text = NodeLabels.Describe(detail.DominantOre, detail.Surveyed,
-            CapabilityNames(detail), detail.HasStation) + " - " + ZoneLabel(detail.Zone);
+        // Below Class the server sends no ore, zone or station at all; the zeros it sends in their
+        // place are not "unsurveyed" or "deep space".
+        _subtitle.Text = detail.Tier < (byte)WireIntelTier.Class
+            ? "Not classified yet - get closer to read what is here"
+            : NodeLabels.Describe(detail.DominantOre, detail.Surveyed,
+                  CapabilityNames(detail), detail.HasStation) + " - " + ZoneLabel(detail.Zone);
         WriteOverview(detail);
         WriteInstalled(detail);
         WriteGround(detail);
@@ -649,14 +674,14 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         WriteTabLabels(detail);
         ShowTab(_lastTab, detail.Owned);
         RefreshButtons(detail);
-        RefreshStatus(component, detail);
+        _idleSummary = IdleSummary(detail);
     }
 
     /// <summary>Every state where there is nothing to show: no link, no snapshot yet, or a node the
     /// server no longer has. One path, so no half-populated table can survive any of them.</summary>
     private void WriteUnavailable(string message)
     {
-        if (_heading != null) _heading.Text = _nodeId;
+        if (_heading != null) _heading.Text = PlaceNames.Of(_nodeId);
         if (_subtitle != null) _subtitle.Text = "";
         for (int i = 0; i < OverviewRows; i++) SetRow(i, "", "", null);
         if (_installed != null) _installed.Clear();
@@ -683,7 +708,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         ShowTab(_lastTab, false);
         foreach (MyGuiControlButton button in Buttons())
             if (button != null) button.Enabled = false;
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     private MyGuiControlButton[] Buttons()
@@ -695,12 +720,12 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     {
         // The server sends no name below Identity and nothing about the site below Class, so the
         // heading says what is known rather than reading an absent station as a bare claim.
-        if (detail.Tier < (byte)WireIntelTier.Class) return "Unidentified contact  " + detail.Id;
+        // The node id is not a name; it lives in the Overview tooltip, not in the heading.
+        if (detail.Tier < (byte)WireIntelTier.Class) return "Unidentified contact";
         if (detail.Tier < (byte)WireIntelTier.Identity)
-            return (detail.HasStation ? "Unidentified station  " : "Unidentified site  ") + detail.Id;
-        string name = string.IsNullOrEmpty(detail.DisplayName) ? detail.Id : detail.DisplayName;
-        string id = string.IsNullOrEmpty(detail.DisplayName) || detail.DisplayName == detail.Id ? "" : "  " + detail.Id;
-        return detail.HasStation ? name + id : name + id + "  (claimed, not yet founded)";
+            return detail.HasStation ? "Unidentified station" : "Unidentified node";
+        string name = UiText.Place(detail.DisplayName, detail.Id);
+        return detail.HasStation ? name : name + "  (claimed, no station yet)";
     }
 
     /// <summary>Capability names for the shared label helper. The node window already carries the
@@ -728,9 +753,9 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     {
         bool identified = detail.Tier >= (byte)WireIntelTier.Identity;
         SetRow(0, "Owner", !identified ? "not identified"
-                           : (string.IsNullOrEmpty(detail.OwnerTag) ? "unclaimed" : detail.OwnerTag)
-                             + " (" + RelationLabel(detail.Relation) + ")", null);
-        SetRow(1, "Hold", identified ? Percent(detail.HoldStrength) : "unknown", null);
+                           : string.IsNullOrEmpty(detail.OwnerTag) ? "unclaimed"
+                           : detail.OwnerTag + " (" + RelationLabel(detail.Relation) + ")", UiText.PlaceTip(detail.Id));
+        SetRow(1, "Hold", identified ? Percent(detail.HoldStrength) : "unknown", Assets.AssetsPage.HoldTip);
         string zoneTip;
         SetRow(2, "Safe zone", DescribeZone(detail, out zoneTip), zoneTip);
 
@@ -748,18 +773,21 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
                "How much of the ground has been surveyed. Worth, Ore density and the ore mix firm up as it rises.");
         bool surveying = HasOre(detail) && detail.SurveyConfidence < 1.0;
         SetRow(4, "Worth", Percent(detail.ResourceValue) + Heading(detail.ResourceValue, detail.ResourceValueTarget, surveying),
-               "Ore density times ore price. NPC factions claim and raid valuable ground first.");
+               "What this ground is worth to mine: ore density times ore price, against the world's best "
+               + "ground at 100%. NPC factions claim and raid valuable ground first.");
         SetRow(5, "Ore density", Percent(detail.Richness) + Heading(detail.Richness, detail.RichnessTarget, surveying),
-               "How much ore is under this ground, whatever its price. Mining here scales with it.");
+               "How much ore is under this ground, whatever its price, against the world's richest ground "
+               + "at 100%. Mining here scales with it.");
         if (!detail.HasStation)
-            SetRow(6, "Founding", Credits(detail.FoundCost) + " cr (have " + Credits(detail.FoundHave) + ")",
+            SetRow(6, "Founding", UiText.Credits(detail.FoundCost) + " (have " + UiText.Credits(detail.FoundHave) + ")",
                    "What founding a station on this claim costs, against the faction treasury.");
         else
             SetRow(6, "Shipyard", ShipyardSummary(detail), null);
         if (detail.WorkerBeds > 0)
             SetRow(7, "Workers", detail.Workers + " of " + detail.WorkerBeds + " beds, " + DescribeWorkerSupply(detail),
                    "People living in this station's Habitat. They eat from its stock, and breathe from it unless "
-                   + "the planet's air is breathable here; the ones it cannot keep leave.");
+                   + "the planet's air is breathable here; the ones it cannot keep leave. Workers do not yet "
+                   + "change what the station produces.");
         else
             SetRow(7, "", "", null);
     }
@@ -807,7 +835,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         bool unresolved = false;
         for (int i = 0; i < shown; i++)
         {
-            _oreNames[i].Text = ores[i].SubTypeId;
+            _oreNames[i].Text = UiText.Spaced(ores[i].SubTypeId);
             _oreShares[i].Text = (ores[i].Resolved ? "" : "~") + Percent(ores[i].Share);
             _orePrices[i].Text = priced && ores[i].PriceRatio > 0
                 ? ores[i].PriceRatio.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "x"
@@ -909,6 +937,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             case WireZoneState.Down:
                 return remaining.TotalSeconds > 0 ? "DOWN, back in " + Duration(remaining) : "DOWN";
             default:
+                // Below Class, HasStation is unsent rather than false.
+                if (detail.Tier < (byte)WireIntelTier.Class) return "unknown";
                 return detail.HasStation ? "intact" : "none";
         }
     }
@@ -924,7 +954,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
     /// <summary>Whether this node carries a Shipyard, read off the named capability list. Level 0
     /// does not count: an entry at zero is a capability the node does not have.</summary>
-    private static bool HasShipyard(WireNodeDetail detail)
+    internal static bool HasShipyard(WireNodeDetail detail)
     {
         WireAssetCapability[] caps = detail.Capabilities;
         if (caps == null) return false;
@@ -951,8 +981,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         for (int i = 0; i < caps.Length; i++)
         {
             if (i > 0) text.Append(", ");
-            text.Append(caps[i].Cap);
-            if (caps[i].Level > 1) text.Append(" x").Append(caps[i].Level);
+            text.Append(UiText.Capability(caps[i].Cap));
+            if (caps[i].Level > 1) text.Append(" level ").Append(caps[i].Level);
         }
         _installed.AppendText(text.ToString());
     }
@@ -974,7 +1004,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             for (int i = 0; i < ships.Length; i++)
             {
                 var row = new MyGuiControlTable.Row(ships[i]);
-                row.AddCell(new MyGuiControlTable.Cell(ships[i].PrefabId, null, ships[i].PrefabId));
+                row.AddCell(new MyGuiControlTable.Cell(UiText.Design(null, ships[i].PrefabId), null,
+                    "Design id " + ships[i].PrefabId));
                 row.AddCell(new MyGuiControlTable.Cell(ships[i].Ready.ToString()));
                 row.AddCell(new MyGuiControlTable.Cell(ships[i].ListedForSale > 0 ? ships[i].ListedForSale.ToString() : ""));
                 row.AddCell(new MyGuiControlTable.Cell(""));
@@ -1092,7 +1123,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
                 e.PeakQuantity > 0 && key != null ? "Largest amount asked for: " + Exact(key, e.PeakQuantity) : null));
             row.AddCell(new MyGuiControlTable.Cell(DemandText.ClassLabel(why, e.Kind), null, DemandText.ClassTooltip(why, e.Kind)));
             row.AddCell(new MyGuiControlTable.Cell(open));
-            row.AddCell(new MyGuiControlTable.Cell((e.Consumed ? "met " : "lapsed ") + ages[i], null,
+            row.AddCell(new MyGuiControlTable.Cell((e.Consumed ? "met " : "expired ") + ages[i], null,
                 DemandText.EndedTooltip(e.Consumed),
                 e.Consumed ? Produced : (Color?)null));
             row.AddCell(new MyGuiControlTable.Cell(""));
@@ -1104,7 +1135,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     {
         if (utcTicks <= 0) return "";
         TimeSpan age = DateTime.UtcNow - new DateTime(utcTicks, DateTimeKind.Utc);
-        return age.TotalSeconds < 1 ? "just now" : Duration(age);
+        return age.TotalSeconds < 1 ? "just now" : UiText.Duration((long)age.TotalSeconds);
     }
 
     // ---- History ------------------------------------------------------------------------------
@@ -1150,8 +1181,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
                 var row = new MyGuiControlTable.Row(span);
                 row.AddCell(new MyGuiControlTable.Cell(sign, null, span.IsOutput ? "Produced" : "Used up", tone));
                 row.AddCell(new MyGuiControlTable.Cell(ItemNames.Describe(span.Key), null,
-                    span.Key + "\n" + (span.IsOutput ? "Produced: " : "Used up: ") + Exact(span.Key, span.Quantity)));
-                row.AddCell(new MyGuiControlTable.Cell(span.RecipeId, null, span.RecipeId));
+                    (span.IsOutput ? "Produced: " : "Used up: ") + Exact(span.Key, span.Quantity)));
+                row.AddCell(new MyGuiControlTable.Cell(UiText.Spaced(span.RecipeId), null, "Recipe id " + span.RecipeId));
                 row.AddCell(new MyGuiControlTable.Cell(sign + Amount(span.Key, span.Quantity), null, null, tone));
                 row.AddCell(new MyGuiControlTable.Cell(ages[i], null, SpanTooltip(span)));
                 row.AddCell(new MyGuiControlTable.Cell(""));
@@ -1164,15 +1195,14 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private static string WindowLabel(int seconds)
     {
         if (seconds <= 0) return "recent past";
-        if (seconds % 60 == 0) return "last " + (seconds / 60) + (seconds == 60 ? " minute" : " minutes");
-        return "last " + seconds + " seconds";
+        return "last " + UiText.Duration(seconds);
     }
 
     private static string SpanTooltip(WireNodeProductionSpan span)
     {
         if (span.StartUtcTicks <= 0 || span.EndUtcTicks <= span.StartUtcTicks)
             return "One batch, " + Ago(span.EndUtcTicks) + ".";
-        return "Running for " + Duration(new TimeSpan(span.EndUtcTicks - span.StartUtcTicks))
+        return "Running for " + UiText.Duration((long)new TimeSpan(span.EndUtcTicks - span.StartUtcTicks).TotalSeconds)
                + ", last batch " + Ago(span.EndUtcTicks) + ".";
     }
 
@@ -1180,7 +1210,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     {
         if (utcTicks <= 0) return "";
         TimeSpan age = DateTime.UtcNow - new DateTime(utcTicks, DateTimeKind.Utc);
-        return age.TotalSeconds < 1 ? "just now" : Duration(age) + " ago";
+        return UiText.Ago((long)age.TotalSeconds);
     }
 
     // ---- Stock --------------------------------------------------------------------------------
@@ -1226,7 +1256,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
             var row = new MyGuiControlTable.Row(item);
             row.AddCell(new MyGuiControlTable.Cell(ItemNames.Describe(item.Key), null,
-                item.Key + "\nHeld: " + Exact(item.Key, item.Quantity)
+                "Held: " + Exact(item.Key, item.Quantity)
                 + (item.Target > 0 ? "\nKept back for this station's own needs: up to " + Exact(item.Key, item.Target) + "." : "")));
             row.AddCell(new MyGuiControlTable.Cell(Amount(item.Key, item.Quantity)));
             row.AddCell(new MyGuiControlTable.Cell(
@@ -1250,7 +1280,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             case WireStockKeptFor.Sales: return "steady sales";
             case WireStockKeptFor.GasFloor: return "gas reserve";
             case WireStockKeptFor.Floor: return "minimum";
-            case WireStockKeptFor.ListingCap: return "row cap";
+            case WireStockKeptFor.ListingCap: return "store limit";
             case WireStockKeptFor.NotTraded: return "not traded";
             case WireStockKeptFor.NoStore: return "no store";
             default: return "";
@@ -1265,16 +1295,16 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             case WireStockKeptFor.Owed:
                 return "Kept for the ship and install bills owed at this station: up to " + target + ".";
             case WireStockKeptFor.Use:
-                return "Kept for what this station uses itself — its production, and fuel for the hulls "
+                return "Kept for what this station uses itself: its production, and fuel for the ships "
                        + "that depart from it: up to " + target + ".";
             case WireStockKeptFor.Sales:
-                return "Kept so players buying here keep finding it on the shelf: it aims to hold " + target + ".";
+                return "Kept so players buying here keep finding it in the store: it aims to hold " + target + ".";
             case WireStockKeptFor.GasFloor:
                 return "Every station holding gas keeps at least " + target + " in reserve.";
             case WireStockKeptFor.Floor:
                 return "Something here wants this, so the station keeps at least " + target + ".";
             case WireStockKeptFor.ListingCap:
-                return "More than one store row may carry. The rest is offered as the row sells down.";
+                return "More than one Store line may offer at once. The rest is offered as the line sells down.";
             case WireStockKeptFor.NotTraded:
                 return "This station's store does not trade this item.";
             case WireStockKeptFor.NoStore:
@@ -1306,7 +1336,9 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     {
         if (_shipyard != null)
         {
-            _shipyard.Enabled = detail.Owned;
+            // The reason rides on the tooltip of the greyed button (FAC-571, audit PRD-20).
+            DisabledReason.Apply(_shipyard, detail.Owned, ShipyardTip,
+                "Only your own faction's stations have a shipyard you can open.");
             int queued = (detail.Builds == null ? 0 : detail.Builds.Length)
                          + (detail.Repairs == null ? 0 : detail.Repairs.Length);
             _shipyard.Text = detail.ShipyardPaused ? "Shipyard (paused)"
@@ -1326,9 +1358,19 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
                 : "Plant a real station on this claim, paying its cost from the faction treasury. "
                   + "Capabilities, a store and contracts all need one.");
         }
-        if (_hold != null) _hold.Enabled = detail.Owned;
-        // Offered only where the server quotes a price: an owned Habitat on a body with a pool.
-        if (_recruit != null) _recruit.Enabled = detail.Owned && detail.RecruitPrice > 0;
+        // The standing settings behind these two carry their state on the button, as the shipyard's
+        // pause does: whether a node is held or trading is otherwise visible only inside them.
+        if (_hold != null)
+        {
+            _hold.Enabled = detail.Owned;
+            _hold.Text = !detail.Owned ? "Hold..." : detail.HoldOptIn ? "Hold (on)" : "Hold (off)";
+        }
+        if (_trade != null)
+            _trade.Text = !detail.Owned ? "Trade..." : TradeButtonText(detail.TradeBuyOptIn, detail.TradeSellOptIn);
+        // Open on any owned station, priced or not: the Recruit window is where "no Habitat yet"
+        // and "nobody to recruit here" are explained, and its own buttons stay greyed until the
+        // server quotes a price. Greying this one hid both explanations exactly when they apply.
+        if (_recruit != null) _recruit.Enabled = detail.Owned && detail.HasStation;
         if (_trade != null) _trade.Enabled = detail.Owned;
         // A founded station as well as ownership: there is nothing to rebuild on a bare claim.
         // Feature-gated too, because a server may withhold the surface that rebuilds a live grid
@@ -1339,7 +1381,13 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         // reach: that is the server's own eligibility flag, it arrives with the order pick-list, and
         // a button disabled on a list that has not arrived yet is indistinguishable from a dead one.
         if (_mine != null)
-            _mine.Enabled = detail.Owned && StationMineComponent.Available;
+        {
+            UplinkComponent uplink = UplinkComponent.Instance;
+            DisabledReason.Apply(_mine, detail.Owned && StationMineComponent.Available, OrdersTip,
+                !detail.Owned
+                    ? "Only your own faction's stations take standing orders."
+                    : StatusText.NotOffered(uplink != null && uplink.Linked, "standing orders"));
+        }
         // Range as well as ownership: this is the one action on this window that is about where the
         // player is standing rather than about what their faction owns, and the server refuses it
         // from anywhere else.
@@ -1350,34 +1398,42 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         }
     }
 
-    private void RefreshStatus(NodeDetailComponent component, WireNodeDetail detail)
+    internal static string TradeButtonText(bool buy, bool sell)
     {
-        // A command's reply outranks the age line for as long as it is fresh: it is the only place
-        // a refusal is ever shown.
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
-               < NodeDetailComponent.CommandMessageSeconds)
-        {
-            _status.Text = OneLine(component.LastCommandMessage);
-            return;
-        }
+        if (buy && sell) return "Trade (buy, sell)";
+        if (buy) return "Trade (buy)";
+        if (sell) return "Trade (sell)";
+        return "Trade (off)";
+    }
 
-        int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        string summary;
-        if (!detail.Owned) summary = "Not your faction's territory";
-        else
+    /// <summary>The status line: a fresh reply, else why the window is empty, else the stock summary
+    /// and the snapshot's age. Its tooltip carries the whole reply and the replies before it
+    /// (FAC-571, audit STN-24): the line is one label and shows each reply for 12 s.</summary>
+    private void WriteStatus(NodeDetailComponent component)
+    {
+        if (_status == null) return;
+        DateTime now = DateTime.UtcNow;
+        int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            NodeDetailComponent.CommandMessageSeconds, _blocked,
+            _idleSummary + "   -   updated " + UiText.Ago(age));
+        _statusWriter.Write(_status, text, Right - Left, component.Replies);
+    }
+
+    private readonly StatusLine _line = new StatusLine();
+
+    private static string IdleSummary(WireNodeDetail detail)
+    {
+        if (!detail.Owned) return "Not your faction's node; its stock, ships and history are not shown";
+        WireNodeStockItem[] stock = detail.Stock ?? new WireNodeStockItem[0];
+        int held = 0, offered = 0;
+        for (int i = 0; i < stock.Length; i++)
         {
-            WireNodeStockItem[] stock = detail.Stock ?? new WireNodeStockItem[0];
-            int held = 0, offered = 0;
-            for (int i = 0; i < stock.Length; i++)
-            {
-                if (stock[i].Quantity <= 0) continue;
-                held++;
-                if (stock[i].ForSale > 0) offered++;
-            }
-            summary = detail.HasStore ? offered + " of " + held + " item(s) for sale" : held + " item(s), no store";
+            if (stock[i].Quantity <= 0) continue;
+            held++;
+            if (stock[i].ForSale > 0) offered++;
         }
-        _status.Text = summary + "   -   updated " + age + "s ago";
+        return detail.HasStore ? offered + " of " + held + " item(s) for sale" : held + " item(s), no store";
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -1406,21 +1462,12 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
     private static string Duration(TimeSpan span)
     {
-        if (span.TotalHours >= 1.0) return ((int)span.TotalHours) + "h " + span.Minutes + "m";
-        if (span.TotalMinutes >= 1.0) return ((int)span.TotalMinutes) + "m " + span.Seconds + "s";
-        return ((int)span.TotalSeconds) + "s";
+        return UiText.Duration((long)Math.Max(0, span.TotalSeconds));
     }
 
     private static string Percent(double fraction)
     {
         return (fraction * 100.0).ToString("0") + "%";
-    }
-
-    /// <summary>The runtime's replies are written for chat and can carry newlines; the status line
-    /// is a single <see cref="MyGuiControlLabel"/>.</summary>
-    private static string OneLine(string text)
-    {
-        return text.Replace("\r", " ").Replace("\n", " ").Trim();
     }
 
     private static string RelationLabel(byte relation)

@@ -30,6 +30,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     private MyGuiControlTable _table;
     private MyGuiControlMultilineText _detail;
     private MyGuiControlButton _cancel;
+    private MyGuiControlButton _showOnMap;
     private int _drawnRevision = -1;
     private string _selectedFocusId;
 
@@ -157,6 +158,21 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         };
         Controls.Add(_cancel);
 
+        // The target, on the map, where a new order is also placed (FAC-570, KM-19 / MAP-16).
+        _showOnMap = new MyGuiControlButton(
+            position: new Vector2(left + 0.17f, buttonTop),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: buttonSize,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Close this window and show the selected campaign's target on the map.",
+            text: new StringBuilder("Show on map"),
+            textScale: 0.7f,
+            onButtonClick: _ => ShowSelectedOnMap())
+        {
+            Enabled = false,
+        };
+        Controls.Add(_showOnMap);
+
         _status = new MyGuiControlLabel(
             new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
@@ -194,15 +210,15 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
         int mine = 0;
         for (int i = 0; i < component.Campaigns.Count; i++)
             if (component.Campaigns[i].PlayerIssued) mine++;
-        _heading.Text = "[" + component.FactionTag + "]  " + mine + "/" + component.Cap
-                        + " directives, " + component.Campaigns.Count + " campaigns";
+        _heading.Text = "[" + component.FactionTag + "]  " + component.Campaigns.Count + " campaign(s), "
+                        + mine + " of " + component.Cap + " you can start in use";
         RebuildRows(component);
         RefreshButtons();
         RefreshDetail(component);
@@ -218,21 +234,26 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         if (_status != null) _status.Text = message;
     }
 
+    /// <summary>Every snapshot rebuilds the rows; the scroll offset is put back
+    /// (<see cref="TableRows"/>) so a campaign below the fold stays in view.</summary>
     private void RebuildRows(CampaignsComponent component)
     {
-        _table.Clear();
-        for (int i = 0; i < component.Campaigns.Count; i++)
+        TableRows.PreservingScroll(_table, () =>
         {
-            WireCampaign c = component.Campaigns[i];
-            var row = new MyGuiControlTable.Row(c);
-            row.AddCell(new MyGuiControlTable.Cell(KindColumn(c)));
-            row.AddCell(new MyGuiControlTable.Cell(TargetColumn(c), null, TargetColumn(c)));
-            row.AddCell(new MyGuiControlTable.Cell(LastStrikeColumn(c)));
-            row.AddCell(new MyGuiControlTable.Cell(OutcomeColumn(c), null, OutcomeDetail(c)));
-            row.AddCell(new MyGuiControlTable.Cell(ExpiresColumn(c)));
-            _table.Add(row);
-        }
-        RestoreSelection();
+            _table.Clear();
+            for (int i = 0; i < component.Campaigns.Count; i++)
+            {
+                WireCampaign c = component.Campaigns[i];
+                var row = new MyGuiControlTable.Row(c);
+                row.AddCell(new MyGuiControlTable.Cell(KindColumn(c)));
+                row.AddCell(new MyGuiControlTable.Cell(TargetColumn(c), null, TargetColumn(c)));
+                row.AddCell(new MyGuiControlTable.Cell(LastStrikeColumn(c)));
+                row.AddCell(new MyGuiControlTable.Cell(OutcomeColumn(c), null, OutcomeDetail(c)));
+                row.AddCell(new MyGuiControlTable.Cell(ExpiresColumn(c)));
+                _table.Add(row);
+            }
+            RestoreSelection();
+        });
     }
 
     private void RestoreSelection()
@@ -251,28 +272,29 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
 
     internal static string KindColumn(WireCampaign c)
     {
-        string kind = c.Kind == 1 ? "Conquest" : c.Kind == 2 ? "Defend" : "Raid";
+        string kind = c.Kind == 1 ? "Conquer" : c.Kind == 2 ? "Defend" : "Raid";
         return c.PlayerIssued ? kind + " *" : kind;
     }
 
     private static string TargetColumn(WireCampaign c)
     {
         if (!string.IsNullOrEmpty(c.TargetNodeId))
-            return string.IsNullOrEmpty(c.TargetNodeName) ? c.TargetNodeId : c.TargetNodeName + "  (" + c.TargetNodeId + ")";
-        return string.IsNullOrEmpty(c.RegionKey) ? "-" : c.RegionKey;
+            return string.IsNullOrEmpty(c.TargetNodeName) ? PlaceNames.Of(c.TargetNodeId)
+                                                          : UiText.Place(c.TargetNodeName, c.TargetNodeId);
+        // A region-wide campaign has a region key, not a place a player can name; say what it is.
+        return string.IsNullOrEmpty(c.RegionKey) ? "-" : "a region of space";
     }
 
     private static string LastStrikeColumn(WireCampaign c)
     {
-        if (c.LastDispatchUtcTicks <= 0) return c.CandidateCount == 0 ? "no target" : "none yet";
+        if (c.LastDispatchUtcTicks <= 0) return c.CandidateCount == 0 ? "no target" : "not yet";
         return Ago(c.LastDispatchUtcTicks);
     }
 
     private static string Ago(long utcTicks)
     {
         double seconds = (DateTime.UtcNow - new DateTime(utcTicks, DateTimeKind.Utc)).TotalSeconds;
-        if (seconds < 0) seconds = 0;
-        return seconds < 120 ? ((int)seconds) + "s ago" : ((int)(seconds / 60)) + "m ago";
+        return UiText.Ago((long)Math.Max(0, seconds));
     }
 
     /// <summary>The verb for <see cref="WireCampaign.LastOutcome"/>. A defensive focus never
@@ -281,9 +303,9 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     {
         switch (outcome)
         {
-            case 1: return "refused";
-            case 2: return "intercepted";
-            case 3: return "struck";
+            case 1: return "not sent";
+            case 2: return "beaten off";
+            case 3: return "landed";
             default: return null;
         }
     }
@@ -304,13 +326,15 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         string verb = OutcomeVerb(c.LastOutcome);
         if (verb == null) return "Nothing has come back under this campaign yet.";
         var sb = new StringBuilder();
-        sb.Append(verb == "struck" ? "The strike landed." : "Outgunned.");
+        sb.Append(c.LastOutcome == 3 ? "The strike landed."
+                  : c.LastOutcome == 1 ? "Outgunned on paper, so no fleet was sent."
+                  : "The fleet was outgunned and beaten off.");
         if (c.LastOutcomeOpposedDps > 0)
-            sb.Append("\nAt ").Append(c.LastOutcomeRangeM).Append(" m: ")
-              .Append(c.LastOutcomeOwnDps).Append(" against ").Append(c.LastOutcomeOpposedDps).Append('.');
+            sb.Append("\nAt ").Append(UiText.Distance(c.LastOutcomeRangeM)).Append(": our damage per second ")
+              .Append(c.LastOutcomeOwnDps).Append(" against their ").Append(c.LastOutcomeOpposedDps).Append('.');
         if (c.LastOutcomeHullsTotal > 0)
             sb.Append("\nCommitted ").Append(c.LastOutcomeHullsTotal)
-              .Append(c.LastOutcomeHullsTotal == 1 ? " hull, lost " : " hulls, lost ")
+              .Append(c.LastOutcomeHullsTotal == 1 ? " ship, lost " : " ships, lost ")
               .Append(c.LastOutcomeHullsLost).Append('.');
         return sb.ToString();
     }
@@ -318,9 +342,9 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     private static string ExpiresColumn(WireCampaign c)
     {
         if (c.ExpiresUtcTicks <= 0) return "-";
-        double minutes = (new DateTime(c.ExpiresUtcTicks, DateTimeKind.Utc) - DateTime.UtcNow).TotalMinutes;
-        if (minutes <= 0) return "due";
-        return minutes < 90 ? "in " + ((int)minutes) + "m" : "in " + ((int)(minutes / 60)) + "h";
+        double seconds = (new DateTime(c.ExpiresUtcTicks, DateTimeKind.Utc) - DateTime.UtcNow).TotalSeconds;
+        if (seconds <= 0) return "due";
+        return UiText.In((long)seconds);
     }
 
     private WireCampaign? Selected()
@@ -343,6 +367,16 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     {
         WireCampaign? selected = Selected();
         if (_cancel != null) _cancel.Enabled = selected.HasValue && selected.Value.PlayerIssued;
+        if (_showOnMap != null)
+            _showOnMap.Enabled = selected.HasValue && !string.IsNullOrEmpty(selected.Value.TargetNodeId)
+                                 && Map.MapLinks.Available;
+    }
+
+    private void ShowSelectedOnMap()
+    {
+        WireCampaign? selected = Selected();
+        if (!selected.HasValue || string.IsNullOrEmpty(selected.Value.TargetNodeId)) return;
+        Map.MapLinks.ShowNode(selected.Value.TargetNodeId, null, selected.Value.TargetNodeName, this);
     }
 
     private void OnCancelClicked(MyGuiControlButton button)
@@ -350,7 +384,14 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         WireCampaign? selected = Selected();
         CampaignsComponent component = CampaignsComponent.Instance;
         if (component == null || !selected.HasValue || !selected.Value.PlayerIssued) return;
-        component.SendCancel(selected.Value.FocusId);
+        WireCampaign c = selected.Value;
+        string focusId = c.FocusId;
+        Confirm.Ask("Cancel " + ConfirmText.CampaignKindName(c.Kind),
+            ConfirmText.CancelCampaignBody(c.Kind, TargetColumn(c)), "Cancel it", delegate
+            {
+                CampaignsComponent current = CampaignsComponent.Instance;
+                if (current != null) current.SendCancel(focusId);
+            });
     }
 
     private void RefreshDetail(CampaignsComponent component)
@@ -361,9 +402,10 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         if (!selected.HasValue)
         {
             _detail.AppendText(component.Campaigns.Count == 0
-                ? "No campaigns.\n\nOpen the map, select a station your faction does not own, and "
-                  + "choose Raid or Conquer. Your faction's combat hulls will be sent against it "
-                  + "whenever it can afford a strike."
+                ? "No campaigns.\n\nOpen the map (M) and select a node. On one your faction does "
+                  + "not own, choose Raid or Conquer: your faction's combat ships will be sent against "
+                  + "it whenever it can afford a strike. On one of your own, choose Defend: your "
+                  + "faction keeps a patrol circuit over it and your nodes near it."
                 : "Select a campaign. Rows marked * are yours to cancel.");
         }
         else
@@ -373,61 +415,63 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         if (!string.IsNullOrEmpty(component.LastCommandMessage)
             && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds < CampaignsComponent.CommandMessageSeconds)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
+            _status.Text = OneLine(PlaceNames.InText(component.LastCommandMessage));
             return;
         }
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = "Raid " + component.RaidCost + " / Conquer " + component.ConquerCost
-                       + " per strike   -   updated " + age + "s ago";
+        _status.Text = "Each strike costs: raid " + UiText.Credits(component.RaidCost) + ", conquer "
+                       + UiText.Credits(component.ConquerCost) + "   -   updated " + UiText.Ago(age);
     }
 
     private void WriteDetail(WireCampaign c, CampaignsComponent component)
     {
-        AppendLine(KindColumn(c) + "  " + c.FocusId);
+        AppendLine(KindColumn(c) + " campaign");
         AppendLine("");
         AppendLine("Target: " + TargetColumn(c));
-        AppendLine("Staging from: " + c.StagingNodeId);
-        AppendLine("Cause: " + CauseName(c.Cause));
-        AppendLine((c.Kind == 2 ? "Stations on the circuit: " : "Targets ranked: ") + c.CandidateCount);
+        if (!string.IsNullOrEmpty(c.StagingNodeId))
+            AppendLine("Ships gather at: " + PlaceNames.Of(c.StagingNodeId));
+        AppendLine("Why: " + CauseName(c.Cause));
+        AppendLine((c.Kind == 2 ? "Nodes on the patrol circuit: " : "Possible targets: ") + c.CandidateCount);
         AppendLine((c.Kind == 2 ? "Last patrol: " : "Last attempt: ") + LastStrikeColumn(c));
         if (OutcomeVerb(c.LastOutcome) != null)
         {
             AppendLine("Outcome: " + OutcomeColumn(c));
             if (c.LastOutcomeOpposedDps > 0)
-                AppendLine("  Decided at " + c.LastOutcomeRangeM + " m: " + c.LastOutcomeOwnDps
-                           + " against " + c.LastOutcomeOpposedDps
+                AppendLine("  Decided at " + UiText.Distance(c.LastOutcomeRangeM) + ": our damage per second "
+                           + c.LastOutcomeOwnDps + " against their " + c.LastOutcomeOpposedDps
                            + (c.LastOutcome == 1
-                                  ? " -- no fleet was sent."
-                                  : " -- the reach that beat it."));
+                                  ? ", so no fleet was sent."
+                                  : ", the range at which they out-gunned us."));
             if (c.LastOutcomeHullsTotal > 0)
-                AppendLine("  Committed " + c.LastOutcomeHullsTotal + " hulls, lost " + c.LastOutcomeHullsLost + ".");
+                AppendLine("  Sent " + c.LastOutcomeHullsTotal + " ships, lost " + c.LastOutcomeHullsLost + ".");
         }
         AppendLine("Expires: " + ExpiresColumn(c));
         AppendLine("");
         if (c.Kind == 2)
-            AppendLine("A defensive focus keeps a patrol circuit over the station at its centre and "
-                       + "your stations near it. A patrol that finds a station under threat stays to "
+            AppendLine("A defend campaign keeps a patrol circuit over the node at its centre and "
+                       + "your nodes near it. A patrol that finds a node under threat stays to "
                        + "defend it. Each circuit costs the faction's patrol cost.");
         else if (c.Kind == 1)
-            AppendLine("A conquest raids the target while it is still firmly held and sends a Conquer "
-                       + "fleet once its hold is low enough. It closes when the ground is taken. Each "
-                       + "strike costs " + component.ConquerCost + " (conquer) or " + component.RaidCost + " (raid).");
+            AppendLine("A conquer campaign raids the target while its owner still holds it firmly, and sends a "
+                       + "conquer fleet once the owner's hold is low enough. It ends when the node is taken. Each "
+                       + "strike costs " + UiText.Credits(component.ConquerCost) + " (conquer) or "
+                       + UiText.Credits(component.RaidCost) + " (raid).");
         else
-            AppendLine("A raid campaign keeps striking the target for loot and to wear its hold down. "
-                       + "Each strike costs " + component.RaidCost + ".");
+            AppendLine("A raid campaign keeps striking the target for loot, and to wear down its owner's hold. "
+                       + "Each strike costs " + UiText.Credits(component.RaidCost) + ".");
         if (!c.PlayerIssued)
-            AppendLine("\nNominated by the faction's own brain; not yours to cancel.");
+            AppendLine("\nStarted by your faction itself, not by a player, so it cannot be cancelled here.");
     }
 
     private static string CauseName(byte cause)
     {
         switch (cause)
         {
-            case 0: return "predation";
-            case 1: return "grudge";
-            case 2: return "retaliation";
-            case 3: return "terror";
-            case 4: return "your order";
+            case 0: return "a weak, valuable neighbour";
+            case 1: return "its owner broke a treaty";
+            case 2: return "its owner attacked us";
+            case 3: return "a campaign of terror";
+            case 4: return "started by a player";
             default: return "unknown";
         }
     }

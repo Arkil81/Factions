@@ -224,7 +224,7 @@ namespace Factions.Core
         {
             if (n == null || t == null || !PlayerSiege.HasStationSiege(n)) return null;
             string key = PanelKey(n.Id);
-            string at = n.Id + " (" + Owner(n) + ")";
+            string at = Name(n) + " (" + Owner(n) + ")";
 
             switch (PlayerSiege.StateOf(n, now))
             {
@@ -271,7 +271,7 @@ namespace Factions.Core
         public static StatusPanelItem PresencePanel(SpatialNode n, FactionTuning t, DateTime now)
         {
             if (n == null || t == null || !PlayerSiege.IsPresenceRaid(n)) return null;
-            return RaidedPanel(n, t, now, PanelKey(n.Id), "OCCUPYING  " + n.Id + " (" + Owner(n) + ")",
+            return RaidedPanel(n, t, now, PanelKey(n.Id), "OCCUPYING  " + Name(n) + " (" + Owner(n) + ")",
                                PresenceHoldKm(t), true);
         }
 
@@ -289,7 +289,7 @@ namespace Factions.Core
 
             if (holdMet && timeMet)
                 return new StatusPanelItem(key, StatusPanelTone.Ready)
-                    .Add("READY  " + n.Id + " (" + Owner(n) + ")")
+                    .Add("READY  " + Name(n) + " (" + Owner(n) + ")")
                     .Add("reply \"yes\" in chat to take the node")
                     .Add("stay within " + Km(stayKm));
 
@@ -341,12 +341,19 @@ namespace Factions.Core
 
         private static string Where(SpatialNode n)
         {
-            return Owner(n) + "'s station at " + n.Id;
+            return Owner(n) + "'s station at " + Name(n);
         }
 
         private static string Ground(SpatialNode n)
         {
-            return Owner(n) + "'s ground at " + n.Id;
+            return Owner(n) + "'s ground at " + Name(n);
+        }
+
+        /// <summary>The node's own name; its id only when it has none, the id being the one handle
+        /// left to a player then (client UI audit HUD-23).</summary>
+        private static string Name(SpatialNode n)
+        {
+            return string.IsNullOrEmpty(n.DisplayName) || n.DisplayName == n.Id ? n.Id : n.DisplayName;
         }
 
         private static string Owner(SpatialNode n)

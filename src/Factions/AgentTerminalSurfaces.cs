@@ -71,7 +71,7 @@ namespace Factions
             AgentCaptures captures = _plugin.AgentCaptures;
             string message = ScanNotCarried;
             if (captures != null && captures.StationScan(steamId, terminalEntityId, scope, name, out message)) return;
-            _uplink.Send(steamId, FactionsWire.WriteStationRefitCommandResult(false, message ?? ""));
+            _uplink.Send(steamId, FactionsWire.WriteStationRefitCommandResult(false, UiText.GuiReply(message ?? "")));
         }
     }
 }

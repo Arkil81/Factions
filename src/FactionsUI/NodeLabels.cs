@@ -34,13 +34,10 @@ internal static class NodeLabels
         return ageSeconds > 0 ? text + ", " + Age(ageSeconds) : text;
     }
 
-    /// <summary>"just now", "12 min ago", "5 h ago", "3 d ago".</summary>
+    /// <summary>"just now", "12 min ago", "5 h ago", "3 d ago": <see cref="Factions.Wire.UiText.Ago"/>.</summary>
     public static string Age(int seconds)
     {
-        if (seconds < 60) return "just now";
-        if (seconds < 3600) return (seconds / 60) + " min ago";
-        if (seconds < 86400) return (seconds / 3600) + " h ago";
-        return (seconds / 86400) + " d ago";
+        return Factions.Wire.UiText.Ago(seconds);
     }
 
     /// <summary>The map label for a station the viewer has not identified: how developed it looks,
@@ -130,19 +127,13 @@ internal static class NodeLabels
         Capability.FoodProcessor, Capability.Farm, Capability.Habitat, Capability.SensorArray,
     };
 
-    private static readonly string[] BySignificanceLabel =
-    {
-        "Shipyard", "Prototech forge", "Prototech refinery", "Refinery II",
-        "Manufactory II", "Refinery", "Manufactory", "Fuel depot",
-        "Food processor", "Farm", "Habitat", "Sensor array",
-    };
 
     /// <summary>The most significant capability in a bitmask, or null for none.</summary>
     private static string DescribeCapabilities(ushort mask)
     {
         var m = (Capability)mask;
         for (int i = 0; i < BySignificance.Length; i++)
-            if ((m & BySignificance[i]) != 0) return BySignificanceLabel[i];
+            if ((m & BySignificance[i]) != 0) return Factions.Wire.UiText.Capability(BySignificance[i].ToString());
         return null;
     }
 
@@ -158,25 +149,11 @@ internal static class NodeLabels
             string wanted = BySignificance[i].ToString();
             for (int j = 0; j < names.Length; j++)
                 if (string.Equals(names[j], wanted, StringComparison.OrdinalIgnoreCase))
-                    return BySignificanceLabel[i];
+                    return Factions.Wire.UiText.Capability(wanted);
         }
-        return Spaced(names[0]);   // unknown to this client, but real -- show it
+        return Factions.Wire.UiText.Capability(names[0]);   // unknown to this client, but real -- show it
     }
 
-    /// <summary>"ManufactoryII" -> "Manufactory II". The server sends enum names; a player reads
-    /// prose.</summary>
-    private static string Spaced(string enumName)
-    {
-        if (string.IsNullOrEmpty(enumName)) return enumName;
-        var sb = new StringBuilder(enumName.Length + 2);
-        for (int i = 0; i < enumName.Length; i++)
-        {
-            char c = enumName[i];
-            if (i > 0 && char.IsUpper(c) && !char.IsUpper(enumName[i - 1])) sb.Append(' ');
-            sb.Append(c);
-        }
-        return sb.ToString();
-    }
 
     /// <summary>
     /// The marker texture for a node. Ore first, because the ore is why a player goes there.

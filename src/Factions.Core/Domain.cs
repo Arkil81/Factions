@@ -468,6 +468,11 @@ namespace Factions.Core
         /// <see cref="FactionTuning.RaidZoneSiegeDwellSeconds"/> held, charged at the start of each
         /// interval. Cleared when the raid lapses.</summary>
         public DateTime PlayerPresenceStripUtc;
+        /// <summary>The pool this node's siege runs on when it is a player station's shield against an
+        /// NPC raid (<see cref="StationShield"/>); 0 means the ordinary
+        /// <see cref="FactionTuning.RaidZoneIntegrityPool"/>. Set when the raid's siege starts and
+        /// cleared with the siege, so a siege keeps the pool it began on.</summary>
+        public double ZoneShieldPool;
         /// <summary>Hold strips this presence raid has charged, the opening one included: the clock
         /// the owner's answer to an occupation runs on (<see cref="Occupation"/>). Not persisted: the
         /// attacker is held in host memory only, so a restarted server lapses the raid anyway.
@@ -488,6 +493,11 @@ namespace Factions.Core
         public double ShipActivityCredits;
         public DateTime ShipActivityAtUtc;
         public DateTime AbandonedUtc;         // sim-clock of the transfer to NeutralFaction.Tag (Withdraw or decay expiry); DateTime.MinValue = never abandoned. See WorldModel.GetExpiredUnknNodeIds/FactionTuning.UnknGraceDuration.
+        /// <summary>When this node last changed hands: founded, claimed, captured or restored. Default
+        /// means never stamped -- every NPC node that existed before FAC-564, which carries no grace.
+        /// A node owned for less than <see cref="FactionTuning.NodeRaidGraceMinutes"/> is not raided
+        /// or conquered (<see cref="NodeRaidGuard"/>). Persisted, omitted when default.</summary>
+        public DateTime OwnedSinceUtc;
 
         // ---- DemandHistory / neglect clocks (docs/material-vectors.md's DemandHistory addendum) ---
         /// <summary>Sim-clock of the last Haul convoy dispatched FROM this node (set by
@@ -525,6 +535,16 @@ namespace Factions.Core
         /// capability installation. Production/trade/operations should not consume this stock; a
         /// successful Develop action consumes it before falling back to routable inventory.</summary>
         public readonly Dictionary<string, long> ReservedInventory = new Dictionary<string, long>();
+
+        /// <summary>Goods this station makes for players only, sold through its store and seen by
+        /// nothing else in the economy (<see cref="StoreOnlyStock"/>). Beside <see cref="Inventory"/>
+        /// for the same reason <see cref="Workers"/> is: nothing that walks every stock key can haul,
+        /// net, price, loot or eat it.</summary>
+        public readonly Dictionary<string, long> StoreOnlyStock = new Dictionary<string, long>(StringComparer.Ordinal);
+
+        /// <summary>When <see cref="StoreOnlyStock"/> was last minted. Not persisted: the first pass
+        /// after a load stamps it, so downtime mints nothing.</summary>
+        public DateTime StoreOnlyStockAtUtc;
 
         // ---- workers (docs/food-and-population.md, FAC-493) -------------------------------------
         /// <summary>People living at this node. Not inventory: they are not freight, not for sale and
@@ -1314,6 +1334,15 @@ namespace Factions.Core
         /// Engage leg resolves with no effect and no loot, and it is not duelled on the way out.
         /// Persisted (null omitted) so a restart mid-retreat does not turn it back into an attack.</summary>
         public string RetreatReason;
+        /// <summary>The <see cref="PlayerSite.SiteId"/> a raid on a player base is aimed at, or null for
+        /// every other fleet (docs/player-base-raids.md §4). A site raid has no target node: it flies to
+        /// <see cref="TargetPosKm"/>, dwells there on an Engage stop, and applies no node effect.
+        /// Persisted, null omitted.</summary>
+        public string TargetSiteId;
+        /// <summary>The site's <see cref="PlayerSite.DefenceDps"/> when the raid was dispatched, so its
+        /// outcome can compare it with what is sensed after. Zero for every other fleet. Persisted,
+        /// zero omitted.</summary>
+        public double TargetSiteDps;
         /// <summary>Mixed-role Raid/Retaliate/Conquer squadron composition — the prefab ID of each
         /// individual ship making up <see cref="ShipPrefabId"/>/<see cref="ConvoySize"/>'s aggregate.
         /// Ship stock isn't role-bucketed (see <see cref="SpatialNode.ShipStock"/>/<see
@@ -2266,6 +2295,22 @@ namespace Factions.Core
         /// retargeting — so it is deliberately a fact the brain could consult rather than one it
         /// does.</para></summary>
         public readonly List<PlayerContact> SensedPlayers = new List<PlayerContact>();
+
+        /// <summary>Static player grids this faction has sensed, clustered by owner and remembered for
+        /// <see cref="FactionTuning.PlayerSiteMemoryHours"/> (<see cref="PlayerSiteBook.Observe"/>).
+        /// Persisted, unlike <see cref="SensedPlayers"/>: a base does not move. Nothing decides on it
+        /// yet (docs/player-base-raids.md, slice 1).</summary>
+        public readonly List<PlayerSite> PlayerSites = new List<PlayerSite>();
+
+        /// <summary>What players did to this faction, by owner key (<see cref="FightLedger.RecordPlayerAct"/>),
+        /// at most <see cref="FactionTuning.PlayerActCap"/>. Persisted. Nothing decides on it yet
+        /// (docs/player-base-raids.md, slice 2).</summary>
+        public readonly List<PlayerAct> PlayerActs = new List<PlayerAct>();
+
+        /// <summary>The armed player ships this faction has sensed, per owner key, inside
+        /// <see cref="FactionTuning.PlayerForceWindowHours"/> (<see cref="PlayerForceBook.Observe"/>).
+        /// Persisted. Read by the shipyard's player threat (docs/player-base-raids.md §5).</summary>
+        public readonly List<PlayerForce> PlayerForces = new List<PlayerForce>();
         public readonly Dictionary<ActionKind, DateTime> Cooldowns = new Dictionary<ActionKind, DateTime>();
         public readonly Dictionary<ActionKind, double> ActionRepetition = new Dictionary<ActionKind, double>();
         // Per-partner destination cooldowns for Trade: partnerTag -> next-allowed-dispatch time.
@@ -2349,6 +2394,11 @@ namespace Factions.Core
         /// stay visible for. See <see cref="FactionLifecycle.IsAutonomyDisabled"/> for the gate this
         /// flag feeds — go through that predicate, not this field directly, at any new call site.</summary>
         public bool IsPlayerFaction;
+        /// <summary>When a Raid or Conquer last landed on one of this faction's nodes, any attacker.
+        /// Written only for a player faction; read by <see cref="NodeRaidGuard"/> against
+        /// <see cref="FactionTuning.NodeRaidOwnerGapMinutes"/>. Retaliation neither writes nor reads
+        /// it. Persisted, omitted when default.</summary>
+        public DateTime LastNodeAttackLandedUtc;
         /// <summary>Magnate-tier opt-in: capabilities this player faction has explicitly enabled
         /// <see cref="ProductionManager"/>'s proactive investment-request/reservation behavior for
         /// (see docs/economy-territory.md → "Player-faction claiming"). Empty by default — a player
@@ -2962,6 +3012,10 @@ namespace Factions.Core
         }
         public DateTime CentralBankSupportCooldownUntilUtc; // > UtcNow while central-bank rescue lending is cooling down
         public DateTime CentralBankGrantCooldownUntilUtc;   // > UtcNow while central-bank grants are cooling down
+        /// <summary>Until when this faction refuses to sell another node to a player faction
+        /// (<see cref="FactionTuning.NodeSaleCooldownHours"/>, stamped by <see cref="WorldModel.SellNode"/>).
+        /// Persisted; default = no sale yet.</summary>
+        public DateTime NodeSaleCooldownUntilUtc;
         public long CentralBankSupportDebt;   // rescue-loan principal still outstanding; tracked separately from legacy punitive debt
         /// <summary>EMA of real, non-debt income (central-bank grants, asset-purchase proceeds, trade
         /// settlement proceeds, raid loot) sampled once per AccrueIncome pass. Gates new support-loan
@@ -2996,6 +3050,11 @@ namespace Factions.Core
         /// <c>FactionBrain.ComputePerceivedThreatBonus</c>, same as <see cref="ReinforcePriority"/>/
         /// <see cref="TradePriority"/> — brain writes, FleetManager reads, never persisted.</summary>
         public readonly Dictionary<string, double> PerceivedThreatBonusByNode = new Dictionary<string, double>();
+        /// <summary>When the offensive commit gate last refused a squadron of ours at each node — the
+        /// gate's whole answer, guard response and brackets included, remembered so nomination and the
+        /// manager's pick stop re-drawing a node it just refused (<see cref="RaidReach"/>). Never
+        /// persisted: a restart costs one refusal per node.</summary>
+        public readonly Dictionary<string, DateTime> RaidRefusedUtc = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
         /// <summary>General "we want a stronger fleet" floor, 0..1. Raised by either firing mode of
         /// ActionKind.Muster (Security-driven untargeted, or Rivalry-driven targeted — a targeted
@@ -3812,6 +3871,80 @@ namespace Factions.Core
         /// what it buys is that routes get surveyed as a side effect of traffic.</summary>
         public double SensorFleetRangeKm = 15.0;
 
+        /// <summary>Static player grids within this many metres of each other, under one owner, are one
+        /// site (docs/player-base-raids.md §1).</summary>
+        public double PlayerSiteClusterRadiusM = 1000.0;
+        /// <summary>A sensed site grid not sensed again within this many hours is forgotten; a site with
+        /// no grid left is dropped.</summary>
+        public double PlayerSiteMemoryHours = 168.0;
+        /// <summary>Most sites a faction remembers; the least recently sensed go first.</summary>
+        public int PlayerSiteCap = 32;
+        /// <summary>Most grids one site remembers; the least recently sensed go first.</summary>
+        public int PlayerSiteGridCap = 64;
+        /// <summary>Most player acts a faction remembers (<see cref="FactionState.PlayerActs"/>); the
+        /// least recent go first. Repeats of one act fold into one record.</summary>
+        public int PlayerActCap = 32;
+        /// <summary>An armed player ship not sensed again within this many hours stops counting toward
+        /// its owner's force (<see cref="FactionState.PlayerForces"/>); an owner with none left is
+        /// forgotten. The decay of the player threat the shipyard builds against.</summary>
+        public double PlayerForceWindowHours = 24.0;
+        /// <summary>Most owners' forces a faction remembers; the least recently sensed go first.</summary>
+        public int PlayerForceCap = 32;
+        /// <summary>Most ships one owner's force remembers; the weakest go first.</summary>
+        public int PlayerForceGridCap = 64;
+
+        /// <summary>How long after dispatching a raid on a player site the same faction may raid that
+        /// site again (docs/player-base-raids.md §3). Measured from dispatch, and on top of the rule
+        /// that one site carries one raid at a time. 24 h (operator, 2026-11-30, FAC-562; was 60 min,
+        /// changed through the TuneVersion gate).</summary>
+        public double SiteRaidCooldownMinutes = 1440.0;
+
+        /// <summary>How long after a faction first senses a player site before it may raid it the first
+        /// time, minutes (operator, 2026-11-29: a new base is given time to arm). Measured from that
+        /// faction's <see cref="PlayerSite.FirstSensedUtc"/>; once a site has been raided,
+        /// <see cref="SiteRaidCooldownMinutes"/> governs instead. 0 turns the grace off. 7 days (operator,
+        /// 2026-11-30, FAC-562; was 60 min, changed through the TuneVersion gate).</summary>
+        public double SiteRaidGraceMinutes = 10080.0;
+
+        /// <summary>How long after any faction raids one of a player's sites before any faction may
+        /// raid any of that owner's sites again, minutes (operator, 2026-11-29, after one owner's two
+        /// sites were raided half an hour apart). Read from the newest <see cref="PlayerSite.LastRaidUtc"/>
+        /// across every faction (<see cref="SiteRaids.OwnerLastRaids"/>); refused <c>owner_gap</c>.
+        /// 0 turns it off. 12 h (operator, 2026-11-30, FAC-562; was 60 min, changed through the
+        /// TuneVersion gate).</summary>
+        public double SiteRaidOwnerGapMinutes = 720.0;
+
+        /// <summary>How long after a node changes hands (<see cref="SpatialNode.OwnedSinceUtc"/>) before
+        /// any faction may raid, retaliate on or conquer it, minutes. Every owner, NPC and player alike:
+        /// a new node gets time to muster. 0 turns it off. 1 day (operator, 2026-11-30, FAC-564).</summary>
+        public double NodeRaidGraceMinutes = 1440.0;
+
+        /// <summary>How long after a Raid or Conquer lands on any node of a player faction before any
+        /// faction may send another Raid or Conquer at any of that faction's nodes, minutes
+        /// (<see cref="FactionState.LastNodeAttackLandedUtc"/>). While one is in flight at that faction
+        /// none other is sent either. Retaliation is exempt: the player started that fight. A Conquer
+        /// runs its own siege cycles, so a strong enough attacker still takes a node in one sortie.
+        /// 0 turns it off. 12 h (operator, 2026-11-30, FAC-564).</summary>
+        public double NodeRaidOwnerGapMinutes = 720.0;
+
+        /// <summary>The least SE book value (<see cref="PlayerSite.Value"/>) a player site must hold to be
+        /// raided; below it the site is refused <c>low_value</c> (operator, 2026-11-30, FAC-562: fledgling
+        /// bases on production read 12M–92M). A site with no guns is refused <c>unarmed</c> whatever its
+        /// value. 0 turns the floor off. Inline default: a new key needs no TuneVersion.</summary>
+        public long SiteRaidMinValue = 250000000L;
+
+        /// <summary>The least warning a site's owner gets before raiders arrive, minutes (operator,
+        /// 2026-11-29: a raid from a nearby station gave a minute). A raid whose flight is shorter
+        /// musters at its origin for the difference first; the owner is told when it begins. 0 turns
+        /// the muster off. Inline default: a new key needs no TuneVersion.</summary>
+        public double SiteRaidMinWarningMinutes = 10.0;
+
+        /// <summary>Factions that raid a player site whatever SE's relation to its owner (operator,
+        /// 2026-11-29). Every other faction raids only an owner SE rates Enemies, because that is the
+        /// relation its hulls fire on; one of these that raids an owner it is not yet Enemies with
+        /// sets that owner's reputation into the hostile band at dispatch.</summary>
+        public string[] SiteRaidAnyRelationTags = { "SPRT", "FCTM" };
+
         /// <summary>How far a ship's radio reaches with no antenna aboard (FAC-419, docs/atc-voice.md):
         /// a player seated at a ship's controls hears a station's callouts and a pilot's calls inside
         /// it. Antennas raise it (<see cref="RadioPath.StationRangeKm"/>). Also the reference the
@@ -4188,6 +4321,14 @@ namespace Factions.Core
         /// half the wall-clock time a single miner can occupy it. Values above 1.0 make the rest
         /// longer than the dwell.</para></summary>
         public double MineCooldownMultiplier = 1.0;
+        /// <summary>Extraction fee, as a fraction of the extracted ore's base value, that a deposit's
+        /// owner charges a faction it stands at <see cref="HostileRelationThreshold"/> toward
+        /// (<see cref="ForeignMining.FeeRate"/>). Below that standing the deposit is closed.</summary>
+        public double ForeignMineFeeAtHostile = 0.5;
+        /// <summary>The fee at or above <see cref="AllyRelationThreshold"/>; standings between the two
+        /// thresholds are charged on a straight line between this and
+        /// <see cref="ForeignMineFeeAtHostile"/>.</summary>
+        public double ForeignMineFeeAtAlly = 0.1;
         /// <summary>Superseded -- no longer read anywhere. Originally calibrated a liters/second
         /// extraction rate derived from a drill block's real <c>CutOutRadius</c>/<c>Speed</c>
         /// (scanned at session load); dropped when decompiled SE source (`MyShipDrill.cs`) showed
@@ -5287,14 +5428,16 @@ namespace Factions.Core
             return schedule.MinsAtKm(coveredKm);
         }
         public double ObservationRadiusKm;       // player proximity radius that triggers MES materialisation
-        /// <summary>Within this distance of a player a fleet spawns whatever holds it back: the load
-        /// governor, the traffic presence budget and the station queue. Under any of those the
+        /// <summary>Within this distance of a player who is going after it (<see cref="ChaseIntent"/>) a
+        /// fleet spawns whatever holds it back: the load governor, the traffic presence budget and the
+        /// station queue. Under any of those the
         /// trigger radius shrinks from <see cref="ObservationRadiusKm"/> to this one rather than the
         /// spawn being refused outright, so a player who closes in still gets the ship. 3 km is the
         /// sync distance; the spawn also goes to the head of the spawn queue. 0 turns it off.
         /// (Inline default: a missing JSON key must not zero it; new key, so no TuneVersion bump.)</summary>
         public double ForceSpawnRadiusKm = 3.0;
-        /// <summary>How far from the nearest player a fleet starts braking (<see cref="ChaseBrake"/>):
+        /// <summary>How far from a player closing on it (<see cref="ChaseIntent"/>) a fleet starts
+        /// braking (<see cref="ChaseBrake"/>):
         /// cruise speed here, falling at a constant deceleration to
         /// <see cref="ChaseBrakeFloorKmPerMin"/> at <see cref="ObservationRadiusKm"/>. 0 turns the brake
         /// off. (Inline default; new key, so no TuneVersion bump.)</summary>
@@ -5305,6 +5448,20 @@ namespace Factions.Core
         /// session load from SE and also caps every leg in gravity. 0 falls back to that.
         /// (Inline default; new key, so no TuneVersion bump.)</summary>
         public double ChaseBrakeFloorKmPerMin = 25.0;
+        /// <summary>How fast a player must be moving towards a fleet, m/s, to count as going after it
+        /// (<see cref="ChaseIntent"/>): only then does the fleet brake, and only then does
+        /// <see cref="ForceSpawnRadiusKm"/> spawn it past the budget. A parked or drifting player
+        /// draws nothing in. (Inline default; new key, so no TuneVersion bump.)</summary>
+        public double ChaseIntentMinMps = 20.0;
+        /// <summary>The half-angle, in degrees, around the player's heading that a fleet must lie in for
+        /// the player to be closing on it. Wide enough for a pilot leading a crossing target; a player
+        /// crossing a lane has most of its traffic outside it. 0 or 180 accepts any bearing.
+        /// (Inline default; new key, so no TuneVersion bump.)</summary>
+        public double ChaseIntentConeDeg = 45.0;
+        /// <summary>How long a fleet stays chased after a player was last seen closing on it, seconds,
+        /// so a wobble in the chase does not release the brake. (Inline default; new key, so no
+        /// TuneVersion bump.)</summary>
+        public double ChaseIntentGraceSeconds = 20.0;
         public TimeSpan GuardDuration; // how long a guard actively defends after arrival
 
         // ---- native flight controller (terminal approach) --------------------------------------
@@ -5953,6 +6110,10 @@ namespace Factions.Core
         /// <summary>How long the pool may sit at full before the siege is abandoned. Any fresh
         /// damage clears it; expiry resets the siege dwell to zero and the attacker starts over.</summary>
         public double RaidZoneRaidLapseSeconds = 30.0;
+        /// <summary>How long a siege is held as it stands while the cluster member its attacker was
+        /// last reported on is silent. A silent member's players are unknown rather than absent;
+        /// past this the member is treated as gone and the siege runs on absence again.</summary>
+        public double SiegeSilentAgentHoldSeconds = 180.0;
         /// <summary>How long the pool must be held below full before the zone can drop. Mirrors
         /// <see cref="RaidDwellSeconds"/> by design -- breaking a safe zone should cost a player the
         /// same time an NPC raid spends holding station -- but is deliberately its OWN key rather
@@ -5962,6 +6123,21 @@ namespace Factions.Core
         /// <summary>Block damage a player must do to a station for the raid to succeed. The other
         /// route is powering the station down; either alone is enough.</summary>
         public double PlayerRaidBlockDamageForSuccess = 20000.0;
+
+        // ---- a player station's shield against NPC raid fire (FAC-563) -----------------------------
+        /// <summary>The pool an NPC raid has to empty before a PLAYER faction's station zone drops.
+        /// Raid fire is absorbed by the zone and charged here; while the pool holds, the zone stays
+        /// up and the raid's resolutions take nothing. 0 puts player stations back on
+        /// <see cref="RaidZoneIntegrityPool"/> and the raid's landing knocks the zone down as before.
+        /// Sized against FAC-563's Srr raid: six hulls put 9.26M into the zone over one dwell.</summary>
+        public double RaidZonePlayerShieldPool = 15000000.0;
+        /// <summary>Empty-to-full regeneration time of <see cref="RaidZonePlayerShieldPool"/>. Slow on
+        /// purpose: a raid whose absorbed fire does not beat the regeneration never breaks it.</summary>
+        public double RaidZonePlayerShieldRegenSeconds = 3600.0;
+        /// <summary>The share of a raid's nominal DPS charged to the shield of a station nobody is near
+        /// (not materialised, so no fire can be measured), per second of dwell. 0.27 is what reached
+        /// the zone in FAC-563's measured raid: 9.26M over 300 s against 113,684 DPS.</summary>
+        public double RaidZoneAbstractHitShare = 0.27;
         /// <summary>How long a player must hold a successfully raided node before it is offered to
         /// them outright.</summary>
         public double PlayerConquerOfferMinutes = 10.0;
@@ -5974,6 +6150,35 @@ namespace Factions.Core
         /// station": taking ground should ask a player to stand on it, which is nearer than
         /// either.</para></summary>
         public double PresenceRaidRadiusKm = 3.0;
+
+        // ---- buying a node (docs/economy-territory.md -> "Buying a node — the peaceful conquest") ----
+        // All purely additive vs the current TuneVersion, with inline defaults: a missing key must not
+        // zero a share or a premium.
+        /// <summary>How near a player must stand to a node to buy it.</summary>
+        public double NodePurchaseRadiusKm = 3.0;
+        /// <summary>Hours of the node's full-hold, full-control item income the ground term charges.</summary>
+        public double NodePurchaseYieldHours = 24.0;
+        /// <summary>Share of the station prefab's component-price book value the station term charges.</summary>
+        public double NodePurchaseStationShare = 0.05;
+        /// <summary>Share of the book value of the node's inventory and collected build components the
+        /// goods term charges.</summary>
+        public double NodePurchaseGoodsShare = 0.05;
+        /// <summary>Price multiplier at <see cref="HostileRelationThreshold"/>, falling on a straight line
+        /// to <see cref="NodePurchasePremiumAtAlly"/> at <see cref="AllyRelationThreshold"/>.</summary>
+        public double NodePurchasePremiumAtHostile = 2.0;
+        /// <summary>Price multiplier at or above <see cref="AllyRelationThreshold"/>.</summary>
+        public double NodePurchasePremiumAtAlly = 1.0;
+        /// <summary>Importance premium per unit of the seller's item income the node makes.</summary>
+        public double NodePurchaseIncomeSharePremium = 2.0;
+        /// <summary>Importance premium for each capability the seller has installed nowhere else.</summary>
+        public double NodePurchaseSoleCapabilityPremium = 0.25;
+        /// <summary>Price multiplier for a seller at or below <see cref="InsolvencyFloor"/>; 1.0 at or
+        /// above <see cref="ReserveTreasury"/>, on a straight line between.</summary>
+        public double NodePurchaseDistressDiscount = 0.5;
+        /// <summary>How long a quote stands for the player it was given to.</summary>
+        public double NodePurchaseQuoteMinutes = 5.0;
+        /// <summary>How long a faction that sold a node refuses to sell another.</summary>
+        public double NodeSaleCooldownHours = 12.0;
         /// <summary>Extra distance a presence raid is held at, past
         /// <see cref="PresenceRaidRadiusKm"/>. A player parked on the boundary would otherwise start
         /// and drop the same raid on alternate ticks; the spawn/despawn pair around
@@ -6054,6 +6259,12 @@ namespace Factions.Core
         /// <b>not</b> a number to preserve — the real limiter is the spend budget below, and the
         /// resulting raid frequency is meant to be measured live and then tuned.</para></summary>
         public TimeSpan OffensiveTempo = TimeSpan.FromSeconds(10);
+
+        /// <summary>How long a node the offensive commit gate refused stays out of this faction's
+        /// brain-issued campaigns: not nominated, not ranked, not picked. One retry per window, so a
+        /// defence that thins out is noticed. At or below zero nothing is remembered and the old
+        /// re-draw-every-tempo behaviour returns. New key: survives on this initialiser.</summary>
+        public TimeSpan RaidRefusalMemory = TimeSpan.FromHours(1);
 
         /// <summary>Max share of <c>CentralBankRecentIncome</c> spendable on offensive dispatch per
         /// <see cref="SpendBudgetWindowSeconds"/>, on top of the floor below. The Guard/Patrol
@@ -6276,6 +6487,15 @@ namespace Factions.Core
         /// the unfed share leaves, so a short shortage thins a node rather than emptying it; the
         /// count still reaches zero if nothing arrives (operator, 2026-10-15). FAC-493.</summary>
         public double WorkerUnfedLeavePerHour = 0.25;
+
+        /// <summary>Kelp Crisp every founded station mints per hour into its store-only shelf
+        /// (<see cref="StoreOnlyStock"/>): what an Algae Farm and a Basic Food Processor would make.
+        /// For players, never for workers. 0 turns the mint off.</summary>
+        public double KelpCrispPerHour = 10.0;
+
+        /// <summary>Kelp Crisp a station's shelf holds before the mint stops: one day at the default
+        /// rate, so a station nobody visits does not accumulate forever.</summary>
+        public long KelpCrispShelfCap = 240;
 
         /// <summary>Hours of food a Habitat asks to hold for the workers living there, and keeps back
         /// from haulers (<see cref="WorkerFoodDemand"/>). The same horizon as
@@ -7368,11 +7588,18 @@ namespace Factions.Core
         /// summed across all ItemKinds. Only surplus (positive) per-kind flows count toward income.</summary>
         public static long NodeItemIncome(SpatialNode n, double control, FactionTuning t, IItemCatalogue catalogue)
         {
+            return NodeItemIncomeAtHold(n, n.HoldStrength, control, t, catalogue);
+        }
+
+        /// <summary><see cref="NodeItemIncome"/> as if the node were held at <paramref name="hold"/> --
+        /// what the ground is worth to an owner who holds it, rather than to whoever holds it now.</summary>
+        public static long NodeItemIncomeAtHold(SpatialNode n, double hold, double control, FactionTuning t, IItemCatalogue catalogue)
+        {
             long total = 0;
             for (int ki = 0; ki < FactionTuning.AllItems.Length; ki++)
             {
                 ItemKind kind = FactionTuning.AllItems[ki];
-                long gross = SourceItemYield(n, control, t, kind);
+                long gross = SourceItemYieldAtHold(n, hold, control, t, kind);
                 if (gross <= 0) continue;
                 long baseUpkeep = HasDevelopedInfrastructure(n) ? t.ItemUpkeepFor(kind) : 0;
                 long capUpkeep = 0;
@@ -7411,6 +7638,12 @@ namespace Factions.Core
         /// Oxygen carry no scale either, so today every kind that mints is an ore kind.</para></summary>
         public static long SourceItemYield(SpatialNode n, double control, FactionTuning t, ItemKind kind)
         {
+            return SourceItemYieldAtHold(n, n.HoldStrength, control, t, kind);
+        }
+
+        /// <summary><see cref="SourceItemYield"/> at <paramref name="hold"/> instead of the node's own.</summary>
+        public static long SourceItemYieldAtHold(SpatialNode n, double hold, double control, FactionTuning t, ItemKind kind)
+        {
             double kindScale = NodeContent.FreeMintScaleFor(n, kind, t);
             if (kindScale <= 0) return 0;
 
@@ -7425,7 +7658,7 @@ namespace Factions.Core
             {
                 double scale = kindScale
                              * MathUtil.Clamp01(n.Richness)
-                             * MathUtil.Clamp01(n.HoldStrength)
+                             * MathUtil.Clamp01(hold)
                              * MathUtil.Clamp01(control);
                 return (long)((double)t.FreeMinerCargoVolumeLiters / t.FreeMiningRunIntervalTicks * scale);
             }
@@ -7434,7 +7667,7 @@ namespace Factions.Core
             // argument in the summary.
             double baseScale = kindScale
                              * MathUtil.Clamp01(n.ResourceValue)
-                             * MathUtil.Clamp01(n.HoldStrength)
+                             * MathUtil.Clamp01(hold)
                              * MathUtil.Clamp01(control);
             return (long)(t.ItemYieldFor(kind) * baseScale);
         }
@@ -7477,6 +7710,12 @@ namespace Factions.Core
         /// credits it was read from. 0 otherwise. Carried to the start line; not persisted.</summary>
         public double LaneBoost;
         public double LaneCredits;
+        /// <summary>A raid on a player site: its <see cref="PlayerSite.SiteId"/>, copied onto the fleet.
+        /// Null for every other intent.</summary>
+        public string TargetSiteId;
+        /// <summary>Where a target with no node stands, km. Read only when <see cref="TargetNodeId"/> is
+        /// null; a site raid sets it to the site's centroid.</summary>
+        public Vec3? TargetPosKm;
         public override string ToString()
         {
             if (TargetFactionTag != null) return Kind + "(" + TargetFactionTag + ")";
@@ -7751,6 +7990,9 @@ namespace Factions.Core
         bool HasShipStockFor(string factionTag, ActionKind kind, string targetNodeId = null);
         /// <summary>Owned nodes with dispatchable stock suitable for the action. The returned set is a per-think snapshot used for origin-aware target scoring.</summary>
         System.Collections.Generic.IEnumerable<SpatialNode> SuitableShipOrigins(string factionTag, ActionKind kind);
+        /// <summary>Ship/station prefab weapon-band lookup, as <see cref="WorldModel.PrefabCatalogue"/>.
+        /// Null when none is wired; a reader treats that as "nothing to weigh".</summary>
+        IPrefabCatalogue PrefabCatalogue { get; }
         IItemCatalogue Catalogue { get; }
         IInfluenceField Influence { get; }
         /// <summary>The world's bodies — what a node's body decides, e.g. which crops a Farm there

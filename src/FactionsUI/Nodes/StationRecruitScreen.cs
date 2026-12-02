@@ -33,6 +33,9 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    private string _blocked;
     private MyGuiControlMultilineText _detail;
     private MyGuiControlButton _one;
     private MyGuiControlButton _five;
@@ -185,6 +188,7 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
     private void Rebuild(NodeDetailComponent component)
     {
         _drawnRevision = component.Revision;
+        _blocked = null;
 
         if (!NodeDetailComponent.Available)
         {
@@ -227,7 +231,7 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         if (_one != null) _one.Enabled = false;
         if (_five != null) _five.Enabled = false;
         if (_fill != null) _fill.Enabled = false;
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     private void RefreshDetail(WireNodeDetail detail)
@@ -235,8 +239,7 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         _detail.Clear();
         AppendLine("Workers:  " + detail.Workers + " of " + detail.WorkerBeds + " beds");
         if (detail.RecruitPrice > 0)
-            AppendLine("Price:    " + detail.RecruitPrice.ToString("N0", CultureInfo.InvariantCulture)
-                       + " credits a worker, from the faction treasury");
+            AppendLine("Price:    " + UiText.Credits(detail.RecruitPrice) + " a worker, from the faction treasury");
         AppendLine("Supplies: " + NodeDetailScreen.DescribeWorkerSupply(detail));
         AppendLine("");
 
@@ -248,7 +251,8 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         else if (_room <= 0)
             AppendLine("Every bed is taken. Another Habitat level adds more.");
         else
-            AppendLine("Every worker eats and breathes from this station's stock: keep food and oxygen "
+            AppendLine("Workers do not yet change what this station produces. Every worker eats and "
+                       + "breathes from its stock: keep food and oxygen "
                        + "here. The ones it cannot feed leave.");
     }
 
@@ -258,23 +262,16 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         _detail.AppendLine();
     }
 
+    /// <summary>A fresh reply, else why the window cannot recruit, else the snapshot's age. The
+    /// unavailable reason used to be overwritten by the age on the next frame (FAC-571).</summary>
     private void RefreshStatus(NodeDetailComponent component)
     {
         if (_status == null) return;
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
-               < NodeDetailComponent.CommandMessageSeconds)
-        {
-            _status.Text = OneLine(component.LastCommandMessage);
-            return;
-        }
-        int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = "updated " + age + "s ago";
-    }
-
-    private static string OneLine(string text)
-    {
-        return string.IsNullOrEmpty(text) ? "" : text.Replace('\n', ' ').Replace('\r', ' ');
+        DateTime now = DateTime.UtcNow;
+        int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            NodeDetailComponent.CommandMessageSeconds, _blocked, "updated " + UiText.Ago(age));
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, component.Replies);
     }
 
     // ---- Actions ------------------------------------------------------------------------------

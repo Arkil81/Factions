@@ -19,6 +19,8 @@ Most commands print help when given `help`, for example `!factions station queue
 |---|---|---|
 | `!factions expand` | any member | Checks whether a new node can be created where you are, and what it costs. |
 | `!factions expand confirm` | leader | Creates the node, paid from the faction's account. |
+| `!factions station buy` | any member | Quotes the price of the NPC-held node within 3 km of you, or says why it is not for sale. |
+| `!factions station buy confirm` | leader | Buys that node, paid from the faction's account. Must follow a quote within 5 minutes. |
 | `yes` / `no`, or `yes <site>` / `no <site>` | a leader of the faction offered it | Answers a claim offer or a conquer offer in chat. With more than one offer open, name the site, for example `yes N123`. |
 
 ## Your stations

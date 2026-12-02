@@ -254,7 +254,7 @@ namespace Factions
             if (!ok)
                 Log.Info("DOCK_SUPPLY_REFUSED service=refuel gas=" + gas + " player=" + steamId
                        + " grid=" + gridEntityId + " commit=" + commit + " reason=" + message);
-            _uplink.Send(steamId, FactionsWire.WriteDockRefuelResult(gas, ok, ok && !commit, litres, credits, message,
+            _uplink.Send(steamId, FactionsWire.WriteDockRefuelResult(gas, ok, ok && !commit, litres, credits, UiText.GuiReply(message),
                 balanceAfter, receipt));
         }
 
@@ -275,6 +275,7 @@ namespace Factions
 
             var tanks = new List<MyGasTank>();
             var sinks = new List<DockSupplySink>();
+            double held = 0, capacityTotal = 0;
             foreach (MyCubeGrid g in dock.Ship)
             {
                 foreach (MyGasTank tank in g.GetFatBlocks<MyGasTank>())
@@ -287,6 +288,8 @@ namespace Factions
                     if (!string.Equals(tankKey, key, StringComparison.Ordinal)) continue;
                     long free = (long)Math.Floor((1.0 - tank.FilledRatio) * def.Capacity);
                     sinks.Add(new DockSupplySink { Slot = tanks.Count, InvKey = key, Capacity = Math.Max(0, free) });
+                    held += tank.FilledRatio * def.Capacity;
+                    capacityTotal += def.Capacity;
                     tanks.Add(tank);
                 }
             }
@@ -314,18 +317,15 @@ namespace Factions
                 return false;
             }
 
-            int filled = 0;
-            for (int i = 0; i < plan.Units.Length; i++) if (plan.Units[i] > 0) filled++;
+            bool fillsAll = plan.Limit == DockSupplyLimit.None;
             litres = plan.TotalUnits;
             credits = plan.Credits;
 
             if (!commit)
             {
                 var quote = new StringBuilder();
-                quote.Append("Fill ").Append(filled).Append(filled == 1 ? " tank" : " tanks")
-                     .Append(" on ").Append(NameOf(dock.Grid)).Append(" with ")
-                     .Append(Num(litres)).Append(" L of ").Append(gasName)
-                     .Append(" for ").Append(Num(credits)).Append(" credits?");
+                quote.Append(RefuelText.Quote(NameOf(dock.Grid), gasName, litres, credits, held, capacityTotal,
+                    fillsAll));
                 quote.AppendLine().AppendLine()
                      .Append("Price: ").Append(PriceText(key, offer.UnitPrice)).Append('.');
                 string limit = LimitNote(plan.Limit, gasName);
@@ -357,7 +357,7 @@ namespace Factions
 
             _store.HandleDockSupplySettled(dock.Terminal.Node, identityId, "refuel", plan.UnitsByKey, credits);
 
-            message = "Filled " + filled + (filled == 1 ? " tank" : " tanks") + " on " + NameOf(dock.Grid) + ".";
+            message = RefuelText.Result(NameOf(dock.Grid), gasName, litres, held, capacityTotal, fillsAll);
             string note = LimitNote(plan.Limit, gasName);
             if (note != null) message += Environment.NewLine + note;
             balanceAfter = ServicesTerminalHelpers.BalanceOf(identityId);
@@ -622,7 +622,7 @@ namespace Factions
             if (!ok)
                 Log.Info("DOCK_SUPPLY_REFUSED service=rearm player=" + steamId + " grid=" + gridEntityId
                        + " reason=" + message);
-            _uplink.Send(steamId, FactionsWire.WriteRearmResult(ok, message, balanceAfter, receipt));
+            _uplink.Send(steamId, FactionsWire.WriteRearmResult(ok, UiText.GuiReply(message), balanceAfter, receipt));
         }
 
         private bool TryRearm(ulong steamId, long terminalEntityId, long gridEntityId, long maxCredits,

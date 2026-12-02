@@ -33,5 +33,28 @@ namespace Factions.Core.Tests
             Assert.False(GridLossRule.Stamps(-1.0));
             Assert.True(GridLossRule.Stamps(0.5));
         }
+
+        // Production 2026-12-01: [588E49] Srr DS_Sentinel, FLEET_STALLED moved=3195m, written off on
+        // distance alone.
+        [Fact]
+        public void IntactOrUnmeasuredGrid_IsNotStallDebris()
+        {
+            Assert.False(GridLossRule.IsStallDebris(1.0));
+            Assert.False(GridLossRule.IsStallDebris(null));
+        }
+
+        [Fact]
+        public void DamagedGrid_IsNotStallDebris_DownToTheSurvivingFloor()
+        {
+            Assert.False(GridLossRule.IsStallDebris(0.6));
+            Assert.False(GridLossRule.IsStallDebris(HullDamage.MinSurvivingIntegrity));
+        }
+
+        [Fact]
+        public void GridBelowTheSurvivingFloor_IsStallDebris()
+        {
+            Assert.True(GridLossRule.IsStallDebris(HullDamage.MinSurvivingIntegrity - 0.01));
+            Assert.True(GridLossRule.IsStallDebris(0.0));
+        }
     }
 }

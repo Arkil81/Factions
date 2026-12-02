@@ -24,6 +24,10 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
     internal static HullRefitScreen Instance { get; private set; }
 
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    private string _blocked;
+    private string _idle = "";
     private MyGuiControlTable _rows;
     private MyGuiControlButton _capUp;
     private MyGuiControlButton _capDown;
@@ -91,7 +95,7 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            Text = new StringBuilder("A refit takes a parked hull at a shipyard, collects only what the newer "
+            Text = new StringBuilder("A refit takes a parked ship at a shipyard, collects only what the newer "
                 + "version adds, and credits back what it replaces. Cap is how many are in refit at once."),
         });
 
@@ -110,7 +114,7 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         _rows.SetColumnName(2, new StringBuilder("Cap"));
         _rows.SetColumnName(3, new StringBuilder("In refit"));
         _rows.SetColumnName(4, new StringBuilder("Old parked"));
-        _rows.SetColumnName(5, new StringBuilder("At yards"));
+        _rows.SetColumnName(5, new StringBuilder("At shipyards"));
         _rows.ItemSelected += OnRowSelected;
         Controls.Add(_rows);
 
@@ -118,11 +122,11 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         const float buttonGap = 0.17f;
         float buttonTop = top + 0.07f + _rows.Size.Y + 0.015f;
         _capUp = AddButton(new Vector2(left, buttonTop), buttonSize, "Cap +1",
-            "Refit one more of this design's hulls at a time.", OnCapUpClicked);
+            "Refit one more of this design's ships at a time.", OnCapUpClicked);
         _capDown = AddButton(new Vector2(left + buttonGap, buttonTop), buttonSize, "Cap -1",
-            "One fewer at a time. Hulls already in refit finish.", OnCapDownClicked);
+            "One fewer at a time. Ships already in refit finish.", OnCapDownClicked);
         _stop = AddButton(new Vector2(left + buttonGap * 2f, buttonTop), buttonSize, "Stop",
-            "Take no more of this design into refit. Hulls already in refit finish.", OnStopClicked);
+            "Take no more of this design into refit. Ships already in refit finish.", OnStopClicked);
 
         _status = new MyGuiControlLabel(
             new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
@@ -156,6 +160,9 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         {
             component.SetStreaming(true);
             if (_drawnRevision != component.Revision) Rebuild(component);
+            string text = _line.Pick(DateTime.UtcNow, component.LastCommandMessage, component.LastCommandUtc,
+                FleetDoctrineComponent.CommandMessageSeconds, _blocked, _idle);
+            _statusWriter.Write(_status, text, WindowSize.X - 0.04f, null);
         }
         return base.Draw();
     }
@@ -172,17 +179,32 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
     {
         _drawnRevision = component.Revision;
         _rows.Clear();
+        // The states with nothing to list, which this window used to show as an empty table under
+        // "No hull is on an older version of its design." (FAC-571, audit PRD-20).
+        UplinkComponent uplink = UplinkComponent.Instance;
+        _blocked = !FleetDoctrineComponent.Available
+            ? StatusText.NotOffered(uplink != null && uplink.Linked, "the fleet window")
+            : !component.HasSnapshot ? "Waiting for the server..."
+            : string.IsNullOrEmpty(component.FactionTag) ? "You are not in a faction Factions has registered."
+            : null;
+        if (_blocked != null)
+        {
+            _selectedFamily = null;
+            SetButtonsEnabled(false);
+            return;
+        }
         MyGuiControlTable.Row reselect = null;
         foreach (WireHullRefitRow r in component.Refits)
         {
             var row = new MyGuiControlTable.Row(r);
-            row.AddCell(new MyGuiControlTable.Cell(r.Family ?? "", null, r.Family));
+            row.AddCell(new MyGuiControlTable.Cell(Factions.Wire.UiText.Design(null, r.Family ?? ""), null, "Design id " + r.Family));
             // A family whose latest version this server will not build is never refit; say so here
             // rather than leave a cap that silently takes nothing.
             string blocked = BlockedText(r.Blocked);
             row.AddCell(new MyGuiControlTable.Cell(
-                blocked == null ? (r.Latest ?? "") : (r.Latest ?? "") + "  (" + blocked + ")", null,
-                blocked == null ? r.Latest : r.Latest + ": " + blocked + ", so no hull is refit to it."));
+                blocked == null ? Factions.Wire.UiText.Design(null, r.Latest ?? "")
+                                : Factions.Wire.UiText.Design(null, r.Latest ?? "") + "  (" + blocked + ")", null,
+                blocked == null ? "Design id " + r.Latest : r.Latest + ": " + blocked + ", so no ship is refit to it."));
             row.AddCell(new MyGuiControlTable.Cell(r.Cap > 0 ? r.Cap.ToString() : "-"));
             row.AddCell(new MyGuiControlTable.Cell(r.InRefit.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(r.OutdatedParked.ToString()));
@@ -194,13 +216,9 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         else _selectedFamily = null;
         SetButtonsEnabled(_selectedFamily != null && FleetDoctrineComponent.Available);
 
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds < FleetDoctrineComponent.CommandMessageSeconds)
-            _status.Text = component.LastCommandMessage.Replace("\r", " ").Replace("\n", " ").Trim();
-        else
-            _status.Text = component.Refits.Count == 0
-                ? "No hull is on an older version of its design."
-                : "Select a design to set how many of its hulls are refit at once.";
+        _idle = component.Refits.Count == 0
+            ? "No ship is on an older version of its design."
+            : "Select a design to set how many of its ships are refit at once.";
     }
 
     private void SetButtonsEnabled(bool enabled)

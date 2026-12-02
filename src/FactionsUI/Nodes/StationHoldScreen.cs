@@ -42,6 +42,8 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
     private MyGuiControlMultilineText _detail;
     private MyGuiControlButton _toggle;
     private MyGuiControlButton _rankUp;
@@ -134,9 +136,9 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
         _toggle = AddActionButton(new Vector2(left, row), buttonSize, "Hold",
             "Keep this node's hold topped up while you are away. Costs credits from the faction "
             + "treasury each time it is topped up.", OnToggleClicked);
-        _rankUp = AddActionButton(new Vector2(left + gap, row), buttonSize, "Rank +1",
+        _rankUp = AddActionButton(new Vector2(left + gap, row), buttonSize, "Priority +1",
             "Serve this node before your other held nodes when the budget is tight.", OnRankUpClicked);
-        _rankDown = AddActionButton(new Vector2(left + gap * 2, row), buttonSize, "Rank -1",
+        _rankDown = AddActionButton(new Vector2(left + gap * 2, row), buttonSize, "Priority -1",
             "Serve this node after your other held nodes.", OnRankDownClicked);
 
         row += 0.06f;
@@ -196,8 +198,25 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
             // may be closed first, and this screen never took a watch of its own.
             component.Watch(_nodeId);
             if (component.Revision != _drawnRevision) Refresh(component);
+            WriteStatus(component);
         }
         return base.Draw();
+    }
+
+    /// <summary>The server's reply to the last click, for as long as it is fresh, then the
+    /// snapshot's age. Before FAC-571 (audit STN-4) this label was created and never written, so
+    /// every refusal from this window was invisible in it. The tooltip carries the whole reply and
+    /// the ones before it: "Use world default" alone sends three.</summary>
+    private void WriteStatus(NodeDetailComponent component)
+    {
+        if (_status == null) return;
+        DateTime now = DateTime.UtcNow;
+        string idle = "";
+        if (component.HasSnapshot && string.Equals(component.Detail.Id, _nodeId, StringComparison.Ordinal))
+            idle = "updated " + Factions.Wire.UiText.Ago((int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds));
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            NodeDetailComponent.CommandMessageSeconds, null, idle);
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, component.Replies);
     }
 
     private void Refresh(NodeDetailComponent component)
@@ -207,14 +226,14 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
 
         if (!detail.Exists || !string.Equals(detail.Id, _nodeId, StringComparison.Ordinal))
         {
-            _heading.Text = _nodeId;
-            _detail.Text = new StringBuilder("Waiting for this node...");
+            _heading.Text = PlaceNames.Of(_nodeId);
+            _detail.Text = new StringBuilder(NodeDetailComponent.WaitingText(component, _nodeId));
             SetEnabled(false, false);
             return;
         }
 
-        _heading.Text = (string.IsNullOrEmpty(detail.DisplayName) ? detail.Id : detail.DisplayName)
-                        + "   hold " + detail.HoldStrength.ToString("0.00", CultureInfo.InvariantCulture);
+        _heading.Text = UiText.Place(detail.DisplayName, detail.Id)
+                        + "   -   hold " + UiText.Percent(detail.HoldStrength);
 
         var sb = new StringBuilder();
         if (!detail.Owned)
@@ -225,17 +244,20 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
             return;
         }
 
-        sb.AppendLine(detail.HoldOptIn
-            ? "HELD. Factions tops this node up while you are away, rank " + detail.HoldRank + "."
-            : "Not held. Its hold decays and the node is eventually lost to whoever claims it.");
-        sb.AppendLine("Each top-up costs " + detail.HoldCost + " credits from the faction treasury.");
+        sb.AppendLine("Hold is how firmly your faction holds this node. It decays over time; at 0% the node "
+                      + "is lost.");
         sb.AppendLine();
-        sb.AppendLine("Faction budget per window — what upkeep may spend:");
+        sb.AppendLine(detail.HoldOptIn
+            ? "HELD. Factions tops this node up while you are away, priority " + detail.HoldRank + "."
+            : "Not held. Its hold decays and the node is eventually lost to whoever claims it.");
+        sb.AppendLine("Each top-up costs " + UiText.Credits(detail.HoldCost) + " from the faction treasury.");
+        sb.AppendLine();
+        sb.AppendLine("Faction budget per window - what upkeep may spend:");
         sb.AppendLine("  income   " + Percent(detail.HoldBudgetIncomeFraction)
                       + Marker(detail.HoldBudgetOverrideMask, 1));
         sb.AppendLine("  treasury " + Percent(detail.HoldBudgetTreasuryFraction)
                       + Marker(detail.HoldBudgetOverrideMask, 2));
-        sb.AppendLine("  floor    " + detail.HoldBudgetFloor + " credits"
+        sb.AppendLine("  floor    " + UiText.Credits(detail.HoldBudgetFloor)
                       + Marker(detail.HoldBudgetOverrideMask, 4));
         sb.AppendLine();
         sb.AppendLine("Your treasury is the hard limit whatever the budget says. The floor is set "

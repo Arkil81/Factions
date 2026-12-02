@@ -156,8 +156,19 @@ internal static class TerminalShipAssetsPatches
 
             try
             {
-                component.RequestWithdraw(row);
-                __instance.BigButtonEnabled = false;
+                // Withdrawing takes the hull out of faction stock at once and starts vanilla's paid
+                // retrieval, so it is asked first (SVC-7). Vanilla's Pull is suppressed either way.
+                WireShipAssetRow asked = row;
+                MyStoredGridsViewModel vm = __instance;
+                string holder = string.IsNullOrEmpty(asked.NodeName) ? asked.NodeId : asked.NodeName;
+                Confirm.Ask("WITHDRAW", ConfirmText.WithdrawBody(asked.PrefabId, holder, asked.DistanceKm),
+                    "Withdraw", delegate
+                    {
+                        TerminalShipAssetsComponent current = TerminalShipAssetsComponent.Instance;
+                        if (current == null) return;
+                        current.RequestWithdraw(asked);
+                        vm.BigButtonEnabled = false;
+                    });
             }
             catch (Exception ex)
             {
@@ -167,9 +178,10 @@ internal static class TerminalShipAssetsPatches
         }
     }
 
-    /// <summary>Delete, on one of our rows: nothing. A synthetic row is a count at a node, and
-    /// vanilla's delete would either fail against an unknown guid or — worse, if one ever collided —
-    /// destroy a real stored grid.</summary>
+    /// <summary>Delete, on one of our rows: nothing, and a dialog saying so. A synthetic row is a
+    /// count at a node, and vanilla's delete would either fail against an unknown guid or — worse, if
+    /// one ever collided — destroy a real stored grid. Refusing silently read as a broken button
+    /// (FAC-571, audit SVC-28).</summary>
     [HarmonyPatch(typeof(MyStoredGridsViewModel), "OnDelete")]
     internal static class OnDelete
     {
@@ -182,6 +194,10 @@ internal static class TerminalShipAssetsPatches
                 MyGridStorageItemModel item = model as MyGridStorageItemModel ?? __instance.SelectedItem;
                 if (item == null) return true;
                 if (!component.IsOurs(item.Id)) return true;
+                TerminalShipAssetsComponent.ShowMessage("NOT DELETED",
+                    "Faction ship rows are ships your faction holds at a node, and are not deleted from "
+                    + "here. Pull one to bring it out at this terminal. To dismantle a design's ships for "
+                    + "their components, use Decommission in the Fleet window (K menu, Assets page).");
                 return false;
             }
             catch (Exception ex)

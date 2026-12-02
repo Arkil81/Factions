@@ -59,7 +59,7 @@ namespace Factions.Core
     }
 
     /// <summary>Files <see cref="FightRecord"/>s into <see cref="FactionState.Fights"/>.</summary>
-    public static class FightLedger
+    public static partial class FightLedger
     {
         /// <summary>Record one fight to both sides. <paramref name="intercepted"/> means the attacker
         /// was destroyed before landing, so its ratio is 0 whatever <paramref name="attackerRatio"/>

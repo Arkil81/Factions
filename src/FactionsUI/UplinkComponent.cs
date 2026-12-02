@@ -15,15 +15,14 @@ namespace FactionsUI;
 /// <see cref="MySessionComponentDescriptor"/> from the plugin assembly as real session components,
 /// so this gets a normal session lifecycle with full ModAPI access and no Harmony patching.
 ///
-/// Silent by design against a server without the Factions plugin: the request is sent, nothing
-/// answers, and after <see cref="MaxAttempts"/> tries the component gives up and stays idle.
+/// Against a server without the Factions plugin the request is sent and nothing answers; after
+/// <see cref="LinkWatch.MaxAttempts"/> tries and one more interval the player is told, once, that the
+/// plugin is not linked (FAC-569). The map key re-arms the tries (<see cref="Retry"/>). On a grant
+/// the player is shown, once per session, what the plugin adds and which keys reach it.
 /// </summary>
 [MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
 public class UplinkComponent : MySessionComponentBase
 {
-    private const int RetryIntervalTicks = 300;   // ~5 s at 60 ticks/s
-    private const int MaxAttempts = 5;
-
     public static UplinkComponent Instance { get; private set; }
 
     /// <summary>Server-granted state. Nothing is granted until <see cref="Linked"/> is true.</summary>
@@ -47,8 +46,35 @@ public class UplinkComponent : MySessionComponentBase
     }
 
     private bool _registered;
-    private int _tick;
-    private int _attempts;
+    private readonly LinkWatch _watch = new LinkWatch();
+
+    /// <summary>The welcome is shown on the first grant of a session only: a seamless switch
+    /// re-grants on every sector crossing.</summary>
+    private bool _welcomed;
+
+    internal LinkState State { get { return _watch.State; } }
+    internal int Attempts { get { return _watch.Attempts; } }
+    internal string RefusalReason { get { return _watch.RefusalReason; } }
+
+    /// <summary>The settings dialog's link line.</summary>
+    internal static string StatusLine()
+    {
+        UplinkComponent link = Instance;
+        bool inSession;
+        try { inSession = link != null && MyAPIGateway.Multiplayer != null && MyAPIGateway.Multiplayer.MultiplayerActive; }
+        catch { inSession = false; }
+        return FirstContactText.LinkStatus(inSession, link != null ? link.State : LinkState.Waiting,
+            link != null ? link.ServerVersion : null, link != null ? link.Attempts : 0,
+            link != null ? link.RefusalReason : null);
+    }
+
+    /// <summary>Another round of hellos after the last went unanswered. True when it re-armed.</summary>
+    internal bool Retry()
+    {
+        if (!_watch.Retry()) return false;
+        Plugin.Log("UPLINK_RETRY requested");
+        return true;
+    }
     /// <summary>The server this component last saw. On a Nexus cluster a sector crossing is a
     /// seamless switch: the session survives, LoadData does not run again, and the new server has
     /// never heard from this client. A changed server identity is the re-hello trigger.</summary>
@@ -78,31 +104,42 @@ public class UplinkComponent : MySessionComponentBase
             _registered = false;
         }
         Linked = false;
+        _welcomed = false;
         Instance = null;
     }
 
     public override void UpdateAfterSimulation()
     {
         WatchServerIdentity();
-        if (Linked || !_registered || _attempts >= MaxAttempts) return;
-        // Retry rather than send once: the first ticks of a session can precede a usable
-        // multiplayer/player state, and a lost uplink would otherwise never be retried.
-        if (_tick++ % RetryIntervalTicks != 0) return;
+        if (Linked || !_registered) return;
 
-        if (MyAPIGateway.Session == null || MyAPIGateway.Multiplayer == null) return;
-        if (!MyAPIGateway.Multiplayer.MultiplayerActive) return;   // no server to uplink to
-        if (MyAPIGateway.Session.Player == null) return;
-
-        _attempts++;
+        bool canSend;
         try
         {
-            byte[] request = FactionsWire.WriteUplinkRequest(PluginVersion());
-            MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId, request, true);
-            Plugin.Log("UPLINK_REQUEST sent (attempt " + _attempts + "/" + MaxAttempts + ")");
+            canSend = MyAPIGateway.Session != null && MyAPIGateway.Multiplayer != null
+                      && MyAPIGateway.Multiplayer.MultiplayerActive   // no server to uplink to otherwise
+                      && MyAPIGateway.Session.Player != null;
         }
-        catch (Exception ex)
+        catch { canSend = false; }
+
+        switch (_watch.Tick(canSend))
         {
-            Plugin.Log("uplink send failed: " + ex);
+            case LinkStep.Send:
+                try
+                {
+                    byte[] request = FactionsWire.WriteUplinkRequest(PluginVersion());
+                    MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId, request, true);
+                    Plugin.Log("UPLINK_REQUEST sent (attempt " + _watch.Attempts + "/" + LinkWatch.MaxAttempts + ")");
+                }
+                catch (Exception ex)
+                {
+                    Plugin.Log("uplink send failed: " + ex);
+                }
+                return;
+            case LinkStep.GaveUp:
+                Plugin.Log("UPLINK_NO_ANSWER after " + _watch.Attempts + " attempts");
+                Plugin.Notify(FirstContactText.NoAnswer(Config.Current.MapKey.Display), 12000, "Red");
+                return;
         }
     }
 
@@ -130,8 +167,7 @@ public class UplinkComponent : MySessionComponentBase
         Linked = false;
         Features = WireFeatures.None;
         ServerVersion = null;
-        _attempts = 0;
-        _tick = 0;
+        _watch.Reset();
         Plugin.Log("UPLINK_RESET reason=" + reason + (wasLinked ? " (was linked)" : ""));
     }
 
@@ -170,13 +206,14 @@ public class UplinkComponent : MySessionComponentBase
                 Linked = true;
                 ServerVersion = serverVersion;
                 Features = features;
+                _watch.Granted();
                 Plugin.Log("UPLINK_GRANTED server=" + serverVersion + " features=" + features);
+                Welcome();
                 return;
             }
             if (kind == WireMessageKind.UplinkRefused)
             {
                 Linked = false;
-                _attempts = MaxAttempts;   // a refusal is final; do not hammer the server
 
                 // A refusal across a protocol mismatch cannot be read past its header, so its reason
                 // text never reaches here; the header still names the server's protocol. No notice
@@ -185,13 +222,18 @@ public class UplinkComponent : MySessionComponentBase
                 int serverProtocol;
                 if (FactionsWire.TryReadRefusalProtocol(data, out serverProtocol))
                 {
+                    // A refusal is final; do not hammer the server.
+                    _watch.Refused(true, "protocol " + serverProtocol);
                     Plugin.Log("UPLINK_REFUSED protocol client=" + FactionsWire.ProtocolVersion + " server=" + serverProtocol);
                     return;
                 }
 
                 string reason;
                 FactionsWire.TryReadUplinkRefused(data, out reason);
+                _watch.Refused(false, reason);
                 Plugin.Log("UPLINK_REFUSED reason=" + (reason ?? "(unknown)"));
+                // Only the protocol refusal has a notice of its own, from the server.
+                Plugin.Notify(FirstContactText.Refused(reason), 12000, "Red");
                 return;
             }
 
@@ -203,6 +245,18 @@ public class UplinkComponent : MySessionComponentBase
         {
             Plugin.Log("uplink message handling failed: " + ex);
         }
+    }
+
+    /// <summary>What the plugin adds and which keys reach it, once per session (audit HUD-1: nothing
+    /// in the game said the plugin existed). Off in the settings for a player who has read it.</summary>
+    private void Welcome()
+    {
+        if (_welcomed || !Config.Current.WelcomeNotice) return;
+        _welcomed = true;
+        foreach (string line in FirstContactText.Welcome(Config.Current.MapKey.Display,
+                     (Features & WireFeatures.Map) != 0, (Features & WireFeatures.Scanner) != 0,
+                     (Features & WireFeatures.Assets) != 0, (Features & WireFeatures.Events) != 0))
+            Plugin.Notify(line, 15000);
     }
 
     private static string PluginVersion()

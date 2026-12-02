@@ -40,6 +40,11 @@ internal sealed class StationMineScreen : MyGuiScreenBase
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    /// <summary>Why the window cannot show orders, or null. While it is set the per-frame refresh
+    /// leaves the detail pane alone and the status line says this instead of the idle line.</summary>
+    private string _blocked;
     private MyGuiControlTable _orders;
     private MyGuiControlMultilineText _detail;
     private MyGuiControlButton _newOrder;
@@ -51,7 +56,11 @@ internal sealed class StationMineScreen : MyGuiScreenBase
     private MyGuiControlButton _stockMode;
 
     /// <summary>False shows Mine orders, true shows Stock orders.</summary>
-    private bool _showStock;
+    private bool _showStock = _lastShowStock;
+
+    /// <summary>The mode the player last looked at, for the session: a player managing stock
+    /// orders manages them at every station they open, and the window used to reopen on Mine.</summary>
+    private static bool _lastShowStock;
 
     private int _drawnRevision = -1;
 
@@ -196,7 +205,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         const float buttonGap = 0.17f;
         float buttonTop = top + 0.04f + tableHeight + 0.015f;
         _newOrder = AddActionButton(new Vector2(left, buttonTop), buttonSize, "New order...",
-            "Add a recurring mine order anchored at this station.",
+            NewOrderTooltip(_showStock),
             OnNewClicked);
         _priorityUp = AddActionButton(new Vector2(left + buttonGap, buttonTop), buttonSize, "Priority +1",
             "Raise this order. A Mine order ranked higher wins a deposit two orders both want; a Stock order "
@@ -209,7 +218,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
             "Stop evaluating this order. It keeps its id and rank.",
             OnPauseClicked);
         _remove = AddActionButton(new Vector2(left + buttonGap, buttonTop + 0.05f), buttonSize, "Remove",
-            "Delete this order. Ids are never reused, so the others keep theirs.",
+            "Delete this order. The others keep their ids.",
             OnRemoveClicked);
 
         _status = new MyGuiControlLabel(
@@ -225,10 +234,10 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         if (_showStock)
         {
             _orders.SetCustomColumnWidths(new float[OrderColumns]
-                { 0.13f, 0.33f, 0.14f, 0.14f, 0.12f, 0.14f });
+                { 0.12f, 0.28f, 0.13f, 0.13f, 0.12f, 0.22f });
             _orders.SetColumnName(0, new StringBuilder("Id"));
             _orders.SetColumnName(1, new StringBuilder("Item"));
-            _orders.SetColumnName(2, new StringBuilder("Target"));
+            _orders.SetColumnName(2, new StringBuilder("Keep"));
             _orders.SetColumnName(3, new StringBuilder("Have"));
             _orders.SetColumnName(4, new StringBuilder("Short"));
             _orders.SetColumnName(5, new StringBuilder("State"));
@@ -238,10 +247,10 @@ internal sealed class StationMineScreen : MyGuiScreenBase
             _orders.SetCustomColumnWidths(new float[OrderColumns]
                 { 0.13f, 0.09f, 0.13f, 0.29f, 0.18f, 0.18f });
             _orders.SetColumnName(0, new StringBuilder("Id"));
-            _orders.SetColumnName(1, new StringBuilder("Pri"));
-            _orders.SetColumnName(2, new StringBuilder("Period"));
+            _orders.SetColumnName(1, new StringBuilder("Priority"));
+            _orders.SetColumnName(2, new StringBuilder("Checks at least every"));
             _orders.SetColumnName(3, new StringBuilder("Ore mix"));
-            _orders.SetColumnName(4, new StringBuilder("Next scan"));
+            _orders.SetColumnName(4, new StringBuilder("Next check"));
             _orders.SetColumnName(5, new StringBuilder("State"));
         }
     }
@@ -250,9 +259,18 @@ internal sealed class StationMineScreen : MyGuiScreenBase
     {
         if (_showStock == stock) return;
         _showStock = stock;
+        _lastShowStock = stock;
         _selectedOrderId = null;
         if (_orders != null) SetColumns();
+        if (_newOrder != null) _newOrder.SetToolTip(NewOrderTooltip(stock));
         _drawnRevision = -1;
+    }
+
+    private static string NewOrderTooltip(bool stock)
+    {
+        return stock
+            ? "Add a stock order: an item this station keeps in stock, asking for what is missing."
+            : "Add a recurring mine order anchored at this station.";
     }
 
     private MyGuiControlButton AddActionButton(
@@ -286,8 +304,11 @@ internal sealed class StationMineScreen : MyGuiScreenBase
             component.SetStreaming(true);
             // The countdown is derived from a timestamp, so it has to be redrawn on a clock rather
             // than only when the server sends something.
+            // Guarded on the same conditions as Rebuild (FAC-571, audit PRD-1): an unguarded
+            // per-frame refresh overwrote the unavailable text and every local message.
             if (_drawnRevision != component.Revision) Rebuild(component);
-            else RefreshDetail(component);
+            else if (_blocked == null) RefreshDetail(component);
+            RefreshStatus(component);
         }
         return base.Draw();
     }
@@ -295,6 +316,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
     private void Rebuild(StationMineComponent component)
     {
         _drawnRevision = component.Revision;
+        _blocked = null;
 
         if (!StationMineComponent.Available)
         {
@@ -308,11 +330,12 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
-        _heading.Text = StationLabel() + "   -   " + CountHere(component) + " here, ["
+        _heading.Text = StationLabel() + "   -   " + CountHere(component)
+                        + (_showStock ? " stock" : " mine") + " order(s) here, ["
                         + component.FactionTag + "] holds " + component.Orders.Count + "/" + component.Cap
                         + " orders";
         // Stock orders re-send whenever a station's stock moves, so keep the player's place.
@@ -330,12 +353,12 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         if (_detail != null) { _detail.Clear(); _detail.AppendText(message); }
         _selectedOrderId = null;
         SetButtonsEnabled(false);
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     private string StationLabel()
     {
-        return string.IsNullOrEmpty(_nodeName) ? _nodeId : _nodeName + "  (" + _nodeId + ")";
+        return string.IsNullOrEmpty(_nodeName) ? PlaceNames.Of(_nodeId) : UiText.Place(_nodeName, _nodeId);
     }
 
     /// <summary>Anchored at this station, or a Stock order for every station, and of the kind the
@@ -386,27 +409,27 @@ internal sealed class StationMineScreen : MyGuiScreenBase
                 {
                     long target, have;
                     bool here = AppliesHere(o, out target, out have);
-                    row.AddCell(new MyGuiControlTable.Cell(item + "  (all stations)", null, o.ItemKey));
+                    row.AddCell(new MyGuiControlTable.Cell(item + "  (all stations)", null, ItemNames.Describe(o.ItemKey)));
                     row.AddCell(new MyGuiControlTable.Cell(o.TargetQuantity.ToString()));
                     row.AddCell(new MyGuiControlTable.Cell(here ? have.ToString() : "-"));
                     row.AddCell(new MyGuiControlTable.Cell(here ? Math.Max(0, target - have).ToString() : "-"));
                     row.AddCell(new MyGuiControlTable.Cell(
-                        o.Paused ? "paused" : here ? "running" : "not here",
-                        null, here ? null : "A station order for this item overrides it here, or this station is not founded."));
+                        StockState(o, o.Paused ? "paused" : here ? "running" : "not here"),
+                        null, here ? RankTooltip : "A station order for this item overrides it here, or this station is not founded."));
                     _orders.Add(row);
                     continue;
                 }
                 long shortBy = Math.Max(0, o.TargetQuantity - o.Have);
-                row.AddCell(new MyGuiControlTable.Cell(item, null, o.ItemKey));
+                row.AddCell(new MyGuiControlTable.Cell(item, null, ItemNames.Describe(o.ItemKey)));
                 row.AddCell(new MyGuiControlTable.Cell(o.TargetQuantity.ToString()));
                 row.AddCell(new MyGuiControlTable.Cell(o.Have.ToString()));
                 row.AddCell(new MyGuiControlTable.Cell(shortBy.ToString()));
-                row.AddCell(new MyGuiControlTable.Cell(o.Paused ? "paused" : "running"));
+                row.AddCell(new MyGuiControlTable.Cell(StockState(o, o.Paused ? "paused" : "running"), null, RankTooltip));
                 _orders.Add(row);
                 continue;
             }
             row.AddCell(new MyGuiControlTable.Cell(o.Priority.ToString()));
-            row.AddCell(new MyGuiControlTable.Cell(((int)o.PeriodSeconds) + "s"));
+            row.AddCell(new MyGuiControlTable.Cell(UiText.Duration((long)o.PeriodSeconds)));
             string ores = string.IsNullOrEmpty(o.OreWeights) ? "natural mix" : o.OreWeights;
             row.AddCell(new MyGuiControlTable.Cell(ores, null, ores));
             row.AddCell(new MyGuiControlTable.Cell(CountdownFor(o)));
@@ -414,6 +437,16 @@ internal sealed class StationMineScreen : MyGuiScreenBase
             _orders.Add(row);
         }
         RestoreSelection();
+    }
+
+    private const string RankTooltip =
+        "A stock order ranked 1 or more takes its item's materials ahead of your ship builds.";
+
+    /// <summary>A stock order's state with its rank, which used to be shown only in the detail pane:
+    /// the stock columns have no Pri column of their own.</summary>
+    private static string StockState(WireStandingOrder o, string state)
+    {
+        return state + ", rank " + o.Priority;
     }
 
     private void RestoreSelection()
@@ -437,7 +470,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
     {
         if (o.NextScanUtcTicks <= 0) return "due";
         double seconds = (new DateTime(o.NextScanUtcTicks, DateTimeKind.Utc) - DateTime.UtcNow).TotalSeconds;
-        return seconds > 0 ? "in " + ((int)seconds) + "s" : "due";
+        return seconds > 0 ? UiText.In((long)seconds) : "due";
     }
 
     private void RefreshButtons()
@@ -469,7 +502,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
 
     private void RefreshDetail(StationMineComponent component)
     {
-        if (_detail == null || _status == null) return;
+        if (_detail == null) return;
 
         WireStandingOrder? selected = SelectedOrder();
         _detail.Clear();
@@ -491,25 +524,29 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         {
             WriteDetail(selected.Value);
         }
+    }
 
-        // A command's reply outranks the age line while it is fresh: it is the only place a refusal
-        // is ever shown.
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
-               < StationMineComponent.CommandMessageSeconds)
+    /// <summary>The newest of the server's reply and this window's own message while fresh, else why
+    /// the window is empty, else the idle line.</summary>
+    private void RefreshStatus(StationMineComponent component)
+    {
+        if (_status == null) return;
+        DateTime now = DateTime.UtcNow;
+        string idle = "";
+        if (component.HasSnapshot)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
-            return;
+            int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
+            idle = (_showStock ? "Stock is kept here and not shipped out" : "Higher priority is evaluated first")
+                   + "   -   updated " + UiText.Ago(age);
         }
-
-        int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = (_showStock ? "Stock is kept here and not shipped out" : "Higher rank is evaluated first")
-                       + "   -   updated " + age + "s ago";
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            StationMineComponent.CommandMessageSeconds, _blocked, idle);
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, null);
     }
 
     /// <summary>What a Stock order's rank does (FAC-501), shown under both kinds of Stock order.</summary>
     private const string RankText =
-        "Rank 1 or more puts this item first: the materials to make it, and the item itself here, are "
+        "Priority 1 or more puts this item first: the materials to make it, and the item itself here, are "
         + "kept from your ship builds and capability upgrades ranked below it. At 0 they come first.";
 
     private void WriteDetail(WireStandingOrder o)
@@ -523,10 +560,10 @@ internal sealed class StationMineScreen : MyGuiScreenBase
             for (int i = 0; o.StationHaves != null && i < o.StationHaves.Length; i++)
                 if (o.StationHaves[i] < target) shortAt++;
             AppendLine(o.Id + (o.Paused ? "   PAUSED" : ""));
-            AppendLine("Rank " + o.Priority);
+            AppendLine("Priority " + o.Priority);
             AppendLine("");
             AppendLine("Stations: all your founded stations (" + applied + ")");
-            AppendLine("Item: " + (string.IsNullOrEmpty(o.ItemName) ? o.ItemKey : o.ItemName + "  (" + o.ItemKey + ")"));
+            AppendLine("Item: " + (string.IsNullOrEmpty(o.ItemName) ? ItemNames.Describe(o.ItemKey) : o.ItemName));
             AppendLine("Keep at each: " + o.TargetQuantity + (target != o.TargetQuantity ? "  (" + target + " with your other all-stations orders)" : ""));
             AppendLine("Short at: " + shortAt + " of " + applied + " stations");
             AppendLine(here
@@ -543,10 +580,10 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         if (o.Kind == 1)
         {
             AppendLine(o.Id + (o.Paused ? "   PAUSED" : ""));
-            AppendLine("Rank " + o.Priority);
+            AppendLine("Priority " + o.Priority);
             AppendLine("");
             AppendLine("Station: " + StationLabel());
-            AppendLine("Item: " + (string.IsNullOrEmpty(o.ItemName) ? o.ItemKey : o.ItemName + "  (" + o.ItemKey + ")"));
+            AppendLine("Item: " + (string.IsNullOrEmpty(o.ItemName) ? ItemNames.Describe(o.ItemKey) : o.ItemName));
             AppendLine("Keep: " + o.TargetQuantity);
             AppendLine("Have: " + o.Have);
             AppendLine("Short: " + Math.Max(0, o.TargetQuantity - o.Have));
@@ -561,16 +598,16 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         }
 
         AppendLine(o.Id + (o.Paused ? "   PAUSED" : ""));
-        AppendLine("Rank " + o.Priority);
+        AppendLine("Priority " + o.Priority);
         AppendLine("");
-        AppendLine("Hub: " + StationLabel());
-        AppendLine("Period ceiling: " + ((int)o.PeriodSeconds) + "s");
+        AppendLine("Mines around: " + StationLabel());
+        AppendLine("Checks at least every: " + UiText.Duration((long)o.PeriodSeconds));
         AppendLine("Ores: " + (string.IsNullOrEmpty(o.OreWeights) ? "each deposit's natural mix" : o.OreWeights));
-        AppendLine("Next scan: " + CountdownFor(o));
+        AppendLine("Next check: " + CountdownFor(o));
         AppendLine("");
-        AppendLine("Every scan finds what is mineable within reach of the hub and keeps one fleet "
-                   + "per deposit heading there. The period is a ceiling on the fallback poll rate, "
-                   + "not a floor - a deposit coming off cooldown scans sooner.");
+        AppendLine("Each check finds what is mineable within reach of this station and keeps one mining "
+                   + "fleet per deposit heading there. A deposit that becomes free again is checked "
+                   + "sooner than this.");
     }
 
     private void AppendLine(string text)
@@ -605,8 +642,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         {
             if (!component.HasStockItems)
             {
-                if (_status != null)
-                    _status.Text = "Waiting for the server's item list - try again in a moment.";
+                _line.Flash("Waiting for the server's item list - try again in a moment.", DateTime.UtcNow);
                 return;
             }
             NewStockOrderScreen.Open(_nodeId, StationLabel());
@@ -616,8 +652,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         {
             // The pick-list arrives once per subscribe. Without it this dialog cannot say whether
             // the station is even a legal hub, so say so where the player is already reading.
-            if (_status != null)
-                _status.Text = "Waiting for the server's node list - try again in a moment.";
+            _line.Flash("Waiting for the server's node list - try again in a moment.", DateTime.UtcNow);
             Plugin.Log("new mine order: options not received yet (hasOptions=false)");
             return;
         }
@@ -625,9 +660,8 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         {
             // The server's own eligibility flag, not a guess: nothing mineable is within this
             // station's reach, so an order anchored here would scan and find nothing.
-            if (_status != null)
-                _status.Text = "Nothing mineable is within reach of this station, so it cannot anchor "
-                               + "a mine order.";
+            _line.Flash("Nothing mineable is within reach of this station, so it cannot anchor "
+                        + "a mine order.", DateTime.UtcNow);
             return;
         }
         NewMineOrderScreen.Open(_nodeId, StationLabel());
@@ -640,9 +674,24 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         Send(order.Value.Paused ? WireStandingOrderCommand.Resume : WireStandingOrderCommand.Pause, 0);
     }
 
+    /// <summary>A removed order's settings are gone and there is no edit, so it is asked first
+    /// (PRD-7).</summary>
     private void OnRemoveClicked(MyGuiControlButton button)
     {
-        Send(WireStandingOrderCommand.Remove, 0);
+        WireStandingOrder? selected = SelectedOrder();
+        if (!selected.HasValue) return;
+        WireStandingOrder o = selected.Value;
+        string orderId = o.Id;
+        string what = o.Kind == 1
+            ? "keep " + o.TargetQuantity + " " + (string.IsNullOrEmpty(o.ItemName) ? o.ItemKey : o.ItemName)
+            : "mine" + (string.IsNullOrEmpty(o.OreWeights) ? " the natural ore mix" : " " + o.OreWeights);
+        string where = o.Kind == 1 && o.AllStations ? "every station" : StationLabel();
+        Confirm.Ask(o.Kind == 1 ? "Remove stock order" : "Remove mine order",
+            ConfirmText.RemoveOrderBody(o.Id, what, where), "Remove", delegate
+            {
+                StationMineComponent component = StationMineComponent.Instance;
+                if (component != null) component.SendCommand(WireStandingOrderCommand.Remove, orderId, 0);
+            });
     }
 
     private void OnPriorityUpClicked(MyGuiControlButton button)
@@ -671,10 +720,4 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         component.SendCommand(command, _selectedOrderId, value);
     }
 
-    /// <summary>The runtime's replies are written for chat and can carry newlines; the status line is
-    /// a single <see cref="MyGuiControlLabel"/>.</summary>
-    private static string OneLine(string text)
-    {
-        return text.Replace("\r", " ").Replace("\n", " ").Trim();
-    }
 }

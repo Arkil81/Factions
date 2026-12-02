@@ -79,10 +79,6 @@ internal static class EventLabels
     /// detail panel.</summary>
     public static string Age(DateTime utc)
     {
-        TimeSpan since = DateTime.UtcNow - utc;
-        if (since.TotalSeconds < 45) return "now";
-        if (since.TotalMinutes < 60) return (int)since.TotalMinutes + "m";
-        if (since.TotalHours < 24) return (int)since.TotalHours + "h";
-        return (int)since.TotalDays + "d";
+        return Factions.Wire.UiText.Ago((long)Math.Max(0, (DateTime.UtcNow - utc).TotalSeconds));
     }
 }

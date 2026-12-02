@@ -27,7 +27,13 @@ namespace Factions.Core
     /// <para>Several orders for the same node and item add up. A paused order, or one at a node the
     /// faction does not own, neither asks nor holds.</para>
     ///
-    /// <para>Provenance: FAC-431; all stations FAC-499; rank FAC-501.</para>
+    /// <para><b>A metal order</b> (<c>Metal:Iron</c>) asks for a source of a metal rather than one
+    /// item: the ingot or any ore that refines to it (<see cref="MetalYieldTable"/>), counted in
+    /// metal-equivalent units, co-products included. It asks with one row per candidate item
+    /// (<see cref="PostMetalDemands"/>) and holds what it has counted, the ingot first
+    /// (<see cref="Publish"/>). Its rank claims nothing yet: the claim scale is per item.</para>
+    ///
+    /// <para>Provenance: FAC-431; all stations FAC-499; rank FAC-501; metal orders FAC-545.</para>
     /// </summary>
     public static class StockOrders
     {
@@ -42,7 +48,7 @@ namespace Factions.Core
         public static Dictionary<(string NodeId, string ItemKey), long> Targets(FactionState state, SpatialGraph graph)
         {
             Dictionary<(string NodeId, string ItemKey), int> ranks;
-            return Collect(state, graph, false, out ranks);
+            return WithoutMetal(Collect(state, graph, false, out ranks), null);
         }
 
         /// <summary><see cref="Targets"/>, and in <paramref name="ranks"/> the highest
@@ -51,7 +57,43 @@ namespace Factions.Core
         public static Dictionary<(string NodeId, string ItemKey), long> TargetsWithRanks(
             FactionState state, SpatialGraph graph, out Dictionary<(string NodeId, string ItemKey), int> ranks)
         {
-            return Collect(state, graph, true, out ranks);
+            return WithoutMetal(Collect(state, graph, true, out ranks), ranks);
+        }
+
+        /// <summary>Summed target per (node, metal key) over the unpaused metal Stock orders
+        /// (<c>Metal:Iron</c>), by the same station and override rules as <see cref="Targets"/>.
+        /// Metal-equivalent units. Null when there are none.</summary>
+        public static Dictionary<(string NodeId, string ItemKey), long> MetalTargets(FactionState state, SpatialGraph graph)
+        {
+            Dictionary<(string NodeId, string ItemKey), int> ranks;
+            Dictionary<(string NodeId, string ItemKey), long> all = Collect(state, graph, false, out ranks);
+            if (all == null) return null;
+            Dictionary<(string NodeId, string ItemKey), long> metal = null;
+            foreach (KeyValuePair<(string NodeId, string ItemKey), long> t in all)
+            {
+                if (!MetalYieldTable.IsMetalKey(t.Key.ItemKey)) continue;
+                if (metal == null) metal = new Dictionary<(string NodeId, string ItemKey), long>();
+                metal[t.Key] = t.Value;
+            }
+            return metal;
+        }
+
+        // A metal key names no inventory item, so every per-item consumer (the keeps, the demand
+        // rows, the rank claims) sees the concrete items a metal order resolves to instead.
+        private static Dictionary<(string NodeId, string ItemKey), long> WithoutMetal(
+            Dictionary<(string NodeId, string ItemKey), long> targets, Dictionary<(string NodeId, string ItemKey), int> ranks)
+        {
+            if (targets == null) return null;
+            List<(string NodeId, string ItemKey)> metal = null;
+            foreach ((string NodeId, string ItemKey) key in targets.Keys)
+                if (MetalYieldTable.IsMetalKey(key.ItemKey)) (metal ?? (metal = new List<(string NodeId, string ItemKey)>())).Add(key);
+            if (metal == null) return targets;
+            foreach ((string NodeId, string ItemKey) key in metal)
+            {
+                targets.Remove(key);
+                if (ranks != null) ranks.Remove(key);
+            }
+            return targets.Count > 0 ? targets : null;
         }
 
         private static Dictionary<(string NodeId, string ItemKey), long> Collect(
@@ -169,8 +211,90 @@ namespace Factions.Core
         {
             if (state == null || world == null) return null;
             Dictionary<(string NodeId, string ItemKey), long> targets = Targets(state, world.Graph);
-            world.SetStockOrderKeeps(state.Tag, targets);
+            Dictionary<(string NodeId, string ItemKey), long> metal = MetalTargets(state, world.Graph);
+            if (metal == null || world.MetalYields == null)
+            {
+                world.SetStockOrderKeeps(state.Tag, targets);
+                world.SetMetalGroups(state.Tag, null);
+                return targets;
+            }
+
+            var keeps = targets != null
+                ? new Dictionary<(string NodeId, string ItemKey), long>(targets)
+                : new Dictionary<(string NodeId, string ItemKey), long>();
+            var metalKeeps = new Dictionary<(string NodeId, string ItemKey), long>();
+            Dictionary<string, List<MetalGroup>> groups = null;
+            foreach (KeyValuePair<(string NodeId, string ItemKey), long> t in metal)
+            {
+                SpatialNode node;
+                if (!world.Graph.Nodes.TryGetValue(t.Key.NodeId, out node) || node == null) continue;
+                string ingot = MetalYieldTable.IngotOf(t.Key.ItemKey);
+                Dictionary<string, double> sources = world.MetalYields.SourcesOf(node, ingot);
+                KeepMetal(t.Key.NodeId, t.Value, sources, node.Inventory, metalKeeps);
+                if (world.MetalYields.HeldEquivalent(node, ingot, node.Inventory) >= t.Value) continue;
+
+                if (groups == null) groups = new Dictionary<string, List<MetalGroup>>(StringComparer.Ordinal);
+                List<MetalGroup> atNode;
+                if (!groups.TryGetValue(t.Key.NodeId, out atNode))
+                {
+                    atNode = new List<MetalGroup>();
+                    groups[t.Key.NodeId] = atNode;
+                }
+                var g = new MetalGroup { NodeId = t.Key.NodeId, IngotKey = ingot };
+                foreach (KeyValuePair<string, double> s in sources) g.Yields[s.Key] = s.Value;
+                atNode.Add(g);
+            }
+            foreach (KeyValuePair<(string NodeId, string ItemKey), long> k in metalKeeps)
+            {
+                long prior;
+                keeps.TryGetValue(k.Key, out prior);
+                keeps[k.Key] = prior + k.Value;
+            }
+            world.SetStockOrderKeeps(state.Tag, keeps);
+            world.SetMetalGroups(state.Tag, groups);
             return targets;
+        }
+
+        /// <summary>What a metal order holds at its node: the ingot first, then the ores by
+        /// falling yield, until the held metal-equivalent reaches the target. One unit that
+        /// counts toward two metals is held once, for the larger claim.</summary>
+        private static void KeepMetal(string nodeId, long target, Dictionary<string, double> sources,
+            IDictionary<string, long> inventory, Dictionary<(string NodeId, string ItemKey), long> keeps)
+        {
+            var order = new List<KeyValuePair<string, double>>(sources);
+            order.Sort((a, b) =>
+            {
+                int c = b.Value.CompareTo(a.Value);
+                return c != 0 ? c : string.CompareOrdinal(a.Key, b.Key);
+            });
+            double remaining = target;
+            foreach (KeyValuePair<string, double> s in order)
+            {
+                if (remaining <= 0) break;
+                long held;
+                if (inventory == null || !inventory.TryGetValue(s.Key, out held) || held <= 0) continue;
+                long keep = Math.Min(held, (long)Math.Ceiling(remaining / s.Value));
+                remaining -= keep * s.Value;
+                long prior;
+                keeps.TryGetValue((nodeId, s.Key), out prior);
+                if (keep > prior) keeps[(nodeId, s.Key)] = keep;
+            }
+        }
+
+        /// <summary>Units toward <paramref name="itemKey"/> held at <paramref name="node"/>: the
+        /// item's own count, or for a metal key the metal-equivalent of every item that refines
+        /// to it there (0 before <see cref="WorldModel.MetalYields"/> is built).</summary>
+        public static long HaveAt(SpatialNode node, string itemKey, WorldModel world)
+        {
+            if (node == null || string.IsNullOrEmpty(itemKey)) return 0;
+            if (MetalYieldTable.IsMetalKey(itemKey))
+            {
+                if (world == null || world.MetalYields == null) return 0;
+                return (long)Math.Floor(world.MetalYields.HeldEquivalent(node, MetalYieldTable.IngotOf(itemKey), node.Inventory));
+            }
+            long have;
+            node.Inventory.TryGetValue(itemKey, out have);
+            return have;
         }
 
         /// <summary>Units of <paramref name="itemKey"/> the owner's Stock orders keep back at
@@ -218,6 +342,72 @@ namespace Factions.Core
                 posted++;
             }
             return posted;
+        }
+
+        /// <summary>Posts each metal order's gap as one demand row per candidate item. The gap is
+        /// the target less the metal-equivalent held; each candidate's row asks for the whole gap
+        /// in its own units (<c>gap / yield</c>), so whichever source is filled closes it. That is
+        /// why the matchers fill one sibling at a time (<see cref="MetalOrders"/>). Where one item
+        /// is a candidate of two orders at a node, the larger row is posted. An item a plain Stock
+        /// order names at the node is left to that order. Returns the rows' (node, item) count.</summary>
+        public static int PostMetalDemands(string factionTag, Dictionary<(string NodeId, string ItemKey), long> metalTargets,
+            Dictionary<(string NodeId, string ItemKey), long> plainTargets, WorldModel world,
+            IProductionExecutionContext ctx, DateTime expiresUtc, IDictionary<string, DemandEntry> itemRowsByNodeKind)
+        {
+            if (metalTargets == null || ctx == null || world == null || world.MetalYields == null) return 0;
+            var need = new Dictionary<(string NodeId, string ItemKey), long>();
+            var gross = new Dictionary<(string NodeId, string ItemKey), long>();
+            foreach (KeyValuePair<(string NodeId, string ItemKey), long> t in metalTargets)
+            {
+                SpatialNode node;
+                if (!world.Graph.Nodes.TryGetValue(t.Key.NodeId, out node) || node == null) continue;
+                Dictionary<string, double> sources = world.MetalYields.SourcesOf(node, MetalYieldTable.IngotOf(t.Key.ItemKey));
+                var held = new Dictionary<string, long>(StringComparer.Ordinal);
+                double heldEq = 0;
+                foreach (KeyValuePair<string, double> s in sources)
+                {
+                    long units = ctx.GetNodeInventory(t.Key.NodeId, s.Key);
+                    held[s.Key] = units;
+                    if (units > 0) heldEq += units * s.Value;
+                }
+                double gap = t.Value - heldEq;
+                if (gap <= 0) continue;
+                foreach (KeyValuePair<string, double> s in sources)
+                {
+                    var key = (t.Key.NodeId, s.Key);
+                    if (plainTargets != null && plainTargets.ContainsKey(key)) continue;
+                    long units = (long)Math.Ceiling(gap / s.Value);
+                    long prior;
+                    if (!need.TryGetValue(key, out prior) || units > prior)
+                    {
+                        need[key] = units;
+                        gross[key] = held[s.Key] + units;
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<(string NodeId, string ItemKey), long> n in need)
+            {
+                string nodeId = n.Key.NodeId, itemKey = n.Key.ItemKey;
+                ctx.PostDemand(DemandEntry.ForNeed(factionTag, itemKey, nodeId, expiresUtc, n.Value, DemandClass.StoreStock));
+                long target = gross[n.Key];
+                string itemKind = DemandRegister.ItemKind(itemKey);
+                DemandEntry prior;
+                bool covered = itemRowsByNodeKind != null
+                               && itemRowsByNodeKind.TryGetValue(nodeId + "|" + itemKind, out prior)
+                               && prior.Quantity >= target;
+                if (!covered)
+                    ctx.PostDemand(new DemandEntry
+                    {
+                        FactionTag = factionTag,
+                        Kind       = itemKind,
+                        NodeId     = nodeId,
+                        ExpiresUtc = expiresUtc,
+                        Quantity   = target,
+                        Class      = DemandClass.StoreStock,
+                    });
+            }
+            return need.Count;
         }
     }
 }

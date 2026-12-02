@@ -2,8 +2,9 @@
 
 > **In short:** this page is the reference for running nodes. If you have not got one yet, start with
 > the step-by-step [Your first node](first-node.md), then [Growing your estate](growing-your-estate.md).
-> The essentials: hold fades a couple of hours after your last visit, a founded station costs upkeep,
-> and a lost node passes to whoever claims it next.
+> The essentials: you get a node by claiming, creating or buying one; hold fades a couple of hours
+> after your last visit; a founded station costs upkeep; and a lost node passes to whoever claims it
+> next.
 
 A player faction can own nodes, just as an NPC faction does: resource sites, outposts and full
 stations. Owning nodes is what lets your faction trade by convoy, build its own ships, respawn at
@@ -13,9 +14,11 @@ You need to be in a player faction to own anything. Create or join one in the ga
 screen (**K**, then the **Factions** tab). Only a **leader** of the faction can spend its money or
 change its settings; every member can see everything.
 
-## Getting your first node
+## Getting a node
 
-There are two ways.
+There are three peaceful ways: claim a site nobody owns, create a new one, or buy one from the NPC
+faction that holds it. A node can also be taken by force; see
+[Fleets and combat](fleets-and-combat.md).
 
 ### Accept a claim offer (free)
 
@@ -57,6 +60,50 @@ leader can confirm.
 The money comes from the faction's account, not your own. To put money into it, open the terminal
 (**K**), go to the **Factions** tab, select your faction and use **Deposit**.
 
+### Buy a node from an NPC faction (paid)
+
+Your faction can buy a site or station that an NPC faction holds. Fly within 3 km of it and type
+`!factions station buy`. You get a price, broken down into what makes it up. To buy, a leader types
+`!factions station buy confirm` within 5 minutes. Buying is done by chat only; there is no button
+for it in the client plugin.
+
+The price is paid from the faction's account. If the account is short, nothing is charged, and you
+are told how much it holds and how much to deposit. If the price has risen since you asked, nothing
+is charged either: you are given the new price and can confirm again. If it has fallen, you pay the
+lower price.
+
+**What the price is made of:**
+
+- **Ground:** about a day of what the site produces at full hold.
+- **Station:** 5% of the station's value, which is a few million credits for a typical station.
+  Nothing for a bare site.
+- **Capabilities:** what it would cost to install the station's refinery, shipyard and other
+  capabilities again.
+- **Goods:** 5% of the value of the stock in the station.
+
+That total is then raised or lowered:
+
+- **Standing.** The seller charges up to double if it dislikes you, falling to the plain price if
+  you are allies.
+- **Importance to the seller.** A node that earns a large share of the seller's income, or holds a
+  capability the seller has nowhere else, costs more.
+- **The seller's finances.** A faction close to bankruptcy sells for less, down to half price.
+
+**When a node is not for sale.** The quote tells you why. A node cannot be bought:
+
+- if it belongs to a player faction, or to nobody (claim it instead);
+- from a faction that makes no agreements with anyone;
+- from a faction that will not trade with you, because of hostile standing, war or an embargo;
+- if it is the seller's last node, or its home;
+- while it is under attack or contested, or shortly after players have attacked it;
+- for 12 hours after the seller last sold a node.
+
+**What you get.** The node becomes yours at full hold, with its safe zone up. Its stock and
+capabilities come with it, and the station is renamed for your faction. The seller's ships based
+there fly home; they are not part of the sale. Buying does not change your standing with the
+seller. A bought station costs the same upkeep as a founded one (see
+[Founding a station](#founding-a-station)).
+
 ## Holding a node
 
 Every node has a **hold** percentage, which shows how firmly your faction holds it. A node whose
@@ -68,7 +115,7 @@ hold falls to zero is lost.
 - **Hold fades when nobody is there.** Half an hour after the last visit, hold starts to fall, by
   about a quarter of full hold every hour. A full node lasts about four hours after that; a newly
   claimed one, which starts at about half, lasts about two.
-- **You can pay to keep hold up.** In the station window, **Hold…** (or `!factions station hold`)
+- **You can pay to keep hold up.** In the node window, **Hold…** (or `!factions station hold`)
   sets the faction to pay automatically for hold on chosen nodes. **Budget** settings
   (`!factions station budget`) limit how much it spends.
 - **Attacks reduce hold.** Another faction besieging or occupying your node strips its hold. See
@@ -85,7 +132,7 @@ appears whenever a player is within about 15 km of the node, with a 500 m safe z
 Every founded station costs upkeep, about 30,000 credits an hour, from the faction's account. A site
 with no station costs nothing to hold.
 
-Open the node's station window and press **Found…**, or use `!factions station found`.
+Open the node's node window and press **Found…**, or use `!factions station found`.
 
 Once founded, you can rename the station with `!factions station rename`.
 
@@ -95,12 +142,12 @@ Stations grow by adding **capabilities**: a refinery, a manufactory, a shipyard,
 sensor array that extends how far your station can see, and others. Each one costs credits plus real
 materials, and some need another capability somewhere in your faction first.
 
-Use **Develop…** in the station window, or `!factions station develop`. Installing a capability you
+Use **Develop…** in the node window, or `!factions station develop`. Installing a capability you
 already have raises its level.
 
-### The station window
+### The node window
 
-Open it with **Open station** on the map or in the terminal's **Assets** tab. Its tabs are:
+Open it with **Open node** on the map or in the terminal's **Assets** tab. Its tabs are:
 
 - **Overview:** owner, hold, safe zone, value, ore density, shipyard and workers.
 - **Stock:** what the station holds.
@@ -114,9 +161,9 @@ settings, and stock transfers.
 
 ### Moving goods in and out
 
-- **Stock…** in the station window lets you withdraw goods from the station's stock, or deposit
+- **Transfer…** in the node window lets you withdraw goods from the station's stock, or deposit
   goods into it, while you are within 5 km.
-- At your own station, the store block gains **Withdraw** and **Deposit** tabs that do the same from
+- At your own station, the store block gains **Withdraw goods** and **Deposit goods** tabs that do the same from
   the store screen.
 
 ### Storing ships at a station
@@ -133,7 +180,7 @@ Your faction's mining ships can work for you:
 
 - `!factions station mine` sends a one-off mining run from a resource site to a station.
 - `!factions station mine auto` sets up a recurring run.
-- **Orders…** in the station window, or `!factions station orders`, sets standing orders: keep a
+- **Orders…** in the node window, or `!factions station orders`, sets standing orders: keep a
   given amount of an item in stock at a station, or mine on a schedule.
 
 ## Respawning at your own station

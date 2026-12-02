@@ -44,7 +44,27 @@ namespace Factions.Core
         /// and the switch is there to turn it off. Off, it only logs the leftovers it would close.</summary>
         public const string NexusLeftoverPilot = "nexus-leftover-pilot";
 
-        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot };
+        /// <summary>A Mine trip may work a deposit another faction owns, paying it an extraction fee
+        /// (ForeignMining). It moves NPC ore and credits between factions, so it is switched (AGENTS.md
+        /// rule 8): on at boot from its first deploy, on the operator's instruction, and the switch is
+        /// there to turn it off. Off, a foreign source is refused at dispatch and a trip already flying
+        /// to one extracts nothing.</summary>
+        public const string ForeignMining = "foreign-mining";
+
+        /// <summary>NPC factions build against the armed player grids they sense: the player threat
+        /// budget in <c>ShipyardManager.CombatPowerFloor</c> (PlayerForceBook, docs/player-base-raids.md
+        /// §5). It raises every sensing faction's fleet target, so it is switched (AGENTS.md rule 8):
+        /// off on its first deploy (v0.642.0), on at boot since v0.653.0 (operator, 2026-11-29). Off, the force record is
+        /// still kept and `factions threat` still answers; nothing is built on it.</summary>
+        public const string PlayerThreat = "player-threat";
+
+        /// <summary>NPC factions raid player bases while an owner is there (SiteRaids,
+        /// docs/player-base-raids.md §3–§4). It sends fleets at players, so it is switched (AGENTS.md
+        /// rule 8): off on its first deploy (v0.646.0), on at boot since v0.651.0. Off, no site raid
+        /// is dispatched and `factions sites` still reports what each site would draw.</summary>
+        public const string SiteRaids = "site-raids";
+
+        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids };
 
         private static readonly Dictionary<string, bool> State =
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
@@ -54,6 +74,9 @@ namespace Factions.Core
                 { FleetTrespass, true },
                 { NexusLeftoverPilot, true },
                 { LearnedCeiling, true },
+                { ForeignMining, true },
+                { SiteRaids, true },
+                { PlayerThreat, true },
             };
 
         public static bool IsOn(string name)

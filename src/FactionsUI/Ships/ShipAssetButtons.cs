@@ -118,12 +118,12 @@ internal sealed class ShipAssetButtons
         int row = Grid.GetRow(anchor);
         int column = Grid.GetColumn(anchor);
 
-        Button send = NewButton("Send to Node", NaturalWidths[0]);
-        Button scan = NewButton("Scan", NaturalWidths[1]);
-        Button scanStation = NewButton("Scan station", NaturalWidths[2]);
-        Button refuelH2 = NewButton("Refuel H2", NaturalWidths[3]);
-        Button refuelO2 = NewButton("Refuel O2", NaturalWidths[4]);
-        Button rearm = NewButton("Rearm", NaturalWidths[5]);
+        Button send = NewButton("Send to Node", NaturalWidths[0], SendTip);
+        Button scan = NewButton("Scan", NaturalWidths[1], ScanTip);
+        Button scanStation = NewButton("Scan station", NaturalWidths[2], ScanStationTip);
+        Button refuelH2 = NewButton(RefuelH2Label, NaturalWidths[3], DockTip("Fill its hydrogen tanks"));
+        Button refuelO2 = NewButton(RefuelO2Label, NaturalWidths[4], DockTip("Fill its oxygen tanks"));
+        Button rearm = NewButton(RearmLabel, NaturalWidths[5], DockTip("Load its guns"));
 
         var buttons = new ShipAssetButtons(storage, send, scan, scanStation, refuelH2, refuelO2, rearm);
         send.Command = new RelayCommand(buttons.OnSendClicked);
@@ -174,10 +174,50 @@ internal sealed class ShipAssetButtons
 
     // ---- Tree surgery -------------------------------------------------------------------------
 
-    private static Button NewButton(string text, float width)
+    /// <summary>Re-applies the current screen's buttons, for a pending request that began or ended.
+    /// No-op without a Services Terminal open.</summary>
+    internal static void RefreshCurrent()
+    {
+        ShipAssetButtons current = Current;
+        if (current != null) current.Apply();
+    }
+
+    /// <summary>What a dock-supply button reads while its request is out. Short enough for the
+    /// narrowest button (Rearm, 90 units).</summary>
+    private const string PendingLabel = "Asking";
+    private const string RefuelH2Label = "Refuel H2";
+    private const string RefuelO2Label = "Refuel O2";
+    private const string RearmLabel = "Rearm";
+
+    private static void SetPending(Button button, string label, bool pending)
+    {
+        string content = pending ? PendingLabel : label;
+        if (!string.Equals(button.Content as string, content)) button.Content = content;
+    }
+
+    // The three proximity rules this terminal applies, stated on the button before the click rather
+    // than learned one refusal at a time: Send and Scan reach what the Active Grids tab lists (200 m);
+    // Refuel and Rearm need a connector locked to this station. Each tip also says where the button
+    // works, because the buttons are shown on the Stored Grids tab the terminal opens on, disabled.
+    private const string ActiveTabRule = " Select a ship in Active Grids (within 200 m of this terminal).";
+    private const string SendTip = "Give your ship to your faction: it becomes one ship asset at this "
+                                   + "node and its cargo goes into node stock. Unlike Store, it stops being "
+                                   + "yours." + ActiveTabRule;
+    private const string ScanTip = "Record your ship as a faction design your shipyards can build. Free."
+                                   + ActiveTabRule;
+    private const string ScanStationTip = "Record this station as a design your nodes can be rebuilt as. Free.";
+
+    private static string DockTip(string action)
+    {
+        return action + ", paid from your own account. The ship must be docked: one of its connectors "
+               + "locked to this station. Select it in Active Grids.";
+    }
+
+    private static Button NewButton(string text, float width, string tip)
     {
         return new Button
         {
+            ToolTip = new ToolTip { Content = tip },
             Content = text,
             Width = width,
             Margin = new Thickness(0f, 0f, ButtonGap, 0f),
@@ -321,8 +361,9 @@ internal sealed class ShipAssetButtons
         Apply();
     }
 
-    /// <summary>Visible only on the Active tab and only once the server has said this terminal may
-    /// be used; the two hull buttons enabled only with a row selected.
+    /// <summary>Visible on both storage tabs once the server has said this terminal may be used, so
+    /// the tab the terminal opens on (Stored Grids) shows that they exist; enabled only on the Active
+    /// tab with a row selected, except Scan station, whose target is the terminal's own grid.
     ///
     /// <para><b>Each button gates on its own feature.</b> mayUse is the one thing all three share —
     /// the caller is at a Services Terminal on a node their faction owns — and the two bits are
@@ -336,12 +377,11 @@ internal sealed class ShipAssetButtons
         try
         {
             TerminalShipAssetsComponent component = TerminalShipAssetsComponent.Instance;
-            bool usable = component != null
-                          && component.MayUse
-                          && _storage.IsActiveGridsTabSelected;
+            bool activeTab = _storage.IsActiveGridsTabSelected;
+            bool usable = component != null && component.MayUse;
 
             bool ships = usable && TerminalShipAssetsComponent.Available;
-            bool enabled = ships && SelectedGrid() != null;
+            bool enabled = ships && activeTab && SelectedGrid() != null && !component.HullRequestPending;
 
             Visibility visibility = ships ? Visibility.Visible : Visibility.Collapsed;
             _send.Visibility = visibility;
@@ -355,12 +395,22 @@ internal sealed class ShipAssetButtons
 
             // Not gated on mayUse: that answers "is this your faction's node", and a customer at
             // anyone's station may buy fuel. The server applies the customer's own gate.
-            bool dock = DockSupplyComponent.Available && _storage.IsActiveGridsTabSelected;
-            bool dockEnabled = dock && SelectedGrid() != null;
+            bool dock = DockSupplyComponent.Available;
+            bool dockEnabled = dock && activeTab && SelectedGrid() != null;
+            // While a request is out its button reads "Asking" and all three hold: a second click
+            // would only queue a second dialog behind the first (FAC-571, audit SVC-17).
+            DockSupplyComponent supply = DockSupplyComponent.Instance;
+            bool h2 = supply != null && supply.IsPending(DockSupplyComponent.RefuelH2Kind);
+            bool o2 = supply != null && supply.IsPending(DockSupplyComponent.RefuelO2Kind);
+            bool rearm = supply != null && supply.IsPending(DockSupplyComponent.RearmSurveyKind);
+            SetPending(_refuelH2, RefuelH2Label, h2);
+            SetPending(_refuelO2, RefuelO2Label, o2);
+            SetPending(_rearm, RearmLabel, rearm);
+            bool waiting = h2 || o2 || rearm;
             foreach (Button button in new[] { _refuelH2, _refuelO2, _rearm })
             {
                 button.Visibility = dock ? Visibility.Visible : Visibility.Collapsed;
-                button.IsEnabled = dockEnabled;
+                button.IsEnabled = dockEnabled && !waiting;
             }
 
         }
@@ -388,18 +438,10 @@ internal sealed class ShipAssetButtons
             if (item == null || item.EntityId == 0) return;
 
             long entityId = item.EntityId;
-            var body = new StringBuilder()
-                .AppendLine()
-                .Append("Send ").Append(string.IsNullOrEmpty(item.Name) ? "this ship" : item.Name)
-                .Append(" to the node?").AppendLine()
-                .Append("Blocks: ").Append(item.Blocks.ToString(CultureInfo.InvariantCulture))
-                .Append("   PCU: ").Append(item.PCU.ToString(CultureInfo.InvariantCulture))
-                .AppendLine().AppendLine()
-                .Append("The hull becomes one ship asset at this station and its cargo is credited ")
-                .Append("to the node. This cannot be undone from here — withdraw it to get it back.");
-
-            TerminalShipAssetsComponent.ConfirmYesNo(
-                "SEND TO NODE", body.ToString(), () => component.RequestSend(entityId));
+            // What leaving the ship here costs is said in full: the cargo stays at the station, gas is
+            // lost, and what comes back is the design, not this ship (SVC-5).
+            Confirm.Ask("SEND TO NODE", ConfirmText.SendToNodeBody(item.Name, (int)item.Blocks, (int)item.PCU),
+                "Send", () => component.RequestSend(entityId));
         }
         catch (Exception ex)
         {

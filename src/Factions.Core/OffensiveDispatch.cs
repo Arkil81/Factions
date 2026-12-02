@@ -122,6 +122,10 @@ namespace Factions.Core
                 if (world.Graph.Nodes.TryGetValue(intent.TargetNodeId, out tn))
                 { targetPos = tn.Position; hasTarget = true; }
             }
+            else if (intent.TargetPosKm.HasValue)
+            {
+                targetPos = intent.TargetPosKm.Value; hasTarget = true;
+            }
             else if (intent.TargetFactionTag != null)
             {
                 foreach (SpatialNode n in world.Graph.Nodes.Values)
@@ -279,6 +283,9 @@ namespace Factions.Core
         /// standing at the target (see <see cref="CombatStrength.OfNodeDefence"/>). Zero — every
         /// caller that has no target in view, the sim and every test — keeps the posture-scaled
         /// roster untouched.</param>
+        /// <param name="sizeToTarget">True draws the squadron with
+        /// <see cref="SquadronAssembler.AssembleSized"/>: just enough Dps to reach
+        /// <paramref name="targetDps"/>, with no posture floor. A player-site raid (FAC-562).</param>
         /// <param name="commit">Last word on an assembled fleet, asked once, before the fleet is
         /// pending and before any line is written. Returning false hands the squadron back and
         /// returns false, so nothing downstream sees a fleet that never flew. Null commits every
@@ -289,7 +296,7 @@ namespace Factions.Core
             IItemVolumeCatalogue itemVolumes, IItemMassCatalogue itemMasses,
             BlockedFleetReports blockedReports, Action<string> log, ILiveEventWriter eventWriter,
             out PendingFleetAction fleet, string objectiveId = null, double targetDps = 0,
-            Func<PendingFleetAction, bool> commit = null)
+            Func<PendingFleetAction, bool> commit = null, bool sizeToTarget = false)
         {
             fleet = default(PendingFleetAction);
             // Pre-compute origin so the stock check uses the same node CreatePending will choose.
@@ -383,6 +390,9 @@ namespace Factions.Core
                     if (intent.TargetNodeId != null && world.Graph.Nodes.TryGetValue(intent.TargetNodeId, out squadronTargetNode))
                         squadronRoute = ShipPool.RouteEnvironment.From(
                             world.Planets, originNode.Position, squadronTargetNode.Position, tuning.MinDryTwr);
+                    else if (intent.TargetNodeId == null && intent.TargetPosKm.HasValue)
+                        squadronRoute = ShipPool.RouteEnvironment.From(
+                            world.Planets, originNode.Position, intent.TargetPosKm.Value, tuning.MinDryTwr);
                     // Further owned nodes that hold combat stock, nearest the target first. They and
                     // the origin are one pool: every slot takes the best hull wherever it is parked.
                     // A drawn hull joins THIS squadron at the origin rather than flying as a convoy of
@@ -402,10 +412,14 @@ namespace Factions.Core
                         ? world.LootableLiters(intent.TargetNodeId, itemVolumes ?? world.ItemVolumes)
                         : 0;
                     contributingNodes = new List<string>();
-                    var assembled = SquadronAssembler.Assemble(originNode, prefabCatalogue, maxFighters, squadronRoute,
-                                                               squadronMaxHulls, targetDps,
-                                                               reinforcements, contributingNodes,
-                                                               musterRoute, lootLiters);
+                    var assembled = sizeToTarget && targetDps > 0
+                        ? SquadronAssembler.AssembleSized(originNode, prefabCatalogue, squadronRoute,
+                                                          tuning.RaidSquadronMaxHulls, targetDps,
+                                                          reinforcements, contributingNodes, musterRoute)
+                        : SquadronAssembler.Assemble(originNode, prefabCatalogue, maxFighters, squadronRoute,
+                                                     squadronMaxHulls, targetDps,
+                                                     reinforcements, contributingNodes,
+                                                     musterRoute, lootLiters);
                     squadron = assembled.Squadron;
                     squadronSources = assembled.SourceNodeIds;
                     if (squadron.Count == 0)

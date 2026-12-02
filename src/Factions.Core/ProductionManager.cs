@@ -2910,13 +2910,18 @@ namespace Factions.Core
         private void PostStockOrderDemands(FactionState st, IProductionExecutionContext ctx, FactionTuning tuning)
         {
             if (st == null || _reserveWorld == null) return;
+            if (_reserveWorld.MetalYields == null)
+                _reserveWorld.MetalYields = MetalYieldTable.Build(_capRecipes, MachinePhysics.ResolveAll(tuning));
             Dictionary<(string NodeId, string ItemKey), long> targets = StockOrders.Publish(st, _reserveWorld);
-            if (targets == null) return;
+            Dictionary<(string NodeId, string ItemKey), long> metal = StockOrders.MetalTargets(st, _reserveWorld.Graph);
+            if (targets == null && metal == null) return;
 
             var itemRows = new Dictionary<string, DemandEntry>(StringComparer.Ordinal);
             foreach (DemandEntry d in ctx.SnapshotItemDemands(st.Tag))
                 if (d.NodeId != null) itemRows[d.NodeId + "|" + d.Kind] = d;
-            StockOrders.PostDemands(st.Tag, targets, ctx, ctx.UtcNow.Add(CatalogDemandTtlFor(tuning)), itemRows);
+            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning));
+            StockOrders.PostDemands(st.Tag, targets, ctx, expires, itemRows);
+            StockOrders.PostMetalDemands(st.Tag, metal, targets, _reserveWorld, ctx, expires, itemRows);
         }
 
         /// <summary>Stocks the processed goods an NPC found holds back, once the faction has a claim

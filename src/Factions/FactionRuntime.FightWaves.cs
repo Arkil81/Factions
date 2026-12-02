@@ -182,6 +182,43 @@ namespace Factions
             return FactionIntelCensus.Describe(FactionIntelRows());
         }
 
+        /// <summary>Bridge and chat verb <c>factions sites [tag]</c>: the player sites each faction
+        /// remembers (docs/player-base-raids.md §1), each with what a raid on it would be now (§3–§4).</summary>
+        internal string DescribePlayerSites(string tag)
+        {
+            DateTime now = _world.UtcNow;
+            string head = "siteRaids=" + (FeatureSwitch.IsOn(FeatureSwitch.SiteRaids) ? "on" : "off")
+                          + " present=" + _world.PlayersPresent.Count + "\n";
+            Dictionary<string, DateTime> ownerLast = SiteRaids.OwnerLastRaids(_states);
+            return head + PlayerSiteBook.Describe(_states, tag, now,
+                (st, site) => SiteRaids.DescribeGate(st, site, _world.PlayersPresent, _tuning, now, ownerLast));
+        }
+
+        /// <summary>Bridge verb <c>factions raids [cancel &lt;fleetId|tag|all&gt;]</c>: every attack in
+        /// flight, or the chosen ones turned home (see <see cref="RaidCancel"/>).</summary>
+        internal string HandleRaids(string sub, string selector)
+        {
+            if (string.IsNullOrEmpty(sub))
+            {
+                List<string> musters = _posManager.DescribeSiteRaidMusters(_world.UtcNow);
+                return RaidCancel.Describe(_states, _world.UtcNow)
+                       + "\nmustering=" + musters.Count + (musters.Count > 0 ? "\n  " + string.Join("\n  ", musters) : "");
+            }
+            if (!string.Equals(sub, "cancel", StringComparison.OrdinalIgnoreCase))
+                return "raids: unknown sub-command '" + sub + "'. Use 'factions raids' or 'factions raids cancel <fleetId|tag|all>'.";
+            var lines = new List<string>();
+            string result = RaidCancel.Cancel(_states, _world, _tuning, selector, lines);
+            var dropped = new List<string>();
+            int musterCount = string.IsNullOrEmpty(selector) ? 0
+                : _posManager.CancelSiteRaidMusters(_states, selector.Trim(), _world, lines, dropped);
+            foreach (string l in lines) _log.Write(l);
+            if (lines.Count > 0) Flush();
+            if (musterCount > 0)
+                result = (result.StartsWith("raids cancel: nothing", StringComparison.Ordinal) ? "raids cancel:" : result)
+                         + "\n  musters dropped " + musterCount + "\n    " + string.Join("\n    ", dropped);
+            return result;
+        }
+
         /// <summary>Every faction's true figures; the Factions page's exact answer for its own members
         /// and admins.</summary>
         internal List<FactionIntelCensus.Row> FactionIntelRows()
@@ -477,7 +514,8 @@ namespace Factions
             WaveSlotRemoved(fleet, slot, now);
 
             long by;
-            ulong told = ConfirmKill(fleet, prefab, WhereFought(fleet, now), attackerGrid, out by);
+            ulong told = ConfirmKill(fleet, eid, prefab, WhereFought(fleet, now), attackerGrid, out by);
+            RecordHullKill(st, fleet, eid, attackerGrid, now);
             _log.Write("FIGHT_HULL_LOST " + fleet.LogId + " " + fleet.ActorTag + " eid=" + eid
                        + " prefab=" + (prefab ?? "?") + " cause=disabled at=" + at
                        + " last_damage=" + hitUtc.ToString("HH:mm:ss")

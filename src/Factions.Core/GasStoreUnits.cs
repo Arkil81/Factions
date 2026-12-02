@@ -34,5 +34,18 @@ namespace Factions.Core
         {
             return storeUnits <= 0 ? 0 : storeUnits * LitresPerStoreUnit;
         }
+
+        /// <summary>Whether a purchase of <paramref name="storeUnits"/> fits in
+        /// <paramref name="freeLitres"/> of space: the rule SE applies to a tank target and not to a
+        /// suit.
+        ///
+        /// <para>SE's suit branch of <c>BuyGasInternal</c> checks only that the suit is below full,
+        /// then clamps the fill and discards the rest while charging for all of it. A vanilla suit
+        /// holds 30 L of oxygen and 125 L of hydrogen, less than one store unit, so every station gas
+        /// purchase into a suit lost gas (FAC-568: 1,999 kL paid for, at most 30 L kept).</para></summary>
+        public static bool Fits(long storeUnits, double freeLitres)
+        {
+            return ToLitres(storeUnits) <= freeLitres;
+        }
     }
 }

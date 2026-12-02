@@ -118,7 +118,7 @@ namespace Factions
         /// <summary>Whispers a station notice to the players near a node.</summary>
         public Action<SpatialNode, string> TellObservers
         {
-            set { _economy.TellObservers = value; }
+            set { _economy.TellObservers = value; _stations.TellObservers = value; }
         }
 
         /// <summary>The authority's answer to this server's stations.</summary>
@@ -233,6 +233,14 @@ namespace Factions
             return tag != null && _factionByTag.TryGetValue(tag, out f) ? f : null;
         }
 
+        /// <summary>Replaces <paramref name="into"/> with every faction tag in the authority's registry.</summary>
+        public void CopyRegistryTags(ICollection<string> into)
+        {
+            if (into == null) return;
+            into.Clear();
+            foreach (string tag in _factionByTag.Keys) into.Add(tag);
+        }
+
         /// <summary>Whether the authority's registry has this faction, which makes its stations'
         /// stores ours rather than vanilla's.</summary>
         public bool IsRegistryFaction(string tag)
@@ -314,6 +322,7 @@ namespace Factions
             if (records.Any || (records.NoFaction > 0 && _records.NoFaction != records.NoFaction))
                 Log.Info("NEXUS_STATION_RECORDS created=" + records.Created + " moved=" + records.Moved
                          + " renamed=" + records.Renamed + " replaced=" + records.Replaced
+                         + " aligned=" + records.Aligned
                          + (records.NoFaction > 0 ? " noFaction=" + records.NoFaction : ""));
             _records = records;
             if (!_claimsSeeded)
@@ -375,6 +384,7 @@ namespace Factions
             if (_fleets != null && _graph != null) _fleets.FillReport(report);
             report.Load = LoadReader != null ? LoadReader() : null;
             report.Contacts = ContactsReader != null ? ContactsReader() : null;
+            report.Acts = ActsReader != null ? ActsReader() : null;
             report.OwnedGrids = OwnedGridsReader != null ? OwnedGridsReader() : null;
             report.ScannerGrids = ScannerGridsReader != null ? ScannerGridsReader() : null;
             return report;
@@ -383,6 +393,10 @@ namespace Factions
         /// <summary>The player-owned grids sampled here since the last report, for the authority's
         /// sensors; null when nothing was sampled since. Set by the plugin, which owns the sampler.</summary>
         public Func<List<NexusPlayerContact>> ContactsReader { get; set; }
+
+        /// <summary>The player acts judged here since the last report; null for none. Set by the
+        /// plugin, which owns the queue.</summary>
+        public Func<List<NexusPlayerAct>> ActsReader { get; set; }
 
         /// <summary>The player-owned grids standing here, for the authority's assets window; null on
         /// the reports that do not carry them. Set by the plugin, which owns the grid list.</summary>

@@ -41,6 +41,8 @@ public class Plugin : IPlugin, IHandleInputPlugin
     {
         Instance = this;
         _settings = new SettingsGenerator();
+        // Server replies name nodes by id; every window's status line names the ones it can.
+        StatusLine.NameReplies = PlaceNames.InText;
 
         // Before anything draws. The map asks IconStore for a path every frame and falls back to
         // stock art when it has none, so a late extraction costs the session its icons silently
@@ -140,6 +142,20 @@ public class Plugin : IPlugin, IHandleInputPlugin
             }
         }
 
+        // A "Show on map" from another window opens the map once the K menu has closed.
+        if (!_mapLinksFailed)
+        {
+            try
+            {
+                Map.MapLinks.Tick();
+            }
+            catch (Exception ex)
+            {
+                _mapLinksFailed = true;
+                Log("show-on-map update failed, disabled for this session: " + ex);
+            }
+        }
+
         // Every frame, paused or not: a line in progress has its volume and fading set here.
         if (!_atcFailed)
         {
@@ -156,6 +172,10 @@ public class Plugin : IPlugin, IHandleInputPlugin
     }
 
     private bool _atcFailed;
+    private bool _mapLinksFailed;
+
+    /// <summary>The block placer's M has already been explained this session.</summary>
+    private static bool _placerMapNoted;
 
     /// <summary>Pulsar calls this before Init with the folder FactionsUI.xml declares as its
     /// AssetFolder (Pulsar Legacy/Loader/PluginInstance.LoadAssets). It holds the traffic-control
@@ -181,42 +201,73 @@ public class Plugin : IPlugin, IHandleInputPlugin
     {
         try
         {
-            // The market first: it is the narrower gate, and both keys are checked every frame
-            // because this handler cannot consume a press.
-            if (Config.Current.MarketKey.HasPressed(MyInput.Static)
-                && Market.MarketComponent.Available
-                && Market.MarketScreen.Instance == null
-                && FromGameplay())
-            {
-                Market.MarketScreen.Open();
-                return;
-            }
-
-            // The placement readout and its commit, before the map: both are unbound by default,
-            // and neither opens a screen the map key would then have to fight for focus with.
-            ExpandComponent expand = ExpandComponent.Instance;
-            if (expand != null && ExpandComponent.Available && FromGameplay())
-            {
-                if (Config.Current.ExpandKey.HasPressed(MyInput.Static))
-                {
-                    expand.SetWant(ExpandComponent.WantReadout, !expand.IsOpen);
-                    return;
-                }
-                if (Config.Current.ExpandCommitKey.HasPressed(MyInput.Static))
-                {
-                    expand.RequestCommit();
-                    return;
-                }
-            }
-
-            if (!Config.Current.MapKey.HasPressed(MyInput.Static)) return;
-            if (!CanOpenMap()) return;
-            MyGuiSandbox.AddScreen(new MapScreen());
+            // Every binding exactly first, then the bare ones leniently (Alt or Shift held), so a
+            // chord bound to its own action always wins over a bare key that happens to share it.
+            if (!HandleKeys(lenient: false)) HandleKeys(lenient: true);
         }
         catch (Exception ex)
         {
             Log("map keybind handling failed: " + ex);
         }
+    }
+
+    /// <summary>One pass over the bindings. True when one acted.</summary>
+    private static bool HandleKeys(bool lenient)
+    {
+        // The market first: it is the narrower gate, and both keys are checked every frame
+        // because this handler cannot consume a press.
+        if (Config.Current.MarketKey.HasPressed(MyInput.Static, lenient)
+            && Market.MarketComponent.Available
+            && Market.MarketScreen.Instance == null
+            && FromGameplay())
+        {
+            Market.MarketScreen.Open();
+            return true;
+        }
+
+        // The placement readout and its commit, before the map: both are unbound by default,
+        // and neither opens a screen the map key would then have to fight for focus with.
+        ExpandComponent expand = ExpandComponent.Instance;
+        if (expand != null && ExpandComponent.Available && FromGameplay())
+        {
+            if (Config.Current.ExpandKey.HasPressed(MyInput.Static, lenient))
+            {
+                expand.SetWant(ExpandComponent.WantReadout, !expand.IsOpen);
+                return true;
+            }
+            if (Config.Current.ExpandCommitKey.HasPressed(MyInput.Static, lenient))
+            {
+                expand.CommitFromKey();
+                return true;
+            }
+        }
+
+        if (!Config.Current.MapKey.HasPressed(MyInput.Static, lenient)) return false;
+        if (!CanOpenMap())
+        {
+            NoteMapBlockedByPlacer();
+            return false;
+        }
+        if (!Map.MapComponent.Available)
+        {
+            // Opening the map anyway took the camera and hid the HUD to show one line saying there
+            // was no uplink. Say why here instead, and treat the press as a request to try again.
+            UplinkComponent uplink = UplinkComponent.Instance;
+            bool retried = uplink != null && uplink.Retry();
+            Notify(FirstContactText.MapUnavailable(uplink != null ? uplink.State : LinkState.Waiting, retried),
+                   5000, retried ? "White" : "Red");
+            return true;
+        }
+        MyGuiSandbox.AddScreen(new MapScreen());
+        return true;
+    }
+
+    /// <summary>A HUD notification, swallowing the failure: outside a session there is no HUD.</summary>
+    internal static void Notify(string text, int milliseconds, string font = "White")
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        try { Sandbox.ModAPI.MyAPIGateway.Utilities?.ShowNotification(text, milliseconds, font); }
+        catch (Exception ex) { Log("notification failed: " + ex.Message); }
     }
 
     /// <summary>The half of <see cref="CanOpenMap"/> that is about the player rather than the map:
@@ -228,6 +279,19 @@ public class Plugin : IPlugin, IHandleInputPlugin
         if (!(focused is MyGuiScreenGamePlay)) return false;
         if (focused.FocusedControl is MyGuiControlTextbox) return false;
         return true;
+    }
+
+    /// <summary>Once a session: M was pressed for the map with the block placer up, where the key
+    /// is SE's symmetry switch and the map stands aside. Nothing at all happened before, which read
+    /// as a broken map (FAC-570, MAP-17).</summary>
+    private static void NoteMapBlockedByPlacer()
+    {
+        if (_placerMapNoted) return;
+        if (MapScreen.Instance != null || !FromGameplay()) return;
+        if (MyCubeBuilder.Static == null || !MyCubeBuilder.Static.IsActivated) return;
+        _placerMapNoted = true;
+        Notify("The map does not open while you hold a block: the game uses that key for symmetry there. Put the block away first.",
+               5000);
     }
 
     private static bool CanOpenMap()

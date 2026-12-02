@@ -404,6 +404,20 @@ namespace Factions
                 return false;
             }
 
+            // The withdrawn grid is stored at the holding node, so vanilla's Deploy measures from
+            // there. Checked before the conversion, which is one-way: past the world's reach the
+            // player would be left with a personal stored grid no terminal here can deploy.
+            double maxReachM = MySession.Static != null && MySession.Static.Settings != null
+                ? MySession.Static.Settings.GridStorageMaxDistance : 0.0;
+            double fromHereM = Vector3D.Distance(ctx.Block.PositionComp.GetPosition(), WorldPositionOf(holder));
+            if (!ShipAssetRules.WithinStorageReach(fromHereM, maxReachM))
+            {
+                message = "That ship is held at " + NodeLabel(holder) + ", " + (fromHereM / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                          + " km away; grid storage on this server reaches " + (maxReachM / 1000.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                          + " km. Withdraw it at a terminal nearer " + NodeLabel(holder) + ".";
+                return false;
+            }
+
             int stock, listed = 0;
             holder.ShipStock.TryGetValue(prefabId, out stock);
             holder.ListedForSale.TryGetValue(prefabId, out listed);
@@ -811,7 +825,7 @@ namespace Factions
                 Log.Info("SHIP_SEND_REFUSED node=" + NodeIdFor(steamId, terminalEntityId)
                        + " player=" + steamId + " grid=" + gridEntityId + " reason=" + message);
             }
-            _uplink.Send(steamId, FactionsWire.WriteShipSendResult(ok, prefabId ?? "", message));
+            _uplink.Send(steamId, FactionsWire.WriteShipSendResult(ok, prefabId ?? "", UiText.GuiReply(message)));
         }
 
         /// <summary>The node for a refusal line, best-effort: a refusal that failed authorisation has
@@ -1009,7 +1023,7 @@ namespace Factions
             if ((verdict & MyGridStorageRequestResult.GridContainsHostileBlocks) != 0) return "That ship carries blocks owned outside your faction.";
             if ((verdict & MyGridStorageRequestResult.BlockLimitsViolation) != 0) return "That ship is over this server's block limits.";
             if ((verdict & MyGridStorageRequestResult.GridsPerPlayerLimitReached) != 0) return "You are at this server's stored-grid limit.";
-            return "Vanilla's storage rules refuse that ship (" + verdict + ").";
+            return "The game's storage rules refuse that ship (" + UiText.Spaced(verdict.ToString()).ToLowerInvariant() + ").";
         }
 
         /// <summary>A hull with anything missing or under-built is refused, because the prefab it
@@ -1072,7 +1086,7 @@ namespace Factions
                 Log.Warn(ex, "Ship scan failed for " + steamId + ".");
                 message = "The scan failed on the server.";
             }
-            _uplink.Send(steamId, FactionsWire.WriteShipScanResult(ok, message));
+            _uplink.Send(steamId, FactionsWire.WriteShipScanResult(ok, UiText.GuiReply(message)));
         }
 
         /// <summary>The chat verb's capture with an entity id in front of it instead of a raycast.

@@ -56,7 +56,9 @@ namespace Factions
             if (up == null) { result.Message = "The capture could not be read."; return result; }
             NexusCaptureKind kind = (NexusCaptureKind)up.Kind;
 
-            FactionState owner = FindFaction(up.Owner);
+            // A ship capture registers a player faction new to the roster, as buying a node does: the
+            // agent sends the SE tag of a player-made faction it did not find registered.
+            FactionState owner = kind == NexusCaptureKind.Ship ? FindOrRegisterPlayerFaction(up.Owner) : FindFaction(up.Owner);
             if (owner == null || (kind != NexusCaptureKind.Livery && !owner.IsPlayerFaction))
             {
                 result.Message = kind == NexusCaptureKind.Livery

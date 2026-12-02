@@ -180,7 +180,7 @@ namespace Factions
 
             bool done;
             string message = Run(steamId, act, npcTag, out done);
-            _uplink.Send(steamId, FactionsWire.WriteDiplomacyCommandResult(done, npcTag, message));
+            _uplink.Send(steamId, FactionsWire.WriteDiplomacyCommandResult(done, npcTag, UiText.GuiReply(message)));
 
             // Without waiting out the cadence: the player clicked and is looking at the row. Every
             // other subscriber in the same faction is picked up by the same pass.

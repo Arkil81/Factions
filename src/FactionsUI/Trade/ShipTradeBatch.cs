@@ -1,9 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using HarmonyLib;
 using Sandbox.Game.Entities.Blocks;
+using Sandbox.Game.Localization;
 using Sandbox.Game.Screens.ViewModels;
+using Sandbox.Graphics.GUI;
+using VRage;
+using VRage.Utils;
 
 namespace FactionsUI.Trade;
 
@@ -19,6 +24,12 @@ namespace FactionsUI.Trade;
 /// The player sees one transaction, not a burst: intermediate replies are swallowed, and only the
 /// aggregate — total units moved, or the first failure — is handed to vanilla's own result handler,
 /// which owns the error box, the store refresh and the balance update.
+///
+/// <para><b>Except when it stopped part-way, or timed out.</b> Vanilla's box has room for the failure
+/// only, so a batch that traded some chunks and was then refused reported the refusal and dropped the
+/// count, and a lost reply read "the store list was not up to date". Those two outcomes get the
+/// plugin's own box ("Sold 40 of 100. The rest was refused: ..."), and vanilla's handler is still run,
+/// as a success, for its refresh and balance update (FAC-571, audit STO-5 and STO-6).</para>
 /// </summary>
 internal sealed class ShipTradeBatch
 {
@@ -43,6 +54,7 @@ internal sealed class ShipTradeBatch
 
     private int _sent;
     private int _moved;
+    private readonly int _requested;
     private bool _finished;
     private DateTime _awaitingSinceUtc;
 
@@ -55,6 +67,7 @@ internal sealed class ShipTradeBatch
         _storeItemId = storeItemId;
         _economyTick = economyTick;
         _chunks = chunks;
+        for (int i = 0; i < chunks.Count; i++) _requested += chunks[i].Amount;
     }
 
     /// <summary>Starts the transaction. False means nothing was sent and the caller should let
@@ -195,7 +208,75 @@ internal sealed class ShipTradeBatch
             Plugin.Log("ship-inventory listing refresh failed: " + ex);
         }
 
+        bool timedOut = _selling
+            ? sellResult == MyStoreSellItemResults.ItemsTimeout
+            : buyResult == MyStoreBuyItemResults.ItemsTimeout;
+        bool failed = _selling
+            ? sellResult != MyStoreSellItemResults.Success
+            : buyResult != MyStoreBuyItemResults.Success;
+        if (failed && (_moved > 0 || timedOut))
+        {
+            // Success for the refresh and the balance, with no vanilla box; the plugin's box says
+            // what moved and why the rest did not.
+            Report(_viewModel, _selling, _storeItemId, _moved,
+                MyStoreSellItemResults.Success, MyStoreBuyItemResults.Success);
+            string body = timedOut
+                ? PartialText.ShipTradeTimeout(_selling, _moved, _requested, (int)ReplyTimeout.TotalSeconds)
+                : PartialText.ShipTrade(_selling, _moved, _requested,
+                    VanillaReason(_selling, _selling ? sellResult.ToString() : buyResult.ToString()));
+            ShowBox(timedOut ? "STORE DID NOT ANSWER" : (_selling ? "SOLD PART" : "BOUGHT PART"), body);
+            return;
+        }
+
         Report(_viewModel, _selling, _storeItemId, _moved, sellResult, buyResult);
+    }
+
+    /// <summary>Vanilla's own text for a store result, so the reason reads exactly as SE would have
+    /// put it. Its ids are named by result under a per-direction prefix, and the two directions share
+    /// result names with different meanings (NotEnoughMoney is the store's purse on a sale, the
+    /// player's on a purchase), so each direction tries only its own. Null when none resolves (an SE
+    /// update renamed them); the box then gives the count without a reason.</summary>
+    private static string VanillaReason(bool selling, string result)
+    {
+        // Two sale results (ItemNotFound, ItemsTimeout) borrow the buy side's text in vanilla too.
+        string[] prefixes = selling
+            ? new[] { "StoreSell_Error_Text_", "StoreBuy_Error_Text_" }
+            : new[] { "StoreBuy_Error_Text_", "StoreBuy_Error_" };
+        try
+        {
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                FieldInfo field = typeof(MySpaceTexts).GetField(prefixes[i] + result,
+                    BindingFlags.Public | BindingFlags.Static);
+                if (field == null || field.FieldType != typeof(MyStringId)) continue;
+                string text = MyTexts.GetString((MyStringId)field.GetValue(null));
+                if (!string.IsNullOrEmpty(text)) return text;
+            }
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log("ship-inventory reason lookup failed: " + ex);
+        }
+        return null;
+    }
+
+    private static void ShowBox(string caption, string body)
+    {
+        try
+        {
+            MyGuiSandbox.AddScreen(MyGuiSandbox.CreateMessageBox(
+                MyMessageBoxStyleEnum.Error,
+                buttonType: MyMessageBoxButtonsType.OK,
+                messageText: new StringBuilder(body),
+                messageCaption: new StringBuilder(caption),
+                // As vanilla's own store boxes open over the MVVM store screen.
+                canHideOthers: false,
+                useOpacity: false));
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log("ship-inventory result box failed: " + ex);
+        }
     }
 
     /// <summary>Hands one outcome to the vanilla result handler for this direction, which owns the

@@ -38,6 +38,10 @@ internal sealed class HullPicker
     private readonly List<WireBuildPrefab> _hulls = new List<WireBuildPrefab>();
     private readonly List<string> _offeredRoles = new List<string>();
 
+    /// <summary>Every hull is offered, whatever it fits: set by <see cref="SetHulls"/> with no role
+    /// list, for the Store's "Sell a hull", where the shop files a hull under its own class.</summary>
+    private bool _anyRole;
+
     /// <summary>Held across rebuilds and sorts, both of which drop the table's own selection.</summary>
     private string _selectedId;
 
@@ -57,7 +61,7 @@ internal sealed class HullPicker
             Size = new Vector2(0.3f, 0.04f),
             Name = name + "Filter",
         };
-        _filter.SetToolTip("Show only hulls whose name, role, size or thrust contains this text.");
+        _filter.SetToolTip("Show only designs whose name, role, size or thrust contains this text.");
         _filter.TextChanged += _ => Rebuild();
         controls.Add(_filter);
 
@@ -75,7 +79,7 @@ internal sealed class HullPicker
         };
         _table.SetCustomColumnWidths(new float[Columns]
             { 0.25f, 0.16f, 0.06f, 0.13f, 0.10f, 0.07f, 0.07f, 0.09f, 0.07f });
-        string[] titles = { "Hull", "Roles", "Size", "Thrust", "Cargo L", "Dps", "Drill", "BOM", "Flies" };
+        string[] titles = { "Design", "Roles", "Size", "Thrust", "Cargo (L)", "Damage/s", "Drill", "Bill (units)", "Can fly" };
         for (int i = 0; i < Columns; i++)
         {
             _table.SetColumnName(i, new StringBuilder(titles[i]));
@@ -102,17 +106,19 @@ internal sealed class HullPicker
 
     /// <summary>Replaces the hulls on offer. Only hulls with at least one role in
     /// <paramref name="roles"/> are shown: a hull that cannot be built as anything offered is a
-    /// pick the server would refuse.</summary>
+    /// pick the server would refuse. A null <paramref name="roles"/> offers every hull, with each
+    /// one's own roles in the Roles column.</summary>
     internal void SetHulls(IList<WireBuildPrefab> prefabs, IList<string> roles)
     {
         _hulls.Clear();
         _offeredRoles.Clear();
+        _anyRole = roles == null;
         if (roles != null)
             foreach (string r in roles)
                 if (!string.IsNullOrEmpty(r) && !_offeredRoles.Contains(r)) _offeredRoles.Add(r);
         if (prefabs != null)
             foreach (WireBuildPrefab p in prefabs)
-                if (OfferedRoles(p).Count > 0) _hulls.Add(p);
+                if (_anyRole || OfferedRoles(p).Count > 0) _hulls.Add(p);
         Rebuild();
     }
 
@@ -121,6 +127,7 @@ internal sealed class HullPicker
     {
         _hulls.Clear();
         _offeredRoles.Clear();
+        _anyRole = false;
         Rebuild();
     }
 
@@ -158,14 +165,15 @@ internal sealed class HullPicker
             foreach (WireBuildPrefab p in _hulls)
             {
                 List<string> roles = OfferedRoles(p);
-                string name = string.IsNullOrEmpty(p.Label) ? p.PrefabId : p.Label;
+                string name = Factions.Wire.UiText.Design(p.Label, p.PrefabId);
                 string thrust = string.IsNullOrEmpty(p.Propulsion) ? "none" : p.Propulsion;
                 string size = (p.GridSize ?? "").Length > 0 ? p.GridSize.Substring(0, 1).ToUpperInvariant() : "?";
                 if (!Matches(filter, name, p.PrefabId, string.Join(" ", roles), thrust, p.GridSize)) continue;
 
                 var row = new MyGuiControlTable.Row(p);
-                row.AddCell(TextCell(name, name + "  (" + p.PrefabId + ")"));
-                row.AddCell(TextCell(string.Join(", ", roles), string.Join(", ", roles)));
+                row.AddCell(TextCell(name, "Design id " + p.PrefabId));
+                string roleWords = string.Join(", ", roles.ConvertAll(Factions.Wire.UiText.Role).ToArray());
+                row.AddCell(TextCell(roleWords, roleWords));
                 row.AddCell(TextCell(size, p.GridSize ?? ""));
                 row.AddCell(TextCell(thrust, thrust));
                 row.AddCell(CountCell(p.CargoLiters, " L"));
@@ -209,6 +217,7 @@ internal sealed class HullPicker
     private string Signature(string filter)
     {
         var sb = new StringBuilder(filter).Append('|');
+        sb.Append(_anyRole ? "*" : "");
         foreach (string r in _offeredRoles) sb.Append(r).Append(',');
         foreach (WireBuildPrefab p in _hulls)
             sb.Append('|').Append(p.PrefabId).Append(';').Append(p.Label)
@@ -223,7 +232,7 @@ internal sealed class HullPicker
         var result = new List<string>();
         if (prefab.Roles == null) return result;
         foreach (string r in prefab.Roles)
-            if (_offeredRoles.Contains(r) && !result.Contains(r)) result.Add(r);
+            if ((_anyRole || _offeredRoles.Contains(r)) && !result.Contains(r)) result.Add(r);
         return result;
     }
 

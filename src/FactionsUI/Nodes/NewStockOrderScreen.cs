@@ -158,7 +158,7 @@ internal sealed class NewStockOrderScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: buttonSize,
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Create the order. The server validates every field.",
+            toolTip: "Create the order.",
             text: new StringBuilder("Create"),
             textScale: 0.7f,
             onButtonClick: OnCreateClicked);
@@ -276,7 +276,7 @@ internal sealed class NewStockOrderScreen : MyGuiScreenBase
         }
         var item = (WireStockItem)row.UserData;
         _selectedKey = item.Key;
-        _selected.Text = item.Name + "  (" + item.Key + ")  -  " + item.Source;
+        _selected.Text = (string.IsNullOrEmpty(item.Name) ? ItemNames.Describe(item.Key) : item.Name) + "  -  " + item.Source;
     }
 
     // ---- Create -------------------------------------------------------------------------------

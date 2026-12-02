@@ -45,6 +45,11 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private readonly StatusLine _line = new StatusLine();
+    private readonly StatusWriter _statusWriter = new StatusWriter();
+    /// <summary>Why the window cannot show a doctrine, or null; the status line says it in place of
+    /// the idle line (FAC-571, audit PRD-1).</summary>
+    private string _blocked;
     private MyGuiControlTable _lines;
     private MyGuiControlTable _pressure;
     private MyGuiControlTable _census;
@@ -154,17 +159,20 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
             ColumnsCount = LineColumns,
             VisibleRowsCount = 6,
         };
+        // State carries the blocking reason ("blocked: cannot fly from ...") and was the narrowest
+        // text column; Pri holds a one-digit number and Hull a prefab id that also sits in its cell
+        // tooltip, so they give it 0.05 (FAC-571, audit PRD-20). The full state is the cell tooltip.
         _lines.SetCustomColumnWidths(new float[LineColumns]
             { 0.07f, 0.10f, 0.20f, 0.07f, 0.08f, 0.09f, 0.08f, 0.08f, 0.09f, 0.14f });
-        _lines.SetColumnName(0, new StringBuilder("Pri"));
-        _lines.SetColumnName(1, new StringBuilder("Fits"));
-        _lines.SetColumnName(2, new StringBuilder("Hull"));
+        _lines.SetColumnName(0, new StringBuilder("Priority"));
+        _lines.SetColumnName(1, new StringBuilder("Roles"));
+        _lines.SetColumnName(2, new StringBuilder("Design"));
         _lines.SetColumnName(3, new StringBuilder("Have"));
         _lines.SetColumnName(4, new StringBuilder("Flying"));
-        _lines.SetColumnName(5, new StringBuilder("Building"));
+        _lines.SetColumnName(5, new StringBuilder("At once"));
         _lines.SetColumnName(6, new StringBuilder("Repair"));
         _lines.SetColumnName(7, new StringBuilder("Target"));
-        _lines.SetColumnName(8, new StringBuilder("Scope"));
+        _lines.SetColumnName(8, new StringBuilder("Built at"));
         _lines.SetColumnName(9, new StringBuilder("State"));
         _lines.ItemSelected += OnLineSelected;
         Controls.Add(_lines);
@@ -175,44 +183,44 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         const float buttonGap = 0.17f;
         float buttonTop = linesTop + _lines.Size.Y + 0.015f;
         _newLine = AddActionButton(new Vector2(left, buttonTop), buttonSize, "New line...",
-            "Add a line: one hull, and how many of it your faction should own.",
+            "Add a line: one design, and how many ships of it your faction should own. For a single "
+            + "ship built once, use New build... in a shipyard's node window instead.",
             OnNewClicked);
         _remove = AddActionButton(new Vector2(left + buttonGap, buttonTop), buttonSize, "Remove",
-            "Delete this line. Ids are never reused, so the others keep theirs. Removing the last "
-            + "line hands hull choice back to Factions.",
+            "Delete this line. Removing the last line hands the choice of designs back to Factions.",
             OnRemoveClicked);
         _priorityUp = AddActionButton(new Vector2(left + buttonGap * 2f, buttonTop), buttonSize, "Priority +1",
-            "Raise this line. Higher rank is evaluated first and wins a shipyard two lines both want.",
+            "Raise this line. Higher priority is evaluated first and wins a shipyard two lines both want.",
             OnPriorityUpClicked);
         _priorityDown = AddActionButton(new Vector2(left + buttonGap * 3f, buttonTop), buttonSize, "Priority -1",
             "Lower this line against the others.",
             OnPriorityDownClicked);
         _pause = AddActionButton(new Vector2(left, buttonTop + 0.05f), buttonSize, "Pause",
-            "Stop evaluating this line. It keeps its id and rank, and stops answering demand for the "
-            + "roles its hull fits — the work then shows under Waiting on hulls.",
+            "Stop evaluating this line. It keeps its place and priority, and stops answering demand for "
+            + "the roles its design fits - the work then shows under Waiting for ships.",
             OnPauseClicked);
         _targetUp = AddActionButton(new Vector2(left + buttonGap, buttonTop + 0.05f), buttonSize, "Target +1",
-            "Own one more of this hull. The target is a ceiling as well as a floor: nothing builds "
+            "Own one more ship of this design. The target is a ceiling as well as a floor: nothing builds "
             + "past it however much work is waiting.",
             OnTargetUpClicked);
         _targetDown = AddActionButton(new Vector2(left + buttonGap * 2f, buttonTop + 0.05f), buttonSize,
             "Target -1",
-            "Own one fewer. Lowering it scraps nothing — it stops replacing losses.",
+            "Own one fewer. Lowering it scraps nothing - it stops replacing losses.",
             OnTargetDownClicked);
         _tactics = AddActionButton(new Vector2(left + buttonGap * 3f, buttonTop + 0.05f), buttonSize,
             "Tactics...",
-            "What your hulls have learned about fighting each opponent: the tactic they lean to, how "
+            "What your ships have learned about fighting each opponent: the tactic they lean to, how "
             + "sure they are, and the fights they learned it from.",
             OnTacticsClicked);
         _refits = AddActionButton(new Vector2(left + buttonGap * 4f, buttonTop), buttonSize, "Refits...",
-            "Hulls on an older version of their design, and refitting them to the latest a few at a "
+            "Ships on an older version of their design, and refitting them to the latest a few at a "
             + "time on the repair queue.",
             OnRefitsClicked);
         _decommission = AddActionButton(new Vector2(left + buttonGap * 4f, buttonTop + 0.05f), buttonSize,
             "Decommission...",
-            "Dismantle every hull of the design selected under Owned hulls, every version: parked, on the "
-            + "shelf and in repair or refit now, and the ones flying when they come home. Their components "
-            + "go to the node that holds each, and any doctrine or shelf line naming it is removed. "
+            "Dismantle every ship of the design selected under Owned ships, every version: parked, for sale "
+            + "in the Store and in repair or refit now, and the ones flying when they come home. Their "
+            + "components go to the node that holds each, and any doctrine or Store line naming it is removed. "
             + "Cannot be undone.",
             OnDecommissionClicked);
 
@@ -220,8 +228,8 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         const float sideWidth = 0.42f;
         float rightLeft = left + sideWidth + 0.02f;
 
-        AddSideLabel(new Vector2(left, sideTop), "Waiting on hulls (no line)");
-        _censusCaption = AddSideLabel(new Vector2(rightLeft, sideTop), "Owned hulls");
+        AddSideLabel(new Vector2(left, sideTop), "Waiting for ships (no line)");
+        _censusCaption = AddSideLabel(new Vector2(rightLeft, sideTop), "Owned ships");
 
         float sideTableTop = sideTop + 0.028f;
         _pressure = new MyGuiControlTable
@@ -236,7 +244,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         _pressure.SetCustomColumnWidths(new float[PressureColumns] { 0.25f, 0.45f, 0.30f });
         _pressure.SetColumnName(0, new StringBuilder("Role"));
         _pressure.SetColumnName(1, new StringBuilder("Node"));
-        _pressure.SetColumnName(2, new StringBuilder("Demands"));
+        _pressure.SetColumnName(2, new StringBuilder("Waiting"));
         Controls.Add(_pressure);
 
         _census = new MyGuiControlTable
@@ -249,7 +257,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
             VisibleRowsCount = 4,
         };
         _census.SetCustomColumnWidths(new float[CensusColumns] { 0.43f, 0.19f, 0.19f, 0.19f });
-        _census.SetColumnName(0, new StringBuilder("Hull"));
+        _census.SetColumnName(0, new StringBuilder("Design"));
         _census.SetColumnName(1, new StringBuilder("Parked"));
         _census.SetColumnName(2, new StringBuilder("Flying"));
         _census.SetColumnName(3, new StringBuilder("Repair"));
@@ -303,7 +311,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
             // granted would otherwise stay blank until it was reopened.
             component.SetStreaming(true);
             if (_drawnRevision != component.Revision) Rebuild(component);
-            else RefreshStatus(component);
+            RefreshStatus(component);
         }
         return base.Draw();
     }
@@ -311,6 +319,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
     private void Rebuild(FleetDoctrineComponent component)
     {
         _drawnRevision = component.Revision;
+        _blocked = null;
 
         if (!FleetDoctrineComponent.Available)
         {
@@ -324,17 +333,17 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a faction Factions has registered.");
+            WriteUnavailable("You are not in a player faction that Factions knows yet.");
             return;
         }
 
         _heading.Text = "[" + component.FactionTag + "]  " + component.Lines.Count
                         + "/" + component.Cap + " doctrine lines";
-        RebuildLines(component);
-        RebuildPressure(component);
-        RebuildCensus(component);
+        // Every snapshot rebuilds all three tables; none may throw the player back to row 0.
+        TableRows.PreservingScroll(_lines, () => RebuildLines(component));
+        TableRows.PreservingScroll(_pressure, () => RebuildPressure(component));
+        TableRows.PreservingScroll(_census, () => RebuildCensus(component));
         RefreshButtons();
-        RefreshStatus(component);
     }
 
     /// <summary>Every state where there is nothing to show. One path, so no half-populated table can
@@ -347,7 +356,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         if (_census != null) _census.Clear();
         _selectedLineId = null;
         SetButtonsEnabled(false);
-        if (_status != null) _status.Text = message;
+        _blocked = message;
     }
 
     private void RebuildLines(FleetDoctrineComponent component)
@@ -358,12 +367,17 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
             WireDoctrineLine l = component.Lines[i];
             var row = new MyGuiControlTable.Row(l);
             row.AddCell(new MyGuiControlTable.Cell(l.Priority.ToString()));
-            row.AddCell(new MyGuiControlTable.Cell(l.Fits ?? "", null,
-                string.IsNullOrEmpty(l.Fits) ? "Its hull fits no build role." : "Answers demand for " + l.Fits + "."));
-            row.AddCell(new MyGuiControlTable.Cell(l.PrefabId ?? "", null, l.Id + "  " + l.PrefabId));
+            string fits = RoleWords(l.Fits);
+            row.AddCell(new MyGuiControlTable.Cell(fits, null,
+                string.IsNullOrEmpty(fits) ? "Its design fits no build role." : "Answers demand for " + fits + "."));
+            row.AddCell(new MyGuiControlTable.Cell(UiText.Design(null, l.PrefabId ?? ""), null, "Design id " + l.PrefabId));
             row.AddCell(new MyGuiControlTable.Cell(l.Have.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(l.Flying.ToString()));
-            row.AddCell(new MyGuiControlTable.Cell(l.Building.ToString()));
+            // "1/2": queued against the at-once limit set when the line was added, which is shown
+            // nowhere else (PRD-12).
+            row.AddCell(new MyGuiControlTable.Cell(l.Building + "/" + Math.Max(1, l.MaxConcurrent), null,
+                l.Building + " of this design queued in scope, by anyone. This line places at most "
+                + Math.Max(1, l.MaxConcurrent) + " at once (set when the line was added)."));
             row.AddCell(RepairCell(l.RepairWaiting, l.Repairing));
             row.AddCell(new MyGuiControlTable.Cell(l.TargetCount.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(ScopeColumn(l)));
@@ -381,9 +395,10 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         {
             WireDoctrinePressureRow p = component.Unlined[i];
             var row = new MyGuiControlTable.Row(p);
-            row.AddCell(new MyGuiControlTable.Cell(p.Role ?? ""));
-            row.AddCell(new MyGuiControlTable.Cell(NodeLabel(p.NodeId, p.NodeName)));
-            row.AddCell(new MyGuiControlTable.Cell(p.Demands.ToString()));
+            row.AddCell(new MyGuiControlTable.Cell(UiText.Role(p.Role ?? "")));
+            row.AddCell(new MyGuiControlTable.Cell(NodeLabel(p.NodeId, p.NodeName), null, UiText.PlaceTip(p.NodeId)));
+            row.AddCell(new MyGuiControlTable.Cell(p.Demands.ToString(), null,
+                "Requests for a ship of this role at this node that no line answers."));
             _pressure.Add(row);
         }
     }
@@ -399,8 +414,9 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
             var row = new MyGuiControlTable.Row(c);
             // The marker is the point of this table: a hull nothing names is stock the doctrine did
             // not ask for, and is invisible in the list above by definition.
-            string hull = lined ? (c.PrefabId ?? "") : (c.PrefabId ?? "") + "  <- no line";
-            row.AddCell(new MyGuiControlTable.Cell(hull, null, hull));
+            string design = UiText.Design(null, c.PrefabId ?? "");
+            string hull = lined ? design : design + "  <- no line";
+            row.AddCell(new MyGuiControlTable.Cell(hull, null, "Design id " + c.PrefabId));
             row.AddCell(new MyGuiControlTable.Cell(c.Parked.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(c.Flying.ToString()));
             row.AddCell(RepairCell(c.RepairWaiting, c.Repairing));
@@ -415,8 +431,8 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         RefreshButtons();
         if (_censusCaption != null)
             _censusCaption.Text = waiting + repairing == 0
-                ? "Owned hulls"
-                : "Owned hulls  -  " + (waiting + repairing) + " in repair, " + waiting + " waiting for parts";
+                ? "Owned ships"
+                : "Owned ships  -  " + (waiting + repairing) + " in repair, " + waiting + " waiting for parts";
     }
 
     /// <summary>Hulls in the yard: counted in a line's Have, not flying, and not destroyed. The split
@@ -426,9 +442,18 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         int total = waiting + repairing;
         return new MyGuiControlTable.Cell(total == 0 ? "-" : total.ToString(), null,
             total == 0
-                ? "No hull of this prefab is in repair."
+                ? "No ship of this design is in repair."
                 : waiting + " waiting for parts, " + repairing + " with parts in and being repaired. "
-                  + "Hulls in repair count toward a line's Have, so it does not build their replacements.");
+                  + "Ships in repair count toward a line's Have, so it does not build their replacements.");
+    }
+
+    /// <summary>"Raid/AttackRun" as "Raid/Attack run".</summary>
+    private static string RoleWords(string fits)
+    {
+        if (string.IsNullOrEmpty(fits)) return "";
+        string[] parts = fits.Split('/');
+        for (int i = 0; i < parts.Length; i++) parts[i] = UiText.Role(parts[i]);
+        return string.Join("/", parts);
     }
 
     private static bool AnyLineNames(FleetDoctrineComponent component, string prefabId)
@@ -442,13 +467,13 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
 
     private static string NodeLabel(string nodeId, string nodeName)
     {
-        return string.IsNullOrEmpty(nodeName) ? (nodeId ?? "") : nodeName;
+        return UiText.Place(nodeName, nodeId);
     }
 
     private static string ScopeColumn(WireDoctrineLine l)
     {
-        if (string.IsNullOrEmpty(l.ScopeNodeId)) return "any";
-        return string.IsNullOrEmpty(l.ScopeNodeName) ? l.ScopeNodeId : l.ScopeNodeName;
+        if (string.IsNullOrEmpty(l.ScopeNodeId)) return "any shipyard";
+        return UiText.Place(l.ScopeNodeName, l.ScopeNodeId);
     }
 
     /// <summary>Derived here from the counts the snapshot carries rather than sent as a rendered
@@ -462,14 +487,14 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         else if (l.OverCeiling) state = "blocked: over this server's performance limit";
         else if (l.RouteBlocked)
             state = "blocked: cannot fly from "
-                    + (string.IsNullOrEmpty(l.ScopeNodeId) ? "any yard" : ScopeColumn(l));
+                    + (string.IsNullOrEmpty(l.ScopeNodeId) ? "any shipyard" : ScopeColumn(l));
         else if (l.Building > 0) state = "building " + l.Building;
         else if (l.Have >= l.TargetCount) state = "at target";
         else state = "short " + (l.TargetCount - l.Have);
 
         // Pressure rides on every state, including "at target": a line at its target with work
         // waiting is exactly the ceiling this design chose, and the only place a player sees it.
-        if (l.Pressure > 0) state += "  ·  " + l.Pressure + " waiting";
+        if (l.Pressure > 0) state += "  -  " + l.Pressure + " waiting";
         return state;
     }
 
@@ -502,26 +527,26 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
             _decommission.Enabled = FleetDoctrineComponent.Available && SelectedCensus().HasValue;
     }
 
+    /// <summary>The newest of the server's reply and this window's own message while fresh, else why
+    /// the window is empty, else what the doctrine does. The unavailable reasons and "waiting for
+    /// lists" used to be overwritten here on the next frame (FAC-571, audit PRD-1).</summary>
     private void RefreshStatus(FleetDoctrineComponent component)
     {
         if (_status == null) return;
-
-        // A command's reply outranks the age line while it is fresh: it is the only place a refusal
-        // is ever shown.
-        if (!string.IsNullOrEmpty(component.LastCommandMessage)
-            && (DateTime.UtcNow - component.LastCommandUtc).TotalSeconds
-               < FleetDoctrineComponent.CommandMessageSeconds)
+        DateTime now = DateTime.UtcNow;
+        string idle = "";
+        if (_blocked == null && component.HasSnapshot)
         {
-            _status.Text = OneLine(component.LastCommandMessage);
-            return;
+            int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
+            idle = component.Lines.Count == 0
+                ? "No doctrine: Factions picks your fleet's designs. Add a line and it becomes the only "
+                  + "thing that builds them   -   updated " + UiText.Ago(age)
+                : "Your doctrine is the only thing that builds fleet ships; a role with no line is not "
+                  + "built. Store lines are separate   -   updated " + UiText.Ago(age);
         }
-
-        int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
-        _status.Text = component.Lines.Count == 0
-            ? "No doctrine: Factions picks your fleet's hulls. Add a line and it becomes the only "
-              + "thing that builds them   -   updated " + age + "s ago"
-            : "Your doctrine is the only thing that builds FLEET hulls; a role with no line is not "
-              + "built. Shop stock is separate   -   updated " + age + "s ago";
+        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+            FleetDoctrineComponent.CommandMessageSeconds, _blocked, idle);
+        _statusWriter.Write(_status, text, WindowSize.X - 0.04f, null);
     }
 
     // ---- Actions ------------------------------------------------------------------------------
@@ -560,12 +585,17 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
     private void OnNewClicked(MyGuiControlButton button)
     {
         FleetDoctrineComponent component = FleetDoctrineComponent.Instance;
+        if (component != null && _blocked != null)
+        {
+            // Not in a registered faction, or no snapshot yet: the dialog could only be refused.
+            _line.Flash(_blocked, DateTime.UtcNow);
+            return;
+        }
         if (component == null || !component.HasOptions)
         {
             // The pick-lists arrive once per subscribe. Without them the dialog would open onto
             // empty pickers, so say so in the one place the player is already reading.
-            if (_status != null)
-                _status.Text = "Waiting for the server's role and hull lists - try again in a moment.";
+            _line.Flash("Waiting for the server's role and design lists - try again in a moment.", DateTime.UtcNow);
             Plugin.Log("new doctrine line: options not received yet (hasOptions=false)");
             return;
         }
@@ -591,10 +621,10 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         WireFleetCensusRow? selected = SelectedCensus();
         if (!selected.HasValue || string.IsNullOrEmpty(selected.Value.PrefabId)) return;
         WireFleetCensusRow c = selected.Value;
-        string body = "Dismantle every parked hull of '" + c.PrefabId + "' (all versions of the design, shelf "
-                      + "included) for its components? " + c.Parked + " parked here in the census."
+        string body = "Dismantle every parked ship of " + UiText.Design(null, c.PrefabId) + " (all versions of the "
+                      + "design, Store stock included) for its components? " + c.Parked + " parked now."
                       + (c.RepairWaiting + c.Repairing > 0
-                          ? " Hulls in repair are dismantled too, for what they hold."
+                          ? " Ships in repair are dismantled too, for what they hold."
                           : "")
                       + (c.Flying > 0
                           ? " The " + c.Flying + " flying are dismantled when they come home."
@@ -628,9 +658,22 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         Send(line.Value.Paused ? WireDoctrineCommand.Resume : WireDoctrineCommand.Pause, 0);
     }
 
+    /// <summary>Removing a line stops a hull being replaced, and removing the last one hands hull
+    /// choice back to Factions, so it is asked first with both consequences.</summary>
     private void OnRemoveClicked(MyGuiControlButton button)
     {
-        Send(WireDoctrineCommand.Remove, 0);
+        WireDoctrineLine? selected = SelectedLine();
+        FleetDoctrineComponent component = FleetDoctrineComponent.Instance;
+        if (!selected.HasValue || component == null) return;
+        WireDoctrineLine line = selected.Value;
+        string lineId = line.Id;
+        Confirm.Ask("Remove doctrine line",
+            ConfirmText.RemoveLineBody(line.PrefabId ?? lineId, line.Building, line.Have, component.Lines.Count <= 1),
+            "Remove", delegate
+            {
+                FleetDoctrineComponent c = FleetDoctrineComponent.Instance;
+                if (c != null) c.SendCommand(WireDoctrineCommand.Remove, lineId, 0);
+            });
     }
 
     /// <summary>Relative on purpose: the server steps the line's own rank, so a click against a row
@@ -670,12 +713,5 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         FleetDoctrineComponent component = FleetDoctrineComponent.Instance;
         if (component == null || string.IsNullOrEmpty(_selectedLineId)) return;
         component.SendCommand(command, _selectedLineId, value);
-    }
-
-    /// <summary>The runtime's replies are written for chat and can carry newlines; the status line is
-    /// a single <see cref="MyGuiControlLabel"/>.</summary>
-    private static string OneLine(string text)
-    {
-        return text.Replace("\r", " ").Replace("\n", " ").Trim();
     }
 }

@@ -229,7 +229,7 @@ namespace Factions
             }
 
             MyEntity target;
-            if (!TryResolveTarget(targetEntityId, node, out target, out refusal))
+            if (!TryResolveTarget(targetEntityId, node, steamId, out target, out refusal))
             {
                 Refuse(steamId, node, deposit, invKey, amount, refusal);
                 return;
@@ -241,7 +241,7 @@ namespace Factions
                 ? Deposit(node, target, invKey, defId, amount, out moved, out message)
                 : Withdraw(node, target, invKey, defId, amount, out moved, out message);
 
-            _uplink.Send(steamId, FactionsWire.WriteNodeTransferResult(ok, moved, message));
+            _uplink.Send(steamId, FactionsWire.WriteNodeTransferResult(ok, moved, UiText.GuiReply(message)));
             Trace(node, deposit, invKey, amount, moved, ok);
         }
 
@@ -397,7 +397,7 @@ namespace Factions
             }
             MyEntity target;
             string refusal;
-            if (!TryResolveTarget(move.Target, node, out target, out refusal))
+            if (!TryResolveTarget(move.Target, node, move.Steam, out target, out refusal))
             {
                 message = refusal;
                 return false;
@@ -576,13 +576,20 @@ namespace Factions
             return 0L;
         }
 
-        /// <summary>The block whose inventory the transfer moves through, once it has been confirmed
-        /// to sit on a grid the node's own faction owns and to be standing at the node.
+        /// <summary>The inventory the transfer moves through: a block on a grid the node's own faction
+        /// owns, or the requesting player's own suit, either one standing at the node.
         ///
-        /// <para>A block rather than a grid, because that is the unit the store screen's own dropdown
-        /// hands out and the unit SE's store protocol carries. The grid behind it is what carries the
-        /// ownership.</para></summary>
-        private static bool TryResolveTarget(long entityId, SpatialNode node, out MyEntity target, out string refusal)
+        /// <para>A block, because that is the unit the store screen's own dropdown hands out and the
+        /// unit SE's store protocol carries; the grid behind it is what carries the ownership.</para>
+        ///
+        /// <para>The suit, because it is what a player on foot is carrying, and the store dropdown's
+        /// default entry. Only the requester's own character: <paramref name="requesterSteamId"/> is
+        /// the sender of the request (or, on a Nexus agent, the player the authority queued the move
+        /// for), so one player can never empty another's suit by naming its entity id. Ownership is
+        /// the wearer's faction membership, the rule <see cref="IsOwnedByFaction"/> applies to a
+        /// grid's big owner.</para></summary>
+        private static bool TryResolveTarget(long entityId, SpatialNode node, ulong requesterSteamId,
+                                             out MyEntity target, out string refusal)
         {
             target = null;
             refusal = null;
@@ -593,26 +600,51 @@ namespace Factions
                 return false;
             }
 
-            var block = entity as MyCubeBlock;
-            MyCubeGrid grid = block != null ? block.CubeGrid : null;
-            if (grid == null)
+            Vector3D position;
+            if (entity is IMyCharacter)
             {
-                refusal = "That is not a block this station can load.";
-                return false;
+                MyPlayer wearer = PlayerFor(requesterSteamId);
+                if (wearer == null || wearer.Character == null || wearer.Character.EntityId != entityId)
+                {
+                    refusal = "Only your own suit can carry station stock.";
+                    return false;
+                }
+                MyFaction faction = MySession.Static.Factions.GetPlayerFaction(wearer.Identity.IdentityId);
+                if (faction == null || !string.Equals(faction.Tag, node.OwnerFactionTag, StringComparison.OrdinalIgnoreCase))
+                {
+                    refusal = "You are not a member of " + node.OwnerFactionTag + ".";
+                    return false;
+                }
+                position = entity.PositionComp.GetPosition();
+                if (!WithinReach(position, node))
+                {
+                    refusal = "Move within " + (int)SearchRadiusKm + " km of the station to move its stock.";
+                    return false;
+                }
             }
-            if (!IsOwnedByFaction(grid, node.OwnerFactionTag))
+            else
             {
-                refusal = "That grid does not belong to " + node.OwnerFactionTag + ".";
-                return false;
-            }
-            if (!WithinReach(grid.PositionComp.GetPosition(), node))
-            {
-                refusal = "That grid is too far from the station.";
-                return false;
+                var block = entity as MyCubeBlock;
+                MyCubeGrid grid = block != null ? block.CubeGrid : null;
+                if (grid == null)
+                {
+                    refusal = "That is neither a block nor your suit.";
+                    return false;
+                }
+                if (!IsOwnedByFaction(grid, node.OwnerFactionTag))
+                {
+                    refusal = "That grid does not belong to " + node.OwnerFactionTag + ".";
+                    return false;
+                }
+                if (!WithinReach(grid.PositionComp.GetPosition(), node))
+                {
+                    refusal = "That grid is too far from the station.";
+                    return false;
+                }
             }
             if (entity.InventoryCount <= 0)
             {
-                refusal = "That block has no inventory.";
+                refusal = "That has no inventory.";
                 return false;
             }
             target = entity;
@@ -670,7 +702,7 @@ namespace Factions
 
         private void Refuse(ulong steamId, SpatialNode node, bool deposit, string invKey, long amount, string reason)
         {
-            _uplink.Send(steamId, FactionsWire.WriteNodeTransferResult(false, 0, reason));
+            _uplink.Send(steamId, FactionsWire.WriteNodeTransferResult(false, 0, UiText.GuiReply(reason)));
             Trace(node, deposit, invKey, amount, 0, false);
         }
 

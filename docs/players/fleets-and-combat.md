@@ -3,7 +3,8 @@
 > **In short:** a faction with a shipyard can build its own ships, which then trade, mine, patrol
 > and fight for you. Leaders send them to raid, conquer or defend from the map. You can also take a
 > station yourself: break its shield, do the damage, then accept the offer to claim it. Attacking
-> other players while their whole faction is offline is against the rules and is logged.
+> other players while their whole faction is offline is against the rules and is logged. NPC factions
+> can raid your base while you are near it; you are told when they set out.
 
 ## Your faction's own ships
 
@@ -111,6 +112,61 @@ attacks on your nodes, and the map shows *Under attack* and *Under siege* on the
 - be there yourself, which also keeps your hold up,
 - place a **Defend** campaign on the node,
 - keep your fleet doctrine stocked with combat ships.
+
+### Raids on your base
+
+> **In short:** an NPC faction that has found your base can raid it, but only while you, or a member
+> of your faction, are within 15 km of it. You are told when the raid sets out and why. A base inside
+> a working safe zone is never raided, and a quiet base is hard to find.
+
+Your **base** is any group of your static grids within 1 km of each other. A faction only knows
+about it once its sensors have picked it up (see [How they find your base](#how-they-find-your-base)).
+
+**Why they come.** A faction raids your base for one of three reasons:
+
+| Reason | When |
+|---|---|
+| **Revenge** | You or your faction recently attacked them. This comes before anything else. |
+| **War** | They are your enemy: their ships would already fire on yours. |
+| **Plunder** | A raider faction, [SPRT] or [FCTM], wants what your base holds. They raid anyone, and **declare war on you** first if you were not already enemies. |
+
+Every other faction leaves your base alone unless it is at war with you. A rich base, and one that is
+weak against the fleet a faction can field, draws more attention.
+
+**Only while you are there.** A raid sets out only when someone from the base's owners is within
+15 km of it. If you all leave before it arrives, or during the fight, it turns back. Nobody is
+raided while offline.
+
+**You are told.** When a raid sets out, each of the base's owners who is online gets a red message
+in chat and on screen:
+
+> *[SPRT] has declared war on you. [SPRT] raiders are on their way to your base Homestead, about 5
+> minutes out. They are after what it holds.*
+
+and, if it turns back: *The [SPRT] raiders bound for your base Homestead have turned back.*
+
+**What comes.** The raid is sized to outgun your base's guns by a quarter, as the faction last saw
+them, up to 24 ships. A faction that cannot field that much does not come. The raiders fight at your
+base for about five minutes, then go home. They do not capture anything. One faction raids the same
+base at most once an hour.
+
+**Safe zones.** A base with a grid inside a working safe zone is never raided, and a raid on its way
+turns back if a safe zone comes up.
+
+#### How they find your base
+
+NPC factions find bases the same way they find ships: with sensors on their stations and ships,
+against your grid's **signature** (see
+[How others detect you](finding-your-way.md#how-others-detect-you)). A large, heavily armed base is
+seen from further away than a small one.
+
+A **broadcasting antenna** or a **working beacon** gives the base away to anyone within its
+broadcast radius, so a base with a 50 km beacon is found from 50 km. Turn broadcasting off and switch
+beacons off if you do not want the base found.
+
+A faction remembers a base for a week after it last saw it, together with the guns it had then.
+Turrets added while nobody from that faction was looking are not counted until they see the base
+again.
 
 ## Attacking other players
 

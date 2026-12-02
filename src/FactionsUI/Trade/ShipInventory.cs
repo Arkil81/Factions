@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using Sandbox.Game;
 using Sandbox.Game.Entities;
+using Sandbox.Game.Entities.Blocks;
 using Sandbox.Game.Screens.Models;
 using Sandbox.Game.Screens.ViewModels;
+using Sandbox.Game.Weapons;
 using Sandbox.Game.World;
+using SpaceEngineers.Game.Entities.Blocks;
 using VRage;
 using VRage.Game;
 using VRage.Game.Entity;
@@ -24,8 +27,9 @@ namespace FactionsUI.Trade;
 /// at a time.
 ///
 /// Two asymmetries between the directions are deliberate. Selling draws from every ship inventory
-/// (ore sits in drills as readily as in containers, and since FAC-177 the Factions server
-/// consolidates a block's own trays before it reads index 0, so an assembler's output counts too),
+/// but a block's own fuel, feed or ammunition (<see cref="IsConsumer"/>) -- ore sits in drills as
+/// readily as in containers, and since FAC-177 the Factions server consolidates a block's own trays
+/// before it reads index 0, so an assembler's output counts too --
 /// while buying fills <see cref="MyCargoContainer"/>s only — `BuyFromStation` writes to index 0 with
 /// no such consolidation, and a purchase routed into a refinery's ore slot or a reactor's fuel slot
 /// is not what "put it on my ship" means either way.
@@ -36,7 +40,8 @@ internal static class ShipInventory
 {
     /// <summary>Dropdown label. Vanilla's own entries are localized; this one is not, in common
     /// with the rest of this plugin's UI text.</summary>
-    public const string Label = "Ship inventory";
+    // Says what it adds: the whole docked ship, not one block's inventory.
+    public const string Label = "Ship inventory (whole docked ship)";
 
     /// <summary>One planned request: an entity id the server will accept, and the units to move
     /// against it.</summary>
@@ -195,6 +200,7 @@ internal static class ShipInventory
             MyCubeBlock block;
             if (!MyEntities.TryGetEntityById(entityId, out block, allowClosed: false)) continue;
             if (block.CubeGrid == null || !block.CubeGrid.BigOwners.Contains(identity)) continue;
+            if (IsConsumer(block)) continue;
 
             var inventories = new List<MyInventory>();
             for (int i = 0; i < block.InventoryCount; i++)
@@ -207,6 +213,20 @@ internal static class ShipInventory
             sources.Add(new Target(entityId, inventories));
         }
         return sources;
+    }
+
+    /// <summary>
+    /// A block whose inventory is what keeps it working: a reactor's uranium, a hydrogen engine's
+    /// fuel, an O2/H2 generator's ice, a weapon's ammunition, a parachute's canvas. Never a sale
+    /// source or a deposit source -- "Sell All" on uranium ingots must not shut the reactor down, and
+    /// the draw order would reach a single-inventory reactor before a cargo container.
+    /// </summary>
+    internal static bool IsConsumer(MyCubeBlock block)
+    {
+        return block is MyFueledPowerProducer
+               || block is MyGasGenerator
+               || block is MyUserControllableGun
+               || block is MyParachute;
     }
 
     /// <summary>Where a purchase lands: cargo containers only.</summary>
@@ -310,19 +330,21 @@ internal static class ShipInventory
         return true;
     }
 
-    /// <summary>Rebuilds the entry's volume readout from the ship's own inventories, in litres, the
-    /// same unit and scaling vanilla uses for a single container.</summary>
+    /// <summary>Rebuilds the entry's volume readout, in litres, the same unit and scaling vanilla
+    /// uses for a single container. Counted over the cargo containers a purchase can land in, not
+    /// over every inventory a sale draws from: the readout is the room a buy has, and free volume in
+    /// a drill or a refinery is room no purchase can use.</summary>
     public static void RefreshVolume()
     {
         if (_marker == null) return;
 
         float current = 0f, max = 0f;
-        foreach (Target source in SellSources())
-            foreach (MyInventory inventory in source.Inventories)
-            {
-                current += (float)inventory.CurrentVolume * 1000f;
-                max += (float)inventory.MaxVolume * 1000f;
-            }
+        foreach (Target target in BuyTargets())
+        {
+            MyInventory inventory = target.Primary;
+            current += (float)inventory.CurrentVolume * 1000f;
+            max += (float)inventory.MaxVolume * 1000f;
+        }
         _marker.Volume = current;
         _marker.MaxVolume = max;
     }
