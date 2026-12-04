@@ -148,7 +148,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void ShipyardManager_DoesNotSkipPlayerFaction_PostsProactiveDemand()
+        public void ShipyardManager_PostsNoProactiveDemand_ForAPlayerFaction()
         {
             var world = TestSupport.World();
             world.UtcNow = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -162,8 +162,9 @@ namespace Factions.Core.Tests
             var state = new FactionState { Tag = "EXP", IsPlayerFaction = true };
             mgr.Tick(new List<FactionState> { state }, world, world.Tuning, log);
 
-            List<DemandEntry> demands = world.Demand.SnapshotShipDemands("EXP");
-            Assert.Contains(demands, d => d.Kind == "Ship:Trade" && d.NodeId == "N1");
+            // A player faction's doctrine names its hulls, with or without lines (FAC-594): no
+            // manager floor is posted for it to be asked to build.
+            Assert.Empty(world.Demand.SnapshotShipDemands("EXP"));
         }
 
         [Fact]

@@ -86,6 +86,10 @@ namespace Factions.Core
             {
                 if (FactionLifecycle.IsDormant(st, world.UtcNow)) continue;
 
+                // Which hulls squadron rosters hold, before anything below draws from the pool.
+                HullRegistry.Refresh(st, world, tuning, log);
+                RosterDispatch.Muster(st, world, tuning, log);
+
                 // Upkeep is not strategy. A player faction keeps the brain switched off — Defend,
                 // Patrol and Campaign below all stay theirs to decide — but it may hold the ground
                 // it took, which is what the reinforce block underneath does. Its ranked list comes
@@ -631,6 +635,7 @@ namespace Factions.Core
                                     fleet: out offensiveFleet, objectiveId: focus.Id,
                                     targetDps: offensiveTarget,
                                     sizeToTarget: sizeToDefence,
+                                    roster: RosterDispatch.ForRaid(st, tuning, target.Id),
                                     commit: candidate =>
                                     {
                                         if (tuning.RaidCommitRatio <= 0 || offensiveDefenceDps <= 0) return true;
@@ -766,9 +771,13 @@ namespace Factions.Core
                         // The origin is never the destination. Passing null here is what made 55 of
                         // 121 live dispatches read Nxxx -> Nxxx: the threatened node was its own
                         // nearest source at distance 0 and always won, so the hull flew nowhere.
-                        SpatialNode patrolOrigin = FindShipSource(world, tuning, st.Tag, lead.Id, lead.Id, "Patrol");
+                        // A Patrol roster flies the circuit with its own hulls first, from its home.
+                        FleetRoster patrolRoster = RosterDispatch.ForDuty(st, tuning, RosterDuty.Patrol, lead.Id);
+                        SpatialNode patrolOrigin = patrolRoster != null ? RosterDispatch.OriginOf(st, world, patrolRoster) : null;
+                        if (patrolOrigin == null) patrolRoster = null;
+                        if (patrolOrigin == null) patrolOrigin = FindShipSource(world, tuning, st.Tag, lead.Id, lead.Id, "Patrol");
                         if (patrolOrigin == null
-                            || !ShipPool.HasSuitableForRole(patrolOrigin, "Patrol", world.PrefabCatalogue))
+                            || (patrolRoster == null && !ShipPool.HasSuitableForRole(patrolOrigin, "Patrol", world.PrefabCatalogue)))
                         {
                             defendObjective.Hold = CampaignHold.NoShips;
                             continue;
@@ -825,10 +834,17 @@ namespace Factions.Core
                         Func<string, bool> patrolEligible = id => ShipPool.IsSuitableForRole("Patrol", patrolCat, id);
                         double patrolNeed = 0;
                         double patrolFuel = -1;
-                        List<string> patrolSquadron;
+                        List<string> patrolSquadron = null;
+                        string patrolRosterId = null;
+                        if (patrolRoster != null)
+                        {
+                            string drawnOrigin; List<string> drawnSources;
+                            patrolSquadron = RosterDispatch.Draw(st, world, patrolRoster, out drawnOrigin, out drawnSources);
+                            if (patrolSquadron.Count > 0) patrolRosterId = patrolRoster.Id;
+                        }
                         // No fuel ledger means no leg can be priced, and every hull would tie at 0.
                         bool rankByFuel = tuning.PatrolFuelRanking && world.FuelLedger != null;
-                        if (rankByFuel)
+                        if (patrolRosterId == null && rankByFuel)
                         {
                             // Sized to what the circuit has actually faced, and flown on the hulls
                             // that meet it for the least fuel: a Naginata on a quiet circuit burned
@@ -854,7 +870,7 @@ namespace Factions.Core
                                 }
                             }
                         }
-                        else
+                        else if (patrolRosterId == null)
                         {
                             // Mixed, like a Guard's (FAC-312): the strongest hulls the node holds,
                             // posture-sized.
@@ -924,6 +940,7 @@ namespace Factions.Core
                             // sweep with no weapons on record would stand as a paper defender.
                             WeaponBands = SquadronAssembler.WeaponBandsOf(patrolCat, patrolSquadron),
                             LastResolvedSegment = -1,
+                            RosterId = patrolRosterId,
                         };
                         patrolFleet = PendingFleetResolver.PlanFleetLeg(patrolFleet, world, tuning, false, null, null, log);
                         FleetMunitions.Arm(ref patrolFleet, world, tuning, log);

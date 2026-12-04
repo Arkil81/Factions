@@ -9,14 +9,47 @@ namespace Factions.Core
     /// faction keeps. See <see cref="FactionTuning.PersonalityRosters"/>.</summary>
     public sealed class FleetRoster
     {
-        /// <summary>Name within its personality, for log lines.</summary>
+        /// <summary>Unique within the faction (a personality's roster list for an NPC). Hulls name their
+        /// roster by it.</summary>
         public string Id;
-        /// <summary>What the squadron is kept for: Raid, Guard, Patrol or Escort. Recorded for the
-        /// dispatch slices; the build plan does not read it.</summary>
+        /// <summary>A player's label, or null.</summary>
+        public string Name;
+        /// <summary>What the squadron is kept for: <see cref="RosterDuty"/>.</summary>
         public string Duty;
         /// <summary>How many squadrons of this composition the faction keeps. 0 switches it off.</summary>
         public int Squadrons;
+        /// <summary>Where its hulls park and muster, or null for anywhere the faction owns.</summary>
+        public string HomeNodeId;
+        /// <summary>The node a Defend or Patrol duty covers, or null.</summary>
+        public string TargetNodeId;
+        /// <summary>Higher fills first when free hulls are shared out. For an NPC, earlier in the list
+        /// ranks higher.</summary>
+        public int Priority;
         public List<FleetRosterSlot> Slots = new List<FleetRosterSlot>();
+    }
+
+    /// <summary>The duties a roster can be kept for.</summary>
+    public static class RosterDuty
+    {
+        /// <summary>Serves raid and conquest orders: a player's directives, an NPC's terror campaigns.</summary>
+        public const string Raid = "Raid";
+        /// <summary>Keeps a standing guard at the roster's target node.</summary>
+        public const string Defend = "Defend";
+        /// <summary>Keeps a standing picket at the roster's target node.</summary>
+        public const string Patrol = "Patrol";
+        /// <summary>Holds its hulls and dispatches nothing.</summary>
+        public const string Standby = "Standby";
+
+        public static readonly string[] All = { Raid, Defend, Patrol, Standby };
+
+        /// <summary>The canonical spelling of <paramref name="duty"/>, case ignored, or null.</summary>
+        public static string Parse(string duty)
+        {
+            if (string.IsNullOrEmpty(duty)) return null;
+            for (int i = 0; i < All.Length; i++)
+                if (string.Equals(All[i], duty, StringComparison.OrdinalIgnoreCase)) return All[i];
+            return null;
+        }
     }
 
     /// <summary>One hull in a roster: which design and how many per squadron.</summary>
@@ -65,14 +98,35 @@ namespace Factions.Core
             return tuning.PersonalityRosters.TryGetValue(personalityId, out rosters) ? rosters : null;
         }
 
+        /// <summary>The rosters <paramref name="st"/> keeps: a player faction's own
+        /// (<see cref="FactionState.Rosters"/>), an NPC's from its personality. Null when there are none.</summary>
+        public static List<FleetRoster> ActiveRosters(FactionState st, FactionTuning tuning)
+        {
+            if (st == null) return null;
+            if (st.IsPlayerFaction) return st.Rosters.Count > 0 ? st.Rosters : null;
+            return RostersFor(tuning, st.PersonalityId);
+        }
+
         /// <summary>Rebuilds <see cref="FactionState.PlannedDoctrine"/> from the faction's rosters and
-        /// writes <c>FLEET_PLAN</c> when the plan changes. A player faction plans nothing here: its
-        /// fleet is its own doctrine.</summary>
+        /// writes <c>FLEET_PLAN</c> when the plan changes. A player's rosters maintain themselves the same
+        /// way, beside the player's own doctrine lines.</summary>
         public static void Refresh(FactionState st, FactionTuning tuning, List<string> log)
         {
             if (st == null) return;
-            List<FleetRoster> rosters = st.IsPlayerFaction ? null : RostersFor(tuning, st.PersonalityId);
+            List<FleetRoster> rosters = ActiveRosters(st, tuning);
+            if (rosters != null && st.IsPlayerFaction) rosters = ByPriority(rosters);
             List<DoctrineLine> planned = Plan(rosters, st.PlannedDoctrine);
+            // A player's own doctrine line counts every hull of its design, roster or not, so a roster
+            // naming the same design adds to it rather than being absorbed by it.
+            if (st.IsPlayerFaction)
+                foreach (DoctrineLine line in planned)
+                {
+                    long add = 0;
+                    foreach (DoctrineLine own in st.FleetDoctrine)
+                        if (!own.Paused && string.Equals(own.PrefabId, line.PrefabId, StringComparison.Ordinal))
+                            add += own.TargetCount;
+                    if (add > 0) line.TargetCount = (int)Math.Min(int.MaxValue, line.TargetCount + add);
+                }
 
             st.PlannedDoctrine.Clear();
             st.PlannedDoctrine.AddRange(planned);
@@ -81,6 +135,23 @@ namespace Factions.Core
             if (string.Equals(signature, st.PlannedDoctrineSignature, StringComparison.Ordinal)) return;
             st.PlannedDoctrineSignature = signature;
             if (log != null) log.Add(st.Tag + " FLEET_PLAN " + (signature ?? "none"));
+        }
+
+        /// <summary><paramref name="rosters"/> highest <see cref="FleetRoster.Priority"/> first, list order
+        /// breaking ties.</summary>
+        public static List<FleetRoster> ByPriority(IList<FleetRoster> rosters)
+        {
+            var ranked = new List<KeyValuePair<int, FleetRoster>>();
+            for (int i = 0; i < rosters.Count; i++)
+                if (rosters[i] != null) ranked.Add(new KeyValuePair<int, FleetRoster>(i, rosters[i]));
+            ranked.Sort((a, b) =>
+            {
+                int c = b.Value.Priority.CompareTo(a.Value.Priority);
+                return c != 0 ? c : a.Key.CompareTo(b.Key);
+            });
+            var result = new List<FleetRoster>(ranked.Count);
+            foreach (KeyValuePair<int, FleetRoster> kv in ranked) result.Add(kv.Value);
+            return result;
         }
 
         /// <summary>The hull lines <paramref name="rosters"/> sum to. <paramref name="previous"/> lends

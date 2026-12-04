@@ -65,8 +65,8 @@ namespace Factions.Commands
                           + ".  !factions station queue prefabs <role> lists the hulls a role can build.");
             sb.AppendLine("<count> is how many you OWN — parked plus in flight. It is a CEILING as well as a floor:");
             sb.AppendLine("  a line at its target stays there even while work waits on hulls. Raise it yourself.");
-            sb.AppendLine("While this list is non-empty it is the only thing that builds FLEET hulls for you, and a");
-            sb.AppendLine("  role with no line is not built at all. An empty list gives hull choice back to Factions.");
+            sb.AppendLine("This list is the only thing that builds FLEET hulls for you: a role with no line is not");
+            sb.AppendLine("  built, and with no lines nothing is built at all.");
             sb.AppendLine("Shop stock is a separate list: !factions store.");
             sb.Append("<id> is the first column of the plain `fleet` listing, e.g. FD-001.");
             return sb.ToString();

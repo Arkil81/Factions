@@ -29,7 +29,8 @@ namespace Factions.Core
             {
                 Inventory = new Dictionary<string, long>(node.Inventory);
                 ShipStock = new Dictionary<string, int>(node.ShipStock);
-                ListedForSale = new Dictionary<string, int>(node.ListedForSale);
+                // The shelf and the roster-held hulls together: what no operation may draw.
+                ListedForSale = new Dictionary<string, int>(ShipPool.Withheld(node));
                 DemandHistory = new Dictionary<string, double>(node.DemandHistory);
                 LastHaulDepartedUtc = node.LastHaulDepartedUtc;
                 LastMinedUtc = node.LastMinedUtc;

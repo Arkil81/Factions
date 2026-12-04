@@ -1,0 +1,220 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace Factions.Core
+{
+    /// <summary>Sends squadrons from rosters (docs/fleet-doctrine-plan.md → Slice 2 design).
+    ///
+    /// <para>A roster's hulls are reserved (<see cref="SpatialNode.RosterHeld"/>), so only a draw made
+    /// here can take them. A draw is one squadron: each slot's count of the roster's parked hulls, home
+    /// first. <see cref="Muster"/> flies a roster's hulls parked away from home back to it, so a squadron
+    /// can form there.</para></summary>
+    public static class RosterDispatch
+    {
+        /// <summary>The <see cref="PendingFleetAction.RelocationRole"/> of a muster flight.</summary>
+        public const string MusterRole = "Muster";
+
+        /// <summary>Where <paramref name="r"/>'s hulls belong: its home, or for a Defend roster with
+        /// none, the node it defends. Null means anywhere.</summary>
+        public static string HomeOf(FleetRoster r)
+        {
+            if (r == null) return null;
+            if (!string.IsNullOrEmpty(r.HomeNodeId)) return r.HomeNodeId;
+            return string.Equals(r.Duty, RosterDuty.Defend, StringComparison.Ordinal) ? r.TargetNodeId : null;
+        }
+
+        /// <summary>The roster that serves a raid or conquest on <paramref name="targetNodeId"/>: a Raid
+        /// roster bound to that node, else an unbound Raid roster, highest priority first, in either case
+        /// only one with a parked hull to send. Null sends from the free pool.</summary>
+        public static FleetRoster ForRaid(FactionState st, FactionTuning tuning, string targetNodeId)
+        {
+            return ForDuty(st, tuning, RosterDuty.Raid, targetNodeId);
+        }
+
+        /// <summary><see cref="ForRaid"/> for any duty.</summary>
+        public static FleetRoster ForDuty(FactionState st, FactionTuning tuning, string duty, string targetNodeId)
+        {
+            List<FleetRoster> rosters = FleetPlanner.ActiveRosters(st, tuning);
+            if (rosters == null) return null;
+            List<FleetRoster> ranked = FleetPlanner.ByPriority(rosters);
+            FleetRoster unbound = null;
+            foreach (FleetRoster r in ranked)
+            {
+                if (!string.Equals(r.Duty, duty, StringComparison.Ordinal) || r.Squadrons <= 0) continue;
+                if (!HasParked(st, r.Id)) continue;
+                if (string.IsNullOrEmpty(r.TargetNodeId)) { if (unbound == null) unbound = r; continue; }
+                if (targetNodeId != null && string.Equals(r.TargetNodeId, targetNodeId, StringComparison.Ordinal)) return r;
+            }
+            return unbound;
+        }
+
+        /// <summary>Where a squadron of <paramref name="r"/> forms: its home when the faction owns it and
+        /// a roster hull is parked there, else the node of its oldest parked hull. Null when nothing is
+        /// parked.</summary>
+        public static SpatialNode OriginOf(FactionState st, WorldModel world, FleetRoster r)
+        {
+            string home = HomeOf(r);
+            Hull first = null;
+            foreach (Hull h in st.Hulls)
+            {
+                if (h.State != HullState.Parked || !string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) continue;
+                if (home != null && h.Where == home) { first = h; break; }
+                if (first == null || h.Serial < first.Serial) first = h;
+            }
+            SpatialNode node;
+            if (first == null || !world.Graph.Nodes.TryGetValue(first.Where, out node)) return null;
+            return string.Equals(node.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase) ? node : null;
+        }
+
+        private static bool HasParked(FactionState st, string rosterId)
+        {
+            foreach (Hull h in st.Hulls)
+                if (h.State == HullState.Parked && string.Equals(h.RosterId, rosterId, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>Takes one squadron of <paramref name="r"/>'s parked hulls out of stock and returns
+        /// their designs, one entry per hull. <paramref name="sources"/> names each hull's node, and
+        /// <paramref name="originNodeId"/> is where the squadron forms: home when any hull came from
+        /// there. Empty when the roster has nothing parked.</summary>
+        public static List<string> Draw(FactionState st, WorldModel world, FleetRoster r,
+                                        out string originNodeId, out List<string> sources)
+        {
+            var squadron = new List<string>();
+            sources = new List<string>();
+            originNodeId = null;
+            if (st == null || world == null || r == null || r.Slots == null) return squadron;
+            string home = HomeOf(r);
+
+            foreach (FleetRosterSlot slot in r.Slots)
+            {
+                if (slot == null || string.IsNullOrEmpty(slot.PrefabId) || slot.Count <= 0) continue;
+                var candidates = new List<Hull>();
+                foreach (Hull h in st.Hulls)
+                    if (h.State == HullState.Parked
+                        && string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)
+                        && string.Equals(h.PrefabId, slot.PrefabId, StringComparison.Ordinal))
+                        candidates.Add(h);
+                candidates.Sort((a, b) =>
+                {
+                    int ha = home != null && a.Where == home ? 0 : 1, hb = home != null && b.Where == home ? 0 : 1;
+                    if (ha != hb) return ha.CompareTo(hb);
+                    int c = string.CompareOrdinal(a.Where, b.Where);
+                    return c != 0 ? c : a.Serial.CompareTo(b.Serial);
+                });
+
+                int taken = 0;
+                foreach (Hull h in candidates)
+                {
+                    if (taken >= slot.Count) break;
+                    SpatialNode node;
+                    if (!world.Graph.Nodes.TryGetValue(h.Where, out node)) continue;
+                    if (!string.Equals(node.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (ShipPool.ConsumePrefab(node.ShipStock, node.ListedForSale, h.PrefabId, 1) < 1) continue;
+                    AdjustHeld(node, h.PrefabId, -1);
+                    // Leaves the parked bucket now, so a second draw in the same pass cannot pick it again;
+                    // the next reconcile places it in the fleet.
+                    h.State = HullState.Away;
+                    h.Where = "";
+                    squadron.Add(h.PrefabId);
+                    sources.Add(node.Id);
+                    taken++;
+                }
+            }
+
+            if (squadron.Count == 0) return squadron;
+            originNodeId = home != null && sources.Contains(home) ? home : sources[0];
+            return squadron;
+        }
+
+        /// <summary>Puts a drawn squadron back: each hull into its source node's stock and back under
+        /// its roster's reservation. For a fleet refused before it departed.</summary>
+        public static void HandBack(WorldModel world, IList<string> squadron, IList<string> sources)
+        {
+            if (world == null || squadron == null || sources == null) return;
+            for (int i = 0; i < squadron.Count && i < sources.Count; i++)
+            {
+                SpatialNode node;
+                if (!world.Graph.Nodes.TryGetValue(sources[i], out node)) continue;
+                ShipPool.Return(node, squadron[i], 1);
+                AdjustHeld(node, squadron[i], +1);
+            }
+        }
+
+        private static void AdjustHeld(SpatialNode node, string prefabId, int delta)
+        {
+            int n;
+            node.RosterHeld.TryGetValue(prefabId, out n);
+            n += delta;
+            if (n > 0) node.RosterHeld[prefabId] = n;
+            else node.RosterHeld.Remove(prefabId);
+        }
+
+        /// <summary>Flies every roster's parked hulls that sit away from home back to it, one flight per
+        /// design and node. A home the faction no longer owns musters nothing. Writes
+        /// <c>ROSTER_MUSTER</c> per flight.</summary>
+        public static void Muster(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
+        {
+            List<FleetRoster> rosters = FleetPlanner.ActiveRosters(st, tuning);
+            if (rosters == null) return;
+            foreach (FleetRoster r in rosters)
+            {
+                string home = HomeOf(r);
+                SpatialNode homeNode;
+                if (home == null || !world.Graph.Nodes.TryGetValue(home, out homeNode)
+                    || !string.Equals(homeNode.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var groups = new SortedDictionary<string, int>(StringComparer.Ordinal);
+                foreach (Hull h in st.Hulls)
+                    if (h.State == HullState.Parked && h.Where != home
+                        && string.Equals(h.RosterId, r.Id, StringComparison.Ordinal))
+                    {
+                        string key = h.Where + "\u0001" + h.PrefabId;
+                        int n;
+                        groups.TryGetValue(key, out n);
+                        groups[key] = n + 1;
+                    }
+
+                foreach (KeyValuePair<string, int> g in groups)
+                {
+                    string[] parts = g.Key.Split('\u0001');
+                    SpatialNode from;
+                    if (!world.Graph.Nodes.TryGetValue(parts[0], out from)) continue;
+                    int took = 0;
+                    for (int i = 0; i < g.Value; i++)
+                    {
+                        if (ShipPool.ConsumePrefab(from.ShipStock, from.ListedForSale, parts[1], 1) < 1) break;
+                        AdjustHeld(from, parts[1], -1);
+                        took++;
+                    }
+                    if (took == 0) continue;
+                    int marked = 0;
+                    foreach (Hull h in st.Hulls)
+                    {
+                        if (marked >= took) break;
+                        if (h.State != HullState.Parked || h.Where != from.Id || h.PrefabId != parts[1]
+                            || !string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) continue;
+                        h.State = HullState.Away;
+                        h.Where = "";
+                        marked++;
+                    }
+                    PendingFleetAction fleet = HullRelocation.Fly(st, world, tuning, from, homeNode, parts[1], took, 1.0,
+                        MusterRole, from.Id + ":muster:" + r.Id + ":" + parts[1], log);
+                    int last = st.PendingFleets.Count - 1;
+                    if (last >= 0 && st.PendingFleets[last].FleetId == fleet.FleetId)
+                    {
+                        PendingFleetAction tagged = st.PendingFleets[last];
+                        tagged.RosterId = r.Id;
+                        st.PendingFleets[last] = tagged;
+                    }
+                    if (log != null)
+                        log.Add(st.Tag + " ROSTER_MUSTER roster=" + r.Id + " prefab=" + parts[1]
+                                + " count=" + took.ToString(CultureInfo.InvariantCulture)
+                                + " from=" + from.Id + " to=" + home + " fleet=" + fleet.LogId);
+                }
+            }
+        }
+    }
+}

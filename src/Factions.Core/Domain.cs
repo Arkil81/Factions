@@ -174,6 +174,33 @@ namespace Factions.Core
         public bool Hostile;
     }
 
+    /// <summary>Where a named hull is: parked in a node's <see cref="SpatialNode.ShipStock"/>, on its
+    /// shelf (<see cref="SpatialNode.ListedForSale"/>), in its repair yard
+    /// (<see cref="SpatialNode.DamagedHulls"/>), or away in a pending fleet. Persisted as its ordinal.</summary>
+    public enum HullState { Parked = 0, Listed = 1, Repair = 2, Away = 3 }
+
+    /// <summary>One hull with a name (docs/fleet-doctrine-plan.md → Slice 2 design). The counts stay the
+    /// authority on how many hulls of a design are where. <see cref="HullRegistry.Reconcile"/> fits these
+    /// records to them on each faction pass.</summary>
+    public sealed class Hull
+    {
+        /// <summary>Per-faction, from <see cref="FactionState.NextHullSerial"/>, never reused.</summary>
+        public long Serial;
+        public string PrefabId;
+        /// <summary>A node id, or the <see cref="PendingFleetAction.FleetId"/> while <see cref="HullState.Away"/>.</summary>
+        public string Where;
+        public HullState State;
+        /// <summary>The roster holding this hull, or null for the free pool.</summary>
+        public string RosterId;
+        /// <summary>True when a player chose <see cref="RosterId"/> (including choosing none): auto-fill
+        /// leaves the hull where the player put it.</summary>
+        public bool Manual;
+        /// <summary>A player's label, or null.</summary>
+        public string Name;
+
+        public string Id { get { return "H" + Serial.ToString(System.Globalization.CultureInfo.InvariantCulture); } }
+    }
+
     /// <summary>A hull that came home damaged and waits at a node for repair instead of rejoining
     /// <see cref="SpatialNode.ShipStock"/>. <see cref="Bill"/> is the share of the prefab's BOM its
     /// missing integrity costs (<see cref="HullDamage.RepairBill"/>), fixed when it lands; the
@@ -654,6 +681,11 @@ namespace Factions.Core
         /// cref="ShipyardManager"/> when a fulfilled build demand's role was StoreSmall/StoreLarge.
         /// Invariant: <c>ListedForSale[id] &lt;= ShipStock[id]</c> always.</summary>
         public readonly Dictionary<string, int> ListedForSale = new Dictionary<string, int>();
+
+        /// <summary>Of each prefab's parked hulls here, how many a squadron roster holds. Derived by
+        /// <see cref="HullRegistry.Refresh"/> on the owner's pass and never persisted. Dispatch that is
+        /// not drawing for a roster cannot take these (<see cref="ShipPool.Available"/>).</summary>
+        public readonly Dictionary<string, int> RosterHeld = new Dictionary<string, int>();
 
         // ---- build queue (ShipyardManager) -----------------------------------------------------
         /// <summary>Queued ship builds at this node, in creation order. Only the first
@@ -1360,6 +1392,9 @@ namespace Factions.Core
         /// <see cref="ShipPrefabId"/>/<see cref="ConvoySize"/> alone, exactly as before this field
         /// existed.</summary>
         public List<string> Squadron;
+        /// <summary>The roster this fleet was drawn from, or null for the free pool. The hull registry
+        /// prefers that roster's hulls when it names who left. Persisted, null omitted.</summary>
+        public string RosterId;
         /// <summary>Live grid entity IDs of this fleet's squadron members other than the lead --
         /// <see cref="MaterialisedEntityId"/> stays the lead and keeps its four-state encoding.
         /// Only ever holds IDs &gt; 0: an escort that is despawned, destroyed or captured is removed
@@ -2700,6 +2735,17 @@ namespace Factions.Core
         /// <summary>Last <c>FLEET_PLAN</c> summary logged. Log-on-change dedup only, not persisted.</summary>
         public string PlannedDoctrineSignature;
 
+        /// <summary>This faction's named hulls (<see cref="HullRegistry"/>). Persisted, omitted when empty.</summary>
+        public readonly List<Hull> Hulls = new List<Hull>();
+        /// <summary>The next <see cref="Hull.Serial"/> to mint. Persisted.</summary>
+        public long NextHullSerial = 1;
+        /// <summary>A player faction's squadron rosters. An NPC's come from
+        /// <see cref="FactionTuning.PersonalityRosters"/> instead. Persisted, omitted when empty; capped at
+        /// <see cref="FactionTuning.PlayerRosterCap"/>.</summary>
+        public readonly List<FleetRoster> Rosters = new List<FleetRoster>();
+        /// <summary>Mints <see cref="FleetRoster.Id"/>s for <see cref="Rosters"/> (R-001, R-002, …). Persisted.</summary>
+        public int RosterSeq;
+
         /// <summary>Adds <paramref name="line"/> and marks the doctrine changed.</summary>
         public void AddDoctrineLine(DoctrineLine line)
         {
@@ -3522,6 +3568,7 @@ namespace Factions.Core
                 },
             };
 
+        public int PlayerRosterCap = 512;  // per-faction FactionState.Rosters list size -- a bound on a player-authored persisted collection sized for tens of squadrons per player (operator 2026-12-04: no clamp on squadrons); Squadrons itself is uncapped (a NEW field, so no TuneVersion bump)
         public int FleetDoctrineCap = 32;  // per-faction FactionState.FleetDoctrine list size -- same reasoning as StandingOrderCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
         public int PlayerShelfCap = 32;  // per-faction FactionState.Shelf list size -- same reasoning as FleetDoctrineCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
         public int FeatureRockGeneratorVersion = 4; // SE asteroid generator VERSION passed to CreateAsteroidShape's 4th argument -- NOT an index. Pinned rather than read from MySession.Static.Settings.VoxelGeneratorVersion so a world-settings change cannot reshape rock that is regenerated later, and so a client rebuilding the same rock uses the same number. Must be > 2: MyCompositeShapes' constructor returns early below that, skipping the material lists entirely (inline default: missing JSON key must not zero it -- 0 selects a legacy generator with no material control; purely additive vs the current TuneVersion, so no bump needed)

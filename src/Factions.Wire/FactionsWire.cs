@@ -685,6 +685,21 @@ namespace Factions.Wire
 
         /// <summary>Server -> client. One <see cref="WireBlueprintChunk"/> of a selected offer's blueprint.</summary>
         StoreShipBlueprintChunk = 272,
+
+        // ---- Squadron rosters. Only meaningful once WireFeatures.Rosters is granted. ----
+
+        /// <summary>Client -> server. Subscribe to (or leave) the faction's rosters and named hulls.</summary>
+        RostersRequest = 273,
+
+        /// <summary>Server -> client. One <see cref="WireRosters"/>, sent on subscribe and whenever its
+        /// contents change.</summary>
+        RostersSnapshot = 274,
+
+        /// <summary>Client -> server. One roster verb as tokens, the grammar of <c>!factions roster</c>.</summary>
+        RosterCommandRequest = 275,
+
+        /// <summary>Server -> client. The server's answer to a <see cref="RosterCommandRequest"/>.</summary>
+        RosterCommandResult = 276,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1207,6 +1222,9 @@ namespace Factions.Wire
         /// design's origin and its blueprint for a live render (FAC-557). Agent-local on a Nexus
         /// cluster, because the store block and its items are the agent's entities.</summary>
         StoreShips = 1L << 32,
+        /// <summary>The Rosters window: the faction's squadron rosters and named hulls, edited with the
+        /// roster verbs (FAC-593).</summary>
+        Rosters = 1L << 33,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:

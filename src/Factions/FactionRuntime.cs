@@ -4336,15 +4336,15 @@ namespace Factions
             if (_world == null) return "Factions runtime not ready.";
             if (owner == null) return "Your faction is not registered with Factions yet.";
             if (owner.FleetDoctrine.Count == 0)
-                return "[" + owner.Tag + "] has no fleet doctrine, so Factions picks your hulls for you. "
-                    + "!factions fleet help for syntax.";
+                return "[" + owner.Tag + "] has no doctrine lines, so it builds no fleet ships. Add a line for "
+                    + "each design you want: !factions fleet help for syntax.";
 
             var sb = new StringBuilder();
             foreach (DoctrineLine line in owner.DoctrineByRank()) sb.AppendLine(DescribeDoctrineLine(owner, line));
             sb.Append(owner.FleetDoctrine.Count).Append('/').Append(_tuning.FleetDoctrineCap)
-              .Append(" doctrine lines. While this list is non-empty it is the only thing that builds "
-                      + "FLEET hulls for you: nothing else is picked, and a line at its target stays "
-                      + "there. Your shop stocks itself separately -- !factions store.");
+              .Append(" doctrine lines. This list is the only thing that builds FLEET hulls for you: "
+                      + "nothing else is picked, a line at its target stays there, and with no lines "
+                      + "nothing is built. Your shop stocks itself separately -- !factions store.");
             return sb.ToString();
         }
 
@@ -4430,7 +4430,7 @@ namespace Factions
                        + " prefab=" + (line.PrefabId ?? "?"));
             string text = "Doctrine line " + line.Id + " removed.";
             if (owner.FleetDoctrine.Count == 0 && owner.IsPlayerFaction)
-                text += " That was the last line: Factions will pick hulls for [" + owner.Tag + "] again.";
+                text += " That was the last line: [" + owner.Tag + "] builds no fleet ships until you add one.";
             return text;
         }
 
@@ -4512,6 +4512,42 @@ namespace Factions
                        + " from=" + previous + " to=" + maxConcurrent);
             return "Doctrine line " + line.Id + " builds " + maxConcurrent + " at once (was " + previous
                 + "): " + DescribeDoctrineLine(owner, line);
+        }
+
+        /// <summary>Runs a roster verb (<see cref="RosterCommands"/>) for <paramref name="owner"/>: the chat
+        /// verb, the bridge verb and the Rosters window all come here. A change is saved at once and logged
+        /// as <c>ROSTER_CHANGED_BY_PLAYER</c>.</summary>
+        public string RosterForPlayer(FactionState owner, IList<string> tokens, int start)
+        {
+            RosterCommands.Result result = RunRosterVerb(owner, tokens, start);
+            return result.Text;
+        }
+
+        /// <summary><see cref="RosterForPlayer"/>, returning the whole result for the window.</summary>
+        public RosterCommands.Result RunRosterVerb(FactionState owner, IList<string> tokens, int start)
+        {
+            if (_world == null) return new RosterCommands.Result { Ok = false, Text = "Factions runtime not ready." };
+            if (owner == null) return new RosterCommands.Result { Ok = false, Text = "Your faction is not registered with Factions yet." };
+            RosterCommands.Result result = RosterCommands.Run(owner, _world, _tuning, tokens, start);
+            if (result.Changed)
+            {
+                Flush();
+                string verb = tokens != null && tokens.Count > start ? tokens[start].ToLowerInvariant() : "?";
+                _log.Write("ROSTER_CHANGED_BY_PLAYER " + owner.Tag + " verb=" + verb
+                           + " roster=" + (result.RosterId ?? "-") + " rosters=" + owner.Rosters.Count);
+            }
+            return result;
+        }
+
+        /// <summary>Bridge verb `factions roster &lt;tag&gt; [verb …]` -- the admin twin of
+        /// `!factions roster`, for the headless test server. Routes into <see cref="RosterForPlayer"/>.</summary>
+        public string RosterAdmin(string[] t)
+        {
+            if (_world == null) return "roster: runtime not started (no session loaded).";
+            if (t == null || t.Length < 3) return "Usage: factions roster <tag> [verb …]. " + RosterCommands.Usage;
+            FactionState owner = FindState(t[2]);
+            if (owner == null) return "No faction '" + t[2] + "'.";
+            return RosterForPlayer(owner, t, 3);
         }
 
         /// <summary>Bridge verb `factions fleet &lt;tag&gt; [list|add|remove|priority|pause|resume|target] …`

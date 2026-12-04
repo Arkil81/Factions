@@ -69,6 +69,9 @@ namespace Factions.Core
 
         /// <summary>Game thread: <paramref name="section"/> starts now. Pass string literals, so
         /// nothing is allocated.</summary>
+        /// <summary>The section the game thread is in now.</summary>
+        public string Section { get { return Volatile.Read(ref _section); } }
+
         public void Enter(string section, long now)
         {
             long s = _seq;

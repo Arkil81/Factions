@@ -236,6 +236,45 @@ namespace Factions.Core.Tests
             Assert.Contains(" need=0 ", line);
         }
 
+        /// <summary>A Patrol roster flies the circuit with its own squadron, as composed, and the free
+        /// pool keeps the rest (docs/fleet-doctrine-plan.md → Slice 2 design).</summary>
+        [Fact]
+        public void APatrolRoster_FliesItsOwnSquadron()
+        {
+            WorldModel w = TestSupport.World();
+            w.SetTreasury("DEF", 500000);
+            var cat = new Cat();
+            cat.Dps["Vulture"] = 2500f; cat.Grid["Vulture"] = "Large";
+            cat.Dps["Tanto"] = 300f;    cat.Grid["Tanto"] = "Small";
+            w.PrefabCatalogue = cat;
+            FactionTuning t = Tuning();
+            t.PatrolBurstSize = 3;
+            t.CampaignCooldown = TimeSpan.FromHours(1);
+            t.PersonalityRosters["picket"] = new List<FleetRoster>
+            {
+                new FleetRoster { Id = "pat", Duty = RosterDuty.Patrol, Squadrons = 1, HomeNodeId = "N001",
+                    Slots = new List<FleetRosterSlot> { new FleetRosterSlot { PrefabId = "Tanto", Count = 2 } } },
+            };
+            SpatialNode home = AddNode(w, "N001", "DEF", new Vec3(0, 0, 0));
+            SpatialNode target = AddNode(w, "N002", "DEF", new Vec3(10, 0, 0));
+            target.Threat = 0.8;
+            target.HoldStrength = 0.5;
+            w.Graph.Connect("N001", "N002");
+            home.ShipStock["Vulture"] = 1; home.ShipStock["Tanto"] = 14;
+            var st = new FactionState { Tag = "DEF", RngSeed = 1, PersonalityId = "picket" };
+            DefensiveFocusFixtures.GiveDefensiveFocus(st, w.UtcNow, "N002");
+
+            List<string> log = Run(w, t, st);
+
+            string line = Assert.Single(log, l => l.Contains("PATROL_DISPATCH"));
+            Assert.Contains("count=2", line);
+            PendingFleetAction patrol = st.PendingFleets.Single(f => f.Kind == ActionKind.Patrol);
+            Assert.Equal("pat", patrol.RosterId);
+            Assert.Equal(new[] { "Tanto", "Tanto" }, patrol.Squadron);
+            Assert.Equal(1, home.ShipStock["Vulture"]);
+            Assert.Equal(12, home.ShipStock["Tanto"]);
+        }
+
         [Fact]
         public void APatrolIsMixedAndPostureSized()
         {

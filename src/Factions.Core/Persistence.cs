@@ -293,6 +293,108 @@ namespace Factions.Core
         public bool ExcludeListedForSale { get; set; }
     }
 
+    /// <summary>A named hull (<see cref="Hull"/>). Short member names: a faction can hold hundreds.</summary>
+    public sealed class HullDoc
+    {
+        [JsonProperty("n")] public long Serial { get; set; }
+        [JsonProperty("p")] public string PrefabId { get; set; }
+        [JsonProperty("w")] public string Where { get; set; }
+        [JsonProperty("s", DefaultValueHandling = DefaultValueHandling.Ignore)] public int State { get; set; }
+        [JsonProperty("r", NullValueHandling = NullValueHandling.Ignore)] public string RosterId { get; set; }
+        [JsonProperty("m", DefaultValueHandling = DefaultValueHandling.Ignore)] public bool Manual { get; set; }
+        [JsonProperty("l", NullValueHandling = NullValueHandling.Ignore)] public string Name { get; set; }
+
+        internal static List<HullDoc> From(List<Hull> hulls)
+        {
+            if (hulls == null || hulls.Count == 0) return null;
+            var docs = new List<HullDoc>(hulls.Count);
+            foreach (Hull h in hulls)
+                docs.Add(new HullDoc
+                {
+                    Serial = h.Serial, PrefabId = h.PrefabId, Where = h.Where, State = (int)h.State,
+                    RosterId = h.RosterId, Manual = h.Manual, Name = h.Name,
+                });
+            return docs;
+        }
+
+        internal static void Into(List<HullDoc> docs, List<Hull> hulls)
+        {
+            if (docs == null) return;
+            foreach (HullDoc d in docs)
+            {
+                if (d == null || string.IsNullOrEmpty(d.PrefabId) || string.IsNullOrEmpty(d.Where)) continue;
+                HullState state = Enum.IsDefined(typeof(HullState), d.State) ? (HullState)d.State : HullState.Parked;
+                hulls.Add(new Hull
+                {
+                    Serial = d.Serial, PrefabId = d.PrefabId, Where = d.Where, State = state,
+                    RosterId = d.RosterId, Manual = d.Manual, Name = d.Name,
+                });
+            }
+        }
+    }
+
+    /// <summary>A player's squadron roster (<see cref="FleetRoster"/>).</summary>
+    public sealed class RosterDoc
+    {
+        public string Id { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Name { get; set; }
+        public string Duty { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Squadrons { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string HomeNodeId { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string TargetNodeId { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Priority { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public List<RosterSlotDoc> Slots { get; set; }
+
+        internal static List<RosterDoc> From(List<FleetRoster> rosters)
+        {
+            if (rosters == null || rosters.Count == 0) return null;
+            var docs = new List<RosterDoc>(rosters.Count);
+            foreach (FleetRoster r in rosters)
+            {
+                List<RosterSlotDoc> slots = null;
+                if (r.Slots != null && r.Slots.Count > 0)
+                {
+                    slots = new List<RosterSlotDoc>(r.Slots.Count);
+                    foreach (FleetRosterSlot sl in r.Slots)
+                        slots.Add(new RosterSlotDoc { PrefabId = sl.PrefabId, Count = sl.Count, Concurrent = sl.Concurrent });
+                }
+                docs.Add(new RosterDoc
+                {
+                    Id = r.Id, Name = r.Name, Duty = r.Duty, Squadrons = r.Squadrons, HomeNodeId = r.HomeNodeId,
+                    TargetNodeId = r.TargetNodeId, Priority = r.Priority, Slots = slots,
+                });
+            }
+            return docs;
+        }
+
+        internal static void Into(List<RosterDoc> docs, List<FleetRoster> rosters)
+        {
+            if (docs == null) return;
+            foreach (RosterDoc d in docs)
+            {
+                if (d == null || string.IsNullOrEmpty(d.Id)) continue;
+                var r = new FleetRoster
+                {
+                    Id = d.Id, Name = d.Name, Duty = RosterDuty.Parse(d.Duty) ?? RosterDuty.Standby,
+                    Squadrons = d.Squadrons, HomeNodeId = d.HomeNodeId, TargetNodeId = d.TargetNodeId,
+                    Priority = d.Priority,
+                };
+                if (d.Slots != null)
+                    foreach (RosterSlotDoc sl in d.Slots)
+                        if (sl != null && !string.IsNullOrEmpty(sl.PrefabId))
+                            r.Slots.Add(new FleetRosterSlot { PrefabId = sl.PrefabId, Count = sl.Count, Concurrent = sl.Concurrent });
+                rosters.Add(r);
+            }
+        }
+    }
+
+    public sealed class RosterSlotDoc
+    {
+        public string PrefabId { get; set; }
+        public int Count { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Concurrent { get; set; }
+    }
+
     /// <summary>Persistence DTO for a <see cref="DoctrineLine"/> -- one line of what a faction's
     /// fleet is made of. Every field is player-set; the manager-owned log signatures are deliberately
     /// absent, being state about logging rather than about the fleet. Defaults are omitted from JSON
@@ -832,6 +934,9 @@ namespace Factions.Core
         /// deserialization (as it did live on 2026-08-01: JsonReaderException on this exact field).</summary>
         [JsonConverter(typeof(SquadronConverter))]
         public List<string> Squadron { get; set; }
+        /// <summary>The roster the fleet was drawn from; omitted for the free pool.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string RosterId { get; set; }
         /// <summary>Live grid entity IDs of the squadron members other than the lead
         /// (<see cref="MaterialisedEntityId"/>). Only IDs &gt; 0 are written. Omitted when the fleet
         /// has no escorts, which is every non-squadron fleet — without it a restart mid-observation
@@ -1378,6 +1483,14 @@ namespace Factions.Core
         public List<DoctrineLineDoc> FleetDoctrine { get; set; }   // what this faction's fleet is made of, ranked (omitted when empty)
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int DoctrineSeq { get; set; }                       // never-reused id counter behind DoctrineLine.Id (omitted when zero)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<HullDoc> Hulls { get; set; }                   // named hulls (HullRegistry), omitted when empty
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long NextHullSerial { get; set; }                   // next Hull.Serial; absent loads as 1
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<RosterDoc> Rosters { get; set; }               // a player's squadron rosters, omitted when empty
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public int RosterSeq { get; set; }                         // never-reused id counter behind a player's FleetRoster.Id
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<ShelfLineDoc> Shelf { get; set; }              // what this faction keeps on sale (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -2748,6 +2861,7 @@ namespace Factions.Core
                     ShipPrefabId        = pf.ShipPrefabId,
                     CargoCapacityLiters = pf.CargoCapacityLiters,
                     Squadron            = NormalizeSquadron(pf.Squadron),
+                    RosterId            = pf.RosterId,
                     EscortEntityIds     = NormalizeEscortIds(pf.EscortEntityIds),
                     SurvivingHulls      = pf.SurvivingHulls,
                     HullIntegrity       = pf.HullIntegrity != null && pf.HullIntegrity.Count > 0
@@ -2948,6 +3062,10 @@ namespace Factions.Core
                 StandingOrders = standingOrders,
                 FleetDoctrine = doctrine,
                 DoctrineSeq = s.DoctrineSeq,
+                Hulls = HullDoc.From(s.Hulls),
+                NextHullSerial = s.NextHullSerial > 1 ? s.NextHullSerial : 0,
+                Rosters = RosterDoc.From(s.Rosters),
+                RosterSeq = s.RosterSeq,
                 Shelf = shelf,
                 Sales = sales,
                 ShelfSeq = s.ShelfSeq,
@@ -3466,6 +3584,12 @@ namespace Factions.Core
                 }
 
             s.DoctrineSeq = d.DoctrineSeq;
+            HullDoc.Into(d.Hulls, s.Hulls);
+            s.NextHullSerial = d.NextHullSerial > 1 ? d.NextHullSerial : 1;
+            foreach (Hull h in s.Hulls)
+                if (h.Serial >= s.NextHullSerial) s.NextHullSerial = h.Serial + 1;
+            RosterDoc.Into(d.Rosters, s.Rosters);
+            s.RosterSeq = d.RosterSeq;
             if (d.FleetDoctrine != null)
                 foreach (DoctrineLineDoc l in d.FleetDoctrine)
                 {
@@ -3766,6 +3890,7 @@ namespace Factions.Core
                         ShipPrefabId        = pfd.ShipPrefabId,
                         CargoCapacityLiters = pfd.CargoCapacityLiters,
                         Squadron            = NormalizeSquadron(pfd.Squadron),
+                        RosterId            = pfd.RosterId,
                         EscortEntityIds     = NormalizeEscortIds(pfd.EscortEntityIds),
                         // Read back as written, empty list included: an empty SurvivingHulls means
                         // every member was lost, which is not the same as the null "none lost yet".

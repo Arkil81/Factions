@@ -141,7 +141,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void DoctrineActive_IsPlayerFactionAndANonEmptyList()
+        public void DoctrineActive_IsEveryPlayerFaction_WithOrWithoutLines()
         {
             var npcWithLines = new FactionState { Tag = "NPC" };
             StandingOrderFixtures.AddDoctrineLine(npcWithLines, "Ridill", targetCount: 1);
@@ -150,12 +150,8 @@ namespace Factions.Core.Tests
             StandingOrderFixtures.AddDoctrineLine(playerWithLines, "Ridill", targetCount: 1);
 
             Assert.True(FactionLifecycle.DoctrineActive(playerWithLines));
-            // Empty means unchanged: a player who removes their last line gets the old behaviour
-            // back, not a fleet that quietly stops growing.
-            Assert.False(FactionLifecycle.DoctrineActive(playerNoLines));
-            // The V1 scope limit. The EVALUATOR is species-blind on purpose (ServiceDoctrine reads
-            // the list alone); it is the two autonomy gates that are not, and this is the predicate
-            // they read.
+            Assert.True(FactionLifecycle.DoctrineActive(playerNoLines));
+            // The V1 scope limit: ServiceDoctrine reads the list alone; the autonomy gates read this.
             Assert.False(FactionLifecycle.DoctrineActive(npcWithLines));
         }
 

@@ -206,7 +206,7 @@ namespace Factions.Core
                     int take;
                     if (!shelf)
                     {
-                        take = Math.Min(ShipPool.Available(n, prefabId), remaining);
+                        take = Math.Min(ShipPool.Drawable(n, prefabId), remaining);
                     }
                     else
                     {

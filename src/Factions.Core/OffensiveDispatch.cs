@@ -296,8 +296,10 @@ namespace Factions.Core
             IItemVolumeCatalogue itemVolumes, IItemMassCatalogue itemMasses,
             BlockedFleetReports blockedReports, Action<string> log, ILiveEventWriter eventWriter,
             out PendingFleetAction fleet, string objectiveId = null, double targetDps = 0,
-            Func<PendingFleetAction, bool> commit = null, bool sizeToTarget = false)
+            Func<PendingFleetAction, bool> commit = null, bool sizeToTarget = false,
+            FleetRoster roster = null)
         {
+            string fleetRosterId = null;
             fleet = default(PendingFleetAction);
             // Pre-compute origin so the stock check uses the same node CreatePending will choose.
             string originNodeId = FindBestOriginNode(world, tuning, prefabCatalogue, st.Tag, intent);
@@ -412,6 +414,22 @@ namespace Factions.Core
                         ? world.LootableLiters(intent.TargetNodeId, itemVolumes ?? world.ItemVolumes)
                         : 0;
                     contributingNodes = new List<string>();
+                    // A squadron roster sends its own hulls first: one squadron, as composed, from
+                    // wherever its hulls are parked, forming at its home.
+                    string rosterOrigin = null;
+                    List<string> rosterSources = null;
+                    List<string> rosterSquadron = roster != null
+                        ? RosterDispatch.Draw(st, world, roster, out rosterOrigin, out rosterSources)
+                        : null;
+                    if (rosterSquadron != null && rosterSquadron.Count > 0)
+                    {
+                        squadron = rosterSquadron;
+                        squadronSources = rosterSources;
+                        originNodeId = rosterOrigin;
+                        fleetRosterId = roster.Id;
+                    }
+                    else
+                    {
                     var assembled = sizeToTarget && targetDps > 0
                         ? SquadronAssembler.AssembleSized(originNode, prefabCatalogue, squadronRoute,
                                                           tuning.RaidSquadronMaxHulls, targetDps,
@@ -432,6 +450,7 @@ namespace Factions.Core
                     // already understands — no ShipyardManager changes needed.
                     if (assembled.MissingLargeCombat) PostShipDemand(world, st.Tag, ActionKind.Raid, originNodeId, log, st, tuning);
                     if (assembled.MissingCargo)       PostShipDemand(world, st.Tag, ActionKind.Trade, originNodeId, log);
+                    }
 
                     shipPrefabId = squadron[0]; // representative, for dashboards/aggregates
                     convoySize = squadron.Count;
@@ -482,6 +501,7 @@ namespace Factions.Core
             fleet.ConvoySize          = convoySize;
             fleet.WeaponBands         = weaponBands;
             fleet.Squadron            = squadron;
+            fleet.RosterId            = fleetRosterId;
 
             // The caller's last word, before the fleet is pending and before it is announced. A
             // fleet refused here never existed: no pending entry, no event, no FLEET_DISPATCH.
@@ -493,7 +513,10 @@ namespace Factions.Core
                 if (squadron != null && squadron.Count > 0
                     && originNodeId != null
                     && world.Graph.Nodes.TryGetValue(originNodeId, out handback))
-                    SquadronAssembler.ReturnToSources(world, squadron, squadronSources, handback);
+                {
+                    if (fleetRosterId != null) RosterDispatch.HandBack(world, squadron, squadronSources);
+                    else SquadronAssembler.ReturnToSources(world, squadron, squadronSources, handback);
+                }
                 fleet = default(PendingFleetAction);
                 return false;
             }

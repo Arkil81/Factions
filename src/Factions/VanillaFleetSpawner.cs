@@ -635,7 +635,7 @@ namespace Factions
 
         /// <summary>Spawns one grid per squadron member, each under its own sub-key of
         /// <paramref name="fleetKey"/> so it gets its own async dedup slot and its own
-        /// <see cref="PickSpawnPos"/> seed — hulls of the same squadron are placed apart rather than
+        /// <see cref="TrySpawnPos"/> seed — hulls of the same squadron are placed apart rather than
         /// stacked on one point. Returns 0 until every member has either produced a grid or been
         /// given up on, then returns the first live member (the lead) and appends the rest to
         /// <paramref name="escortsOut"/> in squadron order. Every hull is wired for
@@ -1304,6 +1304,12 @@ namespace Factions
 
         public void TickFlight()
         {
+            // A fleet that stopped asking mid-search gives its spawn slot back.
+            if (_spawnSearch.Count > 0)
+            {
+                DateTime staleAt = DateTime.UtcNow;
+                foreach (string key in _spawnSearch.TakeStale(staleAt)) SpawnPacing.Pacer.Landed(SpawnPacing.FleetKey(key), staleAt);
+            }
             TickIntegrityJobs();
             TickHullProbes();
             _flight.Tick();
@@ -1900,14 +1906,37 @@ namespace Factions
 
             // One Factions spawn at a time, a spacing apart (SpawnPacing). Refused: this key waits its
             // turn and the caller's next poll asks again.
-            double pacedWait;
-            if (!SpawnPacing.Pacer.TryBegin(SpawnPacing.FleetKey(fleetKey), DateTime.UtcNow, out pacedWait)) return 0;
-
-            // With rock shells on, rock away from every body is not spawned; the free-space probe must see it.
-            // After the pacing slot, so a fleet waiting its turn does not spawn rock on every poll.
-            FeatureRockMaterializer rock = FeatureRockMaterializer.Active;
-            if (rock != null) rock.EnsureAround(posKm, _tuning);
-            Vector3D spawnPos    = PickSpawnPos(center, targetWorld, fleetKey);
+            // A spawn whose position search is under way (SpawnSearch) already holds the slot.
+            // Each step of the spawn start is its own section, so a slow frame names it; the caller's
+            // section is handed back after each.
+            DateTime startUtc = DateTime.UtcNow;
+            string callerSection = StallWatchdog.Current;
+            bool startTrace = DebugTraces.SpawnCost;
+            long tStart = Stopwatch.GetTimestamp();
+            long tRock = tStart;
+            if (!_spawnSearch.IsSearching(fleetKey))
+            {
+                double queued;
+                if (!SpawnPacing.Pacer.TryBegin(SpawnPacing.FleetKey(fleetKey), startUtc, out queued)) return 0;
+                // With rock shells on, rock away from every body is not spawned; the free-space probe must
+                // see it. After the pacing slot, so a fleet waiting its turn does not spawn rock on every poll.
+                StallWatchdog.Enter("spawn.rock");
+                FeatureRockMaterializer rock = FeatureRockMaterializer.Active;
+                if (rock != null) rock.EnsureAround(posKm, _tuning);
+                tRock = Stopwatch.GetTimestamp();
+                _spawnSearch.Start(fleetKey, startUtc, queued);
+            }
+            double pacedWait = _spawnSearch.Waited(fleetKey);
+            StallWatchdog.Enter("spawn.position");
+            int attempt;
+            Vector3D? found = TrySpawnPos(center, fleetKey, startUtc, out attempt);
+            long tPosition = Stopwatch.GetTimestamp();
+            StallWatchdog.Enter(callerSection);
+            // Blocked: the caller's next poll, a frame later, tries the next candidate.
+            if (!found.HasValue && attempt >= 0) return 0;
+            _spawnSearch.Finish(fleetKey);
+            int spawnTries = attempt >= 0 ? attempt + 1 : SpawnSearch.MaxAttempts;
+            Vector3D spawnPos = found ?? FallbackSpawnPos(center, targetWorld, fleetKey);
 
             EnsureDamageHandler();
             _inFlight.Add(fleetKey);
@@ -2054,10 +2083,15 @@ namespace Factions
             // rest of the process.
             if (!_assemblyRefused.Contains(prefabName))
             {
+                StallWatchdog.Enter("spawn.prepare");
+                long tPrepare0 = Stopwatch.GetTimestamp();
                 MyObjectBuilder_CubeGrid[] prepared = PrepareFleetGrids(prefabName, spawnPos, faction.FounderId);
+                long tPrepare = Stopwatch.GetTimestamp();
+                StallWatchdog.Enter(callerSection);
                 if (prepared != null)
                 {
                     Action landed = callbacks.Pop();
+                    StallWatchdog.Enter("spawn.begin");
                     bool begun = GridAssembler.Instance.Begin(fleetKey, prepared, true,
                         grids => { resultList.AddRange(grids); landed(); },
                         why =>
@@ -2069,6 +2103,14 @@ namespace Factions
                             callbacks.Push(landed);
                             SpawnTheOldWay();
                         });
+                    StallWatchdog.Enter(callerSection);
+                    if (startTrace)
+                        Log.Info("SPAWN_START key=" + fleetKey + " prefab=" + prefabName
+                                 + " rock=" + TicksMs(tRock - tStart).ToString("F1")
+                                 + " position=" + TicksMs(tPosition - tRock).ToString("F1") + " tries=" + spawnTries
+                                 + " prepare=" + TicksMs(tPrepare - tPrepare0).ToString("F1")
+                                 + " begin=" + TicksMs(Stopwatch.GetTimestamp() - tPrepare).ToString("F1")
+                                 + " begun=" + begun);
                     if (begun) return 0; // caller polls _completed next tick
                     _assemblyRefused.Add(prefabName);
                     callbacks.Push(landed);
@@ -2271,12 +2313,6 @@ namespace Factions
             return grids;
         }
 
-        /// <summary>
-        /// Returns a spawn position that is at least <see cref="SpawnMinClearanceM"/> metres from
-        /// <paramref name="center"/> and has no colliding grids or voxels within
-        /// <see cref="SpawnCheckRadiusM"/> metres. Tries up to 10 random directions; if all are
-        /// blocked, falls back to the travel direction with a warning.
-        /// </summary>
         /// <summary>Appends " name=ms" for the step since <paramref name="t"/> and restarts it.</summary>
         private static void StepMs(StringBuilder sb, string name, ref long t)
         {
@@ -2285,38 +2321,48 @@ namespace Factions
             t = now;
         }
 
-        private static Vector3D PickSpawnPos(Vector3D center, Vector3D target, string fleetKey)
+        private static double TicksMs(long ticks)
         {
-            // Seed per-fleet so the same fleet always picks the same offset (stable across poll ticks).
-            var rng = new Random(fleetKey.GetHashCode());
+            return ticks * 1000.0 / Stopwatch.Frequency;
+        }
 
-            for (int attempt = 0; attempt < 10; attempt++)
+        /// <summary>One candidate of this fleet's spawn search (<see cref="SpawnSearch"/>): the free
+        /// place SE finds near it, or null when it is blocked. <paramref name="attempt"/> is the candidate
+        /// tried, or -1 when none is left.</summary>
+        private Vector3D? TrySpawnPos(Vector3D center, string fleetKey, DateTime now, out int attempt)
+        {
+            attempt = _spawnSearch.TakeAttempt(fleetKey, now);
+            if (attempt < 0) return null;
+            Vec3? up = null;
+            MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(center);
+            if (planet != null)
             {
-                // Uniform random point on the unit sphere (Marsaglia / trig method).
-                double cosP = rng.NextDouble() * 2.0 - 1.0;
-                double sinP = Math.Sqrt(1.0 - cosP * cosP);
-                double theta = rng.NextDouble() * Math.PI * 2.0;
-                double dist  = SpawnMinClearanceM + rng.NextDouble() * SpawnExtraRangeM;
-                var dir = new Vector3D(sinP * Math.Cos(theta), sinP * Math.Sin(theta), cosP);
-                Vector3D candidate = center + dir * dist;
-
-                // FindFreePlaceCustom rejects positions inside grids, voxels, and safezones (allowSafezones=false default).
-                Vector3D? free = MyEntities.FindFreePlaceCustom(candidate, SpawnCheckRadiusM);
-                if (free.HasValue) return free.Value;
+                Vector3D u = center - planet.PositionComp.GetPosition();
+                double len = u.Length();
+                if (len > 1) up = new Vec3(u.X / len, u.Y / len, u.Z / len);
             }
+            Vec3 d = SpawnSearch.Direction(fleetKey.GetHashCode(), attempt, up);
+            Vector3D candidate = center + new Vector3D(d.X, d.Y, d.Z) * SpawnSearch.DistanceM(attempt);
+            // FindFreePlaceCustom rejects positions inside grids, voxels, and safezones (allowSafezones=false default).
+            return MyEntities.FindFreePlaceCustom(candidate, SpawnCheckRadiusM, SpawnProbes, SpawnProbes);
+        }
 
-            // All attempts blocked — offset along travel direction as a last resort.
+        /// <summary>Every candidate was blocked: along the travel direction, at the least clearance.</summary>
+        private static Vector3D FallbackSpawnPos(Vector3D center, Vector3D target, string fleetKey)
+        {
             Vector3D fallback = target - center;
             double len = fallback.Length();
             fallback = len > 0 ? fallback / len : Vector3D.Up;
             Log.Warn("VanillaFleetSpawner: all spawn positions blocked near "
                      + center.ToString("F0") + " for key=" + fleetKey + " — using travel-axis fallback.");
-            return center + fallback * SpawnMinClearanceM;
+            return center + fallback * SpawnSearch.MinDistanceM;
         }
 
-        private const double SpawnMinClearanceM = 300.0; // minimum distance from abstract fleet pos (m)
-        private const double SpawnExtraRangeM   = 300.0; // additional random range on top of minimum (m)
         private const float  SpawnCheckRadiusM  =  60f;  // collision-check sphere radius (m) — fits a cargo ship
+        /// <summary>SE probes per candidate: its first test and one ring around it. SE's default of 20
+        /// is four rings, which near a planet cannot find a place.</summary>
+        private const int    SpawnProbes        =  5;
+        private readonly SpawnSearchBook _spawnSearch = new SpawnSearchBook();
 
         /// <summary>Fallback RC autopilot speed cap (m/s), used only when no per-grid figure can be
         /// computed. Vanilla's own default is 30 m/s, which crawls.

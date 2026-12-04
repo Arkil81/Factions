@@ -3237,6 +3237,22 @@ namespace Factions.Core.Tests
                                       && l.Contains("placeable=2") && l.Contains("placed=2"));
         }
 
+        [Theory]
+        [InlineData(true, 0)]    // a player with no lines: the demand is pressure, nothing builds (FAC-594)
+        [InlineData(false, 1)]   // an NPC: the manager builds from the demand
+        public void ADemand_BuildsForAnNpc_ButNeverForAPlayerWithNoLines(bool player, int expected)
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeBuildGoalWorld(out recipes, out prefabs);
+            AddShipyard(world, "N1");
+            PostShipDemand(world, "Mine", "N1", destNodeId: "N1", minCargoLiters: 1);
+            FactionState st = player ? MakePlayerState() : MakeState();
+
+            TickShipyard(world, st, PickerFor("Mine", "Ridill"));
+
+            Assert.Equal(expected, CountEntriesFor(world, "Ridill"));
+        }
+
         [Fact]
         public void Doctrine_SatisfiedByExistingStock_QueuesNothing()
         {
@@ -4449,7 +4465,7 @@ namespace Factions.Core.Tests
             AddCombatHull(recipes, prefabs, "Gunboat");
             AddTradeHull(recipes, prefabs, "AutoHauler");
             SpatialNode yard = AddShipyard(world, "N1");
-            var st = MakePlayerState();
+            var st = MakeState();   // the adoption mechanism; a player builds from no demand (FAC-594)
             Dictionary<string, long> bom;
             Assert.Equal(PlayerQueueResult.Ok, new ShipyardManager().QueueBuild(
                 world, world.Tuning, "F", "N1", null, "Gunboat", out bom, new List<string>()));
@@ -4473,7 +4489,7 @@ namespace Factions.Core.Tests
             AddCombatHull(recipes, prefabs, "AutoGun");
             SpatialNode yard = AddShipyard(world, "N1");
             yard.Capabilities[NodeCapabilityKind.Shipyard] = 2;
-            var st = MakePlayerState();
+            var st = MakeState();   // the adoption mechanism; a player builds from no demand (FAC-594)
             Dictionary<string, long> bom;
             Assert.Equal(PlayerQueueResult.Ok, new ShipyardManager().QueueBuild(
                 world, world.Tuning, "F", "N1", null, "Gunboat", out bom, new List<string>()));

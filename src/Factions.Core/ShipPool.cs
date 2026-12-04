@@ -489,6 +489,34 @@ namespace Factions.Core
             return Available((IReadOnlyDictionary<string, int>)node.ShipStock, node.ListedForSale, prefabId);
         }
 
+        /// <summary>What a draw that is not made for a squadron roster may take: <see cref="Available"/>
+        /// less the hulls a roster holds here (<see cref="SpatialNode.RosterHeld"/>). Estimates of what a
+        /// node can field or defend with read <see cref="Available"/>, because a roster's hulls still fight
+        /// for it; every draw site reads this.</summary>
+        public static int Drawable(SpatialNode node, string prefabId)
+        {
+            int available = Available(node, prefabId);
+            int held;
+            if (node.RosterHeld.Count == 0 || !node.RosterHeld.TryGetValue(prefabId, out held)) return available;
+            return available > held ? available - held : 0;
+        }
+
+        /// <summary>The per-prefab counts a draw from <paramref name="node"/> may not take: the shelf
+        /// (<see cref="SpatialNode.ListedForSale"/>) plus the roster-held hulls. The shelf dictionary
+        /// itself when no roster holds anything here; callers must not mutate the result.</summary>
+        public static Dictionary<string, int> Withheld(SpatialNode node)
+        {
+            if (node.RosterHeld.Count == 0) return node.ListedForSale;
+            var merged = new Dictionary<string, int>(node.ListedForSale);
+            foreach (KeyValuePair<string, int> kv in node.RosterHeld)
+            {
+                int n;
+                merged.TryGetValue(kv.Key, out n);
+                merged[kv.Key] = n + kv.Value;
+            }
+            return merged;
+        }
+
         /// <summary><paramref name="route"/> null (the default) preserves today's exact behaviour —
         /// see <see cref="Consume"/>'s contract for what "route-feasible" means when supplied, and
         /// for <paramref name="viaRoute"/>'s second leg.</summary>
@@ -536,7 +564,7 @@ namespace Factions.Core
             int total = 0;
             foreach (SpatialNode n in nodes)
                 foreach (var kv in n.ShipStock)
-                    if (IsSuitableFor(kind, cat, kv.Key)) total += Available(n, kv.Key);
+                    if (IsSuitableFor(kind, cat, kv.Key)) total += Drawable(n, kv.Key);
             return total;
         }
 
@@ -547,7 +575,7 @@ namespace Factions.Core
         {
             int total = 0;
             foreach (var kv in node.ShipStock)
-                if (IsSuitableForRole(role, cat, kv.Key)) total += Available(node, kv.Key);
+                if (IsSuitableForRole(role, cat, kv.Key)) total += Drawable(node, kv.Key);
             return total;
         }
 
@@ -596,7 +624,7 @@ namespace Factions.Core
             RouteEnvironment? viaRoute = null, HaulHullCost cost = null)
         {
             if (cost != null && IsCargoPurpose(kind))
-                return Consume(node.ShipStock, node.ListedForSale, kind, cat, desiredCount, out prefabId,
+                return Consume(node.ShipStock, Withheld(node), kind, cat, desiredCount, out prefabId,
                                route, viaRoute, cost);
             string picked = null;
             int result = !IsCargoPurpose(kind)
@@ -855,13 +883,13 @@ namespace Factions.Core
 
         private static bool HasSuitableWhere(SpatialNode node, System.Func<string, bool> eligible)
         {
-            return HasSuitableWhere(node.ShipStock, node.ListedForSale, eligible);
+            return HasSuitableWhere(node.ShipStock, Withheld(node), eligible);
         }
 
         private static int ConsumeWhere(SpatialNode node, System.Func<string, bool> eligible,
             System.Func<string, double> score, int desiredCount, out string prefabId)
         {
-            return ConsumeWhere(node.ShipStock, node.ListedForSale, eligible, score, desiredCount, out prefabId);
+            return ConsumeWhere(node.ShipStock, Withheld(node), eligible, score, desiredCount, out prefabId);
         }
 
         // ---- dictionary-backed overloads (staged/resumable Operations cycle, Slice 3) -----------

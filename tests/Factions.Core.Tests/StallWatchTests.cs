@@ -14,6 +14,25 @@ namespace Factions.Core.Tests
             return w;
         }
 
+        /// <summary>A callee that names its own steps hands the frame back to the section it was
+        /// called in, so the rest of the caller's work is still charged to it.</summary>
+        [Fact]
+        public void A_callee_can_hand_the_frame_back_to_its_caller()
+        {
+            var w = new StallWatch(2000, 10000, 1000);
+            Assert.Equal(StallWatch.Outside, w.Section);
+            w.Enter("agent.materialise.fleets", 1);
+            string caller = w.Section;
+            w.Enter("spawn.position", 2);
+            Assert.Equal("spawn.position", w.Section);
+            w.Enter(caller, 700);
+            Assert.Equal("agent.materialise.fleets", w.Section);
+            string top; double ms;
+            w.TakeFrameTop(out top, out ms);
+            Assert.Equal("spawn.position", top);
+            Assert.Equal(698, ms, 3);
+        }
+
         [Fact]
         public void Nothing_is_reported_while_disarmed()
         {

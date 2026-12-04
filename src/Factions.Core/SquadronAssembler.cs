@@ -202,7 +202,7 @@ namespace Factions.Core
                 var remaining = new Dictionary<string, int>(StringComparer.Ordinal);
                 foreach (var kv in n.ShipStock)
                 {
-                    int available = ShipPool.Available(n, kv.Key);
+                    int available = ShipPool.Drawable(n, kv.Key);
                     if (available > 0) remaining[kv.Key] = available;
                 }
                 var prefabs = new List<string>(remaining.Keys);
@@ -291,7 +291,7 @@ namespace Factions.Core
             var remaining = new Dictionary<string, int>();
             foreach (var kv in node.ShipStock)
             {
-                int available = ShipPool.Available(node, kv.Key);
+                int available = ShipPool.Drawable(node, kv.Key);
                 if (available > 0) remaining[kv.Key] = available;
             }
             Func<string, bool> fit = id => eligible(id) && TotalDps(catalogue, id) > 0
@@ -399,7 +399,7 @@ namespace Factions.Core
             var pricedByPrefab = new Dictionary<string, PricedHull>(StringComparer.Ordinal);
             foreach (var kv in node.ShipStock)
             {
-                int available = ShipPool.Available(node, kv.Key);
+                int available = ShipPool.Drawable(node, kv.Key);
                 if (available <= 0) continue;
                 if (!eligible(kv.Key) || !ShipPool.IsRouteFeasible(catalogue, kv.Key, route)) continue;
                 double dps = TotalDps(catalogue, kv.Key);
@@ -446,7 +446,7 @@ namespace Factions.Core
             }
 
             var remaining = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var kv in node.ShipStock) remaining[kv.Key] = ShipPool.Available(node, kv.Key);
+            foreach (var kv in node.ShipStock) remaining[kv.Key] = ShipPool.Drawable(node, kv.Key);
             for (int i = 0; i < plan.Count; i++) Take(node, remaining, squadron, plan[i].PrefabId);
             return squadron;
         }

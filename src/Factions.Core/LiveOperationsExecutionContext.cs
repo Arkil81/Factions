@@ -56,14 +56,14 @@ namespace Factions.Core
         public int AvailableShips(string nodeId, string prefabId)
         {
             SpatialNode node;
-            return _world.Graph.Nodes.TryGetValue(nodeId, out node) ? ShipPool.Available(node, prefabId) : 0;
+            return _world.Graph.Nodes.TryGetValue(nodeId, out node) ? ShipPool.Drawable(node, prefabId) : 0;
         }
 
         public int ConsumeShipPrefab(string nodeId, string prefabId, int desiredCount)
         {
             SpatialNode node;
             return _world.Graph.Nodes.TryGetValue(nodeId, out node)
-                ? ShipPool.ConsumePrefab(node.ShipStock, node.ListedForSale, prefabId, desiredCount) : 0;
+                ? ShipPool.ConsumePrefab(node.ShipStock, ShipPool.Withheld(node), prefabId, desiredCount) : 0;
         }
 
         public void ReturnShip(string nodeId, string prefabId, int count)

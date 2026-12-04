@@ -92,14 +92,17 @@ namespace Factions.Core
         /// shelf builds for the store (a different purpose -- see
         /// <see cref="BuildQueueEntry.DestinedForSale"/>), dispatch, or any NPC faction.</para>
         ///
-        /// <para><b>Empty means unchanged.</b> A player faction with no lines behaves exactly as it
-        /// did before the doctrine existed -- there is no third state to reason about, and a player
-        /// removing their last line gets the old behaviour back rather than a fleet that quietly
-        /// stops growing. The player-faction half is a V1 scope limit, not a property of the
-        /// evaluator: <see cref="ShipyardManager.ServiceDoctrine"/> reads the list alone.</para></summary>
+        /// <para><b>Every player faction is governed, with or without lines.</b> A player faction's
+        /// fleet ships are built only by its doctrine lines and rosters; with none it builds no fleet
+        /// ships, and the work waiting on hulls shows as pressure in the Fleet window (FAC-594). The
+        /// player-faction half is a V1 scope limit, not a property of the evaluator:
+        /// <see cref="ShipyardManager.ServiceDoctrine"/> reads the list alone.</para>
+        ///
+        /// <para>A player's squadron rosters (<see cref="FactionState.Rosters"/>) count as doctrine:
+        /// their planned lines are built the same way.</para></summary>
         public static bool DoctrineActive(FactionState s)
         {
-            return s != null && s.IsPlayerFaction && s.FleetDoctrine.Count > 0;
+            return s != null && s.IsPlayerFaction;
         }
 
         /// <summary>True when <paramref name="s"/> names the hulls its store sells, so

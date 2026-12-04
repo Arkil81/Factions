@@ -98,7 +98,7 @@ namespace Factions.Core
             foreach (SpatialNode node in world.Graph.OwnedBy(factionTag))
                 foreach (KeyValuePair<string, int> kv in node.ShipStock)
                     if (IsOutdated(world.PrefabCatalogue, kv.Key, family, latest))
-                        n += ShipPool.Available(node, kv.Key);
+                        n += ShipPool.Drawable(node, kv.Key);
             return n;
         }
 
@@ -165,7 +165,7 @@ namespace Factions.Core
                     foreach (KeyValuePair<string, int> kv in node.ShipStock)
                     {
                         if (!IsOutdated(cat, kv.Key, family, latest)) continue;
-                        int available = ShipPool.Available(node, kv.Key);
+                        int available = ShipPool.Drawable(node, kv.Key);
                         row.OutdatedParked += available;
                         if (yard) row.OutdatedAtYards += available;
                     }
@@ -216,7 +216,7 @@ namespace Factions.Core
                         Dictionary<string, long> bill = NetBill(world.Recipes, id, latest, out hasRecipe);
                         if (!hasRecipe) continue;
                         double share = Share(world.Recipes, latest, bill);
-                        while (open > 0 && ShipPool.Available(yard, id) > 0)
+                        while (open > 0 && ShipPool.Drawable(yard, id) > 0)
                         {
                             yard.ShipStock[id] = yard.ShipStock[id] - 1;
                             if (yard.ShipStock[id] <= 0) yard.ShipStock.Remove(id);

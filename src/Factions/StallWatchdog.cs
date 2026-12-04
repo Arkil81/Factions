@@ -33,6 +33,10 @@ namespace Factions
             Watch.Enter(section, Stopwatch.GetTimestamp());
         }
 
+        /// <summary>Game thread: the section now, for a callee that names its own steps and then hands the
+        /// frame back with <see cref="Enter"/>. It is always one a caller entered as a literal.</summary>
+        internal static string Current { get { return Watch.Section; } }
+
         /// <summary>Game thread: the longest Factions section since the last call (see
         /// <see cref="StallWatch.TakeFrameTop"/>); resets.</summary>
         internal static void TakeFrameTop(out string section, out double ms)

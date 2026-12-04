@@ -99,6 +99,23 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void ARosterHeldHull_IsNotPickedForAHaul_EvenWhenItIsTheCheaper()
+        {
+            WorldModel world = World();
+            HaulHullCost cost = Job(world, 1_000);
+            var node = new SpatialNode { Id = "Source" };
+            node.ShipStock[Small] = 1;
+            node.ShipStock[Big] = 1;
+            node.RosterHeld[Small] = 1;
+
+            string prefabId;
+            Assert.Equal(1, ShipPool.Consume(node, ActionKind.Haul, world.PrefabCatalogue, 1, out prefabId, cost: cost));
+
+            Assert.Equal(Big, prefabId);
+            Assert.Equal(1, node.ShipStock[Small]);
+        }
+
+        [Fact]
         public void ALoadBothHullsHold_IsCheaperPerLitreInTheLighterHull()
         {
             WorldModel world = World();

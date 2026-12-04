@@ -331,6 +331,7 @@ namespace Factions.Core
 
             // The roster plan first: whether this faction builds its combat hulls from planned lines
             // decides what the proactive pass below may post.
+            HullRegistry.Refresh(st, world, tuning, log);
             FleetPlanner.Refresh(st, tuning, log);
 
             // Proactively post Ship:{role} demands for any role that has zero stock
@@ -340,6 +341,16 @@ namespace Factions.Core
             // Must run before SnapshotShipDemands so the build loop sees the new demands
             // in the same tick.
             PostProactiveShipDemands(st, world, tuning, log);
+
+            // One refusal line per faction per pass: every demand group at a yard-less faction reaches
+            // the first-yard request, and the refusal is the same answer for all of them.
+            bool firstYardRefusalLogged = false;
+
+            // A player faction posts no proactive demand (its doctrine names its hulls), so the
+            // bootstrap demand that asks for a first Shipyard is never posted for it. It still asks
+            // for one here, through the same opt-in gate.
+            if (FactionLifecycle.DoctrineActive(st) && FirstYardWanted(world, st.Tag))
+                RequestFirstShipyard(st, world, log, ref firstYardRefusalLogged);
 
             // Hull-bound extraction orders ask for drill hulls sized to what they lack, before the
             // snapshot below so the build is queued this tick (docs/mining-plan.md, slice 3); then
@@ -466,9 +477,6 @@ namespace Factions.Core
             // Node+role pairs serviced via a live "Ship:{role}" demand this tick — the orphan
             // pass below must not double-service them.
             var serviced = new HashSet<string>();
-            // One refusal line per faction per pass: every demand group at a yard-less faction reaches
-            // the first-yard request below, and the refusal is the same answer for all of them.
-            bool firstYardRefusalLogged = false;
 
             // Process each active (node, role) build slot once -- not once per destination-keyed
             // sibling demand sharing it, which serviced the same entry N times per tick.
@@ -555,24 +563,7 @@ namespace Factions.Core
                     // install claim on the faction's components, and the Develop menu shows only what
                     // the player opted in to (FAC-482).
                     if (!NetworkHasCapability(world, st.Tag, NodeCapabilityKind.Shipyard))
-                    {
-                        if (!FactionLifecycle.CanPostInvestmentFor(st, NodeCapabilityKind.Shipyard))
-                        {
-                            if (!firstYardRefusalLogged)
-                                log.Add(st.Tag + " INVEST_REQUEST Shipyard urgency=0.80 refused=opt-in (no yard network-wide)");
-                            firstYardRefusalLogged = true;
-                            continue;
-                        }
-                        bool isNew = world.Investments.Post(new InvestmentRequest
-                        {
-                            FactionTag = st.Tag,
-                            Cap        = NodeCapabilityKind.Shipyard,
-                            Urgency    = 0.8,
-                            ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world.Tuning)),
-                        });
-                        if (isNew)
-                            log.Add(st.Tag + " INVEST_REQUEST Shipyard urgency=0.80");
-                    }
+                        RequestFirstShipyard(st, world, log, ref firstYardRefusalLogged);
                     continue;
                 }
 
@@ -2729,6 +2720,39 @@ namespace Factions.Core
                         + (requiredPlanetId != null ? " planet=" + requiredPlanetId : "")
                         + (minDps > 0 ? " minDps=" + minDps.ToString("0", CultureInfo.InvariantCulture) : "")
                         + (minDps > 0 && budget != null ? " budget=" + budget : ""));
+        }
+
+        /// <summary>A faction that owns a station and has no Shipyard anywhere.</summary>
+        private static bool FirstYardWanted(WorldModel world, string factionTag)
+        {
+            if (NetworkHasCapability(world, factionTag, NodeCapabilityKind.Shipyard)) return false;
+            foreach (SpatialNode n in world.Graph.OwnedBy(factionTag))
+                if (n.StableStationId != 0) return true;
+            return false;
+        }
+
+        /// <summary>Posts the request for a faction's first Shipyard, through the player opt-in gate
+        /// every Shipyard request passes: a request is a full install claim on the faction's components,
+        /// and the Develop menu shows only what the player opted in to (FAC-482).</summary>
+        private static void RequestFirstShipyard(FactionState st, WorldModel world, List<string> log,
+                                                 ref bool refusalLogged)
+        {
+            if (!FactionLifecycle.CanPostInvestmentFor(st, NodeCapabilityKind.Shipyard))
+            {
+                if (!refusalLogged)
+                    log.Add(st.Tag + " INVEST_REQUEST Shipyard urgency=0.80 refused=opt-in (no yard network-wide)");
+                refusalLogged = true;
+                return;
+            }
+            bool isNew = world.Investments.Post(new InvestmentRequest
+            {
+                FactionTag = st.Tag,
+                Cap        = NodeCapabilityKind.Shipyard,
+                Urgency    = 0.8,
+                ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world.Tuning)),
+            });
+            if (isNew)
+                log.Add(st.Tag + " INVEST_REQUEST Shipyard urgency=0.80");
         }
 
         private static bool NetworkHasCapability(WorldModel world, string factionTag, NodeCapabilityKind cap)

@@ -62,6 +62,7 @@ internal sealed class FleetDoctrineScreen : FactionsWindow
     private MyGuiControlButton _targetUp;
     private MyGuiControlButton _targetDown;
     private MyGuiControlButton _tactics;
+    private MyGuiControlButton _rosters;
     private MyGuiControlButton _refits;
     private MyGuiControlButton _decommission;
     private MyGuiControlButton _showYard;
@@ -156,6 +157,23 @@ internal sealed class FleetDoctrineScreen : FactionsWindow
         };
         Controls.Add(_showYard);
 
+        // Beside it, for the same reason: the heading row moves nothing below it.
+        var rostersSize = new Vector2(0.14f, 0.035f);
+        _rosters = new MyGuiControlButton(
+            position: new Vector2(-topLeft.X - 0.03f - yardSize.X - rostersSize.X, top - 0.005f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: rostersSize,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Squadron rosters: named squadrons with a duty, a composition and the ships that "
+                     + "fill them. A roster keeps its ships for its duty and builds what it is short of.",
+            text: new StringBuilder("Rosters..."),
+            textScale: 0.7f,
+            onButtonClick: _ => RostersScreen.Open())
+        {
+            Enabled = false,
+        };
+        Controls.Add(_rosters);
+
         // VisibleRowsCount, not Size.Y, decides how tall a table ends up: MyGuiControlTable's
         // RefreshInternals OVERWRITES Size.Y with RowHeight * (VisibleRowsCount + 1) plus its
         // texture minimum. Everything below a table is therefore placed from its REAL size
@@ -198,7 +216,7 @@ internal sealed class FleetDoctrineScreen : FactionsWindow
             + "ship built once, use New build... in a shipyard's node window instead.",
             OnNewClicked);
         _remove = AddActionButton(new Vector2(left + buttonGap, buttonTop), buttonSize, "Remove",
-            "Delete this line. Removing the last line hands the choice of designs back to Factions.",
+            "Delete this line. With no lines left your faction builds no fleet ships.",
             OnRemoveClicked);
         _priorityUp = AddActionButton(new Vector2(left + buttonGap * 2f, buttonTop), buttonSize, "Priority +1",
             "Raise this line. Higher priority is evaluated first and wins a shipyard two lines both want.",
@@ -541,6 +559,7 @@ internal sealed class FleetDoctrineScreen : FactionsWindow
         if (_newLine != null) _newLine.Enabled = FleetDoctrineComponent.Available;
         // Needs no selection and no doctrine: tactics are learned whatever the fleet is made of.
         if (_tactics != null) _tactics.Enabled = TacticsComponent.Available;
+        if (_rosters != null) _rosters.Enabled = RostersComponent.Available;
         if (_refits != null) _refits.Enabled = FleetDoctrineComponent.Available;
         if (_decommission != null)
             _decommission.Enabled = FleetDoctrineComponent.Available && SelectedCensus().HasValue;
@@ -566,8 +585,8 @@ internal sealed class FleetDoctrineScreen : FactionsWindow
         {
             int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
             idle = component.Lines.Count == 0
-                ? "No doctrine: Factions picks your fleet's designs. Add a line and it becomes the only "
-                  + "thing that builds them   -   updated " + UiText.Ago(age)
+                ? "No lines: your faction builds no fleet ships. Add a line for each design you want; work "
+                  + "waiting on ships is listed below   -   updated " + UiText.Ago(age)
                 : "Your doctrine is the only thing that builds fleet ships; a role with no line is not "
                   + "built. Store lines are separate   -   updated " + UiText.Ago(age);
         }

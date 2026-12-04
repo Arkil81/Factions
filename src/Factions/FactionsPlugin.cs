@@ -168,6 +168,7 @@ namespace Factions
         private PlayerRockManager    _playerRockManager;
         private PlayerStandingOrdersManager _playerStandingOrdersManager;
         private PlayerFleetDoctrineManager _playerFleetDoctrineManager;
+        private PlayerRostersManager _playerRostersManager;
         private PlayerDesignVersionManager _playerDesignVersionManager;
         private PlayerTacticsManager _playerTacticsManager;
         private PlayerShelfManager _playerShelfManager;
@@ -787,6 +788,8 @@ namespace Factions
                           // lines, roles and prefabs on a faction's own state and touches no entity
                           // in the caller's sector.
                           | Factions.Wire.WireFeatures.FleetDoctrine
+                          // The Rosters window: relayable for the reason the Fleet window is.
+                          | Factions.Wire.WireFeatures.Rosters
                           // The Tactics window off it: read-only, relayable for the same reason.
                           | Factions.Wire.WireFeatures.Tactics
                           | Factions.Wire.WireFeatures.PlayerShelf
@@ -862,6 +865,7 @@ namespace Factions
                 _playerEventsManager = new PlayerEventsManager(_runtime, _uplinkManager);
                 _playerStandingOrdersManager = new PlayerStandingOrdersManager(_runtime, _uplinkManager);
                 _playerFleetDoctrineManager = new PlayerFleetDoctrineManager(_runtime, _uplinkManager);
+                _playerRostersManager = new PlayerRostersManager(_runtime, _uplinkManager);
                 _playerTacticsManager = new PlayerTacticsManager(_runtime, _uplinkManager);
                 _playerShelfManager = new PlayerShelfManager(_runtime, _uplinkManager);
                 _playerBankSalesManager = new PlayerBankSalesManager(_runtime, _uplinkManager);
@@ -2086,6 +2090,7 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Expand
                           | Factions.Wire.WireFeatures.Build
                           | Factions.Wire.WireFeatures.FleetDoctrine
+                          | Factions.Wire.WireFeatures.Rosters
                           | Factions.Wire.WireFeatures.Tactics
                           | Factions.Wire.WireFeatures.PlayerShelf
                           | Factions.Wire.WireFeatures.BlockPause
@@ -3779,6 +3784,9 @@ namespace Factions
             try { _playerFleetDoctrineManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Fleet doctrine manager close failed."); }
             _playerFleetDoctrineManager = null;
+            try { _playerRostersManager?.Close(); }
+            catch (Exception ex) { Log.Warn(ex, "Rosters manager close failed."); }
+            _playerRostersManager = null;
             _playerDesignVersionManager = null;
             try { _playerTacticsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Tactics manager close failed."); }
@@ -3957,6 +3965,7 @@ namespace Factions
             _playerRockManager?.PruneOffline(online);
             _playerStandingOrdersManager?.PruneOffline(online);
             _playerFleetDoctrineManager?.PruneOffline(online);
+            _playerRostersManager?.PruneOffline(online);
             _playerTacticsManager?.PruneOffline(online);
             _playerShelfManager?.PruneOffline(online);
             _playerBankSalesManager?.PruneOffline(online);
@@ -6309,6 +6318,8 @@ namespace Factions
 
                     try { _playerFleetDoctrineManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player fleet doctrine tick failed."); }
+                    try { _playerRostersManager?.Tick(); }
+                    catch (Exception ex) { Log.Warn(ex, "Player rosters tick failed."); }
                     try { _playerTacticsManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player tactics tick failed."); }
                     try { _playerCampaignsManager?.Tick(); }
@@ -7277,6 +7288,13 @@ namespace Factions
                 case "fleet":
                 {
                     result = HandleFleetDoctrine(t);
+                    return true;
+                }
+                case "roster":
+                {
+                    result = _runtime != null && _runtime.World != null
+                        ? _runtime.RosterAdmin(t)
+                        : "roster: runtime not started (no session loaded).";
                     return true;
                 }
                 case "store":
