@@ -220,7 +220,7 @@ internal sealed class RepairPanel
         foreach (BindingExpression b in bindings)
         {
             Binding parent = b?.ParentBinding;
-            if (parent?.Path != null && string.Equals(parent.Path.Path, path, StringComparison.Ordinal)) return true;
+            if (parent != null && string.Equals(parent.PropertyName, path, StringComparison.Ordinal)) return true;
         }
         return false;
     }

@@ -5489,11 +5489,6 @@ namespace Factions
         private const string LiveryCaptureUsage = "!factions livery capture <tag> <name>";
         private const string StationScanUsage  = "!factions station scan <own|all> <name>";
 
-        /// <summary>The block a player reaches node inventory and ship assets through. Matched on the
-        /// definition subtype, the same test <c>PlayerShipAssetsManager</c> applies to a live block —
-        /// here against an object builder, which is all a scan has.</summary>
-        private const string ServicesTerminalSubtype = "ServicesTerminal";
-
         /// <summary>Player-facing capture for `!factions ship capture &lt;own|all&gt; &lt;name&gt;` —
         /// see <see cref="Commands.PlayerShipCommands"/>. Captures the ship <paramref name="player"/>
         /// is looking at into the Factions prefab pool, immediately usable via <see
@@ -5803,16 +5798,9 @@ namespace Factions
             string prefabId = target.PrefabId;
             bool global = target.OwnerTag == null;
             int stores, contracts, services;
-            CountTradingPostBlocks(builders, out stores, out contracts, out services);
-            if (stores == 0 || contracts == 0 || services == 0)
-            {
-                var missing = new List<string>(3);
-                if (stores == 0) missing.Add("Store block");
-                if (contracts == 0) missing.Add("Contract block");
-                if (services == 0) missing.Add("Services Terminal");
-                return "A station design needs a Store block, a Contract block and a Services Terminal; missing: "
-                       + string.Join(", ", missing) + ".";
-            }
+            TradingPostCensus.Count(builders, out stores, out contracts, out services);
+            List<string> missing = TradingPostBlocks.Missing(stores, contracts, services);
+            if (missing.Count > 0) return TradingPostBlocks.Refusal(missing);
 
             // SE binds a store, contract board or services terminal to its station through
             // MyFactionCollection.GetStationByGridId, which matches one id: the station's
@@ -5820,13 +5808,10 @@ namespace Factions
             // therefore reaches no station however the grids are registered with the economy
             // component, and the design would stand up as a node that cannot trade.
             int rootStores, rootContracts, rootServices;
-            CountTradingPostBlocks(new[] { builders[0] }, out rootStores, out rootContracts, out rootServices);
-            if (rootStores == 0 || rootContracts == 0 || rootServices == 0)
+            TradingPostCensus.Count(new[] { builders[0] }, out rootStores, out rootContracts, out rootServices);
+            List<string> offGrid = TradingPostBlocks.Missing(rootStores, rootContracts, rootServices);
+            if (offGrid.Count > 0)
             {
-                var offGrid = new List<string>(3);
-                if (rootStores == 0) offGrid.Add("Store block");
-                if (rootContracts == 0) offGrid.Add("Contract block");
-                if (rootServices == 0) offGrid.Add("Services Terminal");
                 return "The Store block, Contract block and Services Terminal must all sit on the design's "
                        + "main grid, or they bind to no station and it trades with nobody. On a subgrid: "
                        + string.Join(", ", offGrid) + ".";
@@ -5915,30 +5900,6 @@ namespace Factions
             grids[0] = root;
         }
 
-        /// <summary>Counts the three blocks that make a design a working trading post. The store and
-        /// contract board are matched on object-builder type; the Services Terminal has no type of
-        /// its own and is matched on subtype, the same string a live block is matched on.</summary>
-        private static void CountTradingPostBlocks(MyObjectBuilder_CubeGrid[] grids,
-            out int stores, out int contracts, out int services)
-        {
-            stores = 0;
-            contracts = 0;
-            services = 0;
-            if (grids == null) return;
-            foreach (MyObjectBuilder_CubeGrid grid in grids)
-            {
-                if (grid == null || grid.CubeBlocks == null) continue;
-                foreach (MyObjectBuilder_CubeBlock block in grid.CubeBlocks)
-                {
-                    if (block == null) continue;
-                    if (block is Sandbox.Common.ObjectBuilders.MyObjectBuilder_StoreBlock) stores++;
-                    else if (block is Sandbox.Common.ObjectBuilders.MyObjectBuilder_ContractBlock) contracts++;
-                    else if (string.Equals(block.SubtypeName, ServicesTerminalSubtype, StringComparison.OrdinalIgnoreCase))
-                        services++;
-                }
-            }
-        }
-
         /// <summary>
         /// Every station design this node could be rebuilt as, structured — the single body both
         /// refit surfaces read. <c>!factions station prefabs</c> renders it as text and the client's
@@ -6000,6 +5961,10 @@ namespace Factions
             {
                 if (!catalogue.IsStationPrefab(id)) continue;
                 if (!StationPrefabSite.Matches(catalogue.Site(id), overview.Site)) continue;
+                // A design that is not a trading post is no target, but the one the node stands as
+                // stays listed: it is what the player is refitting away from.
+                if (catalogue.MissingTradingPostBlocks(id).Count > 0
+                    && !string.Equals(id, node.StationPrefabId, StringComparison.OrdinalIgnoreCase)) continue;
                 found.Add(id);
             }
             found.Sort(StringComparer.OrdinalIgnoreCase);
@@ -6173,6 +6138,9 @@ namespace Factions
                     return "'" + prefabId + "' is a faction-restricted capture, not usable by [" + owner.Tag + "].";
                 case StationRefitResult.SiteMismatch:
                     return DescribeSiteMismatch(nodeId, prefabId);
+                case StationRefitResult.NotTradingPost:
+                    return "'" + prefabId + "' can't be a refit target. "
+                           + TradingPostBlocks.Refusal(TradingPostBlocks.MissingFrom(_world.PrefabCatalogue, prefabId));
                 case StationRefitResult.AlreadyThisPrefab:
                     return nodeId + " already stands as '" + prefabId + "'.";
                 case StationRefitResult.AlreadyPending:

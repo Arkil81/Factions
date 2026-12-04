@@ -17,6 +17,11 @@ namespace Factions.Core
     ///
     /// <para><b>Why upward.</b> A uniformly random direction from a fleet beside a surface station
     /// points into the planet half the time.</para>
+    ///
+    /// <para><b>Why outside the safe zone.</b> SE refuses a free place inside a safe zone, and a station's
+    /// is a 500 m sphere around the fleet's own position. Starting at 300 m, a third of all spawns on
+    /// production Main needed 7-10 candidates, each a 100-240 ms frame (2026-12-04 22:11-22:26Z). The
+    /// search starts past every safe zone the fleet is in (<see cref="StartDistanceM"/>).</para>
     /// </summary>
     public static class SpawnSearch
     {
@@ -26,6 +31,18 @@ namespace Factions.Core
         /// <summary>The least a candidate's direction may point along the planet's up: a level one
         /// meets the hills around a surface station.</summary>
         public const double MinElevation = 0.25;
+        /// <summary>Clear space past a safe zone's edge and the clearance sphere.</summary>
+        public const double ZoneMarginM = 20.0;
+        /// <summary>The farthest a search starts, whatever zones the fleet is in.</summary>
+        public const double MaxStartM = 2000.0;
+
+        /// <summary>A safe zone as the search sees it: a sphere, centre and radius in metres.</summary>
+        public struct Zone
+        {
+            public Vec3 Center;
+            public double RadiusM;
+        }
+
         /// <summary>A search not asked about for this long belongs to a fleet that stopped asking.</summary>
         public const double StaleSeconds = 5.0;
 
@@ -33,8 +50,32 @@ namespace Factions.Core
         /// first, <see cref="MaxDistanceM"/> for the last, evenly between.</summary>
         public static double DistanceM(int attempt)
         {
+            return DistanceM(attempt, MinDistanceM);
+        }
+
+        /// <summary>Distance of attempt <paramref name="attempt"/> for a search starting at
+        /// <paramref name="startM"/>: the start for the first, evenly out over the same span.</summary>
+        public static double DistanceM(int attempt, double startM)
+        {
             int a = Math.Max(0, Math.Min(MaxAttempts - 1, attempt));
-            return MinDistanceM + (MaxDistanceM - MinDistanceM) * a / (MaxAttempts - 1);
+            return startM + (MaxDistanceM - MinDistanceM) * a / (MaxAttempts - 1);
+        }
+
+        /// <summary>Where the search around <paramref name="at"/> (metres) starts: past every zone that a
+        /// sphere of <paramref name="clearanceM"/> at <paramref name="at"/> would touch, whichever way the
+        /// candidate points, and never nearer than <see cref="MinDistanceM"/> or farther than
+        /// <see cref="MaxStartM"/>.</summary>
+        public static double StartDistanceM(Vec3 at, IList<Zone> zones, double clearanceM)
+        {
+            double start = MinDistanceM;
+            if (zones != null)
+                for (int i = 0; i < zones.Count; i++)
+                {
+                    double reach = zones[i].RadiusM + clearanceM;
+                    double d = at.DistanceTo(zones[i].Center);
+                    if (d < reach) start = Math.Max(start, d + reach + ZoneMarginM);
+                }
+            return Math.Min(start, MaxStartM);
         }
 
         /// <summary>The unit direction of attempt <paramref name="attempt"/> for the fleet seeded

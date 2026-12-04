@@ -21,6 +21,7 @@ namespace Factions
     /// <c>MyFactionTypeDefinition.GridsForSale</c> or prefab-name keyword matching.</para>
     /// </summary>
     public sealed class SePrefabCatalogue : IPrefabCatalogue, IOwnedPrefabCatalogue, IStationPrefabCatalogue,
+                                            ITradingPostPrefabCatalogue,
                                             IEncounterPrefabCatalogue,
                                             IFuelPrefabCatalogue,
                                             IHullFramePrefabCatalogue,
@@ -102,6 +103,11 @@ namespace Factions
             /// <c>"Space"</c>; see <see cref="Factions.Core.StationPrefabSite"/>. Null, and omitted
             /// from the JSON, for a ship hull.</summary>
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Site;
+            /// <summary>The trading-post blocks (<see cref="Factions.Core.TradingPostBlocks"/>) a
+            /// vanilla station design lacks, written by the boot scan. Null, and omitted from the
+            /// JSON, for a trading post, a ship hull, and a player scan — which is refused at scan
+            /// time if it lacks any of the three.</summary>
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public List<string> MissingTradingPostBlocks;
             /// <summary>The design this entry is a published version of (see
             /// <see cref="Factions.Core.PrefabVersions"/>). Null, and omitted from the JSON, for an
             /// original.</summary>
@@ -307,6 +313,19 @@ namespace Factions
             if (string.IsNullOrEmpty(prefabId) || !_entries.TryGetValue(prefabId, out e) || e == null)
                 return false;
             return string.Equals(e.Kind, "Station", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // ---- ITradingPostPrefabCatalogue --------------------------------------------------------
+
+        private static readonly string[] NoMissingBlocks = new string[0];
+
+        public IReadOnlyList<string> MissingTradingPostBlocks(string prefabId)
+        {
+            Entry e;
+            if (string.IsNullOrEmpty(prefabId) || !_entries.TryGetValue(prefabId, out e) || e == null
+                || e.MissingTradingPostBlocks == null)
+                return NoMissingBlocks;
+            return e.MissingTradingPostBlocks;
         }
 
         // ---- IEncounterPrefabCatalogue ----------------------------------------------------------

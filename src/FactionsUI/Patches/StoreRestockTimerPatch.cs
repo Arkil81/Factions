@@ -68,6 +68,8 @@ internal static class StoreRestockTimerPatch
         return found;
     }
 
+    /// <summary>Read from <c>Binding.PropertyName</c>: <c>Binding.Path</c> stays null until the view
+    /// has a DataContext, which it does not have yet in a <c>CreateView</c> postfix.</summary>
     private static bool HasPath(UIElement element, string path)
     {
         List<BindingExpression> bindings = BindingOperations.GetAllBindings(element);
@@ -75,7 +77,7 @@ internal static class StoreRestockTimerPatch
         foreach (BindingExpression b in bindings)
         {
             Binding parent = b?.ParentBinding;
-            if (parent?.Path != null && string.Equals(parent.Path.Path, path, StringComparison.Ordinal)) return true;
+            if (parent != null && string.Equals(parent.PropertyName, path, StringComparison.Ordinal)) return true;
         }
         return false;
     }

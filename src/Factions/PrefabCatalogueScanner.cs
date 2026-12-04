@@ -432,6 +432,13 @@ namespace Factions
         /// no store, no contract board and no medbay, so they are not designs a trading node may be
         /// rebuilt as; but a node that already stands as one still needs its bill priced, or the net
         /// difference would charge gross for refitting away from it.</para>
+        ///
+        /// <para><b>A design that is not a trading post is registered but marked.</b> One lacking a
+        /// Store block, a Contract block or a Services Terminal
+        /// (<see cref="TradingPostBlocks"/>) carries the missing names in
+        /// <c>MissingTradingPostBlocks</c>, which the refit gate refuses on. It keeps its entry
+        /// because a node may already stand as it: the refit list shows it as the current design, and
+        /// the rebuild swap prices it from the catalogue.</para>
         /// </summary>
         internal static int RegisterStationPrefabs(SePrefabCatalogue catalogue, SeRecipeRegistry recipes,
             PrefabBookValueCache bookValues, IItemPriceCatalogue prices,
@@ -447,6 +454,7 @@ namespace Factions
             Log.Info("PrefabCatalogueScanner: SE station-type tables site " + sitesByName.Count + " prefab(s).");
             var unclassified = new List<string>();
             var takenByCaptures = new List<string>();
+            var notTradingPosts = new List<string>();
             int registered = 0;
 
             foreach (string prefabId in bookValues.StationPrefabIds)
@@ -477,6 +485,14 @@ namespace Factions
                     Site        = site,
                 };
                 ScanPrefab(def.CubeGrids, prices, entry);
+                int stores, contracts, services;
+                TradingPostCensus.Count(def.CubeGrids, out stores, out contracts, out services);
+                List<string> missing = TradingPostBlocks.Missing(stores, contracts, services);
+                if (missing.Count > 0)
+                {
+                    entry.MissingTradingPostBlocks = missing;
+                    notTradingPosts.Add(prefabId + " (" + string.Join("/", missing.ToArray()) + ")");
+                }
                 entry.Cost = bookValues.StationBookValue(prefabId);
                 entry.WeaponBands = new List<WeaponBand>(bookValues.StationWeaponBands(prefabId));
                 // Null owner: a vanilla design belongs to nobody and every faction may refit to it.
@@ -488,6 +504,11 @@ namespace Factions
                 Log.Warn("PrefabCatalogueScanner: " + takenByCaptures.Count + " vanilla station prefab id(s) "
                     + "are held by player-scanned designs of the same name and are not offered as refit "
                     + "targets: " + string.Join(", ", takenByCaptures.ToArray()));
+
+            if (notTradingPosts.Count > 0)
+                Log.Info("PrefabCatalogueScanner: " + notTradingPosts.Count + " vanilla station prefab(s) lack a "
+                    + "trading-post block and are not offered as refit targets: "
+                    + string.Join(", ", notTradingPosts.ToArray()));
 
             if (unclassified.Count > 0)
                 Log.Warn("PrefabCatalogueScanner: " + unclassified.Count + " station prefab(s) name no "

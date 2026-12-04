@@ -246,6 +246,10 @@ internal static class StoreShipsButtonPatch
         return null;
     }
 
+    /// <summary>Whether one of the element's bindings names <paramref name="path"/>. Read from
+    /// <c>Binding.PropertyName</c>, which the constructor sets: <c>Binding.Path</c> is built only once
+    /// a source is attached, and in a <c>CreateView</c> postfix the view has no DataContext yet, so
+    /// every binding's <c>Path</c> is still null there.</summary>
     private static bool HasPath(UIElement element, string path)
     {
         List<BindingExpression> bindings = BindingOperations.GetAllBindings(element);
@@ -253,7 +257,7 @@ internal static class StoreShipsButtonPatch
         foreach (BindingExpression b in bindings)
         {
             Binding parent = b?.ParentBinding;
-            if (parent?.Path != null && string.Equals(parent.Path.Path, path, StringComparison.Ordinal)) return true;
+            if (parent != null && string.Equals(parent.PropertyName, path, StringComparison.Ordinal)) return true;
         }
         return false;
     }

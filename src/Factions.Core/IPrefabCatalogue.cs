@@ -121,6 +121,21 @@ namespace Factions.Core
         string Site(string prefabId);
     }
 
+    /// <summary>Optional companion to <see cref="IStationPrefabCatalogue"/>: which blocks of the
+    /// three a station design needs (<see cref="TradingPostBlocks"/>) it lacks. Separate for the
+    /// reason the others are — C# 7.3 has no default interface methods.
+    ///
+    /// <para><b>An absent implementation means "nothing to refuse"</b>, the same default as
+    /// <see cref="IOwnedPrefabCatalogue"/>: a catalogue that never counted the blocks leaves the
+    /// refit gate exactly as it was before the rule existed.</para></summary>
+    public interface ITradingPostPrefabCatalogue
+    {
+        /// <summary>The trading-post blocks <paramref name="prefabId"/> lacks, in
+        /// <see cref="TradingPostBlocks.Missing"/>'s order. Empty for a trading post, a ship hull
+        /// and an unknown id.</summary>
+        IReadOnlyList<string> MissingTradingPostBlocks(string prefabId);
+    }
+
     /// <summary>Optional: which prefabs are SE encounter content — anything the scanner found under
     /// <c>Prefabs/RandomEncounters</c>, <c>GlobalEncounters</c> or <c>PlanetaryEncounters</c>, and
     /// so carries one of <see cref="EncounterRoles.All"/>. Kept off <see cref="IPrefabCatalogue"/>

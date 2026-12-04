@@ -19,8 +19,25 @@ namespace Factions.Core.Tests
         /// <summary>A catalogue that knows both kinds of prefab: station designs (with a site) and
         /// ordinary hulls. Ownership is sparse — an id with no owner is usable by anyone.</summary>
         private sealed class Catalogue : IPrefabCatalogue, IStationPrefabCatalogue, IOwnedPrefabCatalogue,
-                                         IPrefabVersionCatalogue
+                                         IPrefabVersionCatalogue, ITradingPostPrefabCatalogue
         {
+            private readonly Dictionary<string, List<string>> _missingBlocks
+                = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+            /// <summary>Records <paramref name="id"/> as lacking <paramref name="missing"/> of the
+            /// three trading-post blocks.</summary>
+            public Catalogue Lacks(string id, params string[] missing)
+            {
+                _missingBlocks[id] = new List<string>(missing);
+                return this;
+            }
+
+            public IReadOnlyList<string> MissingTradingPostBlocks(string prefabId)
+            {
+                List<string> m;
+                return prefabId != null && _missingBlocks.TryGetValue(prefabId, out m) ? m : new List<string>();
+            }
+
             private readonly Dictionary<string, KeyValuePair<string, int>> _versions
                 = new Dictionary<string, KeyValuePair<string, int>>(StringComparer.Ordinal);
 
@@ -280,6 +297,53 @@ namespace Factions.Core.Tests
             Assert.Equal(StationRefitResult.PrefabNotUsable, Gate(world, "N1", "Hab_Theirs"));
 
             Assert.Equal(StationRefitResult.Ok, Gate(world, "N1", "Hab_New"));
+        }
+
+        /// <summary>A vanilla design without a Services Terminal (or a store, or a contract board)
+        /// is refused as a target, with a recipe, a matching site and nothing else in the way — so
+        /// the refusal is this rule's and no other gate's.</summary>
+        [Fact]
+        public void Refit_IsRefused_ToADesignThatIsNotATradingPost()
+        {
+            SpatialNode node;
+            Catalogue cat;
+            WorldModel world = Founded(out node, out cat);
+            cat.Station("Hab_NoTerminal", StationPrefabSite.Space).Lacks("Hab_NoTerminal", TradingPostBlocks.ServicesTerminal);
+            ((Recipes)world.Recipes).Add("Hab_NoTerminal", "SteelPlate", 300);
+
+            Assert.Equal(StationRefitResult.NotTradingPost, Gate(world, "N1", "Hab_NoTerminal"));
+            Assert.Equal(StationRefitResult.NotTradingPost, Refit(world, node, "Hab_NoTerminal", true, new List<string>()));
+            Assert.Empty(node.BuildQueue);
+            Assert.Equal(StationRefitResult.Ok, Gate(world, "N1", "Hab_New"));
+        }
+
+        /// <summary>A node already standing as a design that fails the rule is not stuck there: asking
+        /// for it again says it already stands as it, and a refit to a trading post goes through.</summary>
+        [Fact]
+        public void Refit_FromADesignThatIsNotATradingPost_IsAllowed()
+        {
+            SpatialNode node;
+            Catalogue cat;
+            WorldModel world = Founded(out node, out cat);
+            cat.Lacks("Hab_Old", TradingPostBlocks.ServicesTerminal);
+
+            Assert.Equal(StationRefitResult.AlreadyThisPrefab, Gate(world, "N1", "Hab_Old"));
+            Assert.Equal(StationRefitResult.Ok, Gate(world, "N1", "Hab_New"));
+        }
+
+        /// <summary>Missing blocks come back in one fixed order, and the refusal names exactly
+        /// those.</summary>
+        [Fact]
+        public void TradingPostBlocks_NameWhatIsMissing_InAFixedOrder()
+        {
+            Assert.Empty(TradingPostBlocks.Missing(1, 1, 1));
+            Assert.Equal(new[] { TradingPostBlocks.ServicesTerminal }, TradingPostBlocks.Missing(2, 1, 0));
+            Assert.Equal(new[] { TradingPostBlocks.Store, TradingPostBlocks.Contract, TradingPostBlocks.ServicesTerminal },
+                TradingPostBlocks.Missing(0, 0, 0));
+            Assert.Equal("A station design needs a Store block, a Contract block and a Services Terminal; missing: "
+                         + "Contract block, Services Terminal.",
+                TradingPostBlocks.Refusal(TradingPostBlocks.Missing(1, 0, 0)));
+            Assert.Empty(TradingPostBlocks.MissingFrom(null, "Hab"));
         }
 
         /// <summary>A design with no <c>Prefab/&lt;id&gt;</c> recipe has no bill, and a refit to it

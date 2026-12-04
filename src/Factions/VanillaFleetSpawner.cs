@@ -1929,7 +1929,8 @@ namespace Factions
             double pacedWait = _spawnSearch.Waited(fleetKey);
             StallWatchdog.Enter("spawn.position");
             int attempt;
-            Vector3D? found = TrySpawnPos(center, fleetKey, startUtc, out attempt);
+            double fromM;
+            Vector3D? found = TrySpawnPos(center, fleetKey, startUtc, out attempt, out fromM);
             long tPosition = Stopwatch.GetTimestamp();
             StallWatchdog.Enter(callerSection);
             // Blocked: the caller's next poll, a frame later, tries the next candidate.
@@ -2108,6 +2109,7 @@ namespace Factions
                         Log.Info("SPAWN_START key=" + fleetKey + " prefab=" + prefabName
                                  + " rock=" + TicksMs(tRock - tStart).ToString("F1")
                                  + " position=" + TicksMs(tPosition - tRock).ToString("F1") + " tries=" + spawnTries
+                                 + " from=" + fromM.ToString("F0") + "m"
                                  + " prepare=" + TicksMs(tPrepare - tPrepare0).ToString("F1")
                                  + " begin=" + TicksMs(Stopwatch.GetTimestamp() - tPrepare).ToString("F1")
                                  + " begun=" + begun);
@@ -2329,10 +2331,24 @@ namespace Factions
         /// <summary>One candidate of this fleet's spawn search (<see cref="SpawnSearch"/>): the free
         /// place SE finds near it, or null when it is blocked. <paramref name="attempt"/> is the candidate
         /// tried, or -1 when none is left.</summary>
-        private Vector3D? TrySpawnPos(Vector3D center, string fleetKey, DateTime now, out int attempt)
+        private Vector3D? TrySpawnPos(Vector3D center, string fleetKey, DateTime now, out int attempt, out double fromM)
         {
+            fromM = SpawnSearch.MinDistanceM;
             attempt = _spawnSearch.TakeAttempt(fleetKey, now);
             if (attempt < 0) return null;
+            // SE refuses a place inside a safe zone; a station's surrounds the fleet sitting at it.
+            _zoneScratch.Clear();
+            _zoneSpheres.Clear();
+            var reach = new Vector3D(SpawnSearch.MaxStartM);
+            MySessionComponentSafeZones.GetSafeZonesInAABB(new BoundingBoxD(center - reach, center + reach), _zoneScratch);
+            foreach (MySafeZone z in _zoneScratch)
+            {
+                if (z == null || !z.Enabled || z.MarkedForClose) continue;
+                Vector3D zc = z.PositionComp.GetPosition();
+                double r = z.Shape == MySafeZoneShape.Sphere ? z.Radius : z.Size.Length() / 2.0;
+                _zoneSpheres.Add(new SpawnSearch.Zone { Center = new Vec3(zc.X, zc.Y, zc.Z), RadiusM = r });
+            }
+            fromM = SpawnSearch.StartDistanceM(new Vec3(center.X, center.Y, center.Z), _zoneSpheres, SpawnCheckRadiusM);
             Vec3? up = null;
             MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(center);
             if (planet != null)
@@ -2342,7 +2358,7 @@ namespace Factions
                 if (len > 1) up = new Vec3(u.X / len, u.Y / len, u.Z / len);
             }
             Vec3 d = SpawnSearch.Direction(fleetKey.GetHashCode(), attempt, up);
-            Vector3D candidate = center + new Vector3D(d.X, d.Y, d.Z) * SpawnSearch.DistanceM(attempt);
+            Vector3D candidate = center + new Vector3D(d.X, d.Y, d.Z) * SpawnSearch.DistanceM(attempt, fromM);
             // FindFreePlaceCustom rejects positions inside grids, voxels, and safezones (allowSafezones=false default).
             return MyEntities.FindFreePlaceCustom(candidate, SpawnCheckRadiusM, SpawnProbes, SpawnProbes);
         }
@@ -2359,9 +2375,12 @@ namespace Factions
         }
 
         private const float  SpawnCheckRadiusM  =  60f;  // collision-check sphere radius (m) — fits a cargo ship
-        /// <summary>SE probes per candidate: its first test and one ring around it. SE's default of 20
-        /// is four rings, which near a planet cannot find a place.</summary>
-        private const int    SpawnProbes        =  5;
+        /// <summary>SE probes per candidate: its first test and, when that is blocked, one more beside
+        /// it. Each probe is a Havok query, and near a planet a voxel read; the next candidate, a frame
+        /// later, is the search's own retry.</summary>
+        private const int    SpawnProbes        =  1;
+        private readonly List<MySafeZone> _zoneScratch = new List<MySafeZone>();
+        private readonly List<SpawnSearch.Zone> _zoneSpheres = new List<SpawnSearch.Zone>();
         private readonly SpawnSearchBook _spawnSearch = new SpawnSearchBook();
 
         /// <summary>Fallback RC autopilot speed cap (m/s), used only when no per-grid figure can be

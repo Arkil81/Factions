@@ -49,6 +49,40 @@ namespace Factions.Core.Tests
             Assert.NotEqual(a.X, next.X);
         }
 
+        /// <summary>A fleet at a station sits at the centre of its 500 m safe zone, where SE refuses every
+        /// place: the first candidate must already be clear of it, whichever way it points.</summary>
+        [Fact]
+        public void AFleetInsideAStationsSafeZoneStartsPastItsEdge()
+        {
+            var at = new Vec3(1000, 0, 0);
+            var zones = new[] { new SpawnSearch.Zone { Center = new Vec3(1010, 0, 0), RadiusM = 500 } };
+            double start = SpawnSearch.StartDistanceM(at, zones, 60);
+            Assert.Equal(10 + 560 + SpawnSearch.ZoneMarginM, start, 6);
+            // Every direction from `at` at the start distance clears the zone by the clearance.
+            for (int seed = 0; seed < 50; seed++)
+            {
+                Vec3 d = SpawnSearch.Direction(seed, 0, null);
+                var p = new Vec3(at.X + d.X * start, at.Y + d.Y * start, at.Z + d.Z * start);
+                Assert.True(p.DistanceTo(zones[0].Center) >= 560, "seed " + seed);
+            }
+            Assert.True(SpawnSearch.DistanceM(SpawnSearch.MaxAttempts - 1, start) > start);
+        }
+
+        [Fact]
+        public void AZoneTheFleetIsNotInLeavesTheStartAlone()
+        {
+            var zones = new[] { new SpawnSearch.Zone { Center = new Vec3(5000, 0, 0), RadiusM = 500 } };
+            Assert.Equal(SpawnSearch.MinDistanceM, SpawnSearch.StartDistanceM(new Vec3(0, 0, 0), zones, 60));
+            Assert.Equal(SpawnSearch.MinDistanceM, SpawnSearch.StartDistanceM(new Vec3(0, 0, 0), null, 60));
+        }
+
+        [Fact]
+        public void AHugeZoneCapsTheStart()
+        {
+            var zones = new[] { new SpawnSearch.Zone { Center = new Vec3(0, 0, 0), RadiusM = 50000 } };
+            Assert.Equal(SpawnSearch.MaxStartM, SpawnSearch.StartDistanceM(new Vec3(0, 0, 0), zones, 60));
+        }
+
         [Fact]
         public void ASearchHandsOutEachAttemptOnceThenNone()
         {

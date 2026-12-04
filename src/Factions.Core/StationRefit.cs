@@ -46,6 +46,47 @@ namespace Factions.Core
         }
     }
 
+    /// <summary>The three blocks that make a station design a working trading post: a Store block,
+    /// a Contract block and a Services Terminal. A design without all three cannot be a refit
+    /// target, whether a player scanned it or it came from the vanilla content walk — the node
+    /// would lose its store, its contract board, or every service the terminal carries.</summary>
+    public static class TradingPostBlocks
+    {
+        public const string Store = "Store block";
+        public const string Contract = "Contract block";
+        public const string ServicesTerminal = "Services Terminal";
+
+        private static readonly string[] None = new string[0];
+
+        /// <summary>The blocks a design with these counts lacks, in the fixed order Store, Contract,
+        /// Services Terminal. Empty for a trading post.</summary>
+        public static List<string> Missing(int stores, int contracts, int services)
+        {
+            var missing = new List<string>(3);
+            if (stores <= 0) missing.Add(Store);
+            if (contracts <= 0) missing.Add(Contract);
+            if (services <= 0) missing.Add(ServicesTerminal);
+            return missing;
+        }
+
+        /// <summary>What <paramref name="catalogue"/> records <paramref name="prefabId"/> as lacking.
+        /// Empty when the catalogue cannot assess it (<see cref="ITradingPostPrefabCatalogue"/>
+        /// absent), which leaves the refit gate as it is without the rule.</summary>
+        public static IReadOnlyList<string> MissingFrom(IPrefabCatalogue catalogue, string prefabId)
+        {
+            ITradingPostPrefabCatalogue posts = catalogue as ITradingPostPrefabCatalogue;
+            if (posts == null || string.IsNullOrEmpty(prefabId)) return None;
+            return posts.MissingTradingPostBlocks(prefabId) ?? None;
+        }
+
+        /// <summary>The refusal both the station scan and the refit gate answer with.</summary>
+        public static string Refusal(IEnumerable<string> missing)
+        {
+            return "A station design needs a Store block, a Contract block and a Services Terminal; missing: "
+                   + string.Join(", ", missing) + ".";
+        }
+    }
+
     /// <summary>Why a station refit was refused, or <see cref="Ok"/>. Mirrors
     /// <see cref="DevelopStationResult"/>'s shape so the host command maps a verdict to text without
     /// string-sniffing.</summary>
@@ -64,6 +105,10 @@ namespace Factions.Core
         PrefabNotUsable,
         /// <summary>A surface design at a node in space, or the reverse.</summary>
         SiteMismatch,
+        /// <summary>The design lacks a Store block, a Contract block or a Services Terminal, so a
+        /// node rebuilt as it could not trade, take contracts or serve ships
+        /// (<see cref="TradingPostBlocks"/>).</summary>
+        NotTradingPost,
         /// <summary>The node already stands as this design.</summary>
         AlreadyThisPrefab,
         /// <summary>This design is already built and paid for, waiting for the host to stand it up
@@ -167,6 +212,11 @@ namespace Factions.Core
             // gate below would price this as a fresh rebuild and charge the net bill again.
             if (string.Equals(node.PendingStationPrefabId, prefabId, StringComparison.OrdinalIgnoreCase))
                 return StationRefitResult.AlreadyPending;
+
+            // After the two "already" verdicts, so a node standing as or waiting on a design that
+            // fails this rule is told that, not that the design is unusable.
+            if (TradingPostBlocks.MissingFrom(world.PrefabCatalogue, prefabId).Count > 0)
+                return StationRefitResult.NotTradingPost;
 
             bool targetHasRecipe;
             netBom = ShipyardManager.NetRefitBom(world.Recipes, node.StationPrefabId, prefabId,
