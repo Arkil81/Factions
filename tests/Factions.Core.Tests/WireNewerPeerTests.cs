@@ -82,4 +82,10 @@ namespace Factions.Core.Tests
         public UiCampaignDoctrineOrderTests_FromANewerPeer() { WireFrame.SimulatedNewerFields = NewerPeerScope.Tail; }
         public void Dispose() { WireFrame.SimulatedNewerFields = null; }
     }
+
+    public sealed class StoreShipsWireTests_FromANewerPeer : StoreShipsWireTests, IDisposable
+    {
+        public StoreShipsWireTests_FromANewerPeer() { WireFrame.SimulatedNewerFields = NewerPeerScope.Tail; }
+        public void Dispose() { WireFrame.SimulatedNewerFields = null; }
+    }
 }

@@ -3507,6 +3507,15 @@ namespace Factions.Core
             if (leaving) QueueShieldEnded(fleet, world, tuning, false);
         }
 
+        /// <summary>A dwell the shield took still counts as an attack on its owner for
+        /// <see cref="NodeRaidGuard"/>'s owner gap: the raid flew there and fought.</summary>
+        private static void RecordHeldByShield(IList<FactionState> states, PendingFleetAction fleet, WorldModel world)
+        {
+            SpatialNode n;
+            if (fleet.TargetNodeId == null || !world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n)) return;
+            NodeRaidGuard.RecordLanded(FindVictimState(states, n.OwnerFactionTag), fleet.Kind, world.UtcNow);
+        }
+
         /// <summary>Tells the owners a raid has started its dwell on a station that has a shield
         /// (<see cref="StationShield"/>). Once per raid, on its first dwell. Queued for any owner with
         /// a station; the host tells only a player faction's members, which is the only kind
@@ -4789,6 +4798,7 @@ namespace Factions.Core
                     if (raidShield == ShieldGate.Holds)
                     {
                         ResolveHeldByShield(ref fleet, world, tuning, ratio, log, "RAID_RESOLVED");
+                        RecordHeldByShield(states, fleet, world);
                         break;
                     }
                     // Apply scaled hold-damage and threat; Raid() records the incident for ApplyDiplomacy
@@ -4844,6 +4854,7 @@ namespace Factions.Core
                     if (conquerShield == ShieldGate.Holds)
                     {
                         ResolveHeldByShield(ref fleet, world, tuning, ratio, log, "CONQUER_RESOLVED");
+                        RecordHeldByShield(states, fleet, world);
                         break;
                     }
                     if (fleet.TargetNodeId != null)

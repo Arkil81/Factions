@@ -52,6 +52,7 @@ namespace Factions.Core.Tests
             "MapScreen",        // draws its own full-screen surface
             "SettingsScreen",   // the plugin's settings page
             "KeyCaptureScreen", // its key-capture box
+            "StoreShipsScreen", // the hull renders behind it under a borrowed camera, as the map's view does
         };
 
         // ---- The scan itself, on known input -------------------------------------------------

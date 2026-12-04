@@ -17,8 +17,9 @@ namespace FactionsUI;
 /// renew theirs from <c>Draw</c>.</para>
 ///
 /// <para>A window that must differ sets the flag after this constructor has run and says why. The
-/// map, the settings page and the key-capture box do not derive from this: the map draws its own
-/// full-screen surface and the other two are the plugin's settings.
+/// map, the store's Ships window, the settings page and the key-capture box do not derive from this:
+/// the map draws its own full-screen surface, the Ships window shows a hull rendered behind it, and the
+/// other two are the plugin's settings.
 /// <c>UiContractScanTests</c> fails for any other window that derives from
 /// <see cref="MyGuiScreenBase"/> directly.</para>
 /// </summary>

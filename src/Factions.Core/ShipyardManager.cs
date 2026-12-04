@@ -329,6 +329,10 @@ namespace Factions.Core
             // docs/economy-territory.md -> "Player-faction claiming".
             if (FactionLifecycle.IsDormant(st, world.UtcNow)) return;
 
+            // The roster plan first: whether this faction builds its combat hulls from planned lines
+            // decides what the proactive pass below may post.
+            FleetPlanner.Refresh(st, tuning, log);
+
             // Proactively post Ship:{role} demands for any role that has zero stock
             // across the entire faction network. This replaces the old fail-and-demand
             // pattern in FactionRuntime.Enact — the brain no longer needs to attempt a
@@ -359,6 +363,7 @@ namespace Factions.Core
             // Read once: every demand group below asks the same question, and nothing in this pass
             // writes FleetDoctrine, so the answer cannot change mid-pass.
             bool doctrineActive = FactionLifecycle.DoctrineActive(st);
+            bool plannedCombat = FleetPlanner.RunsCombat(st);
 
             List<DemandEntry> demands = world.Demand.SnapshotShipDemands(st.Tag);
 
@@ -577,7 +582,10 @@ namespace Factions.Core
                 // Deliberately not applied to a shelf build: StoreStockManager's hulls are a
                 // different purpose (DestinedForSale) with a different buyer, and the doctrine says
                 // nothing about what the shop stocks.
-                if (entry == null && doctrineActive && !destinedForSale)
+                // A planned NPC's combat hulls come from its rosters the same way: its Raid, Patrol and
+                // Guard demands are pressure, and its other roles build as before.
+                if (entry == null && !destinedForSale
+                    && (doctrineActive || (plannedCombat && FleetPlanner.IsPlannedRole(role))))
                 {
                     LogDoctrinePressure(st, world, role, originNode.Id, group.Members.Count, log);
                     continue;
@@ -589,8 +597,10 @@ namespace Factions.Core
                 // reached an occupied slot and did nothing. Shelf builds keep the old contract:
                 // what the shop stocks is not a fleet decision.
                 // A build named by hull is never reconsidered: the hull is the instruction.
+                // A planned NPC's combat entry predating its plan is left to finish: the plan decides
+                // what is built next, and swapping it here is what turned every warship into a drone.
                 bool combatReconsider = entry != null && !destinedForSale && IsCombatRole(role)
-                                        && !IsNamedByHull(entry);
+                                        && !IsNamedByHull(entry) && !plannedCombat;
                 // A mandatory-livery faction re-examines a generic hull it is building for a role
                 // its livery has a hull for, and swaps it only for one of its own. A role with
                 // none (the Factorum's Mine) is left to the generic hull it already has.
@@ -1492,7 +1502,7 @@ namespace Factions.Core
         /// it.</para></summary>
         public PlayerQueueResult QueueBuild(WorldModel world, FactionTuning tuning, string factionTag,
             string nodeId, string role, string prefabId, out Dictionary<string, long> bomOut, List<string> log,
-            bool destinedForSale = false)
+            bool destinedForSale = false, bool planned = false)
         {
             bomOut = null;
 
@@ -1545,7 +1555,9 @@ namespace Factions.Core
             // manager put it there is not a distinction a feed of "what happened to my faction"
             // should draw, and for a player faction this is the half that actually gets used.
             world.RecordEvent(FactionEventKind.BuildQueued, factionTag, null, nodeId, 1);
-            log.Add(factionTag + (destinedForSale ? " SHELF_BUILD_QUEUED role=" : " BUILD_QUEUED_BY_PLAYER role=")
+            log.Add(factionTag + (destinedForSale ? " SHELF_BUILD_QUEUED role="
+                                  : planned ? " BUILD_QUEUED_BY_PLAN role="
+                                  : " BUILD_QUEUED_BY_PLAYER role=")
                     + LogRole(role) + " node=" + nodeId + " prefab=" + prefabId
                     + " id=" + newEntry.Id);
             bomOut = bom;
@@ -1795,11 +1807,21 @@ namespace Factions.Core
         /// (<see cref="CanFlyFromYard"/>) would produce a stranded grid, so it is not placeable for
         /// that line. A line with no placeable yard for that reason alone says so once, through
         /// <c>DOCTRINE_LINE_BLOCKED ... reason=route</c>.</para></summary>
+        /// <summary>The lines the evaluator services, in order: the faction's own doctrine by rank,
+        /// then the lines <see cref="FleetPlanner"/> wrote from its rosters, in plan order.</summary>
+        internal static List<DoctrineLine> DoctrineLinesToService(FactionState st)
+        {
+            List<DoctrineLine> lines = st.FleetDoctrine.Count > 0 ? st.DoctrineByRank() : new List<DoctrineLine>();
+            lines.AddRange(st.PlannedDoctrine);
+            return lines;
+        }
+
         private void ServiceDoctrine(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
         {
-            if (st.FleetDoctrine.Count == 0) return;
+            List<DoctrineLine> lines = DoctrineLinesToService(st);
+            if (lines.Count == 0) return;
 
-            foreach (DoctrineLine line in st.DoctrineByRank())
+            foreach (DoctrineLine line in lines)
             {
                 if (line.Paused) continue;
                 if (string.IsNullOrEmpty(line.PrefabId) || line.TargetCount <= 0) continue;
@@ -1853,7 +1875,7 @@ namespace Factions.Core
                 {
                     Dictionary<string, long> bom;
                     PlayerQueueResult result = QueueBuild(world, tuning, st.Tag, placeable[i].Id,
-                        null, buildId, out bom, log);
+                        null, buildId, out bom, log, planned: st.PlannedDoctrine.Contains(line));
                     if (result == PlayerQueueResult.Ok) { placed++; continue; }
 
                     // A rejection is a property of the LINE (unknown prefab, a hull that fits no role), not
@@ -1962,7 +1984,7 @@ namespace Factions.Core
         internal static DoctrineLine HighestRankedLineFor(FactionState st, string role, string nodeId,
             IPrefabCatalogue cat)
         {
-            foreach (DoctrineLine line in st.DoctrineByRank())
+            foreach (DoctrineLine line in DoctrineLinesToService(st))
             {
                 if (line.Paused) continue;
                 if (string.IsNullOrEmpty(line.PrefabId)
@@ -2357,6 +2379,8 @@ namespace Factions.Core
             string demandNodeId = shipyardNodes.Count > 0
                 ? EmptiestYard(shipyardNodes).Id
                 : fallbackNodeId;
+            // A planned NPC's combat fleet is its rosters: no combat target and no garrison floor.
+            if (FleetPlanner.RunsCombat(st)) return;
             if (demandNodeId != null)
             {
                 // Raid and Patrol are the same combat-suitable pool now (see ShipPool.IsSuitableFor) —

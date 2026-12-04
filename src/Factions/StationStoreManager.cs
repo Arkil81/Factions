@@ -419,8 +419,7 @@ namespace Factions
 
             foreach (KeyValuePair<string, int> prefabPair in counts)
             {
-                int pcu;
-                _prefabPcuCache.TryGetValue(prefabPair.Key, out pcu);
+                int pcu = PrefabPcu(prefabPair.Key);
                 shelf.Add(new NexusShelfShip
                 {
                     Prefab = prefabPair.Key, Count = prefabPair.Value,
@@ -1163,6 +1162,33 @@ namespace Factions
             return "Other";
         }
 
+        /// <summary>A prefab's PCU, the sum of its blocks', worked out the first time the prefab is
+        /// listed and kept. Per prefab because reading <see cref="MyPrefabDefinition.CubeGrids"/> loads
+        /// the prefab's grids from disk, which for every prefab at once is seconds of one frame.
+        /// 0 for an unknown prefab.</summary>
+        private int PrefabPcu(string prefab)
+        {
+            if (string.IsNullOrEmpty(prefab)) return 0;
+            int pcu;
+            if (_prefabPcuCache.TryGetValue(prefab, out pcu)) return pcu;
+            pcu = 0;
+            MyPrefabDefinition def = MyDefinitionManager.Static != null ? MyDefinitionManager.Static.GetPrefabDefinition(prefab) : null;
+            if (def != null && def.CubeGrids != null)
+                foreach (MyObjectBuilder_CubeGrid grid in def.CubeGrids)
+                {
+                    if (grid?.CubeBlocks == null) continue;
+                    foreach (MyObjectBuilder_CubeBlock block in grid.CubeBlocks)
+                    {
+                        if (block == null) continue;
+                        MyCubeBlockDefinition blockDef;
+                        if (MyDefinitionManager.Static.TryGetCubeBlockDefinition(block.GetId(), out blockDef) && blockDef != null)
+                            pcu += blockDef.PCU;
+                    }
+                }
+            _prefabPcuCache[prefab] = pcu;
+            return pcu;
+        }
+
         private void EnsureDefIdCache()
         {
             if (_defIdCache != null) return;
@@ -1216,26 +1242,6 @@ namespace Factions
                 if (_defIdCache.ContainsKey(gasKey)) continue;
                 _defIdCache[gasKey]     = new SerializableDefinitionId(gas.Id.TypeId, gas.Id.SubtypeName);
                 _defIdTypeCache[gasKey] = gas.Id.TypeId.ToString();
-            }
-
-            // Prefab PCU — sum of all block PCU values in each prefab. Used for ship store listings.
-            foreach (KeyValuePair<string, MyPrefabDefinition> kv in MyDefinitionManager.Static.GetPrefabDefinitions())
-            {
-                if (kv.Value == null || kv.Value.CubeGrids == null) continue;
-                int totalPcu = 0;
-                foreach (MyObjectBuilder_CubeGrid grid in kv.Value.CubeGrids)
-                {
-                    if (grid?.CubeBlocks == null) continue;
-                    foreach (MyObjectBuilder_CubeBlock block in grid.CubeBlocks)
-                    {
-                        if (block == null) continue;
-                        MyCubeBlockDefinition blockDef;
-                        if (MyDefinitionManager.Static.TryGetCubeBlockDefinition(block.GetId(), out blockDef) && blockDef != null)
-                            totalPcu += blockDef.PCU;
-                    }
-                }
-                if (totalPcu > 0)
-                    _prefabPcuCache[kv.Key] = totalPcu;
             }
         }
     }

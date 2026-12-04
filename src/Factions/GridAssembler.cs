@@ -77,7 +77,10 @@ namespace Factions
 
         internal static readonly GridAssembler Instance = new GridAssembler();
 
-        internal const int CoreBlocks = 64;
+        /// <summary>The blocks the first grid is created with. Small, because the core is the one step not
+        /// sized from what the last one cost: the chunks after it grow from it (at most doubling per frame,
+        /// <see cref="StationAssemblyPlan.NextChunk"/>) until they reach <see cref="TargetMs"/>.</summary>
+        internal const int CoreBlocks = 16;
         internal const int MinChunk = 16;
         internal const int MaxChunk = 400;
         internal const double TargetMs = 25.0;
@@ -652,7 +655,7 @@ namespace Factions
 
         /// <summary>A step this slow logs where its time went: the paste's server, client-event and
         /// resend parts, the thread's own CPU time, and the collections that ran inside it.</summary>
-        internal const double SlowStepMs = 150.0;
+        internal const double SlowStepMs = 50.0;
 
         /// <summary>Wall time beside the main thread's CPU time and GC counts across one step. Steps of
         /// 0.46-1.1 s landed on block ranges that cost 5-30 ms on other spawns of the same prefab

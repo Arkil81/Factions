@@ -49,7 +49,8 @@ namespace Factions
                                                      | WireFeatures.DockSupply     // the docked ship is this server's
                                                      | WireFeatures.ShipAssets     // the terminal, the hull and grid storage are this server's
                                                      | WireFeatures.Restoration    // the welded ship and the terminal are this server's
-                                                     | WireFeatures.WingCommand;   // the antenna, the target and the locks are this server's
+                                                     | WireFeatures.WingCommand    // the antenna, the target and the locks are this server's
+                                                     | WireFeatures.StoreShips;    // the store block and its offers are this server's
 
         /// <summary>Features the authority cannot serve to a remote client: the local ones above,
         /// plus rocks, whose server-side voxels are materialised only in the authority's own

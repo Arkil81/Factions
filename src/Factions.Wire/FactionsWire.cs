@@ -667,6 +667,24 @@ namespace Factions.Wire
         /// link and whenever it changes, so leader-only controls can disable with a reason instead of
         /// being refused after the click (FAC-575 part 1). See <see cref="WireViewerStanding"/>.</summary>
         ViewerStanding = 267,
+
+        // ---- Store ships. Only meaningful once WireFeatures.StoreShips is granted. ----
+
+        /// <summary>Client -> server. The grid offers of one store block, for the store's Ships tab;
+        /// sent when the Ships window opens and again after a purchase.</summary>
+        StoreShipsRequest = 268,
+
+        /// <summary>Server -> client. One <see cref="WireStoreShips"/>, the answer to a request.</summary>
+        StoreShipsSnapshot = 269,
+
+        /// <summary>Client -> server. The bill and blueprint of one offer, when the player selects it.</summary>
+        StoreShipDetailRequest = 270,
+
+        /// <summary>Server -> client. One <see cref="WireStoreShipDetail"/>; its blueprint chunks follow.</summary>
+        StoreShipDetail = 271,
+
+        /// <summary>Server -> client. One <see cref="WireBlueprintChunk"/> of a selected offer's blueprint.</summary>
+        StoreShipBlueprintChunk = 272,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1185,6 +1203,10 @@ namespace Factions.Wire
         /// viewer's own intel (FAC-532). Read-only; relayable, since it names a faction and touches no
         /// entity in the caller's sector.</summary>
         FactionIntel = 1L << 31,
+        /// <summary>The store's Ships tab: every grid offer in a store block, with its bill, its
+        /// design's origin and its blueprint for a live render (FAC-557). Agent-local on a Nexus
+        /// cluster, because the store block and its items are the agent's entities.</summary>
+        StoreShips = 1L << 32,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:

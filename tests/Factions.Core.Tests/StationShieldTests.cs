@@ -176,6 +176,45 @@ namespace Factions.Core.Tests
             Assert.Contains(log, l => l.StartsWith("CONQUER_RESOLVED") && l.Contains("shield_holds"));
         }
 
+        // ---- the owner gap (FAC-591) ------------------------------------------------------------
+
+        [Theory]
+        [InlineData(ActionKind.Raid)]
+        [InlineData(ActionKind.Conquer)]
+        public void ADwellTheShieldHeld_StartsTheOwnerGap(ActionKind kind)
+        {
+            WorldModel w = TestSupport.World();
+            List<FactionState> states; SpatialNode target;
+            FactionState raider = DispatchRaid(w, true, 10000, out states, out target, kind);
+            var log = new List<string>();
+
+            RunSiege(w, states, raider, target, log);
+
+            Assert.Contains(log, l => l.Contains("shield_holds"));
+            Assert.DoesNotContain(log, l => l.StartsWith("SHIELD_BROKEN"));
+            FactionState victim = states.Single(s => s.Tag == "MERC");
+            Assert.Equal(w.UtcNow, victim.LastNodeAttackLandedUtc);
+            Assert.Equal("owner_gap", NodeRaidGuard.Refusal(raider, target, ActionKind.Raid, states, w.UtcNow, w.Tuning));
+            Assert.Equal("owner_gap", NodeRaidGuard.Refusal(raider, target, ActionKind.Raid, states,
+                w.UtcNow.AddMinutes(w.Tuning.NodeRaidOwnerGapMinutes - 1), w.Tuning));
+            Assert.Null(NodeRaidGuard.Refusal(raider, target, ActionKind.Raid, states,
+                w.UtcNow.AddMinutes(w.Tuning.NodeRaidOwnerGapMinutes + 1), w.Tuning));
+        }
+
+        [Fact]
+        public void ARetaliationTheShieldHeld_StartsNoOwnerGap()
+        {
+            WorldModel w = TestSupport.World();
+            List<FactionState> states; SpatialNode target;
+            FactionState raider = DispatchRaid(w, true, 10000, out states, out target, ActionKind.Retaliate);
+            var log = new List<string>();
+
+            RunSiege(w, states, raider, target, log);
+
+            Assert.Contains(log, l => l.Contains("shield_holds"));
+            Assert.Equal(default(DateTime), states.Single(s => s.Tag == "MERC").LastNodeAttackLandedUtc);
+        }
+
         [Fact]
         public void AWatchedStation_IsNotChargedAtResolution_TheHostChargesItsZone()
         {

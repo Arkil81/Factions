@@ -288,6 +288,9 @@ namespace Factions.Core.Tests
             recipes.CostByPrefab["Warship"] = 6000;
             recipes.CostByPrefab["Alsvidr"] = 300;
             WorldModel world = ArmedYard.Yard(cat, recipes, out yard);
+            // The per-build chooser's livery rule, which a personality reaches for its combat hulls
+            // only without a roster (FleetPlannerTests covers the roster path).
+            world.Tuning.PersonalityRosters.Remove("factorum");
             st = new FactionState { Tag = "F", PersonalityId = personality, TerrorStandingDps = 500000 };
             return world;
         }

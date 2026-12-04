@@ -2689,6 +2689,17 @@ namespace Factions.Core
         public readonly Dictionary<string, string> DoctrinePressureLogSignatures =
             new Dictionary<string, string>(StringComparer.Ordinal);
 
+        /// <summary>The hull lines <see cref="FleetPlanner"/> wrote for this NPC from its personality's
+        /// rosters, in plan order. The evaluator services them after <see cref="FleetDoctrine"/>.
+        /// Rebuilt from tuning at the head of every shipyard pass and never persisted: the rosters are
+        /// the durable state, and the lines are derived from them. The line objects survive between
+        /// passes, keyed by hull, so <see cref="DoctrineLine.LastLogSignature"/> keeps its log-on-change
+        /// dedup. Empty for a player faction and for an NPC whose personality has no roster.</summary>
+        public readonly List<DoctrineLine> PlannedDoctrine = new List<DoctrineLine>();
+
+        /// <summary>Last <c>FLEET_PLAN</c> summary logged. Log-on-change dedup only, not persisted.</summary>
+        public string PlannedDoctrineSignature;
+
         /// <summary>Adds <paramref name="line"/> and marks the doctrine changed.</summary>
         public void AddDoctrineLine(DoctrineLine line)
         {
@@ -3478,6 +3489,39 @@ namespace Factions.Core
         public double PresenceReinforceHopFalloff = 0.5; // accrual-rate multiplier per hop (hop 1 = 0.5x, hop 2 = 0.25x, hop 3 = 0.125x); purely additive vs the current TuneVersion, so no bump needed
         public int RecentEventCap = 60; // per-faction FactionState.RecentEvents ring size -- what the Events tab can show and what a brain file carries (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         public int StandingOrderCap = 32;  // per-faction FactionState.StandingOrders list size -- a player-authored list, so the cap is a bound on a persisted collection, not a gameplay balance knob (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
+        /// <summary>Squadron rosters an NPC's combat fleet is planned from, by personality id (case
+        /// ignored). Each roster names one squadron's hulls and how many such squadrons the faction
+        /// keeps; <see cref="FleetPlanner"/> sums them into hull lines that
+        /// <see cref="ShipyardManager"/> builds to. A personality with a roster builds combat hulls only
+        /// through it: the posture, terror and defence combat targets stop posting for it, and its Raid,
+        /// Patrol and Guard demands no longer place builds. Neither the number of rosters nor the number
+        /// of squadrons is capped. <c>Squadrons: 0</c> switches a roster off.
+        ///
+        /// <para>Factorum per operator 2026-12-04: one warship, three gunships and twenty drones per
+        /// raid squadron, two squadrons.</para>
+        ///
+        /// <para>A JSON override merges per personality key: naming <c>factorum</c> replaces its
+        /// rosters, and omitting it keeps this default.</para></summary>
+        public Dictionary<string, List<FleetRoster>> PersonalityRosters =
+            new Dictionary<string, List<FleetRoster>>(StringComparer.OrdinalIgnoreCase)
+            {
+                {
+                    "factorum", new List<FleetRoster>
+                    {
+                        new FleetRoster
+                        {
+                            Id = "raid", Duty = "Raid", Squadrons = 2,
+                            Slots = new List<FleetRosterSlot>
+                            {
+                                new FleetRosterSlot { PrefabId = "GE_FactorumWarshipD",   Count = 1 },
+                                new FleetRosterSlot { PrefabId = "FactorumEliteGunship",  Count = 3 },
+                                new FleetRosterSlot { PrefabId = "DS_Factorum_RailDrone", Count = 20, Concurrent = 2 },
+                            },
+                        },
+                    }
+                },
+            };
+
         public int FleetDoctrineCap = 32;  // per-faction FactionState.FleetDoctrine list size -- same reasoning as StandingOrderCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
         public int PlayerShelfCap = 32;  // per-faction FactionState.Shelf list size -- same reasoning as FleetDoctrineCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
         public int FeatureRockGeneratorVersion = 4; // SE asteroid generator VERSION passed to CreateAsteroidShape's 4th argument -- NOT an index. Pinned rather than read from MySession.Static.Settings.VoxelGeneratorVersion so a world-settings change cannot reshape rock that is regenerated later, and so a client rebuilding the same rock uses the same number. Must be > 2: MyCompositeShapes' constructor returns early below that, skipping the material lists entirely (inline default: missing JSON key must not zero it -- 0 selects a legacy generator with no material control; purely additive vs the current TuneVersion, so no bump needed)

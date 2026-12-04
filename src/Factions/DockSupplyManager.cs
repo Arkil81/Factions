@@ -202,14 +202,22 @@ namespace Factions
         /// 1.0 for anyone who is not a friend, and for anything that cannot be read.</summary>
         internal static double OffersMultiplier(TerminalContext ctx)
         {
+            IMyFactionStation station;
+            try { station = MySession.Static.Factions.GetStationByGridId(ctx.Block.CubeGrid.EntityId); }
+            catch { station = null; }
+            return OffersMultiplier(ctx.IdentityId, station);
+        }
+
+        /// <summary>As above, for <paramref name="identityId"/> at <paramref name="station"/>.</summary>
+        internal static double OffersMultiplier(long identityId, IMyFactionStation station)
+        {
             try
             {
                 var economy = MySession.Static.GetComponent<MySessionComponentEconomy>();
                 if (economy == null || economy.EconomyDefinition == null) return 1.0;
-                IMyFactionStation station = MySession.Static.Factions.GetStationByGridId(ctx.Block.CubeGrid.EntityId);
                 if (station == null) return 1.0;
                 Tuple<MyRelationsBetweenFactions, int> relation =
-                    MySession.Static.Factions.GetRelationBetweenPlayerAndFaction(ctx.IdentityId, station.FactionId);
+                    MySession.Static.Factions.GetRelationBetweenPlayerAndFaction(identityId, station.FactionId);
                 if (relation == null || relation.Item1 != MyRelationsBetweenFactions.Friends) return 1.0;
                 var def = economy.EconomyDefinition;
                 double span = def.ReputationFriendlyMax - def.ReputationFriendlyMin;

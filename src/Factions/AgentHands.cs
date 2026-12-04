@@ -124,11 +124,15 @@ namespace Factions
         /// <summary>The authority's answer to this server's stations.</summary>
         public void ApplyStationReply(NexusStationReply reply)
         {
+            StallWatchdog.Enter("agent.relay.stationReply.grants");
             _economy.Apply(reply);
+            StallWatchdog.Enter("agent.relay.stationReply.siege");
             _siege.Apply(reply);
             _transfers.Ack(reply.TransfersThrough);
             _storeEvents.Ack(reply.StoreThrough);
+            StallWatchdog.Enter("agent.relay.stationReply.shelves");
             ApplyShelves(reply.Shelves);
+            StallWatchdog.Enter("agent.relay.stationReply.fleets");
             if (_fleets != null) _fleets.Apply(reply, DateTime.UtcNow);
         }
 

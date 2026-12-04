@@ -160,6 +160,7 @@ namespace Factions
         private OfflineRaidMonitor _offlineRaidMonitor;
         private PlayerNodeTransferManager _playerNodeTransferManager;
         private PlayerShipAssetsManager _playerShipAssetsManager;
+        private StoreShipsManager _storeShipsManager;
         private DockSupplyManager _dockSupplyManager;
         private RestorationService _restorationService;
         private PlayerStationRefitManager _playerStationRefitManager;
@@ -278,6 +279,8 @@ namespace Factions
             SafeZoneMissilePatches.TryPatch(_harmony);
             // MyStoreBlock.BuyPrefabInternal is private.
             StoreShipSaleMarks.TryPatch(_harmony);
+            // Same method: a scanned hull has no SE prefab definition for it to look up.
+            StoreCapturePurchase.TryPatch(_harmony);
             // MyPhysicsBody.AddForce: counted only for a grid under 'factions dampprobe'.
             DampenerProbe.TryPatch(_harmony);
             // MyCubeGrid.UpdatePredictionFlag: a controlled grid with no physics is skipped, not fatal.
@@ -725,6 +728,7 @@ namespace Factions
                 WarnIfEstateDoesNotFit(features, planetCatalogue);
                 _runtime.SetCustomPrefabStore(customPrefabStore);
                 StoreShipSaleMarks.Store = customPrefabStore;
+                StoreCapturePurchase.Captures = () => _runtime != null ? _runtime.CapturedPrefabs : null;
                 _runtime.SetPrefabCatalogueStorageDir(StorageDir);
                 _planetSnapshotWriter = new PlanetSnapshotWriter(StorageDir, planetCatalogue);
                 _planetSnapshotWriter.Tick(DateTime.UtcNow);
@@ -758,6 +762,9 @@ namespace Factions
                           // transient spawn -- is an entity in the caller's own sector, which is not
                           // this process when the caller is on another server.
                           | Factions.Wire.WireFeatures.ShipAssets
+                          // The store's Ships tab: the store block is an entity in the caller's
+                          // sector, so like ShipAssets it is withheld from a relayed client.
+                          | Factions.Wire.WireFeatures.StoreShips
                           // Station refit. Relayed to an agent's players: the node actions are this
                           // server's, and the agent answers the terminal and the scan itself
                           // (AgentTerminalSurfaces).
@@ -846,6 +853,10 @@ namespace Factions
                 // when a withdrawal or a send actually moves something, which is long after that.
                 _playerShipAssetsManager = new PlayerShipAssetsManager(_runtime, _uplinkManager,
                     nodeId => { if (_priceUpdater != null) _priceUpdater.RecordActivity(nodeId); });
+                _storeShipsManager = new StoreShipsManager(() => TerminalWorld.Of(_runtime),
+                    () => _runtime != null ? _runtime.Catalogue : null,
+                    () => _runtime != null ? _runtime.CapturedPrefabs : null,
+                    _uplinkManager);
                 _playerStationRefitManager = new PlayerStationRefitManager(_runtime, _uplinkManager);
                 _playerDesignVersionManager = new PlayerDesignVersionManager(_runtime, _uplinkManager);
                 _playerEventsManager = new PlayerEventsManager(_runtime, _uplinkManager);
@@ -2086,7 +2097,8 @@ namespace Factions
                           | Factions.Wire.WireFeatures.DockSupply
                           | Factions.Wire.WireFeatures.ShipAssets
                           | Factions.Wire.WireFeatures.Restoration
-                          | Factions.Wire.WireFeatures.WingCommand,
+                          | Factions.Wire.WireFeatures.WingCommand
+                          | Factions.Wire.WireFeatures.StoreShips,
                     // FeatureRock deliberately absent: nothing materialises rock in this server's
                     // sectors, so a client told to derive it would render rock that is not there.
                     line => { if (_decisionLog != null) _decisionLog.Write("uplink " + line); });
@@ -2581,6 +2593,7 @@ namespace Factions
                     fleetSpawner = null;
                 }
                 _agentHands = new AgentHands(_tuning, features, planets, customPrefabs, fleetSpawner);
+                StoreCapturePurchase.Captures = () => _agentHands != null ? _agentHands.CustomPrefabs : null;
                 _agentHands.LoadReader = ReadAgentLoad;
                 _agentHands.ContactsReader = ReadAgentContacts;
                 _agentHands.ActsReader = DrainAgentActs;
@@ -2683,6 +2696,7 @@ namespace Factions
         private DockSupplyManager _agentDockSupply;
         private AgentWing _agentWing;
         private PlayerShipAssetsManager _agentShipAssets;
+        private StoreShipsManager _agentStoreShips;
 
         /// <summary>Agent: the Services Terminal's ship rows, withdraw and send, over the snapshot's
         /// hull stock. Grid storage and the hull are this server's; what moved goes to the authority
@@ -2693,6 +2707,11 @@ namespace Factions
                 () => CrewPresence.AgentCatalogue,
                 () => _agentHands != null ? _agentHands.CustomPrefabs : null,
                 _uplinkManager, null);
+            // The store's Ships tab answers from this server's store blocks, catalogue and captures.
+            _agentStoreShips = new StoreShipsManager(AgentTerminalWorld,
+                () => CrewPresence.AgentCatalogue,
+                () => _agentHands != null ? _agentHands.CustomPrefabs : null,
+                _uplinkManager);
             _agentShipAssets.RemoteHull = (nodeId, prefab, withdrawn, cargo, hold) =>
             {
                 if (_agentHands == null) return;
@@ -2868,6 +2887,7 @@ namespace Factions
             StoreTransactionHelpers.AgentStores = false;
             EconomyTickSlicer.AgentManages = null;
             StoreShipSaleMarks.ShelfSoldRemote = null;
+            StoreCapturePurchase.Captures = null;
         }
 
         private static ulong SteamOf(long identityId)
@@ -3141,6 +3161,7 @@ namespace Factions
         private void OnStationReply(byte[] payload)
         {
             if (_agentHands == null) return;
+            StallWatchdog.Enter("agent.relay.stationReply.decode");
             NexusStationReply reply;
             if (!NexusStationReply.TryDecode(payload, out reply))
             {
@@ -3148,10 +3169,14 @@ namespace Factions
                 return;
             }
             _agentHands.ApplyStationReply(reply);
+            StallWatchdog.Enter("agent.relay.stationReply.contracts");
             if (_agentContracts != null) _agentContracts.Apply(reply, DateTime.UtcNow);
+            StallWatchdog.Enter("agent.relay.stationReply.stockMoves");
             ApplyAgentStockMoves(reply.StockMoves);
             _agentLogOutbox.Ack(reply.LogThrough);
+            StallWatchdog.Enter("agent.relay.stationReply.traffic");
             PlayAgentTraffic(reply.Traffic);
+            StallWatchdog.Enter("agent.relay.stationReply.combat");
             TellAgentCombat(reply.Combat);
         }
 
@@ -3668,6 +3693,7 @@ namespace Factions
             SectorHandover.Detach();
             StoreShipSaleMarks.Store = null;
             StoreShipSaleMarks.ShelfSold = null;
+            StoreCapturePurchase.Captures = null;
             StationMaterializer.ClaimLog = null;
             _blockPauseNotices?.Dispose();
             _blockPauseNotices = null;
@@ -3700,6 +3726,7 @@ namespace Factions
             try { _playerShipAssetsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player ship assets manager close failed."); }
             _playerShipAssetsManager = null;
+            _storeShipsManager = null;
             try { _playerAssetsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player assets shutdown failed."); }
             _playerAssetsManager = null;
@@ -3738,6 +3765,7 @@ namespace Factions
             try { _agentShipAssets?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Agent ship assets close failed."); }
             _agentShipAssets = null;
+            _agentStoreShips = null;
             _agentRestoration = null;
             _agentRestorationRefs = null;
             _agentPrices = null;

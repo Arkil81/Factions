@@ -64,6 +64,19 @@ namespace Factions
         }
     }
 
+    /// <summary>A player allowed to read one store block's offers; see
+    /// <see cref="TerminalAccess.TryAuthoriseStoreViewer"/>.</summary>
+    public sealed class StoreViewer
+    {
+        public IMyPlayer Player;
+        public long IdentityId;
+        public Sandbox.Game.Entities.Blocks.MyStoreBlock Block;
+        /// <summary>The SE station the store stands on; null for a player's store.</summary>
+        public MyFactionStation Station;
+        /// <summary>The Factions node for <see cref="Station"/>; null at a vanilla NPC station.</summary>
+        public SpatialNode Node;
+    }
+
     public static class TerminalAccess
     {
         /// <summary>
@@ -244,6 +257,81 @@ namespace Factions
                 Identity = MySession.Static.Players.TryGetIdentity(identityId),
                 Faction = seFaction != null ? world.FindFaction(seFaction.Tag) : null,
                 Block = block,
+                Node = node,
+            };
+            refusal = null;
+            return true;
+        }
+
+        /// <summary>
+        /// The gate for reading a store block's grid offers, for the store's Ships tab. Any store
+        /// block: a Factions node's, a vanilla NPC station's, or a player's, which sells no ships and
+        /// so answers with an empty list. Checks the player, the distance, and vanilla's own access
+        /// rule for the store (<c>MyStoreBlock.HasAccess</c>: friendly to the owner, anyone may use,
+        /// or player access). At a Factions node the owner's refusal to trade applies too, as at the
+        /// store's own Buy tab.
+        /// </summary>
+        public static bool TryAuthoriseStoreViewer(TerminalWorld world, ulong steamId, long storeBlockId,
+            out StoreViewer viewer, out string refusal)
+        {
+            viewer = null;
+            if (MySession.Static == null || MySession.Static.Factions == null)
+            {
+                refusal = "Factions is not ready on this server.";
+                return false;
+            }
+
+            IMyPlayer player = OnlinePlayer(steamId);
+            if (player == null || player.Identity == null)
+            {
+                refusal = "Could not identify you on this server.";
+                return false;
+            }
+            long identityId = player.IdentityId;
+
+            Sandbox.Game.Entities.Blocks.MyStoreBlock block;
+            if (!MyEntities.TryGetEntityById<Sandbox.Game.Entities.Blocks.MyStoreBlock>(storeBlockId, out block, false)
+                || block == null || block.MarkedForClose)
+            {
+                refusal = "That is not a store.";
+                return false;
+            }
+
+            double reachM = Commands.PlayerCommandHelpers.NearbyRadiusKm * 1000.0;
+            if (Vector3D.Distance(player.GetPosition(), block.PositionComp.GetPosition()) > reachM)
+            {
+                refusal = "You are too far from that store.";
+                return false;
+            }
+
+            if (!MayUseBlock(block, identityId) && !block.HasPlayerAccess(identityId))
+            {
+                refusal = "This store's owner does not serve you.";
+                return false;
+            }
+
+            MyFactionStation station = block.CubeGrid != null
+                ? MySession.Static.Factions.GetStationByGridId(block.CubeGrid.EntityId) as MyFactionStation
+                : null;
+            SpatialNode node = station != null && world != null ? FindNodeByStation(world.Graph, station.Id) : null;
+            if (node != null && world.Judge != null && !string.IsNullOrEmpty(node.OwnerFactionTag)
+                && !NeutralFaction.IsClaimable(node.OwnerFactionTag))
+            {
+                StoreAccessDecision bar = world.Judge(identityId, node.OwnerFactionTag);
+                if (bar.Refused)
+                {
+                    StoreRefusal.Trace("ships", node, identityId, bar);
+                    refusal = bar.Message + ".";
+                    return false;
+                }
+            }
+
+            viewer = new StoreViewer
+            {
+                Player = player,
+                IdentityId = identityId,
+                Block = block,
+                Station = station,
                 Node = node,
             };
             refusal = null;

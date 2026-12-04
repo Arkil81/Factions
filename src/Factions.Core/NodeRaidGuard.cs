@@ -13,7 +13,8 @@ namespace Factions.Core
     /// <item><b>Grace</b> — a node owned for less than <see cref="FactionTuning.NodeRaidGraceMinutes"/>
     /// is not attacked by anyone, whoever owns it.</item>
     /// <item><b>Owner gap</b> — once a Raid or Conquer has landed on any node of a <i>player</i>
-    /// faction, no Raid or Conquer goes at any of its nodes for
+    /// faction, or had a dwell taken by that node's station shield, no Raid or Conquer goes at any
+    /// of its nodes for
     /// <see cref="FactionTuning.NodeRaidOwnerGapMinutes"/>, and none while another is already in
     /// flight at it. Retaliation is exempt.</item>
     /// </list>
@@ -65,8 +66,8 @@ namespace Factions.Core
             return owner.LastNodeAttackLandedUtc.AddMinutes(t.NodeRaidOwnerGapMinutes);
         }
 
-        /// <summary>Records a landed Raid or Conquer on a node <paramref name="victim"/> held. Only a
-        /// player faction carries the stamp; retaliation does not set it.</summary>
+        /// <summary>Records a landed or shield-held Raid or Conquer on a node <paramref name="victim"/>
+        /// held. Only a player faction carries the stamp; retaliation does not set it.</summary>
         public static void RecordLanded(FactionState victim, ActionKind kind, DateTime nowUtc)
         {
             if (victim == null || !victim.IsPlayerFaction) return;

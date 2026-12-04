@@ -298,6 +298,26 @@ namespace Factions
             }
         }
 
+        /// <summary>Who scanned <paramref name="prefabId"/> in, under which faction, and when. False
+        /// when it is not a capture.</summary>
+        public bool TryGetProvenance(string prefabId, out long capturedByIdentityId, out string capturedByFactionTag,
+                                     out DateTime capturedUtc)
+        {
+            capturedByIdentityId = 0;
+            capturedByFactionTag = null;
+            capturedUtc = default(DateTime);
+            if (string.IsNullOrEmpty(prefabId)) return false;
+            foreach (ManifestEntry m in _manifest)
+            {
+                if (!string.Equals(m.PrefabId, prefabId, StringComparison.OrdinalIgnoreCase)) continue;
+                capturedByIdentityId = m.CapturedByIdentityId;
+                capturedByFactionTag = m.CapturedByFactionTag;
+                capturedUtc = m.CapturedUtc;
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>True when this id names a design a player scanned, as opposed to a prefab the
         /// content walk found. The store is the only place that distinction survives — a capture
         /// scoped to "all" factions carries no owner tag, so the catalogue entry alone cannot tell

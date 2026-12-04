@@ -112,6 +112,10 @@ internal static class Palette
     public static readonly Color MapUnprotected = new Color(255, 190, 70);
 
     public static readonly Color LegendBackdrop = new Color(0, 0, 0, 165);
+
+    /// <summary>The store Ships window's side panels: dark enough to read text over, thin enough
+    /// that the hull rendered behind the window still shows between them.</summary>
+    public static readonly Color ShowroomBackdrop = new Color(0, 0, 0, 184);
     public static readonly Color LegendHeading = new Color(200, 215, 230);
     public static readonly Color LegendText = new Color(225, 230, 235);
     public static readonly Color LegendNote = new Color(170, 180, 190);

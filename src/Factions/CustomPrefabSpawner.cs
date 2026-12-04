@@ -119,6 +119,38 @@ namespace Factions
         public static MyObjectBuilder_CubeGrid[] PrepareStatic(MyObjectBuilder_CubeGrid[] templateGrids, Vector3D spawnPos,
             Vector3 up, Vector3 forward, long ownerId)
         {
+            return Place(templateGrids, MatrixD.CreateWorld(spawnPos, (Vector3D)forward, (Vector3D)up), ownerId, true);
+        }
+
+        /// <summary>A ship bought from a store: the group placed rigidly with its root grid on
+        /// <paramref name="rootWorld"/>, as <see cref="TrySpawnStatic"/> places a station, but left
+        /// dynamic and at rest. <see cref="TrySpawn"/> keeps the orientation the design was scanned
+        /// in, which on a planet can stand a hull on its side.</summary>
+        public static bool TrySpawnAt(MyObjectBuilder_CubeGrid[] templateGrids, MatrixD rootWorld, long ownerId,
+            out List<MyCubeGrid> resultGrids)
+        {
+            resultGrids = null;
+            MyObjectBuilder_CubeGrid[] clones = Place(templateGrids, rootWorld, ownerId, false);
+            if (clones == null) return false;
+
+            MyEntities.RemapObjectBuilderCollection(clones);
+
+            resultGrids = new List<MyCubeGrid>(clones.Length);
+            foreach (MyObjectBuilder_CubeGrid grid in clones)
+            {
+                var entity = MyEntities.CreateFromObjectBuilderAndAdd(grid, true) as MyCubeGrid;
+                if (entity != null) resultGrids.Add(entity);
+            }
+
+            return resultGrids.Count > 0;
+        }
+
+        /// <summary>The design cloned, its root grid put on <paramref name="target"/> and every other
+        /// grid at its captured transform relative to the root, velocities zeroed and blocks re-owned.
+        /// Ids are not remapped. Null when there is no design.</summary>
+        private static MyObjectBuilder_CubeGrid[] Place(MyObjectBuilder_CubeGrid[] templateGrids, MatrixD target,
+            long ownerId, bool makeStatic)
+        {
             if (templateGrids == null || templateGrids.Length == 0) return null;
 
             var clones = new MyObjectBuilder_CubeGrid[templateGrids.Length];
@@ -132,7 +164,6 @@ namespace Factions
                 ? clones[0].PositionAndOrientation.Value.GetMatrix()
                 : MatrixD.Identity;
             MatrixD intoRootFrame = MatrixD.Invert(capturedRoot);
-            MatrixD target = MatrixD.CreateWorld(spawnPos, (Vector3D)forward, (Vector3D)up);
 
             foreach (MyObjectBuilder_CubeGrid grid in clones)
             {
@@ -141,7 +172,7 @@ namespace Factions
                     world = grid.PositionAndOrientation.Value.GetMatrix() * intoRootFrame * target;
                 grid.PositionAndOrientation = new MyPositionAndOrientation(world);
 
-                grid.IsStatic = true;
+                grid.IsStatic = makeStatic;
                 grid.LinearVelocity = Vector3.Zero;
                 grid.AngularVelocity = Vector3.Zero;
 

@@ -76,6 +76,9 @@
     <Compile Include="..\..\src\FactionsUI\SignatureReading.cs" LinkBase="FactionsUI" />
     <Compile Include="..\..\src\FactionsUI\Respawn\RespawnRowText.cs" LinkBase="FactionsUI" />
     <Compile Include="..\..\src\FactionsUI\Settings\Tools\KeyChord.cs" LinkBase="FactionsUI" />
+    <!-- The store Ships window's details text. SE-free; the half whose failure - a scanned design
+         shown as "origin unknown", or a seller with no name - is what a buyer decides on. -->
+    <Compile Include="..\..\src\FactionsUI\Ships\StoreShipText.cs" LinkBase="FactionsUI" />
   </ItemGroup>
 
   <ItemGroup>

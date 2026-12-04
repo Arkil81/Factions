@@ -131,9 +131,38 @@ namespace Factions
                 // A grant that reaches a closed station is never loaded; the close tells the
                 // authority so and it returns the grant itself.
                 if (e.State.Closed) continue;
-                if (g.AmmoGrant != 0 && g.AmmoGrant > e.State.AmmoThrough) LoadAmmo(e, g);
-                if (g.LootGrant != 0 && g.LootGrant > e.State.LootThrough) PlaceLoot(e, g);
+                if ((g.AmmoGrant != 0 && g.AmmoGrant > e.State.AmmoThrough)
+                    || (g.LootGrant != 0 && g.LootGrant > e.State.LootThrough))
+                    _pendingGrants.Enqueue(new KeyValuePair<Entry, NexusStationGrant>(e, g));
             }
+        }
+
+        /// <summary>Grants waiting to be loaded, one per frame (<see cref="LoadOneGrant"/>): loading a
+        /// station's turrets and loot containers writes into every one of their inventories, and a
+        /// reply that carried several grants loaded them all in the frame it arrived.</summary>
+        private readonly Queue<KeyValuePair<Entry, NexusStationGrant>> _pendingGrants =
+            new Queue<KeyValuePair<Entry, NexusStationGrant>>();
+
+        /// <summary>Loads the oldest waiting grant, if its station still stands and the grant is still
+        /// newer than what the station has loaded.</summary>
+        private void LoadOneGrant()
+        {
+            if (_pendingGrants.Count == 0) return;
+            KeyValuePair<Entry, NexusStationGrant> next = _pendingGrants.Dequeue();
+            Entry e = next.Key, current;
+            NexusStationGrant g = next.Value;
+            if (!_byStand.TryGetValue(e.State.Stand, out current) || current != e || e.State.Closed) return;
+            if (g.AmmoGrant != 0 && g.AmmoGrant > e.State.AmmoThrough)
+            {
+                StallWatchdog.Enter("agent.materialise.economy.ammo");
+                LoadAmmo(e, g);
+            }
+            if (g.LootGrant != 0 && g.LootGrant > e.State.LootThrough)
+            {
+                StallWatchdog.Enter("agent.materialise.economy.loot");
+                PlaceLoot(e, g);
+            }
+            StallWatchdog.Enter("agent.materialise.economy");
         }
 
         private void LoadAmmo(Entry e, NexusStationGrant g)
@@ -171,6 +200,7 @@ namespace Factions
         /// is still answering the stand.</summary>
         public void Tick(DateTime nowUtc)
         {
+            LoadOneGrant();
             if (!Munitions || _byStand.Count == 0 || _tuning.StationMunitionTopUpSeconds <= 0) return;
             TimeSpan interval = TimeSpan.FromSeconds(_tuning.StationMunitionTopUpSeconds);
             foreach (Entry e in _byStand.Values)
