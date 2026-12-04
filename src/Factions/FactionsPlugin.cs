@@ -5237,7 +5237,18 @@ namespace Factions
                 {
                     CeilingRadiusKm = _tuning.ObservationRadiusKm,
                     Closed = _runtime != null && _runtime.World != null ? _runtime.World.ClosedForCombat : null,
+                    SpawnRate = SpawnRateFromTuning(),
                 }, stations, queues, now, _presenceServers);
+        }
+
+        /// <summary>The presence plan's spawn rate; one instance, because it remembers each player's
+        /// last spawn between plans.</summary>
+        private readonly TrafficSpawnRate _trafficSpawnRate = new TrafficSpawnRate(0);
+
+        private TrafficSpawnRate SpawnRateFromTuning()
+        {
+            _trafficSpawnRate.IntervalSeconds = _tuning.TrafficSpawnIntervalSeconds;
+            return _trafficSpawnRate;
         }
 
         private readonly NexusTransferInbox _transferInbox = new NexusTransferInbox();

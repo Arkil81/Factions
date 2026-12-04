@@ -283,11 +283,12 @@ namespace Factions
             // their stores made the periodic refresh peak at 86.9 ms and the economy tick's end 63-71 ms.
             if (station == null || !EconomyTickSlicer.IsLive(station)) return;
 
+            Dictionary<string, Queue<long>> shipIds = ShipOfferIds(station);
             station.StoreItems.Clear();
-            PopulateStation(node, station);
+            PopulateStation(node, station, shipIds);
         }
 
-        private void PopulateStation(SpatialNode node, MyFactionStation station)
+        private void PopulateStation(SpatialNode node, MyFactionStation station, Dictionary<string, Queue<long>> shipIds)
         {
             // Caller has already cleared StoreItems, so returning here leaves an empty store rather
             // than a stale one.
@@ -323,7 +324,7 @@ namespace Factions
 
             // ---- ship listings: store-reserved copies in ListedForSale -----------------------
             int shipsGated;
-            ships = WriteShips(station, node.OwnerFactionTag, ShipShelf(node, out shipsGated));
+            ships = WriteShips(station, node.OwnerFactionTag, ShipShelf(node, out shipsGated), shipIds);
 
             if (DebugEnabled)
             {
@@ -468,7 +469,33 @@ namespace Factions
 
         /// <summary>The shelf hulls, each remembered as <paramref name="factionTag"/>'s so a sale is
         /// booked to the seller.</summary>
-        private int WriteShips(MyFactionStation station, string factionTag, List<NexusShelfShip> ships)
+        /// <summary>The ids of the ship offers <paramref name="station"/> holds, by design, taken before
+        /// its store is rewritten so that a rewritten offer keeps its id. A client holding the offer list
+        /// (the store's Ships window, SE's Buy tab) names an offer by id, and a fresh id on every rewrite
+        /// made each later selection or purchase miss the offer. Null when the store holds no ship.</summary>
+        private static Dictionary<string, Queue<long>> ShipOfferIds(MyFactionStation station)
+        {
+            Dictionary<string, Queue<long>> ids = null;
+            if (station == null || station.StoreItems == null) return null;
+            foreach (MyStoreItem item in station.StoreItems)
+            {
+                if (item == null || item.ItemType != ItemTypes.Grid || item.StoreItemType != StoreItemTypes.Offer
+                    || string.IsNullOrEmpty(item.PrefabName)) continue;
+                if (ids == null) ids = new Dictionary<string, Queue<long>>(StringComparer.Ordinal);
+                Queue<long> queue;
+                if (!ids.TryGetValue(item.PrefabName, out queue))
+                {
+                    queue = new Queue<long>();
+                    ids[item.PrefabName] = queue;
+                }
+                queue.Enqueue(item.Id);
+            }
+            return ids;
+        }
+
+        /// <param name="keepIds">From <see cref="ShipOfferIds"/>: a design already offered keeps its id.</param>
+        private int WriteShips(MyFactionStation station, string factionTag, List<NexusShelfShip> ships,
+            Dictionary<string, Queue<long>> keepIds)
         {
             if (ships == null || string.IsNullOrEmpty(factionTag)) return 0;
             int listings = 0;
@@ -476,8 +503,12 @@ namespace Factions
             {
                 NexusShelfShip s = ships[i];
                 if (s == null || string.IsNullOrEmpty(s.Prefab) || s.Count <= 0) continue;
+                Queue<long> kept;
+                long id = keepIds != null && keepIds.TryGetValue(s.Prefab, out kept) && kept.Count > 0
+                    ? kept.Dequeue()
+                    : MyEntityIdentifier.AllocateId(MyEntityIdentifier.ID_OBJECT_TYPE.STORE_ITEM);
                 var item = new MyStoreItem(
-                    MyEntityIdentifier.AllocateId(MyEntityIdentifier.ID_OBJECT_TYPE.STORE_ITEM),
+                    id,
                     s.Prefab, s.Count, (int)Math.Min(Math.Max(1, s.Price), int.MaxValue), s.Pcu, StoreItemTypes.Offer);
 
                 // SE's grid purchase never raises the item's OnTransaction, so the sale is heard by
@@ -515,10 +546,11 @@ namespace Factions
             MyFactionStation station = FindStation(node);
             if (station == null) return false;
             _relayedRows[node.Id] = shelf.Rows != null ? new List<StationListing>(shelf.Rows) : new List<StationListing>();
+            Dictionary<string, Queue<long>> shipIds = ShipOfferIds(station);
             station.StoreItems.Clear();
             int offers = 0, orders = 0, oreOrders = 0;
             if (shelf.Rows != null) WriteRows(station, node.Id, shelf.Rows, out offers, out orders, out oreOrders);
-            int ships = WriteShips(station, shelf.Seller, shelf.Ships);
+            int ships = WriteShips(station, shelf.Seller, shelf.Ships, shipIds);
             if (DebugEnabled)
                 Log.Info("STORE_SHELF node=" + node.Id + " faction=" + shelf.Seller + " offers=" + offers
                          + " orders=" + orders + " ships=" + ships);

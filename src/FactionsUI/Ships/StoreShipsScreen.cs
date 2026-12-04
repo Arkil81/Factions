@@ -705,7 +705,8 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
         if (_orbiting && MyInput.Static.IsLeftMousePressed())
         {
             Vector2 pixels = cursor - _dragAnchor;
-            _camera.Orbit(-pixels.X * OrbitRadiansPerPixel, pixels.Y * OrbitRadiansPerPixel);
+            // The camera orbits opposite to the drag, so the hull turns the way the mouse moves.
+            _camera.Orbit(pixels.X * OrbitRadiansPerPixel, pixels.Y * OrbitRadiansPerPixel);
             _dragAnchor = cursor;
         }
         else

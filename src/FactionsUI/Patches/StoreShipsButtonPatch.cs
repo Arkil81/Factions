@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Reflection;
 using EmptyKeys.UserInterface;
 using EmptyKeys.UserInterface.Controls;
+using EmptyKeys.UserInterface.Data;
 using EmptyKeys.UserInterface.Input;
 using FactionsUI.Ships;
 using FactionsUI.Store;
@@ -17,22 +19,27 @@ using VRage.Game.ObjectBuilders.Definitions;
 namespace FactionsUI.Patches;
 
 /// <summary>
-/// The store block's Ships tab (FAC-557): one button that opens <see cref="StoreShipsScreen"/>,
-/// for the reason <see cref="StoreNodeTransferPatch"/> gives. The store screen's tabs are generated
-/// from XAML, and nothing of ours can be bound through them, so the tab is a launcher.
+/// The store's "Browse ships" button (FAC-557): bottom left of SE's Buy tab, in the row that holds
+/// Amount, Buy and Refresh, it opens <see cref="StoreShipsScreen"/>. That column holds only SE's own
+/// Preview button, which the store view keeps collapsed. The row is found by the Buy button's
+/// binding to <c>BuyCommand</c>, not by SE's generated element names.
 ///
-/// <para>The tab shows only when the server grants the Ships feature to this client. Every patch
-/// here fails open: anything thrown leaves the store screen exactly as SE built it.</para>
+/// <para>The button shows only when the server grants the Ships feature to this client. Every patch
+/// here fails open: anything thrown, or a row not found, leaves the store screen as SE built it.</para>
 ///
-/// <para><b>Grid offers leave SE's Buy tab while the Ships tab shows</b> (slice 4): ships are
-/// bought from the Ships tab only. Only <c>OfferedItems</c>, the Buy list, is filtered; the owner's
-/// Administration list, built in the same pass, keeps every row. When the Ships tab stops showing
-/// (the feature withdrawn, or a fault here) the store's items are asked for again, so the Buy tab
-/// is rebuilt by SE with the grid offers in it.</para>
+/// <para><b>Grid offers leave SE's Buy list while the button shows</b>: ships are bought from the
+/// Ships window only. Only <c>OfferedItems</c>, the Buy list, is filtered; the owner's Administration
+/// list, built in the same pass, keeps every row. When the button stops showing (the feature
+/// withdrawn, or a fault here) the store's items are asked for again, so the Buy list is rebuilt by
+/// SE with the grid offers in it.</para>
 /// </summary>
-internal static class StoreShipsTabPatch
+internal static class StoreShipsButtonPatch
 {
-    private static TabItem _tab;
+    private const int MaxDepth = 40;
+
+    private const string ButtonTip = "See every ship this store sells, turn it in 3D, read its bill, and buy it.";
+
+    private static Button _button;
     private static bool _shown;
     private static MyStoreBlockViewModel _viewModel;
     private static MyStoreBlock _block;
@@ -46,7 +53,7 @@ internal static class StoreShipsTabPatch
     private static bool _disabled;
 
     /// <summary>Whether grid offers were taken out of the open screen's Buy list, and so whether it
-    /// must be rebuilt if the Ships tab stops showing.</summary>
+    /// must be rebuilt if the button stops showing.</summary>
     private static bool _filtered;
 
     private static readonly MethodInfo RefreshStoreItemsMethod =
@@ -57,23 +64,27 @@ internal static class StoreShipsTabPatch
     {
         private static void Postfix(UIRoot __result)
         {
-            _tab = null;
+            _button = null;
             _shown = false;
             _filtered = false;
             if (__result == null || _disabled) return;
             try
             {
-                TabControl tabs = FindTabControl(__result);
-                var items = tabs != null ? tabs.ItemsSource as ObservableCollection<object> : null;
-                if (items == null) return;
-                _tab = BuildTab();
-                items.Add(_tab);
+                Grid row = FindBuyRow(__result);
+                if (row == null)
+                {
+                    Plugin.Log("store ships button not added: the Buy tab's button row was not found");
+                    return;
+                }
+                _button = BuildButton();
+                Grid.SetColumn(_button, 0);
+                row.Children.Add(_button);
             }
             catch (Exception ex)
             {
-                _tab = null;
+                _button = null;
                 _disabled = true;
-                Plugin.Log("store ships tab not added, store screen left as vanilla built it: " + ex);
+                Plugin.Log("store ships button not added, store screen left as vanilla built it: " + ex);
             }
         }
     }
@@ -94,7 +105,7 @@ internal static class StoreShipsTabPatch
             {
                 _disabled = true;
                 Show(false);
-                Plugin.Log("store ships tab disabled for this session: " + ex);
+                Plugin.Log("store ships button disabled for this session: " + ex);
             }
         }
     }
@@ -110,14 +121,14 @@ internal static class StoreShipsTabPatch
             _closed = __instance;
             _viewModel = null;
             _block = null;
-            _tab = null;
+            _button = null;
             _shown = false;
             _filtered = false;
         }
     }
 
     /// <summary>SE's answer to a store-items request, for the open screen: the Buy list it has just
-    /// built loses its grid offers when the Ships tab can show.</summary>
+    /// built loses its grid offers when the Browse ships button can show.</summary>
     [HarmonyPatch(typeof(MyStoreBlockViewModel), "OnGetStoreItems")]
     internal static class OnGetStoreItems
     {
@@ -125,7 +136,7 @@ internal static class StoreShipsTabPatch
         {
             if (ReferenceEquals(__instance, _closed)) return;
             _filtered = false;
-            if (_disabled || _tab == null || ___m_storeBlock == null || !StoreShipsComponent.Available) return;
+            if (_disabled || _button == null || ___m_storeBlock == null || !StoreShipsComponent.Available) return;
             HideGridOffers(__instance);
         }
     }
@@ -151,7 +162,7 @@ internal static class StoreShipsTabPatch
             _disabled = true;
             Show(false);
             RestoreGridOffers(viewModel);
-            Plugin.Log("store ships tab disabled for this session, Buy tab left to SE: " + ex);
+            Plugin.Log("store ships button disabled for this session, Buy list left to SE: " + ex);
         }
     }
 
@@ -170,36 +181,20 @@ internal static class StoreShipsTabPatch
         }
     }
 
-    private static TabItem BuildTab()
+    private static Button BuildButton()
     {
-        var tab = new TabItem
+        return new Button
         {
             Name = "FactionsStoreShips",
-            Header = "Ships",
-            Visibility = Visibility.Collapsed,
-        };
-
-        var panel = new StackPanel
-        {
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "See every ship this store sells, turn it in 3D, read its bill, and buy it.",
-            HorizontalAlignment = HorizontalAlignment.Center,
-            Margin = new Thickness(0f, 0f, 0f, 16f),
-        });
-        panel.Children.Add(new Button
-        {
-            Width = 320f,
-            Height = 44f,
-            HorizontalAlignment = HorizontalAlignment.Center,
             Content = "Browse ships",
+            Width = 200f,
+            Margin = new Thickness(0f, 10f, 10f, 10f),
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Center,
+            Visibility = Visibility.Collapsed,
+            ToolTip = new ToolTip { Content = ButtonTip },
             Command = new RelayCommand(OnOpenClicked),
-        });
-        tab.Content = panel;
-        return tab;
+        };
     }
 
     private static void OnOpenClicked(object parameter)
@@ -218,11 +213,11 @@ internal static class StoreShipsTabPatch
     {
         if (_shown == visible) return;
         _shown = visible;
-        if (_tab != null) _tab.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-        // The tab and the Buy list's grid offers trade places: one or the other, never neither.
+        if (_button != null) _button.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        // The button and the Buy list's grid offers trade places: one or the other, never neither.
         if (visible)
         {
-            if (!_filtered && !_disabled && _tab != null) HideGridOffers(_viewModel);
+            if (!_filtered && !_disabled && _button != null) HideGridOffers(_viewModel);
         }
         else
         {
@@ -230,14 +225,54 @@ internal static class StoreShipsTabPatch
         }
     }
 
-    private static TabControl FindTabControl(UIRoot view)
+    /// <summary>The grid holding the Buy tab's Buy button: the row with Amount, Buy and Refresh.</summary>
+    private static Grid FindBuyRow(UIElement root)
     {
-        foreach (FieldInfo field in AccessTools.GetDeclaredFields(view.GetType()))
+        var queue = new Queue<(UIElement Element, Grid Parent, int Depth)>();
+        queue.Enqueue((root, null, 0));
+        var children = new List<UIElement>();
+        while (queue.Count > 0)
         {
-            if (!typeof(TabControl).IsAssignableFrom(field.FieldType)) continue;
-            var tabs = field.GetValue(view) as TabControl;
-            if (tabs != null) return tabs;
+            var entry = queue.Dequeue();
+            if (entry.Depth > MaxDepth) continue;
+            if (entry.Element is Button button && entry.Parent != null && HasPath(button, "BuyCommand"))
+                return entry.Parent;
+            children.Clear();
+            AppendChildren(entry.Element, children);
+            Grid asGrid = entry.Element as Grid;
+            foreach (UIElement child in children)
+                if (child != null) queue.Enqueue((child, asGrid ?? entry.Parent, entry.Depth + 1));
         }
         return null;
+    }
+
+    private static bool HasPath(UIElement element, string path)
+    {
+        List<BindingExpression> bindings = BindingOperations.GetAllBindings(element);
+        if (bindings == null) return false;
+        foreach (BindingExpression b in bindings)
+        {
+            Binding parent = b?.ParentBinding;
+            if (parent?.Path != null && string.Equals(parent.Path.Path, path, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Every way the generated view holds a child (see ShipAssetButtons).</summary>
+    private static void AppendChildren(UIElement element, List<UIElement> into)
+    {
+        if (element is Panel panel && panel.Children != null)
+            foreach (UIElement child in panel.Children) into.Add(child);
+        if (element is ItemsControl items)
+        {
+            if (items.ItemsSource != null)
+                foreach (object item in items.ItemsSource)
+                    if (item is UIElement child) into.Add(child);
+            if (items.Items != null)
+                foreach (object item in items.Items)
+                    if (item is UIElement child) into.Add(child);
+        }
+        if (element is ContentControl content && content.Content is UIElement inner) into.Add(inner);
+        if (element is Border border && border.Child != null) into.Add(border.Child);
     }
 }

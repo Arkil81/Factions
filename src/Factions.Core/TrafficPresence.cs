@@ -34,6 +34,10 @@ namespace Factions.Core
     /// sheddable fleet beyond <see cref="Settings.ShedMinDistanceKm"/>, and at most
     /// <see cref="Settings.MaxShedPerPlan"/> per neighbourhood per plan, so a fleet at the edge does
     /// not flicker and a burst of despawns does not replace a burst of spawns.</para>
+    ///
+    /// <para><b>Spawn rate.</b> A ship that fits the share is still admitted from abstract only as
+    /// often as <see cref="Settings.SpawnRate"/> allows near its players; one refused for the rate
+    /// stays abstract on schedule. Arrivals docking at a queued station are not limited.</para>
     /// </summary>
     public static class TrafficPresence
     {
@@ -53,6 +57,10 @@ namespace Factions.Core
             /// <summary>A departure, or an arrival that cannot divert, queued this long has its delay
             /// called once; it keeps waiting (T8).</summary>
             public double DelaySeconds = 300.0;
+            /// <summary>How often a civilian ship may start spawning near each player
+            /// (<see cref="TrafficSpawnRate"/>); null is no limit. Carries state between plans, so
+            /// the caller keeps one.</summary>
+            public TrafficSpawnRate SpawnRate;
         }
 
         public struct Player
@@ -114,6 +122,8 @@ namespace Factions.Core
             public int Admitted;
             public int Refused;
             public int Shed;
+            /// <summary>Fitted the share but refused by the spawn rate (<see cref="Settings.SpawnRate"/>).</summary>
+            public int RateCapped;
             public int QueuedArrivals;
             public int QueuedDepartures;
             public int Cleared;
@@ -183,6 +193,8 @@ namespace Factions.Core
             if (s == null) s = new Settings();
             var plan = new Plan { BudgetMs = Math.Max(0.0, budgetMs) };
             if (players == null || players.Count == 0) return plan;
+            TrafficSpawnRate rate = s.SpawnRate != null && s.SpawnRate.Enabled ? s.SpawnRate : null;
+            if (rate != null) rate.Prune(now);
 
             int[] hood = GroupPlayers(players, s.CeilingRadiusKm);
             int hoods = 0;
@@ -321,13 +333,14 @@ namespace Factions.Core
                 {
                     string key = fleets[a.Index].Key;
                     double cost = Math.Max(0.0, CostOn(fleets[a.Index], nb.Server, servers));
-                    if (used + cost <= nb.ShareMs) { used += cost; nb.Admitted++; plan.Admitted.Add(key); }
-                    else { nb.Refused++; plan.Refused.Add(key); }
+                    if (used + cost > nb.ShareMs) { nb.Refused++; plan.Refused.Add(key); continue; }
+                    if (RateRefuses(rate, fleets[a.Index].Inbound, key, nb, now)) { plan.Refused.Add(key); continue; }
+                    used += cost; nb.Admitted++; plan.Admitted.Add(key);
                 }
 
                 // Queue heads, oldest first across this neighbourhood's stations, until one does not fit.
                 double blockedHeadMs = 0.0;
-                if (queueing) used = PopQueues(plan, nb, n, stationHood, queues, used, out blockedHeadMs, s.Closed);
+                if (queueing) used = PopQueues(plan, nb, n, stationHood, queues, used, out blockedHeadMs, s.Closed, rate, now);
 
                 // Other traffic and ships holding at their slots, nearest first: a holding ship is part
                 // of what the player sees, and is admitted to materialise at its slot like any other,
@@ -348,6 +361,12 @@ namespace Factions.Core
                     // is only a candidate when a player has flown out to the holding field to look.
                     if (!full && used + cost + (held ? 0.0 : blockedHeadMs) <= nb.ShareMs)
                     {
+                        // Refused for the rate, not for room: the radius stays where it is.
+                        if (!held && RateRefuses(rate, fleets[a.Index].Inbound, key, nb, now))
+                        {
+                            if (key != null) plan.Refused.Add(key);
+                            continue;
+                        }
                         used += cost;
                         if (held) nb.HoldingVisible++; else nb.Admitted++;
                         if (key != null) plan.Admitted.Add(key);
@@ -399,7 +418,7 @@ namespace Factions.Core
         /// emptied: room the rest of the plan must leave free.</param>
         private static double PopQueues(Plan plan, Neighbourhood nb, int n, Dictionary<string, int> stationHood,
                                         StationQueues queues, double used, out double blockedHeadMs,
-                                        ICollection<string> closed = null)
+                                        ICollection<string> closed, TrafficSpawnRate rate, DateTime now)
         {
             blockedHeadMs = 0.0;
             while (true)
@@ -420,12 +439,29 @@ namespace Factions.Core
                 queues.Clear(head);
                 plan.Queued.Remove(head.Key);
                 plan.Cleared.Add(head);
+                nb.Cleared++;
+                // A departure over the spawn rate is still cleared, so the queue keeps moving, but
+                // leaves abstract: it frees the room it was counted for.
+                if (head.Departure && !head.Materialised && RateRefuses(rate, false, head.Key, nb, now))
+                {
+                    used -= cost;
+                    continue;
+                }
                 // Cleared is admitted in the same plan: the room was counted for it just now, and a
                 // clearance that has to win admission again a second later can lose it and leave
                 // unseen, which is what the queue exists to stop.
                 plan.Admitted.Add(head.Key);
-                nb.Cleared++;
             }
+        }
+
+        /// <summary>Whether the spawn rate keeps this abstract civilian ship from being admitted now.
+        /// An arrival docking at a queued station is never limited.</summary>
+        private static bool RateRefuses(TrafficSpawnRate rate, bool inbound, string key, Neighbourhood nb, DateTime now)
+        {
+            if (rate == null || inbound) return false;
+            if (rate.TryTake(key, nb.Parties, now)) return false;
+            nb.RateCapped++;
+            return true;
         }
 
         private static void CollectDue(Plan plan, StationQueues queues, Settings s, DateTime now)

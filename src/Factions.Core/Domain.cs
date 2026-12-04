@@ -5555,6 +5555,11 @@ namespace Factions.Core
         /// sync distance; the spawn also goes to the head of the spawn queue. 0 turns it off.
         /// (Inline default: a missing JSON key must not zero it; new key, so no TuneVersion bump.)</summary>
         public double ForceSpawnRadiusKm = 3.0;
+        /// <summary>Seconds between civilian ships starting to spawn near one player
+        /// (<see cref="TrafficSpawnRate"/>). Over it a departure, passing trader or miner stays
+        /// abstract and flies on schedule; ships docking at a station the player is at are not
+        /// limited. 0 turns the limit off. (Inline default; new key, so no TuneVersion bump.)</summary>
+        public double TrafficSpawnIntervalSeconds = 20.0;
         /// <summary>How far from a player closing on it (<see cref="ChaseIntent"/>) a fleet starts
         /// braking (<see cref="ChaseBrake"/>):
         /// cruise speed here, falling at a constant deceleration to

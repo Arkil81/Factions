@@ -73,6 +73,7 @@ namespace Factions.Core
                   .Append(" admitted=").Append(nb.Admitted)
                   .Append(" refused=").Append(nb.Refused)
                   .Append(" shed=").Append(nb.Shed)
+                  .Append(" capped=").Append(nb.RateCapped)
                   .Append(" radius=").Append(Num(nb.EffectiveRadiusKm, "0.0")).Append("km");
             }
             return sb.ToString();

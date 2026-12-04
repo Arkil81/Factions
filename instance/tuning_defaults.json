@@ -617,6 +617,8 @@
   "ObservationRadiusKm": 15.0,
   "//chase": "A player can reach a fleet and make it spawn. Within ChaseBrakeStartKm of a player closing on it an abstract fleet brakes at a constant deceleration, from FleetSpeedKmPerMin there to ChaseBrakeFloorKmPerMin (25, below the world's 30 km/min ship limit, so a ship at full speed still closes on it) at ObservationRadiusKm, and speeds up again as it leaves. Within ForceSpawnRadiusKm (the 3 km sync distance) of that player it spawns whatever holds it back -- the load governor, the traffic presence budget, the station queue -- and goes to the head of the spawn queue; under such a hold that is the only radius it spawns at. 0 turns either off.",
   "ForceSpawnRadiusKm": 3.0,
+  "//trafficSpawnRate": "At most one civilian ship starts spawning near each player per TrafficSpawnIntervalSeconds. Over it a departure, passing trader or miner stays abstract and flies its errand on schedule, so the trade still happens and the player sees fewer ships leave a busy station. Ships docking at a station the player is at are not limited. 0 turns it off.",
+  "TrafficSpawnIntervalSeconds": 20.0,
   "ChaseBrakeStartKm": 100.0,
   "ChaseBrakeFloorKmPerMin": 25.0,
   "//chaseIntent": "Only a player going after a fleet brakes it or force-spawns it: moving at least ChaseIntentMinMps towards it, with it inside ChaseIntentConeDeg of their heading. A fleet seen chased stays chased for ChaseIntentGraceSeconds. A parked player, or one crossing a lane, draws no traffic in; it spawns through the presence budget as before the brake.",

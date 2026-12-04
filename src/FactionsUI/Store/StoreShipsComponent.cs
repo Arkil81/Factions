@@ -202,6 +202,10 @@ public class StoreShipsComponent : MySessionComponentBase
         if (!d.Ok)
         {
             BlueprintStatus = string.IsNullOrEmpty(d.Reason) ? "The store did not answer for this hull." : d.Reason;
+            // The list this selection came from may be out of date: the offer sold, or the store
+            // rewrote its offers. Ask again, so the rows on screen are the store's current ones.
+            BlueprintStatus += " Refreshing the list.";
+            RequestList(StoreBlockId);
             return;
         }
         if (string.IsNullOrEmpty(d.BlueprintHash))
