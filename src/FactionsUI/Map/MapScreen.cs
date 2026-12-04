@@ -369,7 +369,7 @@ internal sealed class MapScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.11f, 0.036f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Order your faction to raid this station: strikes for loot and to wear its hold down.",
+            toolTip: RaidTip,
             text: new StringBuilder("Raid"),
             textScale: 0.7f,
             onButtonClick: _ => PlaceOrCancel(0))
@@ -382,7 +382,7 @@ internal sealed class MapScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.11f, 0.036f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Order your faction to take this station: raids until its hold is low, then a Conquer fleet.",
+            toolTip: ConquerTip,
             text: new StringBuilder("Conquer"),
             textScale: 0.7f,
             onButtonClick: _ => PlaceOrCancel(1))
@@ -397,7 +397,7 @@ internal sealed class MapScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.11f, 0.036f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Order your faction to keep a patrol circuit around this station and your stations near it.",
+            toolTip: DefendTip,
             text: new StringBuilder("Defend"),
             textScale: 0.7f,
             onButtonClick: _ => PlaceOrCancel(2))
@@ -576,7 +576,7 @@ internal sealed class MapScreen : MyGuiScreenBase
 
         if (kind == 2)
         {
-            Confirm.Ask("Defend " + name, ConfirmText.DefendBody(name), "Defend",
+            Confirm.Ask("Defend " + name, ConfirmText.DefendBody(name, campaigns.Terms), "Defend",
                 () => { campaigns.SendPlace(nodeId, 2); _commandSentUtc = DateTime.UtcNow; });
             return;
         }
@@ -587,7 +587,7 @@ internal sealed class MapScreen : MyGuiScreenBase
         // Before the first campaigns snapshot both costs read 0, which is not free: the confirm says
         // the price is not known yet instead of offering a war at "0" (MAP-5).
         Confirm.Ask(what + " " + name,
-            ConfirmText.StrikeBody(conquest, name, owner, cost, campaigns.HasSnapshot),
+            ConfirmText.StrikeBody(conquest, name, owner, cost, campaigns.HasSnapshot, campaigns.Terms),
             what, () => { campaigns.SendPlace(nodeId, kind); _commandSentUtc = DateTime.UtcNow; });
     }
 
@@ -940,6 +940,10 @@ internal sealed class MapScreen : MyGuiScreenBase
             _raid.Text = "Cancel";
             _conquer.Text = "Cancel";
             _defend.Text = "Cancel";
+            string cancelWhy = Viewer.CommandBlocked;
+            DisabledReason.Apply(_raid, cancelWhy == null, CancelTip, cancelWhy);
+            DisabledReason.Apply(_conquer, cancelWhy == null, CancelTip, cancelWhy);
+            DisabledReason.Apply(_defend, cancelWhy == null, CancelTip, cancelWhy);
             return;
         }
         _raid.Visible = !own;
@@ -948,7 +952,17 @@ internal sealed class MapScreen : MyGuiScreenBase
         _raid.Text = "Raid";
         _conquer.Text = "Conquer";
         _defend.Text = "Defend";
+        // Greyed with the reason rather than offered and refused after Send (FAC-575, audit MAP-4).
+        string why = Viewer.CommandBlocked;
+        DisabledReason.Apply(_raid, why == null, RaidTip, why);
+        DisabledReason.Apply(_conquer, why == null, ConquerTip, why);
+        DisabledReason.Apply(_defend, why == null, DefendTip, why);
     }
+
+    private const string RaidTip = "Order your faction to raid this station: strikes for loot and to wear its hold down.";
+    private const string ConquerTip = "Order your faction to take this station: raids until its hold is low, then a Conquer fleet.";
+    private const string DefendTip = "Order your faction to keep a patrol circuit around this station and your stations near it.";
+    private const string CancelTip = "Cancel your faction's campaign on this node.";
 
     /// <summary>Writes the block bottom-up, so it grows away from the buttons and an identity-only
     /// selection sits exactly where it always has. A selection with more lines than slots loses its
@@ -1009,9 +1023,13 @@ internal sealed class MapScreen : MyGuiScreenBase
                 lines.Add(Factions.Wire.UiText.Place(node.DisplayName, node.Id) + "  [" + NodeLabels.Describe(
                     node.DominantOre, node.Surveyed, node.CapabilityMask, node.HasStation) + "]");
                 lines.Add(MapText.OwnerLine(node.OwnerTag, node.Relation));
+                // Whether it trades, beside the owner it is a fact about (MAP-13). What it sells is
+                // the station window's and the Market's.
+                string store = node.HasStation ? NodeLabels.StoreShort(node.Store) : null;
+                if (store != null) lines.Add("Store: " + store);
             }
             if (node.Classed && !node.Detected) lines.Add(MapText.RememberedLine);
-            string defence = MapText.DefenceLine(node.Defence, node.HasStation && node.Classed);
+            string defence = MapText.DefenceLine(node.Defence, node.HasStation && node.Classed, node.DefenceAgeSeconds);
             if (defence != null) lines.Add(defence);
             AppendEventLines(component, node, lines);
             lines.Add("Range: " + MapText.FormatDistance(

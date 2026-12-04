@@ -22,13 +22,13 @@ namespace FactionsUI.Nodes;
 /// to borrow. <see cref="StationRefitComponent"/> is request/response, so this asks when it opens,
 /// again on a throttle while it is up, and again after every command.</para>
 /// </summary>
-internal sealed class StationRefitScreen : MyGuiScreenBase
+internal sealed class StationRefitScreen : FactionsWindow
 {
     private const int DesignColumns = 7;
 
     /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s, for the reason the develop menu
     /// records: these interior offsets are the ones confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationRefitScreen Instance { get; private set; }
 
@@ -49,16 +49,9 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
     private string _selectedPrefabId;
 
     private StationRefitScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // Left false on purpose: the station window that opened this keeps drawing behind it.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -113,8 +106,8 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
         AddCaption("Refit station");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -189,9 +182,7 @@ internal sealed class StationRefitScreen : MyGuiScreenBase
             + "Anything inside the old station ends up outside it.",
             OnApplyClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;

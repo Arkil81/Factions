@@ -372,6 +372,10 @@ public class ScannerComponent : MySessionComponentBase
             : WithoutClassWord(c.Kind, c.Label);
         if (gpsTexts != null && ShowName(c.DisplayName, gpsTexts))
             text = text.Length > 0 ? c.DisplayName + PhraseSeparator + text : c.DisplayName;
+        // With Alt, whose it is in words as well as in colour (FAC-575, audit HUD-8). A grid's label
+        // already names its owner; the server sends no tag for one, nor below the identity tier.
+        if (gpsTexts != null && !string.IsNullOrEmpty(c.OwnerTag))
+            text = text.Length > 0 ? text + " [" + c.OwnerTag + "]" : "[" + c.OwnerTag + "]";
         return text;
     }
 
@@ -624,7 +628,7 @@ public class ScannerComponent : MySessionComponentBase
     /// <summary>Wall clock rather than session time: fades are presentation, and should not
     /// stretch or freeze with sim speed or a paused session.</summary>
     private const string NodeKeyPrefix = "node:";
-    private static readonly Color SpeakerColour = new Color(110, 170, 255);
+    private static readonly Color SpeakerColour = Palette.Speaker;
     private const float SpeakerRingScale = 2.0f;     // of the icon, at the trough of the pulse
     private const float SpeakerPulse = 0.35f;        // added at the crest
     private const double SpeakerPulseHz = 1.2;
@@ -721,6 +725,8 @@ public class ScannerComponent : MySessionComponentBase
         public string Label;
         /// <summary>The node's own name, or empty; drawn only while Alt is held.</summary>
         public string DisplayName;
+        /// <summary>The owner faction's tag for a node or fleet, or empty; drawn only while Alt is held.</summary>
+        public string OwnerTag;
         public Vector3D PositionM;
         public long EntityId;
         public bool Unclaimed;
@@ -747,6 +753,7 @@ public class ScannerComponent : MySessionComponentBase
             ConvoySize = w.ConvoySize;
             Label = w.Label;
             DisplayName = w.DisplayName;
+            OwnerTag = w.OwnerTag;
             PositionM = new Vector3D(w.XKm * 1000.0, w.YKm * 1000.0, w.ZKm * 1000.0);
             EntityId = w.EntityId;
             Unclaimed = w.Unclaimed;

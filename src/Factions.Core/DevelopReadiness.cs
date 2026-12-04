@@ -142,6 +142,61 @@ namespace Factions.Core
 
             return DevelopStationResult.Ok;
         }
+
+        /// <summary>The whole install requirement for <paramref name="capability"/>, every line with
+        /// what the faction holds against it, by the same have-formula <see cref="Validate"/> gates
+        /// on: exact BOM keys (stock plus reserved) where the capability has a BOM, otherwise the
+        /// flat Ore/Ingot/ProcessedGood/Hydrogen amounts. <paramref name="haveCache"/> carries the
+        /// per-key reads across capabilities, since their BOMs share most components; pass null to
+        /// read fresh.</summary>
+        public static List<DevelopBillLine> Bill(IWorldView world, FactionTuning tuning, string factionTag,
+            NodeCapabilityKind capability, Dictionary<string, long> haveCache)
+        {
+            var lines = new List<DevelopBillLine>();
+            if (world == null || tuning == null || string.IsNullOrEmpty(factionTag)) return lines;
+            Dictionary<string, long> bom;
+            if (tuning.TryGetInstallBom(capability, out bom))
+            {
+                foreach (KeyValuePair<string, long> kv in bom)
+                {
+                    long have;
+                    if (haveCache == null || !haveCache.TryGetValue(kv.Key, out have))
+                    {
+                        have = world.GetFactionInventoryByKey(factionTag, kv.Key)
+                             + world.GetFactionReservedInventoryByKey(factionTag, kv.Key);
+                        if (haveCache != null) haveCache[kv.Key] = have;
+                    }
+                    lines.Add(new DevelopBillLine { Key = kv.Key, Need = kv.Value, Have = have });
+                }
+                lines.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+                return lines;
+            }
+            ItemKind[] kinds = { ItemKind.Ore, ItemKind.Ingot, ItemKind.ProcessedGood, ItemKind.Hydrogen };
+            foreach (ItemKind kind in kinds)
+            {
+                long need = tuning.InstallCostFor(capability, kind);
+                if (need <= 0) continue;
+                string key = kind.ToString();
+                long have;
+                if (haveCache == null || !haveCache.TryGetValue(key, out have))
+                {
+                    have = world.GetInventory(factionTag, kind) + world.GetReservedInventory(factionTag, kind);
+                    if (haveCache != null) haveCache[key] = have;
+                }
+                lines.Add(new DevelopBillLine { Key = key, Need = need, Have = have });
+            }
+            return lines;
+        }
+    }
+
+    /// <summary>One line of an install requirement or a hull BOM: an inventory key (or, for a
+    /// capability without a BOM, an <see cref="ItemKind"/> name), what is needed, and what the faction
+    /// holds.</summary>
+    public struct DevelopBillLine
+    {
+        public string Key;
+        public long Need;
+        public long Have;
     }
 
     /// <summary>One capability's install readiness at one node, as a menu row rather than a verdict
@@ -165,6 +220,10 @@ namespace Factions.Core
         public string BlockKey;
         public long BlockHave;
         public long BlockNeed;
+        /// <summary>The whole install requirement with have/need per line
+        /// (<see cref="DevelopStationValidator.Bill"/>). Null for a row the gate stops before the
+        /// materials: not developable, at its ceiling, or missing a prerequisite.</summary>
+        public List<DevelopBillLine> Bill;
     }
 
     /// <summary>
@@ -195,6 +254,7 @@ namespace Factions.Core
             if (string.IsNullOrEmpty(nodeId) || !world.Graph.Nodes.TryGetValue(nodeId, out node))
                 return options;
 
+            var haveCache = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (NodeCapabilityKind cap in CapabilityTokens.PlayerDevelopable)
             {
                 NodeCapabilityKind? missingPrereq;
@@ -235,6 +295,10 @@ namespace Factions.Core
                     option.BlockHave = world.GetTreasury(factionTag);
                     option.BlockNeed = cost;
                 }
+
+                if (result == DevelopStationResult.Ok || result == DevelopStationResult.InsufficientItemStock
+                    || result == DevelopStationResult.InsufficientTreasury)
+                    option.Bill = DevelopStationValidator.Bill(world, tuning, factionTag, cap, haveCache);
 
                 options.Add(option);
             }

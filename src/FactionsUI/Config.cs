@@ -23,6 +23,7 @@ public class Config : INotifyPropertyChanged
     private bool debugLogging = false;
     private bool rockContactPhysics = false;
     private bool trafficVoice = true;
+    private bool fleetChat = true;
     private float voiceVolume = 1f;
 
     private Binding mapKey = new Binding(MyKeys.M);
@@ -155,6 +156,14 @@ public class Config : INotifyPropertyChanged
     {
         get => trafficVoice;
         set => SetField(ref trafficVoice, value);
+    }
+
+    /// <summary>The fleet chat messages the Station ATC voice replaces, for when the voice is off.
+    /// Off as well, the server sends neither (FAC-575, audit HUD-18). Switched from the Radio window.</summary>
+    public bool FleetChat
+    {
+        get => fleetChat;
+        set => SetField(ref fleetChat, value);
     }
 
     [Slider(0f, 1f, 0.05f, SliderAttribute.SliderType.Float, label: "Voice volume", description: "On top of the game's Sound volume, which the radio also follows. At zero the server goes back to sending the fleet chat messages the voice replaces.")]

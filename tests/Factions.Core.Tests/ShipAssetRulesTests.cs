@@ -183,5 +183,53 @@ namespace Factions.Core.Tests
             Assert.False(ShipAssetRules.WithinStorageReach(50000.5, 50000.0));
             Assert.True(ShipAssetRules.WithinStorageReach(150.0, 50000.0));
         }
+
+        /// <summary>The world defaults (MyObjectBuilder_SessionSettings).</summary>
+        private static ShipAssetRules.RetrievalSettings VanillaRetrieval()
+        {
+            return new ShipAssetRules.RetrievalSettings
+            {
+                MinMinutes = 2f, MinutesPerPcu = 0.0005f, MinutesPerKm = 0.004f,
+                TimeMultiplier = 1f, MaxMinutes = 30f, ExpediteCostPerSecond = 1000f,
+            };
+        }
+
+        [Fact]
+        public void Retrieval_countdown_follows_vanillas_formula()
+        {
+            // (2 + 0.0005*10000 + 0.004*250) * 1 = 8 min
+            Assert.Equal(480L, ShipAssetRules.RetrievalSeconds(VanillaRetrieval(), 10000, 250.0));
+            Assert.Equal(480000L, ShipAssetRules.ExpediteCredits(VanillaRetrieval(), 480));
+        }
+
+        [Fact]
+        public void Retrieval_countdown_is_capped_and_a_zero_multiplier_is_instant()
+        {
+            Assert.Equal(1800L, ShipAssetRules.RetrievalSeconds(VanillaRetrieval(), 1000000, 0.0));
+            ShipAssetRules.RetrievalSettings instant = VanillaRetrieval();
+            instant.TimeMultiplier = 0f;
+            Assert.Equal(0L, ShipAssetRules.RetrievalSeconds(instant, 10000, 250.0));
+            Assert.Equal(0L, ShipAssetRules.ExpediteCredits(instant, 0));
+        }
+
+        [Fact]
+        public void A_grid_stored_at_this_station_has_no_countdown()
+        {
+            // Without the same-station rule this hull would wait (2 + 0.0005*10000) * 1 = 7 min.
+            Assert.Equal(420L, ShipAssetRules.RetrievalSeconds(VanillaRetrieval(), 10000, 0.0, storedHere: false));
+            Assert.Equal(0L, ShipAssetRules.RetrievalSeconds(VanillaRetrieval(), 10000, 0.0, storedHere: true));
+        }
+
+        [Fact]
+        public void Stored_at_station_is_within_the_tolerance_outside_its_grids()
+        {
+            Assert.True(ShipAssetRules.IsStoredAtStation(0.0));
+            Assert.True(ShipAssetRules.IsStoredAtStation(ShipAssetRules.SameStationToleranceM));
+            Assert.False(ShipAssetRules.IsStoredAtStation(ShipAssetRules.SameStationToleranceM + 1.0));
+            Assert.False(ShipAssetRules.IsStoredAtStation(12000.0));
+            // A distance that could not be measured is not a station match.
+            Assert.False(ShipAssetRules.IsStoredAtStation(-1.0));
+            Assert.False(ShipAssetRules.IsStoredAtStation(double.NaN));
+        }
     }
 }

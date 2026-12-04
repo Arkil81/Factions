@@ -486,7 +486,8 @@ namespace Factions
                 if (!FactionsWire.TryReadUplinkGranted(payload, out serverVersion, out authorityFeatures)) return;
                 // One grant reaches the client, carrying what this server serves and what the
                 // authority does. The client never learns which is which.
-                WireFeatures merged = (client.Features & AgentLocalFeatures) | authorityFeatures;
+                WireFeatures merged = ((client.Features & AgentLocalFeatures) | authorityFeatures)
+                                      & ~FactionsWire.WithheldFeatures(client.Protocol);
                 client.Features = merged;
                 client.AuthorityLinked = true;
                 _linked[steamId] = client;
@@ -541,7 +542,7 @@ namespace Factions
                 // granted, so an unlinked client cannot reach feature code at all.
                 Action<ulong, byte[]> featureHandler;
                 LinkedClient client;
-                if (protocolVersion == FactionsWire.ProtocolVersion
+                if (FactionsWire.IsCompatibleProtocol(protocolVersion)
                     && _linked.TryGetValue(senderSteamId, out client)
                     && client.HomeServerId == homeServerId
                     && Handlers.TryGetValue(kind, out featureHandler))
@@ -551,9 +552,9 @@ namespace Factions
                 return;
             }
 
-            if (protocolVersion != FactionsWire.ProtocolVersion)
+            if (!FactionsWire.IsCompatibleProtocol(protocolVersion))
             {
-                Refuse(senderSteamId, homeServerId, "protocol " + protocolVersion + " != " + FactionsWire.ProtocolVersion);
+                Refuse(senderSteamId, homeServerId, ProtocolRefusal(protocolVersion));
                 if (homeServerId == 0) NotifyProtocolMismatch(senderSteamId, protocolVersion);
                 return;
             }
@@ -567,6 +568,7 @@ namespace Factions
 
             WireFeatures features = _features != null ? _features() : WireFeatures.None;
             if (homeServerId != 0) features &= ~RemoteWithheldFeatures;
+            features &= ~FactionsWire.WithheldFeatures(protocolVersion);
 
             LinkedClient previous;
             if (_linked.TryGetValue(senderSteamId, out previous) && previous.HomeServerId != homeServerId)
@@ -580,6 +582,7 @@ namespace Factions
             _linked[senderSteamId] = new LinkedClient
             {
                 ClientVersion = clientVersion,
+                Protocol = protocolVersion,
                 LinkedUtc = DateTime.UtcNow,
                 Features = features,
                 HomeServerId = homeServerId,
@@ -589,7 +592,7 @@ namespace Factions
 
             byte[] granted = FactionsWire.WriteUplinkGranted(FactionsPlugin.PluginVersion, features);
             Deliver(senderSteamId, homeServerId, granted);
-            Write("UPLINK_GRANTED steam=" + senderSteamId + " features=" + features + HomeSuffix(homeServerId));
+            Write("UPLINK_GRANTED steam=" + senderSteamId + " features=" + features + " protocol=" + protocolVersion + HomeSuffix(homeServerId));
 
             Action<ulong> handler = ClientLinked;
             if (handler != null) handler(senderSteamId);
@@ -612,7 +615,7 @@ namespace Factions
             if (kind != WireMessageKind.UplinkRequest)
             {
                 LinkedClient client;
-                if (protocolVersion != FactionsWire.ProtocolVersion || !_linked.TryGetValue(senderSteamId, out client)) return;
+                if (!FactionsWire.IsCompatibleProtocol(protocolVersion) || !_linked.TryGetValue(senderSteamId, out client)) return;
 
                 // Local features answer here; everything else is the authority's.
                 Action<ulong, byte[]> featureHandler;
@@ -631,9 +634,9 @@ namespace Factions
                 return;
             }
 
-            if (protocolVersion != FactionsWire.ProtocolVersion)
+            if (!FactionsWire.IsCompatibleProtocol(protocolVersion))
             {
-                Refuse(senderSteamId, 0, "protocol " + protocolVersion + " != " + FactionsWire.ProtocolVersion);
+                Refuse(senderSteamId, 0, ProtocolRefusal(protocolVersion));
                 NotifyProtocolMismatch(senderSteamId, protocolVersion);
                 return;
             }
@@ -645,9 +648,11 @@ namespace Factions
             }
 
             WireFeatures features = _features != null ? _features() : WireFeatures.None;
+            features &= ~FactionsWire.WithheldFeatures(protocolVersion);
             _linked[senderSteamId] = new LinkedClient
             {
                 ClientVersion = clientVersion,
+                Protocol = protocolVersion,
                 LinkedUtc = DateTime.UtcNow,
                 Features = features,
                 HomeServerId = 0,
@@ -656,12 +661,18 @@ namespace Factions
             Write("UPLINK_REQUEST steam=" + senderSteamId + " client=" + clientVersion
                   + " protocol=" + protocolVersion + " via=agent");
             SendLocal(senderSteamId, FactionsWire.WriteUplinkGranted(FactionsPlugin.PluginVersion, features));
-            Write("UPLINK_GRANTED steam=" + senderSteamId + " features=" + features + " via=agent");
+            Write("UPLINK_GRANTED steam=" + senderSteamId + " features=" + features + " protocol=" + protocolVersion + " via=agent");
 
             Action<ulong> handler = ClientLinked;
             if (handler != null) handler(senderSteamId);
 
             Forward(RelayKind.ClientMessage, senderSteamId, data, "hello");
+        }
+
+        private static string ProtocolRefusal(int clientProtocol)
+        {
+            return "protocol " + clientProtocol + " outside " + Math.Max(FactionsWire.OldestFramedProtocol, FactionsWire.ProtocolVersion - 1)
+                   + ".." + (FactionsWire.ProtocolVersion + 1);
         }
 
         private void Refuse(ulong steamId, byte homeServerId, string reason)
@@ -774,6 +785,8 @@ namespace Factions
         private struct LinkedClient
         {
             public string ClientVersion;
+            /// <summary>The protocol the client linked with: this server's, or one either side of it.</summary>
+            public int Protocol;
             public DateTime LinkedUtc;
             /// <summary>What this client was actually granted. Recorded per client rather than
             /// re-read from the supplier, because a feature that changes what the SERVER withholds

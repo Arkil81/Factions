@@ -31,7 +31,7 @@ namespace FactionsUI.Ships;
 /// under an existing design's name is what publishes a version server-side, so this choice only
 /// fills the two fields correctly.</para>
 /// </summary>
-internal sealed class ShipScanScreen : MyGuiScreenBase
+internal sealed class ShipScanScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.62f, 0.64f);
 
@@ -40,10 +40,11 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
     private const string NameRule = "The name keeps only letters, digits, - and _, and at most 60 "
                                     + "characters; anything else is dropped.";
 
-    /// <summary>The block ceiling is server tuning (<c>ShipCaptureMaxBlocks</c>,
-    /// <c>StationCaptureMaxBlocks</c>) and is not on the wire, so the dialog names the default.</summary>
-    private const string CostAndCap = "Scanning is free. A design may have at most 5,000 blocks "
-                                      + "(the default cap; a server can set another).";
+    /// <summary>Where the cost-and-cap sentence goes in a hint. The block ceiling is server tuning
+    /// (<c>ShipCaptureMaxBlocks</c>, <c>StationCaptureMaxBlocks</c>) that arrives with the design
+    /// lookup (<see cref="WireDesignVersionInfo.MaxBlocks"/>); until it does, or without the
+    /// lookup feature, the sentence names the default as a default.</summary>
+    private const string CostAndCap = "{cost-and-cap}";
 
     private const int ScopeFaction = 0;
     private const int ScopeAll = 1;
@@ -68,6 +69,8 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
     private MyGuiControlCombobox _scope;
     private MyGuiControlLabel _scopeNote;
     private MyGuiControlButton _scan;
+    private MyGuiControlMultilineText _hintText;
+    private int _maxBlocks;
 
     private int _drawnInfoRevision = -1;
 
@@ -81,8 +84,7 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
 
     private ShipScanScreen(string caption, string hint, string buttonTooltip, string defaultName,
                            Action<string, string> submit, long terminalEntityId, long gridEntityId, bool station)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _caption = caption;
         _hint = hint;
@@ -92,11 +94,6 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         _terminalEntityId = terminalEntityId;
         _gridEntityId = gridEntityId;
         _station = station;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -185,7 +182,7 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         AddCaption(_caption);
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
+        float left = topLeft.X + LeftMargin;
         float fieldLeft = left + 0.16f;
         var fieldSize = new Vector2(0.36f, 0.04f);
         float row = topLeft.Y + 0.10f;
@@ -247,14 +244,15 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
 
         row += 0.08f;
         var hint = new MyGuiControlMultilineText(
-            new Vector2(left, row), new Vector2(WindowSize.X - 0.06f, 0.20f), null, "Blue", 0.75f,
+            new Vector2(left, row), new Vector2(WindowSize.X - 0.04f, 0.20f), null, "Blue", 0.75f,
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
         };
-        hint.Text = new StringBuilder(_hint);
-        hint.Size = new Vector2(WindowSize.X - 0.06f, 0.20f);
+        hint.Text = new StringBuilder(HintText());
+        hint.Size = new Vector2(WindowSize.X - 0.04f, 0.20f);
         Controls.Add(hint);
+        _hintText = hint;
 
         _scan = new MyGuiControlButton(
             position: new Vector2(left, -topLeft.Y - 0.09f),
@@ -276,6 +274,11 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
             text: new StringBuilder("Cancel"),
             textScale: 0.7f,
             onButtonClick: b => CloseScreen()));
+    }
+
+    private string HintText()
+    {
+        return (_hint ?? "").Replace(CostAndCap, Factions.Wire.CostText.ScanCapLine(_maxBlocks, _station));
     }
 
     private MyGuiControlLabel AddLabel(Vector2 position, string text)
@@ -323,6 +326,11 @@ internal sealed class ShipScanScreen : MyGuiScreenBase
         long expected = _station ? _terminalEntityId : _gridEntityId;
         if (info.EntityId != expected || _mode == null) return;
         _infoArrived = true;
+        if (info.MaxBlocks > 0 && info.MaxBlocks != _maxBlocks)
+        {
+            _maxBlocks = info.MaxBlocks;
+            if (_hintText != null) _hintText.Text = new StringBuilder(HintText());
+        }
 
         if (info.Offered && !string.IsNullOrEmpty(info.Family))
         {

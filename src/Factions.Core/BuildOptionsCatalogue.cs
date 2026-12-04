@@ -26,6 +26,12 @@ namespace Factions.Core
         /// it.</summary>
         public long BomUnits;
         public bool CanFlyFromHere;
+        /// <summary>The hull's BOM, one line per component with what the faction holds of it in
+        /// unreserved stock across its stations (<see cref="IWorldView.GetFactionInventoryByKey"/>),
+        /// ordered by key. Unreserved because <see cref="SpatialNode.ReservedInventory"/> is earmarked
+        /// for capability installs, which a build never draws on -- unlike the develop bill, which
+        /// counts both. Empty when the catalogue was assembled without a faction.</summary>
+        public readonly List<DevelopBillLine> Bill = new List<DevelopBillLine>();
     }
 
     /// <summary>
@@ -47,14 +53,17 @@ namespace Factions.Core
         /// and its ownership filter, both of which are host concerns Core has no view of.
         ///
         /// <para>Rows are per prefab, deduplicated across roles and ordered by prefab id, so the
-        /// dialog's combo is stable between two openings of the same window.</para></summary>
+        /// dialog's combo is stable between two openings of the same window.</para>
+        ///
+        /// <para>With <paramref name="factionTag"/>, each row also carries its
+        /// <see cref="BuildPrefabOption.Bill"/> against that faction's stock.</para></summary>
         public static List<BuildPrefabOption> Assemble(WorldModel world, FactionTuning tuning,
-            SpatialNode yard, IEnumerable<KeyValuePair<string, string>> roleCandidates)
+            SpatialNode yard, IEnumerable<KeyValuePair<string, string>> roleCandidates, string factionTag = null)
         {
             // A null yard is still nothing rather than "everything, stranded": this overload's
             // caller is a dialog opened ON a yard, and a missing one is a missing question.
             if (yard == null) return new List<BuildPrefabOption>();
-            return AssembleAcrossYards(world, tuning, new List<SpatialNode> { yard }, roleCandidates);
+            return AssembleAcrossYards(world, tuning, new List<SpatialNode> { yard }, roleCandidates, factionTag);
         }
 
         /// <summary>The same pick-list over SEVERAL yards, for the fleet doctrine's new-line dialog:
@@ -68,8 +77,12 @@ namespace Factions.Core
         /// nothing would say the catalogue was empty rather than that the faction has nowhere to
         /// build.</para></summary>
         public static List<BuildPrefabOption> AssembleAcrossYards(WorldModel world, FactionTuning tuning,
-            IList<SpatialNode> yards, IEnumerable<KeyValuePair<string, string>> roleCandidates)
+            IList<SpatialNode> yards, IEnumerable<KeyValuePair<string, string>> roleCandidates,
+            string factionTag = null)
         {
+            // Per-key stock reads shared across hulls: their BOMs share most components.
+            Dictionary<string, long> haveCache = string.IsNullOrEmpty(factionTag)
+                ? null : new Dictionary<string, long>(StringComparer.Ordinal);
             var rows = new List<BuildPrefabOption>();
             if (world == null || world.PrefabCatalogue == null || roleCandidates == null)
                 return rows;
@@ -93,7 +106,7 @@ namespace Factions.Core
                 BuildPrefabOption row;
                 if (!byPrefab.TryGetValue(prefabId, out row))
                 {
-                    row = Describe(world, tuning, yards, cat, prefabId);
+                    row = Describe(world, tuning, yards, cat, prefabId, factionTag, haveCache);
                     // Null is a hull the registry holds no bill for. QueueBuild refuses such a
                     // prefab (UnknownPrefab), so offering it would be offering a refusal.
                     byPrefab[prefabId] = row;
@@ -111,7 +124,8 @@ namespace Factions.Core
         }
 
         private static BuildPrefabOption Describe(WorldModel world, FactionTuning tuning,
-            IList<SpatialNode> yards, IPrefabCatalogue cat, string prefabId)
+            IList<SpatialNode> yards, IPrefabCatalogue cat, string prefabId, string factionTag,
+            Dictionary<string, long> haveCache)
         {
             bool hasRecipe;
             Dictionary<string, long> bom = ProductionManager.GetPrefabBom(world.Recipes, prefabId, out hasRecipe);
@@ -125,7 +139,7 @@ namespace Factions.Core
             if (bands != null)
                 for (int i = 0; i < bands.Count; i++) dps += bands[i].Dps;
 
-            return new BuildPrefabOption
+            var option = new BuildPrefabOption
             {
                 PrefabId = prefabId,
                 Label = "",
@@ -137,6 +151,22 @@ namespace Factions.Core
                 BomUnits = units,
                 CanFlyFromHere = CanFlyFromAny(world, tuning, yards, prefabId),
             };
+            if (haveCache != null && bom != null)
+            {
+                foreach (KeyValuePair<string, long> kv in bom)
+                {
+                    if (kv.Value <= 0) continue;
+                    long have;
+                    if (!haveCache.TryGetValue(kv.Key, out have))
+                    {
+                        have = world.GetFactionInventoryByKey(factionTag, kv.Key);
+                        haveCache[kv.Key] = have;
+                    }
+                    option.Bill.Add(new DevelopBillLine { Key = kv.Key, Need = kv.Value, Have = have });
+                }
+                option.Bill.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+            }
+            return option;
         }
 
         /// <summary>Whether <paramref name="prefabId"/> could leave any of <paramref name="yards"/>.

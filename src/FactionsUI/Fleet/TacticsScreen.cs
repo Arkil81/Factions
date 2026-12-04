@@ -22,14 +22,14 @@ namespace FactionsUI.Fleet;
 /// (<see cref="MyGuiScreenBase.CanHideOthers"/> false). Data comes from
 /// <see cref="TacticsComponent"/> and its own subscription.</para>
 /// </summary>
-internal sealed class TacticsScreen : MyGuiScreenBase
+internal sealed class TacticsScreen : FactionsWindow
 {
     private const int OpponentColumns = 5;
     private const int ContextColumns = 4;
     private const int ReviewColumns = 7;
 
     /// <summary>The Fleet window's: interior offsets confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static TacticsScreen Instance { get; private set; }
 
@@ -46,15 +46,8 @@ internal sealed class TacticsScreen : MyGuiScreenBase
     private string _selectedTag;
 
     private TacticsScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The Fleet window behind this one keeps drawing and keeps its own subscription.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -101,8 +94,8 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         AddCaption("Tactics");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -177,9 +170,7 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         _reviews.SetColumnName(6, new StringBuilder("Score"));
         Controls.Add(_reviews);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -216,7 +207,7 @@ internal sealed class TacticsScreen : MyGuiScreenBase
         WireTacticsHeader h = component.Header;
         if (string.IsNullOrEmpty(h.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 

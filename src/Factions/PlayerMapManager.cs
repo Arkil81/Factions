@@ -58,6 +58,10 @@ namespace Factions
         /// <summary>Grids the sim does not own, refreshed by the plugin before this tick (FAC-533).</summary>
         internal Func<List<ScannerGridCandidate>> Grids;
 
+        /// <summary>Whether a faction keeps a player store (<see cref="StationStoreManager.OwnerKeepsStore"/>),
+        /// for the store mark. Null marks every store Unknown.</summary>
+        internal Func<string, bool> KeepsStore;
+
         public PlayerMapManager(FactionRuntime runtime, UplinkManager uplink, PlayerScannerManager scanner)
         {
             _runtime = runtime;
@@ -215,7 +219,9 @@ namespace Factions
                 bool claimable = NeutralFaction.IsClaimable(ownerTag);
                 NodeStage stage;
                 DefenceBand defence;
-                IntelTier tier = GradeNode(viewerFactionTag, node, knowledge, stages, nowUtc, horizon, out stage, out defence);
+                DateTime defenceUtc;
+                IntelTier tier = GradeNode(viewerFactionTag, node, knowledge, stages, nowUtc, horizon, out stage, out defence,
+                                           out defenceUtc);
                 if (defence != DefenceBand.Unknown) defenceKnown++;
                 tiers[(int)tier]++;
                 bool identified = IntelGrade.ShowsIdentity(tier);
@@ -226,6 +232,9 @@ namespace Factions
                     Tier = (byte)tier,
                     Stage = (byte)stage,
                     Defence = (byte)defence,
+                    Store = (byte)StoreDisclosure.Of(tier, node.StableStationId != 0,
+                                                     KeepsStore != null && KeepsStore(ownerTag)),
+                    DefenceAgeSeconds = DefenceAgeSeconds(defence, defenceUtc, nowUtc),
                     DisplayName = identified ? node.DisplayName : null,
                     DominantOre = classed ? NodeDisplay.DominantOre(node) : null,
                     Surveyed = classed && NodeDisplay.Surveyed(node),
@@ -415,11 +424,19 @@ namespace Factions
             return grade.Tier;
         }
 
+        /// <summary>Seconds since the defence reading, clamped to an int; 0 for an unknown band or a
+        /// live one (read now).</summary>
+        internal static int DefenceAgeSeconds(DefenceBand defence, DateTime defenceUtc, DateTime nowUtc)
+        {
+            if (defence == DefenceBand.Unknown) return 0;
+            double seconds = (nowUtc - defenceUtc).TotalSeconds;
+            return seconds <= 0 ? 0 : seconds >= int.MaxValue ? int.MaxValue : (int)seconds;
+        }
+
         private IntelTier GradeNode(string viewerFactionTag, SpatialNode node, WireKnowledge knowledge,
                                     NodeStages stages, DateTime nowUtc, TimeSpan horizon, out NodeStage stage,
-                                    out DefenceBand defence)
+                                    out DefenceBand defence, out DateTime defenceUtc)
         {
-            DateTime defenceUtc;
             return GradeNode(viewerFactionTag, _viewerSources, node, knowledge == WireKnowledge.Detected,
                              stages, nowUtc, horizon, out stage, _runtime.NodeDefence, out defence, out defenceUtc);
         }

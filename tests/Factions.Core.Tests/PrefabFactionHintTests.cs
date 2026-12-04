@@ -130,27 +130,26 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void APlayerOverrideStillChoosesBetweenTheTwoPlayerFacingLooks()
+        public void APlayerFactionsLookFollowsItsNamingTheme()
         {
-            // The bool? contract the player station commands are written to, unchanged.
-            Assert.Equal("Pirate", StationStyle.Resolve(true, "settler"));
-            Assert.Equal("Civilian", StationStyle.Resolve(false, "raider"));
+            Assert.Equal("Pirate", StationStyle.ForFaction(new FactionState { IsPlayerFaction = true, NamingTheme = "Pirate" }));
+            Assert.Equal("Civilian", StationStyle.ForFaction(new FactionState { IsPlayerFaction = true, NamingTheme = "Trader" }));
+            Assert.Equal("Civilian", StationStyle.ForFaction(new FactionState { IsPlayerFaction = true }));
         }
 
         [Fact]
-        public void NoOverrideDefersToThePersonality()
+        public void AnNpcFactionsLookFollowsItsPersonalityWhateverItsTheme()
         {
-            Assert.Equal("Factorum", StationStyle.Resolve(null, "factorum"));
-            Assert.Equal("Pirate", StationStyle.Resolve(null, "raider"));
+            Assert.Equal("Factorum", StationStyle.ForFaction(new FactionState { PersonalityId = "factorum" }));
+            Assert.Equal("Pirate", StationStyle.ForFaction(new FactionState { PersonalityId = "raider", NamingTheme = "Trader" }));
         }
 
         [Fact]
-        public void APlayerCannotOverrideIntoTheFactorumStyle()
+        public void APlayerFactionCannotReachTheFactorumStyle()
         {
             // Its family has no store and no contract board. That is a property of the faction, not
-            // a look to pick -- so the override, which is a look, cannot reach it.
-            Assert.NotEqual("Factorum", StationStyle.Resolve(true, "factorum"));
-            Assert.NotEqual("Factorum", StationStyle.Resolve(false, "factorum"));
+            // a look to pick -- so no theme, and no personality on a player faction, reaches it.
+            Assert.Equal("Civilian", StationStyle.ForFaction(new FactionState { IsPlayerFaction = true, PersonalityId = "factorum" }));
         }
     }
 }

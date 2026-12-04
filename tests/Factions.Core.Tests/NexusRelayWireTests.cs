@@ -130,9 +130,11 @@ namespace Factions.Core.Tests
             using (var w = new System.IO.BinaryWriter(ms))
             {
                 w.Write(1);
+                int row = WireFrame.Begin(w);
                 w.Write(5UL); w.Write(6L);
                 w.Write(1.0); w.Write(2.0); w.Write(3.0);
                 w.Write(0f); w.Write(0f); w.Write(0f);
+                WireFrame.End(w, row);
                 w.Flush();
                 old = ms.ToArray();
             }
@@ -153,7 +155,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void PlayerPositions_TruncatedOrPaddedIsRejected()
+        public void PlayerPositions_TruncatedIsRejected_AndANewerTailIsSkipped()
         {
             var one = new System.Collections.Generic.List<RelayPlayerPosition> { new RelayPlayerPosition { SteamId = 1UL } };
             byte[] payload = NexusRelayWire.WritePlayerPositions(one);
@@ -163,9 +165,11 @@ namespace Factions.Core.Tests
             System.Array.Copy(payload, cut, cut.Length);
             Assert.False(NexusRelayWire.TryReadPlayerPositions(cut, out read));
 
+            // Bytes past the last block are a newer agent's appended fields (FAC-587).
             byte[] padded = new byte[payload.Length + 1];
             System.Array.Copy(payload, padded, payload.Length);
-            Assert.False(NexusRelayWire.TryReadPlayerPositions(padded, out read));
+            Assert.True(NexusRelayWire.TryReadPlayerPositions(padded, out read));
+            Assert.Equal(1UL, read[0].SteamId);
         }
 
         [Fact]
@@ -212,7 +216,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void ChatReply_ACorruptCountOrTrailingBytesAreRejected()
+        public void ChatReply_ACorruptCountIsRejected_AndANewerTailIsSkipped()
         {
             long id; System.Collections.Generic.List<string> back;
             byte[] corrupt = new byte[12];
@@ -222,7 +226,8 @@ namespace Factions.Core.Tests
             byte[] ok = NexusRelayWire.WriteChatReply(1, new[] { "x" });
             byte[] padded = new byte[ok.Length + 1];
             System.Array.Copy(ok, padded, ok.Length);
-            Assert.False(NexusRelayWire.TryReadChatReply(padded, out id, out back));
+            Assert.True(NexusRelayWire.TryReadChatReply(padded, out id, out back));
+            Assert.Equal(new[] { "x" }, back);
         }
 
         [Fact]

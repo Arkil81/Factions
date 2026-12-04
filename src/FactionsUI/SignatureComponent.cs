@@ -105,9 +105,9 @@ public class SignatureComponent : MySessionComponentBase
     /// precision. Thresholds sit either side of the model's 1.0 reference hull.</summary>
     private static Color Colour(double signature)
     {
-        if (signature < Map.MapLegend.SignatureQuietBelow) return new Color(120, 200, 120);   // quiet
-        if (signature < Map.MapLegend.SignatureLoudFrom) return new Color(210, 210, 210);     // ordinary
-        if (signature < Map.MapLegend.SignatureLitFrom) return new Color(235, 190, 90);       // loud
-        return new Color(235, 110, 90);                          // lit up
+        if (signature < Map.MapLegend.SignatureQuietBelow) return Palette.SigQuiet;   // quiet
+        if (signature < Map.MapLegend.SignatureLoudFrom) return Palette.HudInfo;     // ordinary
+        if (signature < Map.MapLegend.SignatureLitFrom) return Palette.HudPending;       // loud
+        return Palette.SigLitUp;                          // lit up
     }
 }

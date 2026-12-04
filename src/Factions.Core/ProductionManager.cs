@@ -1786,9 +1786,15 @@ namespace Factions.Core
                     ctx.AddLog(SlotGateLine(factionTag, node.Id, (NodeCapabilityKind)capIdx, machineCount,
                         0, 0, gateNoDemand, gateOversupplied, gateGlut, gateNoOpinion, gateNoInput, 0,
                         worstOversupplied, worstOversuppliedScarcity));
+                BankIdleReason idle = ClassifyIdle(gateNoDemand, gateOversupplied, gateNoInput);
+                ConversionRecipe firstBlocked = idle == BankIdleReason.NoInput && blocked.Count > 0 ? blocked[0] : null;
+                MarkBankIdle(factionTag, node.Id, capIdx, idle,
+                    firstBlocked != null ? ScarcestInput(firstBlocked, node.Id, ctx) : null,
+                    firstBlocked != null ? firstBlocked.BlueprintId : null, now);
                 ClearCapabilitySlots(slots, factionTag, node.Id, capIdx, machineCount, now);
                 return;
             }
+            ClearBankIdle(factionTag, node.Id, capIdx);
 
             // Fair-share scarce recipes in priority order, capped by what current input can
             // usefully feed over SlotInputHorizonSeconds; surplus capacity may remain idle.
@@ -3950,6 +3956,114 @@ namespace Factions.Core
             public double             MachineSpeed;
             public double             OutputScale;
             public int                SlotCount;
+        }
+
+        // ---- idle banks -----------------------------------------------------------------------
+
+        /// <summary>Why a capability bank ran no recipe on its last pass, in the order the gate
+        /// checks them.</summary>
+        public enum BankIdleReason : byte
+        {
+            None = 0,
+            /// <summary>No recipe this bank can run makes anything the faction wants.</summary>
+            NoDemand = 1,
+            /// <summary>What is wanted is already stocked past what is wanted of it.</summary>
+            Oversupplied = 2,
+            /// <summary>Something wanted could be made, but its inputs are not at the node.</summary>
+            NoInput = 3,
+        }
+
+        /// <summary>One capability bank at one node that ran nothing on its last pass, and why.
+        /// Transient, like the slots: rebuilt by the next pass, never persisted.</summary>
+        public sealed class BankIdleReading
+        {
+            public NodeCapabilityKind Capability;
+            public BankIdleReason Reason;
+            /// <summary>For <see cref="BankIdleReason.NoInput"/>: the scarcest input of the first
+            /// blocked recipe, as an inventory key. Null otherwise.</summary>
+            public string ShortKey;
+            /// <summary>For <see cref="BankIdleReason.NoInput"/>: the blocked recipe's blueprint.</summary>
+            public string RecipeId;
+            /// <summary>When the bank first went idle for this reason.</summary>
+            public DateTime SinceUtc;
+        }
+
+        // Key: "{factionTag}:{nodeId}", then the capability index. An entry exists only while the
+        // bank is idle; a pass that ranks any recipe removes it.
+        private readonly Dictionary<string, Dictionary<int, BankIdleReading>> _idleBanks =
+            new Dictionary<string, Dictionary<int, BankIdleReading>>(StringComparer.Ordinal);
+
+        private void MarkBankIdle(string factionTag, string nodeId, int capIdx, BankIdleReason reason,
+            string shortKey, string recipeId, DateTime now)
+        {
+            string key = factionTag + ":" + nodeId;
+            Dictionary<int, BankIdleReading> byCap;
+            if (!_idleBanks.TryGetValue(key, out byCap))
+            {
+                byCap = new Dictionary<int, BankIdleReading>();
+                _idleBanks[key] = byCap;
+            }
+            BankIdleReading reading;
+            if (byCap.TryGetValue(capIdx, out reading) && reading.Reason == reason)
+            {
+                reading.ShortKey = shortKey;
+                reading.RecipeId = recipeId;
+                return;
+            }
+            byCap[capIdx] = new BankIdleReading
+            {
+                Capability = (NodeCapabilityKind)capIdx,
+                Reason = reason,
+                ShortKey = shortKey,
+                RecipeId = recipeId,
+                SinceUtc = now,
+            };
+        }
+
+        private void ClearBankIdle(string factionTag, string nodeId, int capIdx)
+        {
+            Dictionary<int, BankIdleReading> byCap;
+            if (!_idleBanks.TryGetValue(factionTag + ":" + nodeId, out byCap)) return;
+            byCap.Remove(capIdx);
+        }
+
+        /// <summary>The reason each idle bank was idle on its last pass. Pure classification of the
+        /// gate counters, so the window and the tests share it: an input shortage outranks an
+        /// oversupply, which outranks no demand, because each is a step further through the gate.</summary>
+        public static BankIdleReason ClassifyIdle(int gateNoDemand, int gateOversupplied, int gateNoInput)
+        {
+            if (gateNoInput > 0) return BankIdleReason.NoInput;
+            if (gateOversupplied > 0) return BankIdleReason.Oversupplied;
+            return BankIdleReason.NoDemand;
+        }
+
+        /// <summary>The input of <paramref name="recipe"/> the node holds least of against one batch's
+        /// need -- what is stopping it, to name in a window.</summary>
+        private static string ScarcestInput(ConversionRecipe recipe, string nodeId, IProductionExecutionContext ctx)
+        {
+            if (recipe == null || recipe.Inputs == null) return null;
+            string best = null;
+            double bestRatio = double.MaxValue;
+            foreach (RecipeItem input in recipe.Inputs)
+            {
+                if (input.Amount <= 0) continue;
+                string key = InvKey(input);
+                double ratio = ctx.GetNodeInventory(nodeId, key) / input.Amount;
+                if (ratio < bestRatio) { bestRatio = ratio; best = key; }
+            }
+            return best;
+        }
+
+        /// <summary>The idle banks at one node, ordered by capability. Empty when every bank ran
+        /// something on its last pass, or none has run yet.</summary>
+        public List<BankIdleReading> SnapshotNodeIdleBanks(string factionTag, string nodeId)
+        {
+            var result = new List<BankIdleReading>();
+            Dictionary<int, BankIdleReading> byCap;
+            if (!_idleBanks.TryGetValue(factionTag + ":" + nodeId, out byCap)) return result;
+            foreach (BankIdleReading r in byCap.Values) result.Add(r);
+            result.Sort((a, b) => ((int)a.Capability).CompareTo((int)b.Capability));
+            return result;
         }
 
         // ---- production history --------------------------------------------------------------

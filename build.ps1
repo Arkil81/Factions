@@ -565,6 +565,13 @@ if ($Deploy) {
                 Write-Host "Wire protocol: deploying $deployed, FactionsUI-dev $client -- clients built from it will link." -ForegroundColor Green
                 return
             }
+            # FAC-587: from protocol 66 (framed records) peers one protocol apart link, minus any
+            # feature in FactionsWire.MeaningChanges between the two. Mirrors IsCompatibleProtocol.
+            $oldestFramed = 66
+            if ($deployed -ge $oldestFramed -and $client -ge $oldestFramed -and [Math]::Abs($deployed - $client) -le 1) {
+                Write-Host "Wire protocol: deploying $deployed, FactionsUI-dev $client -- one apart, clients will link; features whose meaning changed between them are withheld." -ForegroundColor Yellow
+                return
+            }
             # Never fatal: under Stop, PS 5.1 turns git's stderr into a terminating error, and the
             # one thing this block must not do is swallow its own warning.
             $commit = '<the deployed commit>'
@@ -576,7 +583,7 @@ if ($Deploy) {
             Write-Host "================================================================" -ForegroundColor Red
             Write-Host "WARNING: WIRE PROTOCOL MISMATCH -- deploying $deployed, C:\Torch\FactionsUI-dev holds $client." -ForegroundColor Red
             Write-Host "Every client built from FactionsUI-dev will be refused at the uplink:" -ForegroundColor Red
-            Write-Host "  UPLINK_REFUSED ... reason=protocol $client != $deployed" -ForegroundColor Red
+            Write-Host "  UPLINK_REFUSED ... reason=protocol $client outside ..." -ForegroundColor Red
             Write-Host "Move it to the commit deployed here (its own claim target, C:\Torch\FactionsUI-dev):" -ForegroundColor Red
             Write-Host "  git -C C:\Torch\FactionsUI-dev fetch origin" -ForegroundColor Red
             Write-Host "  git -C C:\Torch\FactionsUI-dev checkout --detach $commit" -ForegroundColor Red

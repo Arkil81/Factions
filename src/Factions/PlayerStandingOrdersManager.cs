@@ -279,13 +279,23 @@ namespace Factions
             var nodes = new List<WireOrderOption>();
             if (owner != null)
             {
-                foreach (var entry in _runtime.StandingOrderNodeOptions(owner))
+                var catchmentOres = new Dictionary<string, List<KeyValuePair<string, int>>>(StringComparer.Ordinal);
+                foreach (var entry in _runtime.StandingOrderNodeOptions(owner, catchmentOres))
                 {
+                    List<KeyValuePair<string, int>> ores;
+                    WireCatchmentOre[] wireOres = null;
+                    if (catchmentOres.TryGetValue(entry.Key.Id, out ores))
+                    {
+                        wireOres = new WireCatchmentOre[ores.Count];
+                        for (int i = 0; i < ores.Count; i++)
+                            wireOres[i] = new WireCatchmentOre { Key = ores[i].Key, Deposits = ores[i].Value };
+                    }
                     nodes.Add(new WireOrderOption
                     {
                         Id = entry.Key.Id,
                         Label = entry.Key.DisplayName ?? "",
                         Flags = entry.Value,
+                        Ores = wireOres,
                     });
                 }
             }

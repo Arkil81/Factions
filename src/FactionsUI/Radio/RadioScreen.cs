@@ -17,9 +17,11 @@ namespace FactionsUI.Radio;
 /// <para><b>Station ATC</b> is <see cref="Config.TrafficVoice"/>, the setting that used to sit in the
 /// plugin's settings screen: on, the station controllers and pilots are heard
 /// (<see cref="Atc.AtcComponent"/>) and the server stops the fleet chat whispers; off, the whispers
-/// come back. The server is told by <c>AtcComponent</c>'s own preference message, not from here.</para>
+/// come back, unless <b>Fleet chat</b> (<see cref="Config.FleetChat"/>) is off as well, when neither
+/// does (FAC-575, audit HUD-18). The server is told by <c>AtcComponent</c>'s own preference message,
+/// not from here.</para>
 /// </summary>
-internal sealed class RadioScreen : MyGuiScreenBase
+internal sealed class RadioScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.42f, 0.28f);
 
@@ -29,23 +31,23 @@ internal sealed class RadioScreen : MyGuiScreenBase
         new Channel(
             "Station ATC",
             "Station controllers call the traffic within radio range: arrivals, departures and hostile "
-            + "fleets, with the pilots calling in. Replaces the fleet chat messages; off, they come back.",
+            + "fleets, with the pilots calling in. Replaces the fleet chat messages; off, they come back "
+            + "unless Fleet chat is off too.",
             () => Config.Current.TrafficVoice,
             on => Config.Current.TrafficVoice = on),
+        new Channel(
+            "Fleet chat",
+            "Chat messages about fleets arriving at and leaving stations near you, sent while Station ATC "
+            + "is off or cannot be heard. Untick both to hear and read nothing about station traffic.",
+            () => Config.Current.FleetChat,
+            on => Config.Current.FleetChat = on),
     };
 
     internal static RadioScreen Instance { get; private set; }
 
     private RadioScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The terminal behind keeps drawing.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -87,8 +89,8 @@ internal sealed class RadioScreen : MyGuiScreenBase
         AddCaption("Radio");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
-        float right = -topLeft.X - 0.03f;
+        float left = topLeft.X + LeftMargin;
+        float right = -topLeft.X - 0.02f;
         float row = topLeft.Y + 0.09f;
 
         Controls.Add(new MyGuiControlMultilineText(

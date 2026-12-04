@@ -13,8 +13,15 @@ namespace Factions.Core
         public long Have;
         /// <summary>The flying half of <see cref="Have"/>.</summary>
         public long Flying;
-        /// <summary><see cref="ShipyardManager.CountDoctrineBuildsInProgress"/>.</summary>
+        /// <summary><see cref="ShipyardManager.CountDoctrineBuildsInProgress"/>, summed from
+        /// <see cref="ShipyardManager.DoctrineBuildYards"/>, which walks the same entries.</summary>
         public int Building;
+        /// <summary>The yard holding most of <see cref="Building"/>
+        /// (<see cref="ShipyardManager.DoctrineBuildYards"/>), or null while nothing is building.</summary>
+        public string BuildNodeId;
+        /// <summary>How many yards <see cref="Building"/> is spread over; 0 while nothing is
+        /// building.</summary>
+        public int BuildYards;
         /// <summary>Live <c>Ship:{role}</c> demands in scope this line is the highest-ranked answer
         /// for. Work waiting on hulls the doctrine has decided not to build -- the ceiling made
         /// visible, and zero in the ordinary case.</summary>
@@ -113,13 +120,16 @@ namespace Factions.Core
                 {
                     Line = line,
                     Flying = ShipyardManager.CountDoctrineHullsInFlight(st, line, world.PrefabCatalogue),
-                    Building = ShipyardManager.CountDoctrineBuildsInProgress(world, st.Tag, line),
                     RouteBlocked = line.LastBlockedLogSignature != null,
                     OverCeiling = world.IsPrefabOverCeiling(PrefabVersions.LatestFor(world.PrefabCatalogue, line.PrefabId, st.Tag)),
                     Banned = world.IsPrefabBanned(PrefabVersions.LatestFor(world.PrefabCatalogue, line.PrefabId, st.Tag)),
                     Fits = ShipyardManager.RolesFitting(world.PrefabCatalogue, line.PrefabId),
                 };
                 row.Have = ShipyardManager.CountDoctrineHave(world, st, line);
+                List<KeyValuePair<string, int>> yards = ShipyardManager.DoctrineBuildYards(world, st.Tag, line);
+                for (int yi = 0; yi < yards.Count; yi++) row.Building += yards[yi].Value;
+                row.BuildYards = yards.Count;
+                row.BuildNodeId = yards.Count > 0 ? yards[0].Key : null;
                 if (!string.IsNullOrEmpty(line.PrefabId))
                     foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
                         if (ShipyardManager.DoctrineScopeCovers(line, node.Id))

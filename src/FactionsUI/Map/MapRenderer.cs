@@ -50,7 +50,7 @@ internal sealed class MapRenderer
 
     /// <summary>Pale and desaturated, deliberately outside the relation palette: a body is not owned
     /// by anyone, and a marker in any faction's colour would say it was.</summary>
-    private static readonly Color BodyColour = new Color(170, 195, 215);
+    private static readonly Color BodyColour = Palette.MapBody;
 
     /// <summary>The planet ring's colour, for the legend.</summary>
     internal static Color PlanetColour { get { return BodyColour; } }
@@ -70,6 +70,8 @@ internal sealed class MapRenderer
     /// stations at all -- so size is spent on being readable instead.</para>
     /// </summary>
     private const float LabelScale = 0.55f;
+    /// <summary>Below this marker scale the store mark is not drawn: see where it is.</summary>
+    private const float StoreMarkMinScale = 0.6f;
 
     private const float LabelGapNormalized = 0.004f;
 
@@ -183,8 +185,8 @@ internal sealed class MapRenderer
     /// a white page: over black they blend toward nothing, and over a lit planet ring they read as
     /// dirt. These are the vivid end of each hue, matched to the self-marker green that is the one
     /// thing on the map already legible against both.</para></summary>
-    private static readonly Color ExclusionClearColour = new Color(110, 255, 140);
-    private static readonly Color ExclusionOccupiedColour = new Color(255, 64, 64);
+    private static readonly Color ExclusionClearColour = Palette.GroundClear;
+    private static readonly Color ExclusionOccupiedColour = Palette.GroundOccupied;
 
     /// <summary>
     /// The alarm heartbeat, in radians per second. 2.5 is the dashboard's own beat written for a
@@ -197,11 +199,11 @@ internal sealed class MapRenderer
     /// <summary>A fight in progress, wherever it is drawn. Shared by an NPC raid holding its dwell
     /// and by a player siege still working on a shield: to whoever owns the node they are the same
     /// event.</summary>
-    private static readonly Color AlarmAttackColour = new Color(255, 107, 74);
+    private static readonly Color AlarmAttackColour = Palette.MapAlarmAttack;
 
     /// <summary>The shield is down and the station itself is being shot — the phase in which the
     /// node can actually be lost, so it is hotter than the one that can still be denied.</summary>
-    private static readonly Color AlarmBreachColour = new Color(255, 45, 45);
+    private static readonly Color AlarmBreachColour = Palette.MapAlarmBreach;
 
     /// <summary>A Reinforce holding its dwell. Far from the attack colour on the wheel, because
     /// telling a garrison from a raid at a glance is the whole point of drawing them apart.
@@ -210,11 +212,11 @@ internal sealed class MapRenderer
     /// (90,160,255), so a steady ring round a friendly garrison read as "this is mine" rather than
     /// "defenders are holding here" (FAC-570, MAP-10). Violet is the one hue no relation, alarm or
     /// keep-out ring uses.</para></summary>
-    private static readonly Color DefenceHoldColour = new Color(185, 125, 255);
+    private static readonly Color DefenceHoldColour = Palette.MapDefenceHold;
 
     /// <summary>A station whose safe zone is off after a raid landed, with nobody currently shooting
     /// it. Not an alarm — it is a window, and it does not beat.</summary>
-    private static readonly Color UnprotectedColour = new Color(255, 190, 70);
+    private static readonly Color UnprotectedColour = Palette.MapUnprotected;
 
     /// <summary>
     /// A ring's on-screen radius when the node it belongs to is too small to give it one. An alarm
@@ -361,7 +363,8 @@ internal sealed class MapRenderer
                 glyphScale: icon.GlyphScale,
                 glyphOffset: icon.GlyphOffset,
                 glyphDark: icon.GlyphDark,
-                pinnedLabel: pinnedLabel);
+                pinnedLabel: pinnedLabel,
+                storeMark: node.HasStation && node.Trades);
         }
 
         for (int i = 0; i < world.Fleets.Count; i++)
@@ -406,7 +409,7 @@ internal sealed class MapRenderer
         float iconPixels, Color colour, string texture, string label, string id, bool labelCandidate,
         bool blocking = false, string echelonTexture = null, int echelonCount = 0,
         string shellTexture = null, float glyphScale = 1f, float glyphOffset = 0f, bool glyphDark = false,
-        bool pinnedLabel = false)
+        bool pinnedLabel = false, bool storeMark = false)
     {
         Vector2 normalized;
         bool behind;
@@ -438,6 +441,7 @@ internal sealed class MapRenderer
             GlyphOffset = glyphOffset,
             GlyphDark = glyphDark,
             PinnedLabel = pinnedLabel,
+            StoreMark = storeMark,
         });
     }
 
@@ -517,6 +521,14 @@ internal sealed class MapRenderer
 
             if (d.EchelonTexture != null && d.EchelonCount > 0)
                 DrawEchelon(d, iconSize);
+
+            // The store mark, at the marker's lower right in its own colour: part of the station,
+            // like the defence pips above it, and never on a marker shrunk to a dot, where it would
+            // be a smudge beside a smudge.
+            if (d.StoreMark && scale >= StoreMarkMinScale)
+                DrawLabel(MapLegend.StoreMark,
+                    new Vector2(d.Normalized.X + iconSize.X * 0.62f, d.Normalized.Y + iconSize.Y * 0.75f),
+                    new Color(d.Colour, 0.55f + 0.45f * scale), outline);
 
             // Hit-testing happens in PIXELS. Projection yields full-screen normalized coordinates
             // while the mouse is reported in the safe-GUI space, and the two only agree near the
@@ -1216,7 +1228,7 @@ internal sealed class MapRenderer
 
     private const string SelfTexture = "Textures\\HUD\\marker_self.dds";
     internal const string SelfTextureName = SelfTexture;
-    internal static readonly Color SelfColour = new Color(120, 255, 140);
+    internal static readonly Color SelfColour = Palette.MapSelf;
 
     /// <summary>
     /// The fallback fleet marker: what draws when this client could not write its own icon art to
@@ -1313,7 +1325,7 @@ internal sealed class MapRenderer
     }
 
     /// <summary>The ore glyph drawn dark on a filled stage shell.</summary>
-    internal static readonly Color GlyphOnShell = new Color(12, 12, 16);
+    internal static readonly Color GlyphOnShell = Palette.MapGlyphOnShell;
 
     private struct NodeIcon
     {
@@ -1425,6 +1437,8 @@ internal sealed class MapRenderer
         public float GlyphOffset;
         /// <summary>Draw the glyph dark, on a filled shell.</summary>
         public bool GlyphDark;
+        /// <summary>Draw <see cref="MapLegend.StoreMark"/> beside the marker: the station trades.</summary>
+        public bool StoreMark;
     }
 
     /// <summary>A planet the cursor found. Carries its own radius: what frames a body is its size,

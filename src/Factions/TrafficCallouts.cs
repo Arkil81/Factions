@@ -30,7 +30,8 @@ namespace Factions
     ///
     /// <para>It also answers <see cref="FactionRuntime.SpeaksTraffic"/>, which takes those players off
     /// the grid-lifecycle chat whispers. A player who switches the voice off
-    /// (<see cref="WireMessageKind.TrafficVoicePreference"/>) is back on them.</para>
+    /// (<see cref="WireMessageKind.TrafficVoicePreference"/>) is back on them, unless they asked for
+    /// <see cref="WireTrafficVoicePreference.Silent"/>: neither voice nor whispers.</para>
     ///
     /// <para>Behind <c>factions debug uplink</c>, one <c>TRAFFIC_CALLOUT</c> line per event. It is
     /// logged even when nobody is in range, so the event stream can be read on a live server; it
@@ -42,7 +43,8 @@ namespace Factions
         private readonly UplinkManager _uplink;
         private readonly Func<List<TrafficListener>> _listeners;
         private readonly Func<long, double> _broadcastKm;
-        private readonly HashSet<ulong> _voiceOff = new HashSet<ulong>();
+        /// <summary>Players who sent a preference other than the default <see cref="WireTrafficVoicePreference.Voice"/>.</summary>
+        private readonly Dictionary<ulong, WireTrafficVoicePreference> _preference = new Dictionary<ulong, WireTrafficVoicePreference>();
         private readonly Func<FactionTuning> _tuning;
         private readonly Func<SensorOcclusion> _occlusion;
 
@@ -66,7 +68,7 @@ namespace Factions
             _occlusion = () => _runtime != null ? _runtime.SensorOcclusion : null;
             if (_runtime == null || _uplink == null || _listeners == null) return;
             _runtime.TrafficSink = Send;
-            _runtime.SpeaksTraffic = Speaks;
+            _runtime.SpeaksTraffic = WhispersOff;
             _uplink.RegisterHandler(WireMessageKind.TrafficVoicePreference, OnPreference);
         }
 
@@ -92,18 +94,35 @@ namespace Factions
             _runtime.SpeaksTraffic = null;
         }
 
+        private WireTrafficVoicePreference PreferenceOf(ulong steamId)
+        {
+            WireTrafficVoicePreference p;
+            return _preference.TryGetValue(steamId, out p) ? p : WireTrafficVoicePreference.Voice;
+        }
+
+        /// <summary>Whether this player is sent the voice.</summary>
         private bool Speaks(ulong steamId)
         {
-            return (_uplink.GrantedFeatures(steamId) & WireFeatures.TrafficVoice) != 0 && !_voiceOff.Contains(steamId);
+            return (_uplink.GrantedFeatures(steamId) & WireFeatures.TrafficVoice) != 0
+                   && PreferenceOf(steamId) == WireTrafficVoicePreference.Voice;
+        }
+
+        /// <summary>Whether this player is taken off the fleet chat whispers: they hear the voice, or
+        /// asked for silence. A client that was never granted the voice keeps the whispers.</summary>
+        private bool WhispersOff(ulong steamId)
+        {
+            return (_uplink.GrantedFeatures(steamId) & WireFeatures.TrafficVoice) != 0
+                   && PreferenceOf(steamId) != WireTrafficVoicePreference.Whispers;
         }
 
         private void OnPreference(ulong steamId, byte[] data)
         {
-            bool enabled;
-            if (!FactionsWire.TryReadTrafficVoicePreference(data, out enabled)) return;
-            if (enabled) _voiceOff.Remove(steamId); else _voiceOff.Add(steamId);
+            WireTrafficVoicePreference preference;
+            if (!FactionsWire.TryReadTrafficVoicePreference(data, out preference)) return;
+            if (preference == WireTrafficVoicePreference.Voice) _preference.Remove(steamId);
+            else _preference[steamId] = preference;
             if (UplinkManager.DebugTraffic)
-                _uplink.WriteTraffic("TRAFFIC_VOICE_PREFERENCE steam=" + steamId + " enabled=" + enabled);
+                _uplink.WriteTraffic("TRAFFIC_VOICE_PREFERENCE steam=" + steamId + " preference=" + preference);
         }
 
         /// <summary>Speaks a trespass hail to the one pilot it addresses, in the faction's own voice,

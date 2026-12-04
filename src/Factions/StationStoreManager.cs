@@ -419,12 +419,12 @@ namespace Factions
 
             foreach (KeyValuePair<string, int> prefabPair in counts)
             {
-                long bookValue = _prefabCatalogue != null ? _prefabCatalogue.Cost(prefabPair.Key) : 0;
                 int pcu;
                 _prefabPcuCache.TryGetValue(prefabPair.Key, out pcu);
                 shelf.Add(new NexusShelfShip
                 {
-                    Prefab = prefabPair.Key, Count = prefabPair.Value, Price = Math.Max(1, bookValue), Pcu = pcu,
+                    Prefab = prefabPair.Key, Count = prefabPair.Value,
+                    Price = PlayerShelfReport.ListPrice(_prefabCatalogue, prefabPair.Key), Pcu = pcu,
                 });
             }
             return shelf;
@@ -571,10 +571,12 @@ namespace Factions
                 if (creditsDelta > 0)
                 {
                     _world.Earn(node.OwnerFactionTag, creditsDelta);
+                    RecordSale(node.OwnerFactionTag, SalesChannel.Goods, creditsDelta);
                 }
                 else
                 {
                     _world.Spend(node.OwnerFactionTag, -creditsDelta);
+                    RecordSale(node.OwnerFactionTag, SalesChannel.GoodsBought, -creditsDelta);
                     // Charge the same window the listing was sized against, so a second station
                     // cannot re-promise credits this one has already committed.
                     if (_tuning != null)
@@ -767,7 +769,11 @@ namespace Factions
                 OnPlayerBought(node.Id, kv.Key, (int)Math.Min(kv.Value, int.MaxValue));
                 units += kv.Value;
             }
-            if (credits > 0) _world.Earn(node.OwnerFactionTag, credits);
+            if (credits > 0)
+            {
+                _world.Earn(node.OwnerFactionTag, credits);
+                RecordSale(node.OwnerFactionTag, SalesChannel.Goods, credits);
+            }
 
             Log.Info("DOCK_SUPPLY_SETTLED service=" + service + " node=" + node.Id
                    + " faction=" + node.OwnerFactionTag + " player=" + buyerIdentityId
@@ -949,14 +955,69 @@ namespace Factions
 
         /// <summary>One shelf hull of <paramref name="prefabId"/> sold by <paramref name="factionTag"/>:
         /// off <see cref="SpatialNode.ListedForSale"/> and <see cref="SpatialNode.ShipStock"/> at the
-        /// first owned node listing it. Called by <see cref="StoreShipSaleMarks"/> once per purchase
-        /// SE's spawn confirmed.</summary>
-        internal ShipSaleDecrement OnPlayerBoughtShip(string factionTag, string prefabId)
+        /// first owned node listing it, and <paramref name="credits"/> into the seller's ledger.
+        /// Called by <see cref="StoreShipSaleMarks"/> once per purchase SE's spawn confirmed.
+        ///
+        /// <para><b>The credit is booked here because SE's own is not kept.</b> SE pays the selling
+        /// faction's wallet in its spawn-success delegate, but the wallet is a mirror of the ledger
+        /// (<see cref="LedgerMirror"/>), so the next push for that faction set it back to the ledger
+        /// value and the sale's proceeds vanished. The item path books its wallet delta the same way
+        /// in <see cref="HandleNodeTransaction"/>. <paramref name="credits"/> is SE's own
+        /// <c>totalPrice</c>, friendly discount included; zero books nothing, which is what an agent
+        /// built before the price rode the event sends.</para></summary>
+        internal ShipSaleDecrement OnPlayerBoughtShip(string factionTag, string prefabId, long credits)
         {
             if (_world?.Graph == null || string.IsNullOrEmpty(factionTag)) return new ShipSaleDecrement();
             ShipSaleDecrement d = StoreShipSale.SellListed(_world.Graph.OwnedBy(factionTag), prefabId);
             if (d.Sold) _recordActivity?.Invoke(d.NodeId);
+            if (credits > 0)
+            {
+                _world.Earn(factionTag, credits);
+                RecordSale(factionTag, SalesChannel.Hulls, credits);
+            }
             return d;
+        }
+
+        /// <summary>Notes credits a player faction's store took or paid in its daily sales ledger
+        /// (<see cref="FactionState.Sales"/>). NPC factions keep none: nobody reads one, and it would
+        /// only grow their brain files.</summary>
+        private void RecordSale(string factionTag, SalesChannel channel, long credits)
+        {
+            if (_world == null || _stateLookup == null || credits <= 0 || string.IsNullOrEmpty(factionTag)) return;
+            FactionState st = _stateLookup(factionTag);
+            if (st == null || !st.IsPlayerFaction) return;
+            st.Sales.Record(_world.UtcNow, channel, credits);
+        }
+
+        /// <summary>Whether <paramref name="ownerTag"/>'s faction keeps a player store, by the same
+        /// policy <see cref="HasPlayerStore"/> applies to a node -- for a caller holding only the
+        /// owner the viewer believes in, which may not be the node's owner now. False for no owner:
+        /// the policy answers yes for an empty tag, and an unowned node has no store.</summary>
+        internal bool OwnerKeepsStore(string ownerTag)
+        {
+            return !NeutralFaction.IsClaimable(ownerTag)
+                && FactionStorePolicy.HasPlayerStore(_factionTypes, _tuning, ownerTag);
+        }
+
+        /// <summary>How many goods <paramref name="node"/>'s store sells and buys, and how many hulls
+        /// stand on its shelf -- the rows <see cref="BuildListings"/> and <see cref="ShipShelf"/>
+        /// would write, counted. One node's worth of the market's own pass.</summary>
+        internal void CountListings(SpatialNode node, out int offers, out int orders, out int hulls)
+        {
+            offers = 0; orders = 0; hulls = 0;
+            if (node == null || _world == null || !HasPlayerStore(node)) return;
+            var rows = new List<StationListing>();
+            BuildListings(node, rows);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (string.IsNullOrEmpty(rows[i].InvKey)) continue;
+                if (rows[i].Side == StationListingSide.Offer) offers++;
+                else orders++;
+            }
+            int withheld;
+            List<NexusShelfShip> shelf = ShipShelf(node, out withheld);
+            for (int i = 0; i < shelf.Count; i++)
+                if (shelf[i] != null && shelf[i].Count > 0) hulls += shelf[i].Count;
         }
 
         // ---- helpers ----------------------------------------------------------------------------

@@ -196,27 +196,36 @@ public class AtcComponent : MySessionComponentBase
         }
     }
 
-    private static bool? _preferenceSent;
+    private static WireTrafficVoicePreference? _preferenceSent;
 
-    /// <summary>Tells the server whether this player wants the voice, once per link and again when
-    /// the setting changes: off, the server sends the fleet chat whispers again.
+    /// <summary>Tells the server what this player wants from station traffic, once per link and again
+    /// when it changes: the voice, or the fleet chat whispers the voice replaces, or neither.
     ///
-    /// <para>"Wants" means can hear it: the channel switched on, the voice library loaded and the
-    /// voice volume above zero. Sending the switch alone took the chat whispers away from a player who
-    /// would hear no voice either (FAC-569, audit HUD-6).</para></summary>
+    /// <para>"Wants the voice" means can hear it: the channel switched on, the voice library loaded and
+    /// the voice volume above zero. Sending the switch alone took the chat whispers away from a player
+    /// who would hear no voice either (FAC-569, audit HUD-6). Without the voice, the Radio window's
+    /// Fleet chat switch picks between the whispers and silence (FAC-575, audit HUD-18).</para></summary>
     private static void SendPreference()
     {
         UplinkComponent link = UplinkComponent.Instance;
         if (link == null || !link.HasFeature(WireFeatures.TrafficVoice)) { _preferenceSent = null; return; }
-        bool want = Config.Current.TrafficVoice && AtcLibrary.Ready && Config.Current.VoiceVolume > 0.001f;
+        WireTrafficVoicePreference want = Preference(Config.Current.TrafficVoice, AtcLibrary.Ready,
+                                                     Config.Current.VoiceVolume, Config.Current.FleetChat);
         if (_preferenceSent == want) return;
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId, FactionsWire.WriteTrafficVoicePreference(want), true);
             _preferenceSent = want;
-            if (Config.Current.DebugLogging) Plugin.Log("ATC voice preference sent: " + (want ? "on" : "off"));
+            if (Config.Current.DebugLogging) Plugin.Log("ATC voice preference sent: " + want);
         }
         catch (Exception ex) { Plugin.Log("ATC voice preference not sent: " + ex.Message); }
+    }
+
+    /// <summary>The preference the settings add up to.</summary>
+    internal static WireTrafficVoicePreference Preference(bool voiceOn, bool libraryReady, float volume, bool fleetChat)
+    {
+        if (voiceOn && libraryReady && volume > 0.001f) return WireTrafficVoicePreference.Voice;
+        return fleetChat ? WireTrafficVoicePreference.Whispers : WireTrafficVoicePreference.Silent;
     }
 
     private static string MyFactionTag()

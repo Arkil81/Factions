@@ -164,8 +164,9 @@ public class DockSupplyComponent : MySessionComponentBase
         long litres, credits, balanceAfter;
         string message;
         WireReceiptLine[] receipt;
+        WireSupplyTerms terms;
         if (!FactionsWire.TryReadDockRefuelResult(data, out gas, out ok, out quote, out litres, out credits,
-                out message, out balanceAfter, out receipt))
+                out message, out balanceAfter, out receipt, out terms))
         {
             Plugin.Log("DOCK_REFUEL_RESULT unreadable");
             return;
@@ -183,14 +184,22 @@ public class DockSupplyComponent : MySessionComponentBase
         }
         if (!quote)
         {
-            if (receipt != null && receipt.Length > 0) ReceiptScreen.Open(caption, true, receipt, balanceAfter, message);
+            if (receipt != null && receipt.Length > 0) ReceiptScreen.Open(caption, true, receipt, balanceAfter, message, terms);
             else TerminalShipAssetsComponent.ShowMessage(caption, message);
             return;
         }
 
         // A quote: the player confirms the server's own sentence, and the commit carries its total.
+        // The wallet sentence and the seller's terms follow it, so the cost, who pays it and what is
+        // left are on the dialog before Buy (SVC-16); a server without the terms leaves them out.
         long grid = _refuelGrid;
-        TerminalShipAssetsComponent.ConfirmYesNo(caption, message,
+        var body = new System.Text.StringBuilder(message ?? "");
+        body.Append("\n\n").Append(CostText.WalletLine(credits, terms.Balance));
+        string seller = CostText.SellerLine(terms);
+        if (seller.Length > 0) body.Append(' ').Append(seller);
+        string discount = CostText.DiscountLine(terms, credits);
+        if (discount.Length > 0) body.Append(' ').Append(discount);
+        TerminalShipAssetsComponent.ConfirmYesNo(caption, body.ToString(),
             () => RequestRefuelCommit(grid, gas, credits),
             "Buy " + credits.ToString("N0", CultureInfo.InvariantCulture) + " cr");
     }
@@ -226,14 +235,15 @@ public class DockSupplyComponent : MySessionComponentBase
         string message;
         long balanceAfter;
         WireReceiptLine[] receipt;
-        if (!FactionsWire.TryReadRearmResult(data, out ok, out message, out balanceAfter, out receipt))
+        WireSupplyTerms terms;
+        if (!FactionsWire.TryReadRearmResult(data, out ok, out message, out balanceAfter, out receipt, out terms))
         {
             Plugin.Log("REARM_RESULT unreadable");
             return;
         }
         End(RearmKind);
         if (ok && receipt != null && receipt.Length > 0)
-            ReceiptScreen.Open("REARM", false, receipt, balanceAfter, message);
+            ReceiptScreen.Open("REARM", false, receipt, balanceAfter, message, terms);
         else
             TerminalShipAssetsComponent.ShowMessage(ok ? "REARM" : "REARM REFUSED", message);
     }

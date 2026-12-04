@@ -25,7 +25,7 @@ namespace FactionsUI.Nodes;
 /// through the same <c>FactionRuntime</c> entry point the chat verb reaches, and its answer is what
 /// the status line shows.</para>
 /// </summary>
-internal sealed class StationBuildScreen : MyGuiScreenBase
+internal sealed class StationBuildScreen : FactionsWindow
 {
     /// <summary>Wide enough for the hull table's nine columns; <c>NewDoctrineLineScreen</c> uses the
     /// same width for the same table.</summary>
@@ -51,17 +51,9 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
     private const double AwaitReplySeconds = 15.0;
 
     private StationBuildScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The window this opened from keeps drawing, so the player can see the queue they are
-        // adding to — and so its own watch keeps being re-asserted behind this one.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -118,9 +110,9 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
         AddCaption("Build a ship");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
+        float left = topLeft.X + LeftMargin;
 
-        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.06f, 8,
+        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.04f, 8,
                                 "StationBuild");
         _hulls.SelectionChanged += OnSelectionChanged;
 
@@ -248,8 +240,10 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
             _hint.Text = _hulls.HullCount == 0 ? "" : "Pick a design. Click a column header to sort.";
             return;
         }
+        string bill = Factions.Wire.CostText.BillSummary(prefab.Bill);
         _hint.Text = prefab.CanFlyFromHere
-            ? "Built once. To keep a design built, add a line to your doctrine: K menu > Assets > Fleet."
+            ? (bill.Length > 0 ? bill + ". " : "")
+              + "Built once. To keep a design built, add a line to your doctrine: K menu > Assets > Fleet."
             : "This design cannot fly out of this shipyard. It would be built and then stranded here.";
     }
 
@@ -281,7 +275,8 @@ internal sealed class StationBuildScreen : MyGuiScreenBase
 
         string prefabId = prefab.PrefabId;
         Confirm.Ask("Build a ship",
-            ConfirmText.QueueBody(prefabId, StationLabel(), prefab.BomUnits, prefab.CanFlyFromHere),
+            ConfirmText.QueueBody(prefabId, StationLabel(), prefab.BomUnits, prefab.CanFlyFromHere,
+                prefab.Bill, ItemNames.Describe),
             "Queue", () => Commit(prefabId));
     }
 

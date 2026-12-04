@@ -40,13 +40,13 @@ namespace Factions
         /// <summary>Where a confirmed sale's prefab is written. Null records nothing.</summary>
         internal static CustomPrefabStore Store;
 
-        /// <summary>Takes a confirmed shelf sale off the seller's books (seller tag, prefab). Null
-        /// changes nothing.</summary>
-        internal static Func<string, string, ShipSaleDecrement> ShelfSold;
+        /// <summary>Takes a confirmed shelf sale off the seller's books and books what it paid (seller
+        /// tag, prefab, credits). Null changes nothing.</summary>
+        internal static Func<string, string, long, ShipSaleDecrement> ShelfSold;
 
         /// <summary>On a Nexus agent: the seller's books are the authority's, so the sale goes there
-        /// (seller tag, prefab, buyer identity) instead of <see cref="ShelfSold"/>.</summary>
-        internal static Action<string, string, long> ShelfSoldRemote;
+        /// (seller tag, prefab, buyer identity, credits) instead of <see cref="ShelfSold"/>.</summary>
+        internal static Action<string, string, long, long> ShelfSoldRemote;
 
         internal static bool Bound { get; private set; }
 
@@ -80,7 +80,7 @@ namespace Factions
 
         /// <summary>Notes the purchase. Runs before SE's own checks, so a refused purchase also lands
         /// here — it is simply never confirmed, because no spawn follows it.</summary>
-        private static void OnBuyPrefab(MyStoreItem storeItem, MyPlayer player)
+        private static void OnBuyPrefab(MyStoreItem storeItem, MyPlayer player, long totalPrice)
         {
             try
             {
@@ -92,6 +92,7 @@ namespace Factions
                     PrefabId = storeItem.PrefabName,
                     BuyerIdentityId = StoreTransactionHelpers.IdentityOf(player),
                     ShelfFactionTag = shelfTag,
+                    TotalPrice = totalPrice,
                     AtUtc = DateTime.UtcNow,
                 });
             }
@@ -114,13 +115,15 @@ namespace Factions
                 string books = "";
                 if (sale.ShelfFactionTag != null && ShelfSoldRemote != null)
                 {
-                    ShelfSoldRemote(sale.ShelfFactionTag, prefabName, sale.BuyerIdentityId);
-                    books = " seller=" + sale.ShelfFactionTag + " books=authority";
+                    ShelfSoldRemote(sale.ShelfFactionTag, prefabName, sale.BuyerIdentityId, sale.TotalPrice);
+                    books = " seller=" + sale.ShelfFactionTag + " credits=" + sale.TotalPrice + " books=authority";
                 }
                 else if (sale.ShelfFactionTag != null)
                 {
-                    ShipSaleDecrement d = ShelfSold != null ? ShelfSold(sale.ShelfFactionTag, prefabName) : new ShipSaleDecrement();
-                    books = " seller=" + sale.ShelfFactionTag
+                    ShipSaleDecrement d = ShelfSold != null
+                        ? ShelfSold(sale.ShelfFactionTag, prefabName, sale.TotalPrice)
+                        : new ShipSaleDecrement();
+                    books = " seller=" + sale.ShelfFactionTag + " credits=" + sale.TotalPrice
                           + (d.Sold
                               ? " node=" + d.NodeId + " listed=" + d.ListedBefore + "->" + d.ListedAfter
                                 + " stock=" + d.StockBefore + "->" + d.StockAfter

@@ -41,6 +41,8 @@ internal static class FactionsPageReadout
 
     private static string _selectedTag;
     private static bool _selectedForeign;
+    private static bool _selectedNpc;
+    private static int _drawnViewer = -1;
     private static int _drawnRevision = -1;
     private static DateTime _drawnUtc;
 
@@ -136,6 +138,7 @@ internal static class FactionsPageReadout
         if (!Attached) return;
         _selectedTag = selected != null ? selected.Tag : null;
         _selectedForeign = selected != null && (user == null || user.FactionId != selected.FactionId);
+        _selectedNpc = selected != null && !selected.AcceptHumans;
         Redraw();
     }
 
@@ -152,7 +155,8 @@ internal static class FactionsPageReadout
 
         if (!Attached) return;
         // The truce countdown moves without a snapshot, so the text is refreshed on a slow beat too.
-        if (component.Revision != _drawnRevision || (DateTime.UtcNow - _drawnUtc).TotalSeconds >= 20)
+        if (component.Revision != _drawnRevision || Viewer.Revision != _drawnViewer
+            || (DateTime.UtcNow - _drawnUtc).TotalSeconds >= 20)
             Redraw();
     }
 
@@ -161,11 +165,26 @@ internal static class FactionsPageReadout
         if (!Attached) return;
         DiplomacyComponent component = DiplomacyComponent.Instance;
         _drawnRevision = component != null ? component.Revision : -1;
+        _drawnViewer = Viewer.Revision;
         _drawnUtc = DateTime.UtcNow;
 
         WireDiplomacyRow row;
         bool show = component != null && _selectedForeign && component.HasSnapshot
                     && component.TryGetRow(_selectedTag, out row);
+        // No readout because of who the player is, not because the NPC is unknown: said under the
+        // selected NPC instead of an empty space (FAC-575, audit KM-3).
+        string why = Viewer.FactionBlocked;
+        if (!show && _selectedForeign && _selectedNpc && why != null)
+        {
+            _head.Text = "No diplomacy readout for you (hover for why)";
+            _tail.Text = why;
+            _head.SetToolTip(why);
+            _tail.SetToolTip(why);
+            _head.Visible = true;
+            _tail.Visible = true;
+            _button.Visible = false;
+            return;
+        }
         if (!show)
         {
             _head.Visible = false;

@@ -25,7 +25,7 @@ namespace FactionsUI.Fleet;
 /// <para>The pick-lists are a convenience, not an authorisation: the create request is re-validated
 /// through the same <c>FactionRuntime</c> entry point the chat verb reaches.</para>
 /// </summary>
-internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
+internal sealed class NewDoctrineLineScreen : FactionsWindow
 {
     /// <summary>Wide enough for the hull table's nine columns; <c>StationBuildScreen</c> uses the
     /// same width for the same table.</summary>
@@ -46,16 +46,8 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
     private MyGuiControlButton _create;
 
     private NewDoctrineLineScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The doctrine behind this dialog keeps drawing, so the player can see what they already
-        // have — and so its own subscription keeps being re-asserted behind this one.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -103,11 +95,11 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         AddCaption("New doctrine line");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
+        float left = topLeft.X + LeftMargin;
         var fieldSize = new Vector2(0.10f, 0.04f);
         const float rowStep = 0.055f;
 
-        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.06f, 8,
+        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.04f, 8,
                                 "NewDoctrine");
         _hulls.SelectionChanged += RefreshHint;
 
@@ -133,7 +125,7 @@ internal sealed class NewDoctrineLineScreen : MyGuiScreenBase
         if (doctrine != null && doctrine.Lines.Count == 0)
         {
             var warning = new MyGuiControlMultilineText(
-                new Vector2(left, row + 0.03f), new Vector2(WindowSize.X - 0.06f, 0.08f), null, "Red", 0.65f,
+                new Vector2(left, row + 0.03f), new Vector2(WindowSize.X - 0.04f, 0.08f), null, "Red", 0.65f,
                 MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
             {
                 OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,

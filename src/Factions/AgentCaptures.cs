@@ -366,6 +366,10 @@ namespace Factions
         private void SendInfo(ulong steamId, long entityId, bool station, NexusCaptureResult r, string reason)
         {
             var info = new WireDesignVersionInfo { EntityId = entityId, Station = station, Reason = reason ?? "" };
+            // An agent scan is held to its own cap first, then to the authority's on registration.
+            FactionTuning t = _tuning != null ? _tuning() : null;
+            int local = t == null ? 0 : (station ? t.StationCaptureMaxBlocks : t.ShipCaptureMaxBlocks);
+            info.MaxBlocks = NexusCaptureCaps.Effective(local, r != null ? r.MaxBlocks : 0);
             if (r != null)
             {
                 info.Offered = r.Offered;

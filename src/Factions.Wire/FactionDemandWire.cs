@@ -59,7 +59,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FactionDemandRequest) return false;
@@ -83,8 +83,10 @@ namespace Factions.Wire
                 w.Write(nodeCount);
                 for (int i = 0; i < nodeCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(snapshot.Nodes[i].Id ?? "");
                     w.Write(snapshot.Nodes[i].Name ?? "");
+                    WireFrame.End(w, frame0);
                 }
 
                 int demandCount = snapshot.Demand == null ? 0 : snapshot.Demand.Length;
@@ -92,6 +94,7 @@ namespace Factions.Wire
                 w.Write(demandCount);
                 for (int i = 0; i < demandCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     WireNodeDemand d = snapshot.Demand[i];
                     w.Write(d.Kind ?? "");
                     w.Write(d.AtNodeId ?? "");
@@ -103,6 +106,7 @@ namespace Factions.Wire
                     w.Write(d.Class);
                     w.Write(d.DestinedForSale);
                     w.Write(d.FirstPostedUtcTicks);
+                    WireFrame.End(w, frame1);
                 }
 
                 int endedCount = snapshot.Ended == null ? 0 : snapshot.Ended.Length;
@@ -110,6 +114,7 @@ namespace Factions.Wire
                 w.Write(endedCount);
                 for (int i = 0; i < endedCount; i++)
                 {
+                    int frame2 = WireFrame.Begin(w);
                     WireNodeEndedDemand e = snapshot.Ended[i];
                     w.Write(e.Kind ?? "");
                     w.Write(e.AtNodeId ?? "");
@@ -120,6 +125,7 @@ namespace Factions.Wire
                     w.Write(e.Consumed);
                     w.Write(e.FirstPostedUtcTicks);
                     w.Write(e.EndedUtcTicks);
+                    WireFrame.End(w, frame2);
                 }
 
                 w.Write(snapshot.WindowSeconds);
@@ -135,7 +141,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FactionDemandSnapshot) return false;
@@ -146,8 +152,10 @@ namespace Factions.Wire
                     var nodes = new WireNamedNode[nodeCount];
                     for (int i = 0; i < nodeCount; i++)
                     {
+                        r.Enter();
                         nodes[i].Id = r.ReadString();
                         nodes[i].Name = r.ReadString();
+                        r.Leave();
                     }
                     read.Nodes = nodes;
 
@@ -156,6 +164,7 @@ namespace Factions.Wire
                     var demand = new WireNodeDemand[demandCount];
                     for (int i = 0; i < demandCount; i++)
                     {
+                        r.Enter();
                         demand[i].Kind = r.ReadString();
                         demand[i].AtNodeId = r.ReadString();
                         demand[i].DestNodeId = r.ReadString();
@@ -166,6 +175,7 @@ namespace Factions.Wire
                         demand[i].Class = r.ReadByte();
                         demand[i].DestinedForSale = r.ReadBoolean();
                         demand[i].FirstPostedUtcTicks = r.ReadInt64();
+                        r.Leave();
                     }
                     read.Demand = demand;
 
@@ -174,6 +184,7 @@ namespace Factions.Wire
                     var ended = new WireNodeEndedDemand[endedCount];
                     for (int i = 0; i < endedCount; i++)
                     {
+                        r.Enter();
                         ended[i].Kind = r.ReadString();
                         ended[i].AtNodeId = r.ReadString();
                         ended[i].DestNodeId = r.ReadString();
@@ -183,6 +194,7 @@ namespace Factions.Wire
                         ended[i].Consumed = r.ReadBoolean();
                         ended[i].FirstPostedUtcTicks = r.ReadInt64();
                         ended[i].EndedUtcTicks = r.ReadInt64();
+                        r.Leave();
                     }
                     read.Ended = ended;
 

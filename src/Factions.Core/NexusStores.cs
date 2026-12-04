@@ -7,7 +7,9 @@ namespace Factions.Core
     {
         /// <summary>An item or gas bought from or sold to the store block.</summary>
         Trade = 1,
-        /// <summary>A shelf hull bought and spawned.</summary>
+        /// <summary>A shelf hull bought and spawned: <see cref="NexusStoreEvent.Seller"/> the selling
+        /// faction, <see cref="NexusStoreEvent.Prefab"/> the hull, <see cref="NexusStoreEvent.Credits"/>
+        /// what SE paid the seller (zero from an agent built before it was carried).</summary>
         Ship = 2,
         Salvage = 3,
         Repair = 4,

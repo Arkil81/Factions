@@ -134,6 +134,9 @@ namespace Factions
                         Banned = row.Banned,
                         RepairWaiting = row.RepairWaiting,
                         Repairing = row.Repairing,
+                        BuildNodeId = row.BuildNodeId ?? "",
+                        BuildNodeName = NodeDisplayName(row.BuildNodeId),
+                        BuildYards = row.BuildYards,
                     });
                 }
 
@@ -230,10 +233,10 @@ namespace Factions
                                      + " nodes=" + nodes.Count + " prefabs=" + prefabs.Count);
         }
 
-        /// <summary>Core's row onto the wire row. The same mapping
-        /// <see cref="PlayerNodeDetailManager"/> makes for the Build dialog — one struct, one
-        /// meaning, so a hull reads identically in both dialogs.</summary>
-        private static WireBuildPrefab Describe(BuildPrefabOption option)
+        /// <summary>Core's row onto the wire row, for this window's hull list and the Build dialog
+        /// (<see cref="PlayerNodeDetailManager"/>) both — one struct, one mapping, so a hull reads
+        /// identically in both dialogs.</summary>
+        internal static WireBuildPrefab Describe(BuildPrefabOption option)
         {
             return new WireBuildPrefab
             {
@@ -247,6 +250,7 @@ namespace Factions
                 DrillYieldScore = option.DrillYieldScore,
                 BomUnits = option.BomUnits,
                 CanFlyFromHere = option.CanFlyFromHere,
+                Bill = PlayerNodeDetailManager.ToWireBill(option.Bill),
             };
         }
 

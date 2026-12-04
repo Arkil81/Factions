@@ -18,10 +18,10 @@ namespace FactionsUI.Campaigns;
 /// Same chrome contract as <see cref="Fleet.FleetDoctrineScreen"/>: opened from the Assets tab,
 /// draws over its opener, data from <see cref="CampaignsComponent"/>'s own subscription.
 /// </summary>
-internal sealed class CampaignsScreen : MyGuiScreenBase
+internal sealed class CampaignsScreen : FactionsWindow
 {
     private const int Columns = 5;
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static CampaignsScreen Instance { get; private set; }
 
@@ -32,17 +32,12 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     private MyGuiControlButton _cancel;
     private MyGuiControlButton _showOnMap;
     private int _drawnRevision = -1;
+    private int _drawnViewer = -1;
     private string _selectedFocusId;
 
     private CampaignsScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -89,8 +84,8 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         AddCaption("Campaigns");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -149,7 +144,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: buttonSize,
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Call off this campaign. Only one you placed can be cancelled here.",
+            toolTip: "Call off this campaign. Only one placed by a player of your faction, and only by its leader.",
             text: new StringBuilder("Cancel campaign"),
             textScale: 0.7f,
             onButtonClick: OnCancelClicked)
@@ -173,9 +168,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         };
         Controls.Add(_showOnMap);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -189,7 +182,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         if (component != null)
         {
             component.SetWant(CampaignsComponent.WantWindow, true);
-            if (_drawnRevision != component.Revision) Rebuild(component);
+            if (_drawnRevision != component.Revision || _drawnViewer != Viewer.Revision) Rebuild(component);
             else RefreshDetail(component);
         }
         return base.Draw();
@@ -198,6 +191,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     private void Rebuild(CampaignsComponent component)
     {
         _drawnRevision = component.Revision;
+        _drawnViewer = Viewer.Revision;
         if (!CampaignsComponent.Available)
         {
             WriteUnavailable("This server does not offer campaigns to the client.");
@@ -210,7 +204,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 
@@ -218,7 +212,7 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         for (int i = 0; i < component.Campaigns.Count; i++)
             if (component.Campaigns[i].PlayerIssued) mine++;
         _heading.Text = "[" + component.FactionTag + "]  " + component.Campaigns.Count + " campaign(s), "
-                        + mine + " of " + component.Cap + " you can start in use";
+                        + mine + " of " + component.Cap + " player-placed slots in use";
         RebuildRows(component);
         RefreshButtons();
         RefreshDetail(component);
@@ -285,10 +279,25 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         return string.IsNullOrEmpty(c.RegionKey) ? "-" : "a region of space";
     }
 
+    /// <summary>When it last acted; before the first time, why it has not (the server's hold
+    /// reason), so "not yet" never stands alone when the server knows the cause.</summary>
     private static string LastStrikeColumn(WireCampaign c)
     {
-        if (c.LastDispatchUtcTicks <= 0) return c.CandidateCount == 0 ? "no target" : "not yet";
+        if (c.LastDispatchUtcTicks <= 0)
+        {
+            if (c.Hold == 1) return "no target";
+            if (c.Hold != 0) return "held: " + CampaignText.HoldShort(c.Hold);
+            return c.CandidateCount == 0 ? "no target" : "not yet";
+        }
         return Ago(c.LastDispatchUtcTicks);
+    }
+
+    /// <summary>The price the hold sentence names: a circuit's, or a raid's. A conquest's strike
+    /// may be either price, so it names none.</summary>
+    private static long HoldPrice(WireCampaign c, CampaignsComponent component)
+    {
+        if (c.Kind == 2) return component.Terms.Sent ? component.Terms.DefendCostPerCircuit : 0L;
+        return c.Kind == 0 ? component.RaidCost : 0L;
     }
 
     private static string Ago(long utcTicks)
@@ -366,7 +375,15 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
     private void RefreshButtons()
     {
         WireCampaign? selected = Selected();
-        if (_cancel != null) _cancel.Enabled = selected.HasValue && selected.Value.PlayerIssued;
+        if (_cancel != null)
+        {
+            // A campaign the AI placed is not the player's to call off; one a leader placed is not a
+            // member's (FAC-575, audit KM-11). Each says so on the greyed button.
+            string why = !selected.HasValue ? null
+                : !selected.Value.PlayerIssued ? "Placed by your faction's own planning, not by a player; it cannot be cancelled here."
+                : Viewer.CommandBlocked;
+            DisabledReason.Apply(_cancel, selected.HasValue && selected.Value.PlayerIssued && why == null, why);
+        }
         if (_showOnMap != null)
             _showOnMap.Enabled = selected.HasValue && !string.IsNullOrEmpty(selected.Value.TargetNodeId)
                                  && Map.MapLinks.Available;
@@ -406,7 +423,9 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
                   + "not own, choose Raid or Conquer: your faction's combat ships will be sent against "
                   + "it whenever it can afford a strike. On one of your own, choose Defend: your "
                   + "faction keeps a patrol circuit over it and your nodes near it."
-                : "Select a campaign. Rows marked * are yours to cancel.");
+                : Viewer.MayCommand
+                    ? "Select a campaign. Rows marked * were placed by a player of your faction; a leader can cancel them."
+                    : "Select a campaign. Rows marked * were placed by a player of your faction. " + Viewer.CommandBlocked);
         }
         else
         {
@@ -420,7 +439,12 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         }
         int age = (int)Math.Max(0, (DateTime.UtcNow - component.LastSnapshotUtc).TotalSeconds);
         _status.Text = "Each strike costs: raid " + UiText.Credits(component.RaidCost) + ", conquer "
-                       + UiText.Credits(component.ConquerCost) + "   -   updated " + UiText.Ago(age);
+                       + UiText.Credits(component.ConquerCost)
+                       + (component.Terms.Sent
+                              ? ", circuit " + UiText.Credits(component.Terms.DefendCostPerCircuit)
+                                + "   -   treasury " + UiText.Credits(component.Terms.Treasury)
+                              : "")
+                       + "   -   updated " + UiText.Ago(age);
     }
 
     private void WriteDetail(WireCampaign c, CampaignsComponent component)
@@ -433,6 +457,8 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         AppendLine("Why: " + CauseName(c.Cause));
         AppendLine((c.Kind == 2 ? "Nodes on the patrol circuit: " : "Possible targets: ") + c.CandidateCount);
         AppendLine((c.Kind == 2 ? "Last patrol: " : "Last attempt: ") + LastStrikeColumn(c));
+        string hold = CampaignText.HoldLine(c.Hold, c.Kind == 2, HoldPrice(c, component));
+        if (hold.Length > 0) AppendLine(hold);
         if (OutcomeVerb(c.LastOutcome) != null)
         {
             AppendLine("Outcome: " + OutcomeColumn(c));
@@ -450,7 +476,11 @@ internal sealed class CampaignsScreen : MyGuiScreenBase
         if (c.Kind == 2)
             AppendLine("A defend campaign keeps a patrol circuit over the node at its centre and "
                        + "your nodes near it. A patrol that finds a node under threat stays to "
-                       + "defend it. Each circuit costs the faction's patrol cost.");
+                       + "defend it. Each circuit costs "
+                       + (component.Terms.Sent
+                              ? UiText.Credits(component.Terms.DefendCostPerCircuit)
+                              : "the faction's patrol cost")
+                       + ".");
         else if (c.Kind == 1)
             AppendLine("A conquer campaign raids the target while its owner still holds it firmly, and sends a "
                        + "conquer fleet once the owner's hold is low enough. It ends when the node is taken. Each "

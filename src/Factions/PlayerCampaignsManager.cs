@@ -85,23 +85,39 @@ namespace Factions
 
                 FactionState owner = ViewerFaction(player.IdentityId);
                 List<WireCampaign> wire = Describe(owner);
-                string signature = Signature(owner, wire);
+                WireCampaignTerms terms = Terms(owner);
+                string signature = Signature(owner, wire, terms);
 
                 string sent;
                 if (_sentSignature.TryGetValue(steamId, out sent) && sent == signature) continue;
                 _sentSignature[steamId] = signature;
-                SendSnapshot(steamId, owner, wire);
+                SendSnapshot(steamId, owner, wire, terms);
             }
         }
 
-        private void SendSnapshot(ulong steamId, FactionState owner, List<WireCampaign> wire)
+        /// <summary>The terms every campaign is placed under. The treasury is the live balance, as
+        /// the diplomacy snapshot sends it: a confirm naming the price beside a balance that has since
+        /// moved would be the one number on it the player cannot trust.</summary>
+        private WireCampaignTerms Terms(FactionState owner)
+        {
+            FactionTuning tuning = _runtime.Tuning;
+            return new WireCampaignTerms
+            {
+                Sent = true,
+                Treasury = owner != null ? _runtime.World.GetTreasury(owner.Tag) : 0L,
+                DurationSeconds = tuning != null ? (long)Math.Max(0.0, tuning.PlayerCampaignDuration.TotalSeconds) : 0L,
+                DefendCostPerCircuit = tuning != null ? Math.Max(0L, tuning.PatrolCost) : 0L,
+            };
+        }
+
+        private void SendSnapshot(ulong steamId, FactionState owner, List<WireCampaign> wire, WireCampaignTerms terms)
         {
             FactionTuning tuning = _runtime.Tuning;
             int cap = tuning != null ? tuning.PlayerCampaignCap : 0;
             long raidCost = tuning != null ? tuning.RaidCost : 0;
             long conquerCost = tuning != null ? tuning.ConquerCost : 0;
             _uplink.Send(steamId, FactionsWire.WriteCampaignsSnapshot(
-                owner != null ? owner.Tag : "", cap, raidCost, conquerCost, wire));
+                owner != null ? owner.Tag : "", cap, raidCost, conquerCost, wire, terms));
             if (UplinkManager.DebugTraffic)
                 _uplink.WriteTraffic("CAMPAIGNS_SNAPSHOT steam=" + steamId + " campaigns=" + wire.Count);
         }
@@ -138,6 +154,7 @@ namespace Factions
                     LastOutcomeOpposedDps = (int)objective.LastOutcomeOpposedDps,
                     LastOutcomeHullsLost = objective.LastOutcomeHullsLost,
                     LastOutcomeHullsTotal = objective.LastOutcomeHullsTotal,
+                    Hold = (byte)objective.Hold,
                 });
             }
             // The player's own defensive foci (FAC-309 slice 5), so the map can mark the centre and
@@ -146,9 +163,7 @@ namespace Factions
             foreach (CampaignFocus focus in owner.CampaignFoci)
             {
                 if (focus == null || !focus.PlayerIssued || !CampaignFocusLifecycle.HasDefendRegionObjective(focus)) continue;
-                CampaignObjective objective = null;
-                foreach (CampaignObjective o in focus.Objectives)
-                    if (o != null && o.Kind == CampaignObjectiveKind.DefendRegion) { objective = o; break; }
+                CampaignObjective objective = CampaignFocusLifecycle.DefendObjective(focus);
                 wire.Add(new WireCampaign
                 {
                     FocusId = focus.Id ?? "",
@@ -162,21 +177,25 @@ namespace Factions
                     LastDispatchUtcTicks = objective == null || objective.LastDispatchUtc == DateTime.MinValue ? 0L : objective.LastDispatchUtc.Ticks,
                     CandidateCount = focus.RegionMembers.Count,
                     PlayerIssued = true,
+                    Hold = objective != null ? (byte)objective.Hold : (byte)0,
                 });
             }
             return wire;
         }
 
-        private static string Signature(FactionState owner, List<WireCampaign> wire)
+        private static string Signature(FactionState owner, List<WireCampaign> wire, WireCampaignTerms terms)
         {
             var sb = new StringBuilder();
             sb.Append(owner != null ? owner.Tag : "-");
+            sb.Append('|').Append(terms.Treasury).Append(':').Append(terms.DurationSeconds)
+              .Append(':').Append(terms.DefendCostPerCircuit);
             for (int i = 0; i < wire.Count; i++)
             {
                 WireCampaign c = wire[i];
                 sb.Append('|').Append(c.FocusId).Append(':').Append(c.ExpiresUtcTicks)
                   .Append(':').Append(c.LastDispatchUtcTicks).Append(':').Append(c.CandidateCount)
-                  .Append(':').Append(c.LastOutcome).Append(':').Append(c.LastOutcomeUtcTicks);
+                  .Append(':').Append(c.LastOutcome).Append(':').Append(c.LastOutcomeUtcTicks)
+                  .Append(':').Append(c.Hold);
             }
             return sb.ToString();
         }

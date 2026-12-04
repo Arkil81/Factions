@@ -99,7 +99,10 @@ namespace Factions.Core.Tests
             badVoice[eventAt + 1] = 0;
             Assert.False(FactionsWire.TryReadTrafficCallout(badVoice, out back));
 
-            byte[] truncated = new byte[data.Length - 3];
+            // A payload cut on a field boundary at its end reads as one from an older writer
+            // (FAC-587); a cut through a field is still corruption. This one ends two bytes into
+            // the aim's last float.
+            byte[] truncated = new byte[data.Length - 5 - 2];
             Array.Copy(data, truncated, truncated.Length);
             Assert.False(FactionsWire.TryReadTrafficCallout(truncated, out back));
 
@@ -228,11 +231,33 @@ namespace Factions.Core.Tests
             Assert.Equal(77, back.Reflections); Assert.Equal(3, back.SquelchDb); Assert.Equal(-10, back.LevelDb); Assert.Equal(-45, back.NoiseDb);
             Assert.False(FactionsWire.TryReadTrafficPilotCall(FactionsWire.WriteTrafficCallout(Sample()), out back));
 
-            bool enabled;
-            Assert.True(FactionsWire.TryReadTrafficVoicePreference(FactionsWire.WriteTrafficVoicePreference(false), out enabled));
-            Assert.False(enabled);
-            Assert.True(FactionsWire.TryReadTrafficVoicePreference(FactionsWire.WriteTrafficVoicePreference(true), out enabled));
-            Assert.True(enabled);
+            foreach (WireTrafficVoicePreference sent in new[] { WireTrafficVoicePreference.Whispers,
+                                                               WireTrafficVoicePreference.Voice,
+                                                               WireTrafficVoicePreference.Silent })
+            {
+                WireTrafficVoicePreference read;
+                Assert.True(FactionsWire.TryReadTrafficVoicePreference(FactionsWire.WriteTrafficVoicePreference(sent), out read));
+                Assert.Equal(sent, read);
+            }
+        }
+
+        /// <summary>The two old bool values keep their bytes, so "off" still means the whispers and
+        /// "on" the voice; silence is the new third byte (FAC-575, audit HUD-18).</summary>
+        [Fact]
+        public void VoicePreference_KeepsTheOldBoolBytes()
+        {
+            byte[] whispers = FactionsWire.WriteTrafficVoicePreference(WireTrafficVoicePreference.Whispers);
+            byte[] voice = FactionsWire.WriteTrafficVoicePreference(WireTrafficVoicePreference.Voice);
+            byte[] silent = FactionsWire.WriteTrafficVoicePreference(WireTrafficVoicePreference.Silent);
+            Assert.Equal(0, whispers[whispers.Length - 1]);
+            Assert.Equal(1, voice[voice.Length - 1]);
+            Assert.Equal(2, silent[silent.Length - 1]);
+
+            byte[] unknown = (byte[])silent.Clone();
+            unknown[unknown.Length - 1] = 9;
+            WireTrafficVoicePreference read;
+            Assert.True(FactionsWire.TryReadTrafficVoicePreference(unknown, out read));
+            Assert.Equal(WireTrafficVoicePreference.Voice, read);
         }
 
         [Theory]

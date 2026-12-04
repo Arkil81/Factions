@@ -91,12 +91,14 @@ namespace Factions
                 long treasury = owner != null ? _runtime.World.GetTreasury(owner.Tag) : 0L;
                 string tag = owner != null ? owner.Tag : "";
 
-                byte[] key = FactionsWire.WriteDiplomacySnapshot(tag, leader, giftCost, treasury, 0L, rows);
+                WireDiplomacyTerms terms = Terms(_runtime.Tuning);
+
+                byte[] key = FactionsWire.WriteDiplomacySnapshot(tag, leader, giftCost, treasury, 0L, rows, terms);
                 if (last != null && SameBytes(last, key)) continue;
 
                 _streaming[steamId] = key;
                 _uplink.Send(steamId, FactionsWire.WriteDiplomacySnapshot(
-                    tag, leader, giftCost, treasury, _runtime.World.UtcNow.Ticks, rows));
+                    tag, leader, giftCost, treasury, _runtime.World.UtcNow.Ticks, rows, terms));
                 if (UplinkManager.DebugTraffic)
                     _uplink.WriteTraffic("DIPLOMACY_SNAPSHOT steam=" + steamId + " tag=" + tag
                                          + " rows=" + rows.Count + " leader=" + leader);
@@ -112,6 +114,18 @@ namespace Factions
             foreach (DiplomacyReadoutRow r in PlayerDiplomacy.Readout(owner, _runtime.States, _runtime.Tuning, _runtime.World.UtcNow))
                 rows.Add(ToWire(r));
             return rows;
+        }
+
+        /// <summary>The band thresholds and the gift's lift, from tuning; zeros without one.</summary>
+        internal static WireDiplomacyTerms Terms(FactionTuning t)
+        {
+            if (t == null) return default(WireDiplomacyTerms);
+            return new WireDiplomacyTerms
+            {
+                HostileThreshold = t.HostileRelationThreshold,
+                AllyThreshold = t.AllyRelationThreshold,
+                GiftViewGain = Math.Max(0.0, t.GiftRelationBoost),
+            };
         }
 
         internal static WireDiplomacyRow ToWire(DiplomacyReadoutRow r)
@@ -134,6 +148,8 @@ namespace Factions
                 TheyOffered = r.TheyOffered ?? "",
                 TheyOfferedExpiresTicks = r.TheyOfferedExpiresUtc.HasValue ? r.TheyOfferedExpiresUtc.Value.Ticks : 0L,
                 GiftReadyTicks = r.GiftReadyUtc.HasValue ? r.GiftReadyUtc.Value.Ticks : 0L,
+                TheirEarned = r.TheirEarned,
+                LastHostileActTicks = r.LastHostileActUtc.HasValue ? r.LastHostileActUtc.Value.Ticks : 0L,
             };
         }
 

@@ -44,17 +44,15 @@ namespace Factions.Core
             return Civilian;
         }
 
-        /// <summary>Resolve a style against an optional caller override, preserving the
-        /// <c>bool?</c> contract the player-facing station commands are written to: true asks for
-        /// the pirate look, false asks for the civilian one, null defers to the personality.
-        ///
-        /// <para>A player picking a look is choosing between the two families that have a
-        /// player-facing meaning. The Factorum's is deliberately not among them.</para></summary>
-        public static string Resolve(bool? pirateStyleOverride, string personalityId)
+        /// <summary>The style a faction builds in. An NPC faction's comes from its personality; a
+        /// player faction's from its naming theme, so the look and the names travel together the way
+        /// a personality makes them for NPCs: the Pirate theme builds the pirate family, every other
+        /// theme the civilian one. The Factorum's family is never a player's.</summary>
+        public static string ForFaction(FactionState st)
         {
-            if (pirateStyleOverride.HasValue)
-                return pirateStyleOverride.Value ? Pirate : Civilian;
-            return ForPersonality(personalityId);
+            if (st == null) return Civilian;
+            if (!st.IsPlayerFaction) return ForPersonality(st.PersonalityId);
+            return StationNaming.ThemeOf(st) == StationNaming.Pirate ? Pirate : Civilian;
         }
     }
 }

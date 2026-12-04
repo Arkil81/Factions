@@ -4644,6 +4644,7 @@ namespace Factions.Core
                     if (targeted) allowance[key] -= units;
                     AddNodeInventory(n.Id, key, -units);
                     AddTreasury(factionTag, value);
+                    if (state != null && state.IsPlayerFaction) state.Sales.Record(UtcNow, SalesChannel.Bank, value);
                     remainingExpansionBudget -= value;
                     spendBudget -= value;
                     spent += value;

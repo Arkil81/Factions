@@ -30,11 +30,11 @@ namespace FactionsUI.Nodes;
 /// <para>Its interior offsets are <see cref="StationHoldScreen"/>'s, for the reason that screen
 /// records: these are the ones confirmed in-game.</para>
 /// </summary>
-internal sealed class StationTransferScreen : MyGuiScreenBase
+internal sealed class StationTransferScreen : FactionsWindow
 {
     private const int Columns = 4;
 
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationTransferScreen Instance { get; private set; }
 
@@ -72,17 +72,10 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
     private TransferTarget _resolved;
 
     private StationTransferScreen(long stationId, string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _stationId = stationId;
         _nodeId = nodeId ?? "";
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The store screen or the node window behind this keeps drawing.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -151,8 +144,8 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
         AddCaption("Transfer");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -220,9 +213,7 @@ internal sealed class StationTransferScreen : MyGuiScreenBase
             "Fill the amount with everything of this item the target inventory holds.",
             OnDepositMaxClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;

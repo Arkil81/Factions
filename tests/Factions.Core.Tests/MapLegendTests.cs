@@ -142,6 +142,15 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void Defence_line_says_how_old_a_remembered_reading_is()
+        {
+            Assert.Equal("Defence: light (1/3), 3 h ago",
+                MapText.DefenceLine((byte)WireDefenceBand.Light, hasStation: true, ageSeconds: 10800));
+            Assert.Equal("Defence: light (1/3)",
+                MapText.DefenceLine((byte)WireDefenceBand.Light, hasStation: true, ageSeconds: 0));
+        }
+
+        [Fact]
         public void Fleet_lines_name_the_mission_and_the_destination()
         {
             Assert.Equal("Unidentified contact", MapText.FleetHeadline(false, FleetEngagement.RaidKind, 4));

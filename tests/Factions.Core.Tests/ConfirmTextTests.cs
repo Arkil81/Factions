@@ -154,6 +154,15 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void WithdrawLandedText_promises_no_countdown_for_a_hull_held_here()
+        {
+            const string server = "Laevateinn is in storage at Kor Mine. Pull it to bring it here.";
+            string now = ConfirmText.WithdrawLandedText(server, retrievalStarted: true, immediate: true);
+            Assert.DoesNotContain("countdown", now);
+            Assert.Contains("brought out at this terminal now", now);
+        }
+
+        [Fact]
         public void ScanBody_asks_only_when_the_scan_reaches_further()
         {
             Assert.Null(ConfirmText.ScanBody(false, false, null, null, false, false));
@@ -161,6 +170,31 @@ namespace Factions.Core.Tests
             Assert.Contains("respawns", ConfirmText.ScanBody(true, false, null, null, false, false));
             Assert.Contains("every faction", ConfirmText.ScanBody(false, false, null, null, true, false));
             Assert.Contains("already a design", ConfirmText.ScanBody(false, false, "Fam", null, false, true));
+        }
+
+        [Fact]
+        public void InstallBody_with_a_bill_lists_every_line_have_against_need()
+        {
+            var bill = new[]
+            {
+                new Factions.Wire.WireBillLine { Key = "Comp:SteelPlate", Need = 200, Have = 80 },
+                new Factions.Wire.WireBillLine { Key = "Comp:Motor", Need = 10, Have = 12 },
+            };
+            string body = ConfirmText.InstallBody("Refinery", 0, 3, 5000, 9000, "x", bill, null);
+            Assert.Contains("Steel Plate (component): 80 of 200, 120 short", body);
+            Assert.Contains("Motor (component): 12 of 10, covered", body);
+            Assert.Contains("refused", body);
+            Assert.DoesNotContain("not shown here", body);
+            Assert.Contains("not shown here", ConfirmText.InstallBody("Refinery", 0, 3, 5000, 9000, "x", null, null));
+        }
+
+        [Fact]
+        public void StallConsequence_with_the_allowance_says_how_long_is_left()
+        {
+            string line = ConfirmText.StallConsequence(600, 6600, working: true);
+            Assert.StartsWith("Nothing has landed in it for 10 min. ", line);
+            Assert.Contains("another 1 h 50 min of working time", line);
+            Assert.Contains("off on this server", ConfirmText.StallConsequence(0, -1, working: true));
         }
 
         [Fact]

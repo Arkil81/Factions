@@ -159,13 +159,16 @@ namespace Factions.Core.Tests
         [Fact]
         public void Wire_MapNodeAndNodeDetailCarryTheBand()
         {
-            var node = new WireMapNode { Id = "N1", Tier = (byte)WireIntelTier.Armament, Defence = (byte)WireDefenceBand.Light };
+            var node = new WireMapNode { Id = "N1", Tier = (byte)WireIntelTier.Armament, Defence = (byte)WireDefenceBand.Light,
+                                         DefenceAgeSeconds = 10800 };
             var next = new WireMapNode { Id = "N2", DisplayName = "Broadmoor" };
             List<WireMapNode> nodes;
             List<WireMapFaction> factions;
             Assert.True(FactionsWire.TryReadMapWorld(
                 FactionsWire.WriteMapWorld(new List<WireMapNode> { node, next }, null), out nodes, out factions));
             Assert.Equal((byte)WireDefenceBand.Light, nodes[0].Defence);
+            Assert.Equal(10800, nodes[0].DefenceAgeSeconds);
+            Assert.Equal(0, nodes[1].DefenceAgeSeconds);
             Assert.Equal("Broadmoor", nodes[1].DisplayName);
 
             WireNodeDetail detail;

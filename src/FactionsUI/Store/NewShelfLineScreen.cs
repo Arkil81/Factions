@@ -30,11 +30,11 @@ namespace FactionsUI.Store;
 /// one prefab differently. Every number in it is the server's; the client has no prefab
 /// catalogue.</para>
 /// </summary>
-internal sealed class NewShelfLineScreen : MyGuiScreenBase
+internal sealed class NewShelfLineScreen : FactionsWindow
 {
     /// <summary>Deliberately the doctrine dialog's, which took it from <c>StationBuildScreen</c>:
     /// these interior offsets are the ones confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static NewShelfLineScreen Instance { get; private set; }
 
@@ -46,16 +46,8 @@ internal sealed class NewShelfLineScreen : MyGuiScreenBase
     private bool _subscribedFleet;
 
     private NewShelfLineScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The Store window behind this dialog keeps drawing, so the player can see what they already
-        // sell — and so its own subscription keeps being re-asserted behind this one.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -124,12 +116,12 @@ internal sealed class NewShelfLineScreen : MyGuiScreenBase
         AddCaption("New store line");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
+        float left = topLeft.X + LeftMargin;
         float fieldLeft = left + 0.19f;
         var fieldSize = new Vector2(0.16f, 0.04f);
         const float rowStep = 0.05f;
 
-        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.06f, 8,
+        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.04f, 8,
                                 "NewShelf");
         _hulls.SelectionChanged += RefreshStats;
 

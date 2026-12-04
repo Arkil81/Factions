@@ -45,7 +45,7 @@ namespace FactionsUI.Nodes;
 /// it uses the item; and under them, the demands that ended here recently, and whether they were
 /// met or simply lapsed. Faction-wide demands are not shown here.</para>
 /// </summary>
-internal sealed class NodeDetailScreen : MyGuiScreenBase
+internal sealed class NodeDetailScreen : FactionsWindow
 {
     // The last of each is an empty spacer (EdgeGap): the column before it is right-aligned with
     // no margin, and SE glyphs draw a few pixels past their advance, so without it the scrollbar,
@@ -60,7 +60,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private const int DemandRowsVisible = 5;
     private const int EndedRowsVisible = 4;
     private const float EdgeGap = 0.02f;
-    private const int OverviewRows = 8;
+    private const int OverviewRows = 9;
     /// <summary>Lines the installed list is given above the Ground panel. It is one wrapped,
     /// comma-joined paragraph, so three lines hold every capability there is.</summary>
     private const int InstalledRows = 3;
@@ -85,9 +85,10 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private const float OrePriceRight = InstalledLeft + 0.31f;
     private const float OreWorthRight = Right - 0.005f;
 
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
     private static readonly Vector2 ButtonSize = new Vector2(0.2f, 0.038f);
     private static readonly Vector2 TabSize = new Vector2(0.15f, 0.034f);
+    private static readonly Vector2 NamingButtonSize = new Vector2(0.13f, 0.032f);
 
     private enum Tab { Overview, Stock, Demand, Ships, History }
 
@@ -98,12 +99,12 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     /// <summary>The Services terminal's palette: white labels, a dimmed white for keys, a slate rule
     /// under each section, and its warning red for a row with nothing on offer.</summary>
     private static readonly Vector4 KeyColor = new Vector4(1f, 1f, 1f, 0.6f);
-    private static readonly Vector4 RuleColor = new Color(77, 99, 113).ToVector4();
-    private static readonly Color Warn = new Color(255, 120, 100);
-    private static readonly Color Muted = new Color(150, 160, 170);
+    private static readonly Vector4 RuleColor = Palette.Rule.ToVector4();
+    private static readonly Color Warn = Palette.Attention;
+    private static readonly Color Muted = Palette.Muted;
     /// <summary>The dashboard's produced/consumed pair, so the two views of one history read alike.</summary>
-    private static readonly Color Produced = new Color(46, 204, 113);
-    private static readonly Color Consumed = new Color(231, 76, 60);
+    private static readonly Color Produced = Palette.Good;
+    private static readonly Color Consumed = Palette.UsedUp;
 
     internal static NodeDetailScreen Instance { get; private set; }
 
@@ -152,11 +153,15 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private MyGuiControlButton _develop;
     private MyGuiControlButton _refit;
     private MyGuiControlButton _trade;
+    /// <summary>On the heading row, beside the name it changes: the action bar's eight slots are
+    /// full, and a name is the heading's subject.</summary>
+    private MyGuiControlButton _naming;
     private MyGuiControlButton _transfer;
     private MyGuiControlButton _hold;
     private MyGuiControlButton _recruit;
 
     private int _drawnRevision = -1;
+    private int _drawnViewer = -1;
     private string _drawnShips;
     private string _drawnStock;
     private string _drawnHistory;
@@ -164,16 +169,9 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private string _drawnEnded;
 
     private NodeDetailScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // Left false on purpose: the map behind this window keeps drawing, and so does the terminal.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -243,9 +241,22 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
         Controls.Add(_heading);
         _subtitle = new MyGuiControlLabel(
-            new Vector2(Right, Top + 0.006f), null, "", null, 0.7f, "Blue",
+            new Vector2(Right - NamingButtonSize.X - 0.01f, Top + 0.006f), null, "", null, 0.7f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
         Controls.Add(_subtitle);
+        _naming = new MyGuiControlButton(
+            position: new Vector2(Right - NamingButtonSize.X, Top - 0.002f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: NamingButtonSize,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: NamingTip,
+            text: new StringBuilder("Naming..."),
+            textScale: 0.65f,
+            onButtonClick: b => StationNamingScreen.Open(_nodeId))
+        {
+            Enabled = false,
+        };
+        Controls.Add(_naming);
 
         var rules = new MyGuiControlSeparatorList();
         rules.AddHorizontal(new Vector2(Left, Top + 0.04f), Right - Left, 0f, RuleColor);
@@ -455,31 +466,19 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         _mine = AddActionButton(Slot(1, gap), ActionBarTop, "Orders...", OrdersTip, OnMineClicked);
         // On a claim that has no station yet the same button offers the step before it -- founding
         // one -- rather than sitting greyed out beside the only thing the player can actually do.
-        _develop = AddActionButton(Slot(2, gap), ActionBarTop, "Develop...",
-            "Install a capability at this station, and decide whether Factions works toward it on "
-            + "its own.",
-            OnDevelopClicked);
-        _refit = AddActionButton(Slot(3, gap), ActionBarTop, "Refit...",
-            "Rebuild this station as another design: a vanilla one, or a station you scanned. The "
-            + "components are a bill this station collects, like a ship build.",
+        _develop = AddActionButton(Slot(2, gap), ActionBarTop, "Develop...", DevelopTip, OnDevelopClicked);
+        _refit = AddActionButton(Slot(3, gap), ActionBarTop, "Refit...", RefitTip,
             b => StationRefitScreen.Open(_nodeId));
         // Faction-wide despite sitting on a node: this is where the player is standing when they
         // notice a station is short of something.
-        _trade = AddActionButton(Slot(0, gap), row2, "Trade...",
-            "Let Factions buy what your stations are short of and sell what they have spare, and "
-            + "set what that may spend.",
+        _trade = AddActionButton(Slot(0, gap), row2, "Trade...", TradeTip,
             b => StationTradeScreen.Open(_nodeId));
         // The only way in at a claim with no station: there is no store block to hang a tab off.
-        _transfer = AddActionButton(Slot(1, gap), row2, "Transfer...",
-            "Take goods out of this node's own stock, or put goods into it. You have to be within "
-            + "5 km of the node.",
+        _transfer = AddActionButton(Slot(1, gap), row2, "Transfer...", TransferTip,
             b => StationTransferScreen.OpenForNode(_nodeId));
-        _hold = AddActionButton(Slot(2, gap), row2, "Hold...",
-            "Keep this node's hold up while you are away, and set what upkeep may spend.",
+        _hold = AddActionButton(Slot(2, gap), row2, "Hold...", HoldTip,
             b => StationHoldScreen.Open(_nodeId));
-        _recruit = AddActionButton(Slot(3, gap), row2, "Recruit...",
-            "Recruit workers into this station's Habitat. Workers are recruited on Tellus. They do "
-            + "not yet change what the station produces.",
+        _recruit = AddActionButton(Slot(3, gap), row2, "Recruit...", RecruitTip,
             b => StationRecruitScreen.Open(_nodeId));
 
         Controls.Add(rules);
@@ -496,6 +495,36 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private const string ShipyardTip =
         "This station's shipyard: every build and repair on its queue, what each is short of, and "
         + "the controls to pause it, queue a ship, cancel or reorder.";
+
+    private const string DevelopTip =
+        "Install a capability at this station, and decide whether Factions works toward it on its own.";
+
+    private const string FoundTip =
+        "Plant a real station on this claim, paying its cost from the faction treasury. "
+        + "Capabilities, a store and contracts all need one.";
+
+    private const string RefitTip =
+        "Rebuild this station as another design: a vanilla one, or a station you scanned. The "
+        + "components are a bill this station collects, like a ship build.";
+
+    private const string TradeTip =
+        "Let Factions buy what your stations are short of and sell what they have spare, and "
+        + "set what that may spend.";
+
+    private const string TransferTip =
+        "Take goods out of this node's own stock, or put goods into it. You have to be within "
+        + "5 km of the node.";
+
+    private const string HoldTip =
+        "Keep this node's hold up while you are away, and set what upkeep may spend.";
+
+    private const string NamingTip =
+        "Rename this station, and set where your faction's station names and looks come from and "
+        + "what happens to a station's name when you take it.";
+
+    private const string RecruitTip =
+        "Recruit workers into this station's Habitat. Workers are recruited on Tellus. They do "
+        + "not yet change what the station produces.";
 
     private const string OrdersTip =
         "Standing orders at this station: mine orders (which ore to mine around here) and stock "
@@ -626,7 +655,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             // Retried every frame rather than only on open, matching the map: a window opened
             // before the uplink was granted would otherwise stay blank until it was reopened.
             component.Watch(_nodeId);
-            if (_drawnRevision != component.Revision) Rebuild(component);
+            // The viewer's standing as well: a promotion or a faction change re-gates the buttons.
+            if (_drawnRevision != component.Revision || _drawnViewer != Viewer.Revision) Rebuild(component);
             // Every frame, not only on a new snapshot: a reply has to leave the line when it expires,
             // and the age has to count.
             WriteStatus(component);
@@ -637,6 +667,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private void Rebuild(NodeDetailComponent component)
     {
         _drawnRevision = component.Revision;
+        _drawnViewer = Viewer.Revision;
         _blocked = null;
 
         if (!NodeDetailComponent.Available)
@@ -657,13 +688,13 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             return;
         }
 
-        _heading.Text = HeadingFor(detail);
+        string siegeFlag = SiegeFlag(detail);
+        _heading.Text = siegeFlag.Length == 0 ? HeadingFor(detail) : HeadingFor(detail) + "  -  " + siegeFlag;
         // Below Class the server sends no ore, zone or station at all; the zeros it sends in their
         // place are not "unsurveyed" or "deep space".
         _subtitle.Text = detail.Tier < (byte)WireIntelTier.Class
             ? "Not classified yet - get closer to read what is here"
-            : NodeLabels.Describe(detail.DominantOre, detail.Surveyed,
-                  CapabilityNames(detail), detail.HasStation) + " - " + ZoneLabel(detail.Zone);
+            : Describe(detail) + " - " + ZoneLabel(detail.Zone);
         WriteOverview(detail);
         WriteInstalled(detail);
         WriteGround(detail);
@@ -705,6 +736,8 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         if (_shipsTab != null) _shipsTab.Text = "Ships";
         if (_historyTab != null) _historyTab.Text = "History";
         if (_demandTab != null) _demandTab.Text = "Demand";
+        if (_overviewTab != null) _overviewTab.Text = "Overview";
+        if (_historyNote != null) _historyNote.SetToolTip((string)null);
         ShowTab(_lastTab, false);
         foreach (MyGuiControlButton button in Buttons())
             if (button != null) button.Enabled = false;
@@ -713,7 +746,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
     private MyGuiControlButton[] Buttons()
     {
-        return new[] { _shipyard, _mine, _develop, _refit, _trade, _transfer, _hold, _recruit };
+        return new[] { _shipyard, _mine, _develop, _refit, _trade, _transfer, _hold, _recruit, _naming };
     }
 
     private static string HeadingFor(WireNodeDetail detail)
@@ -728,8 +761,17 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         return detail.HasStation ? name : name + "  (claimed, no station yet)";
     }
 
-    /// <summary>Capability names for the shared label helper. The node window already carries the
-    /// named list, so it never needs the map's bitmask.</summary>
+    /// <summary>The subtitle phrase. The owner's window reads the named list; a foreign station's
+    /// reads the bitmask the server sends above the ownership seam, the same one its map marker is
+    /// drawn from, so the window cannot say less than the marker (STN-9).</summary>
+    private static string Describe(WireNodeDetail detail)
+    {
+        return detail.Owned
+            ? NodeLabels.Describe(detail.DominantOre, detail.Surveyed, CapabilityNames(detail), detail.HasStation)
+            : NodeLabels.Describe(detail.DominantOre, detail.Surveyed, detail.CapabilityMask, detail.HasStation);
+    }
+
+    /// <summary>Capability names for the shared label helper, from the owner's named list.</summary>
     private static string[] CapabilityNames(WireNodeDetail detail)
     {
         WireAssetCapability[] caps = detail.Capabilities;
@@ -752,44 +794,60 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private void WriteOverview(WireNodeDetail detail)
     {
         bool identified = detail.Tier >= (byte)WireIntelTier.Identity;
-        SetRow(0, "Owner", !identified ? "not identified"
+        // Above the owner (STN-1): the first thing a player flying up to a foreign station wants to
+        // know is whether it will trade with them.
+        SetRow(0, "Store", DescribeStore(detail, identified), StoreTip);
+        SetRow(1, "Owner", !identified ? "not identified"
                            : string.IsNullOrEmpty(detail.OwnerTag) ? "unclaimed"
                            : detail.OwnerTag + " (" + RelationLabel(detail.Relation) + ")", UiText.PlaceTip(detail.Id));
-        SetRow(1, "Hold", identified ? Percent(detail.HoldStrength) : "unknown", Assets.AssetsPage.HoldTip);
+        SetRow(2, "Hold", identified ? Percent(detail.HoldStrength) : "unknown", Assets.AssetsPage.HoldTip);
         string zoneTip;
-        SetRow(2, "Safe zone", DescribeZone(detail, out zoneTip), zoneTip);
+        SetRow(3, "Safe zone", DescribeZone(detail, out zoneTip), zoneTip);
 
         if (!detail.Owned)
         {
             // A scan's reading, with its age: what a raid on this node would be sized against as of
             // then. Read only at close range (Armament), so most foreign nodes say so.
-            SetRow(3, "Defence", NodeLabels.Defence(detail.Defence, detail.DefenceAgeSeconds) ?? "not scanned",
+            SetRow(4, "Defence", NodeLabels.Defence(detail.Defence, detail.DefenceAgeSeconds) ?? "not scanned",
                    "Read by a close scan and remembered. A raid meets what is there now.");
-            for (int i = 4; i < OverviewRows; i++) SetRow(i, "", "", null);
+            for (int i = 5; i < OverviewRows; i++) SetRow(i, "", "", null);
             return;
         }
 
-        SetRow(3, "Survey", DescribeSurvey(detail),
+        SetRow(4, "Survey", DescribeSurvey(detail),
                "How much of the ground has been surveyed. Worth, Ore density and the ore mix firm up as it rises.");
         bool surveying = HasOre(detail) && detail.SurveyConfidence < 1.0;
-        SetRow(4, "Worth", Percent(detail.ResourceValue) + Heading(detail.ResourceValue, detail.ResourceValueTarget, surveying),
+        SetRow(5, "Worth", Percent(detail.ResourceValue) + Heading(detail.ResourceValue, detail.ResourceValueTarget, surveying),
                "What this ground is worth to mine: ore density times ore price, against the world's best "
                + "ground at 100%. NPC factions claim and raid valuable ground first.");
-        SetRow(5, "Ore density", Percent(detail.Richness) + Heading(detail.Richness, detail.RichnessTarget, surveying),
+        SetRow(6, "Ore density", Percent(detail.Richness) + Heading(detail.Richness, detail.RichnessTarget, surveying),
                "How much ore is under this ground, whatever its price, against the world's richest ground "
                + "at 100%. Mining here scales with it.");
         if (!detail.HasStation)
-            SetRow(6, "Founding", UiText.Credits(detail.FoundCost) + " (have " + UiText.Credits(detail.FoundHave) + ")",
+            SetRow(7, "Founding", UiText.Credits(detail.FoundCost) + " (have " + UiText.Credits(detail.FoundHave) + ")",
                    "What founding a station on this claim costs, against the faction treasury.");
         else
-            SetRow(6, "Shipyard", ShipyardSummary(detail), null);
+            SetRow(7, "Shipyard", ShipyardSummary(detail), null);
         if (detail.WorkerBeds > 0)
-            SetRow(7, "Workers", detail.Workers + " of " + detail.WorkerBeds + " beds, " + DescribeWorkerSupply(detail),
+            SetRow(8, "Workers", detail.Workers + " of " + detail.WorkerBeds + " beds, " + DescribeWorkerSupply(detail),
                    "People living in this station's Habitat. They eat from its stock, and breathe from it unless "
                    + "the planet's air is breathable here; the ones it cannot keep leave. Workers do not yet "
                    + "change what the station produces.");
         else
-            SetRow(7, "", "", null);
+            SetRow(8, "", "", null);
+    }
+
+    private const string StoreTip =
+        "Whether this station's owner trades with players, and how much it lists. Prices are in the "
+        + "Market window; the counts need a sensor on the station, and an enemy shows none.";
+
+    /// <summary>The Store row: the server's disclosure, worded by the same helper as the map's.</summary>
+    private static string DescribeStore(WireNodeDetail detail, bool identified)
+    {
+        if (!detail.HasStation) return "no station";
+        if (!identified) return "not identified";
+        return NodeLabels.StoreSummary(detail.Store, detail.Relation,
+                                       detail.StoreOffers, detail.StoreOrders, detail.StoreHulls) ?? "unknown";
     }
 
     private static bool HasOre(WireNodeDetail detail)
@@ -970,7 +1028,17 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
     private void WriteInstalled(WireNodeDetail detail)
     {
         _installed.Clear();
-        if (!detail.Owned) return;
+        if (!detail.Owned)
+        {
+            // What the map marker already shows, said in full (STN-9): names only, never levels,
+            // which stay the owner's.
+            if (detail.Tier < (byte)WireIntelTier.Identity)
+                _installed.AppendText("Not identified - get closer to read what is installed.");
+            else
+                _installed.AppendText(NodeLabels.CapabilityList(detail.CapabilityMask)
+                                      ?? (detail.HasStation ? "Nothing installed that can be seen." : "No station."));
+            return;
+        }
         WireAssetCapability[] caps = detail.Capabilities ?? new WireAssetCapability[0];
         if (caps.Length == 0)
         {
@@ -1026,6 +1094,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         _shipsTab.Text = detail.Owned ? "Ships (" + ships + ")" : "Ships";
         _historyTab.Text = detail.Owned ? "History (" + history + ")" : "History";
         _demandTab.Text = detail.Owned ? "Demand (" + demand + ")" : "Demand";
+        if (_overviewTab != null) _overviewTab.Text = SiegeFlag(detail).Length == 0 ? "Overview" : "Overview (!)";
     }
 
     // ---- Demand -------------------------------------------------------------------------------
@@ -1155,9 +1224,13 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
         WireNodeProductionSpan[] spans = detail.Production ?? new WireNodeProductionSpan[0];
         string window = WindowLabel(detail.ProductionWindowSeconds);
-        _historyNote.Text = spans.Length == 0
+        string historyLine = spans.Length == 0
             ? "Nothing refined or built here in the " + window + "."
             : "Refined and built here in the " + window + ", most recent first: + produced, - used up.";
+        string idleTip;
+        string idle = IdleBanksNote(detail, out idleTip);
+        _historyNote.Text = idle.Length == 0 ? historyLine : idle + "   " + historyLine;
+        _historyNote.SetToolTip(idleTip);
 
         var ages = new string[spans.Length];
         var signature = new StringBuilder();
@@ -1334,11 +1407,16 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
     private void RefreshButtons(WireNodeDetail detail)
     {
+        // Every greyed button says why on its tooltip (FAC-571, audit PRD-20; FAC-575, STN-14). A
+        // foreign node first says who the player is, when that is the real obstacle (STN-27).
+        string foreign = detail.Owned ? null : NotOwnedReason();
+        // The purchases are leader-only on the server; a member is told so at the button rather than
+        // by a refusal after the confirm (FAC-575, STN-5). Windows that also show state stay open,
+        // and their sends are refused locally with the same sentence.
+        string leader = detail.Owned ? Viewer.CommandBlocked : null;
         if (_shipyard != null)
         {
-            // The reason rides on the tooltip of the greyed button (FAC-571, audit PRD-20).
-            DisabledReason.Apply(_shipyard, detail.Owned, ShipyardTip,
-                "Only your own faction's stations have a shipyard you can open.");
+            DisabledReason.Apply(_shipyard, detail.Owned, ShipyardTip, foreign);
             int queued = (detail.Builds == null ? 0 : detail.Builds.Length)
                          + (detail.Repairs == null ? 0 : detail.Repairs.Length);
             _shipyard.Text = detail.ShipyardPaused ? "Shipyard (paused)"
@@ -1350,52 +1428,70 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
         if (_develop != null)
         {
             bool founded = detail.HasStation;
-            _develop.Enabled = detail.Owned;
             _develop.Text = founded ? "Develop..." : "Found...";
-            _develop.SetToolTip(founded
-                ? "Install a capability at this station, and decide whether Factions works toward it "
-                  + "on its own."
-                : "Plant a real station on this claim, paying its cost from the faction treasury. "
-                  + "Capabilities, a store and contracts all need one.");
+            DisabledReason.Apply(_develop, detail.Owned && leader == null,
+                founded ? DevelopTip : FoundTip, foreign ?? leader);
         }
         // The standing settings behind these two carry their state on the button, as the shipyard's
         // pause does: whether a node is held or trading is otherwise visible only inside them.
         if (_hold != null)
         {
-            _hold.Enabled = detail.Owned;
+            DisabledReason.Apply(_hold, detail.Owned, HoldTip, foreign);
             _hold.Text = !detail.Owned ? "Hold..." : detail.HoldOptIn ? "Hold (on)" : "Hold (off)";
         }
+        // A pending suggestion shows on the button and nowhere louder: it waits for the player, and
+        // nothing opens on its own.
+        if (_naming != null)
+        {
+            _naming.Text = detail.Owned && !string.IsNullOrEmpty(detail.SuggestedName) ? "Naming (1)" : "Naming...";
+            DisabledReason.Apply(_naming, detail.Owned, NamingTip, foreign);
+        }
         if (_trade != null)
+        {
             _trade.Text = !detail.Owned ? "Trade..." : TradeButtonText(detail.TradeBuyOptIn, detail.TradeSellOptIn);
+            DisabledReason.Apply(_trade, detail.Owned, TradeTip, foreign);
+        }
         // Open on any owned station, priced or not: the Recruit window is where "no Habitat yet"
         // and "nobody to recruit here" are explained, and its own buttons stay greyed until the
         // server quotes a price. Greying this one hid both explanations exactly when they apply.
-        if (_recruit != null) _recruit.Enabled = detail.Owned && detail.HasStation;
-        if (_trade != null) _trade.Enabled = detail.Owned;
+        if (_recruit != null)
+            DisabledReason.Apply(_recruit, detail.Owned && detail.HasStation, RecruitTip,
+                foreign ?? (detail.HasStation ? null : NoStationReason));
         // A founded station as well as ownership: there is nothing to rebuild on a bare claim.
         // Feature-gated too, because a server may withhold the surface that rebuilds a live grid
         // while still granting the window it opens from.
+        UplinkComponent uplink = UplinkComponent.Instance;
+        bool linked = uplink != null && uplink.Linked;
         if (_refit != null)
-            _refit.Enabled = detail.Owned && detail.HasStation && StationRefitComponent.Available;
+            DisabledReason.Apply(_refit, detail.Owned && detail.HasStation && StationRefitComponent.Available,
+                RefitTip,
+                foreign ?? (!detail.HasStation ? NoStationReason : StatusText.NotOffered(linked, "station refits")));
         // Ownership and the feature bit, and deliberately NOT whether anything is mineable within
         // reach: that is the server's own eligibility flag, it arrives with the order pick-list, and
         // a button disabled on a list that has not arrived yet is indistinguishable from a dead one.
         if (_mine != null)
-        {
-            UplinkComponent uplink = UplinkComponent.Instance;
             DisabledReason.Apply(_mine, detail.Owned && StationMineComponent.Available, OrdersTip,
-                !detail.Owned
-                    ? "Only your own faction's stations take standing orders."
-                    : StatusText.NotOffered(uplink != null && uplink.Linked, "standing orders"));
-        }
+                foreign ?? StatusText.NotOffered(linked, "standing orders"));
         // Range as well as ownership: this is the one action on this window that is about where the
         // player is standing rather than about what their faction owns, and the server refuses it
         // from anywhere else.
         if (_transfer != null)
         {
-            _transfer.Enabled = detail.Owned && NodeStockComponent.Available
-                                && NodeStockComponent.InRangeOf(detail.XKm, detail.YKm, detail.ZKm);
+            bool inRange = NodeStockComponent.InRangeOf(detail.XKm, detail.YKm, detail.ZKm);
+            DisabledReason.Apply(_transfer, detail.Owned && NodeStockComponent.Available && inRange, TransferTip,
+                foreign ?? (!NodeStockComponent.Available ? StatusText.NotOffered(linked, "node stock transfers")
+                    : "You have to be within " + NodeStockComponent.TransferRangeKm.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                      + " km of the node to move its stock."));
         }
+    }
+
+    private const string NoStationReason = "There is no station on this claim yet. Found one first.";
+
+    /// <summary>Why a foreign node's buttons are dead: who the player is when that is the obstacle,
+    /// else that the node is somebody else's.</summary>
+    private static string NotOwnedReason()
+    {
+        return Viewer.FactionBlocked ?? "Not your faction's node. Only its owner can act on it.";
     }
 
     internal static string TradeButtonText(bool buy, bool sell)
@@ -1422,9 +1518,66 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
 
     private readonly StatusLine _line = new StatusLine();
 
+    /// <summary>"Not producing: Refinery (no input), Assembler (not wanted) - hover for why", with
+    /// every bank's whole sentence in <paramref name="tooltip"/>. Empty when every installed bank ran
+    /// something on its last pass.</summary>
+    internal static string IdleBanksNote(WireNodeDetail detail, out string tooltip)
+    {
+        tooltip = null;
+        WireNodeIdleBank[] banks = detail.IdleBanks;
+        if (!detail.Owned || banks == null || banks.Length == 0) return "";
+        var heads = new List<string>(banks.Length);
+        var lines = new List<string>(banks.Length);
+        foreach (WireNodeIdleBank bank in banks)
+        {
+            string label = UiText.Capability(bank.Cap);
+            heads.Add(label + " (" + IdleShort(bank.Reason) + ")");
+            lines.Add(CostText.IdleLine(bank, label, string.IsNullOrEmpty(bank.Key) ? null : ItemNames.Describe(bank.Key)));
+        }
+        tooltip = string.Join("\n", lines);
+        return "Not producing: " + string.Join(", ", heads) + " - hover for why.";
+    }
+
+    private static string IdleShort(byte reason)
+    {
+        switch ((WireIdleReason)reason)
+        {
+            case WireIdleReason.Oversupplied: return "stocked up";
+            case WireIdleReason.NoInput: return "no input";
+            default: return "not wanted";
+        }
+    }
+
+    /// <summary>"UNDER SIEGE", "BREACHED", "SAFE ZONE DOWN", or empty: the safe-zone state in the
+    /// words the heading, the Overview tab and the status line carry, so a siege is seen from any
+    /// tab and not only on the Overview's Safe zone row.</summary>
+    internal static string SiegeFlag(WireNodeDetail detail)
+    {
+        switch ((WireZoneState)detail.ZoneState)
+        {
+            case WireZoneState.Besieged: return "UNDER SIEGE";
+            case WireZoneState.Breached:
+            case WireZoneState.Raided: return "BREACHED";
+            case WireZoneState.Down: return "SAFE ZONE DOWN";
+            default: return "";
+        }
+    }
+
     private static string IdleSummary(WireNodeDetail detail)
     {
-        if (!detail.Owned) return "Not your faction's node; its stock, ships and history are not shown";
+        string siege = SiegeFlag(detail);
+        string summary = StockSummary(detail);
+        return siege.Length == 0 ? summary : siege + "   -   " + summary;
+    }
+
+    private static string StockSummary(WireNodeDetail detail)
+    {
+        if (!detail.Owned)
+            return Viewer.FactionBlocked ?? "Not your faction's node; its stock, ships and history are not shown";
+        // A member reads the window but may not change it: said once, where the status rests
+        // (FAC-575, audit STN-5).
+        string member = Viewer.Known && Viewer.Role == WireViewerRole.Member
+            ? ViewerText.ActingAs(Viewer.Role, Viewer.FactionTag) + ".  " : "";
         WireNodeStockItem[] stock = detail.Stock ?? new WireNodeStockItem[0];
         int held = 0, offered = 0;
         for (int i = 0; i < stock.Length; i++)
@@ -1433,7 +1586,7 @@ internal sealed class NodeDetailScreen : MyGuiScreenBase
             held++;
             if (stock[i].ForSale > 0) offered++;
         }
-        return detail.HasStore ? offered + " of " + held + " item(s) for sale" : held + " item(s), no store";
+        return member + (detail.HasStore ? offered + " of " + held + " item(s) for sale" : held + " item(s), no store");
     }
 
     // ---- Actions ------------------------------------------------------------------------------

@@ -74,7 +74,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.CrewOrderRequest) return false;
@@ -110,7 +110,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.CrewOrderResult) return false;

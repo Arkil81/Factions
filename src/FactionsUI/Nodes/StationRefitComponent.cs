@@ -140,6 +140,15 @@ public class StationRefitComponent : MySessionComponentBase
     internal void SendCommand(WireStationRefitCommand command, string prefabId)
     {
         if (!Available || string.IsNullOrEmpty(NodeId)) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         string node = NodeId;
         if (Send(FactionsWire.WriteStationRefitCommandRequest(
                      node, command, prefabId ?? "", 0L, "", ""),

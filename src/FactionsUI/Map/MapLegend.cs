@@ -236,6 +236,10 @@ internal static class MapLegend
     internal const string SiteHeading = "Picture: what is there";
     internal const string DefenceHeading = "Dots over a station: defence";
     internal const string DefenceNote = "none: undefended or not scanned (click it)";
+    /// <summary>The store mark the renderer draws beside a station whose owner trades with players
+    /// (FAC-575, MAP-13). Text rather than art: ASCII draws in any font, and needs no texture.</summary>
+    internal const string StoreMark = "$";
+    internal const string StoreNote = StoreMark + " beside a station: it trades with players";
     internal const string FleetHeading = "Fleet shape: what it is doing";
     internal const string GridWord = "ship or grid";
     internal const string HullHeading = "Marks over a fleet: ships";

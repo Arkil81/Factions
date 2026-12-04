@@ -26,7 +26,7 @@ namespace FactionsUI.Diplomacy;
 /// client holds no copy of the rule to disable against, and the server's refusal is a sentence where
 /// a dead button is silence. The detail block already says what is in the way.</para>
 /// </summary>
-internal sealed class DiplomacyScreen : MyGuiScreenBase
+internal sealed class DiplomacyScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.62f, 0.84f);
 
@@ -52,15 +52,9 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
     private DateTime _drawnUtc;
 
     private DiplomacyScreen(string npcTag)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _npcTag = npcTag;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -114,9 +108,9 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         AddCaption("Diplomacy");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
+        float left = topLeft.X + LeftMargin;
         float width = WindowSize.X - 0.04f;
-        float top = topLeft.Y + 0.09f;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -232,7 +226,7 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("Your faction is not registered with Factions yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 
@@ -247,7 +241,7 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
         long now = component.ServerNowTicks;
         _heading.Text = "[" + component.FactionTag + "] and " + row.NpcTag;
         _detail.Clear();
-        _detail.AppendText(DiplomacyText.Readout(row, component.FactionTag, component.GiftCost, component.Treasury, now));
+        _detail.AppendText(DiplomacyText.Readout(row, component.FactionTag, component.GiftCost, component.Treasury, now, component.Terms));
         RefreshButtons(component, row);
         RebuildOffers(component);
     }
@@ -372,7 +366,8 @@ internal sealed class DiplomacyScreen : MyGuiScreenBase
             ? DiplomacyText.Remaining(row.GiftReadyTicks, component.ServerNowTicks)
             : null;
         Confirm.Ask("Send gift to " + row.NpcTag,
-            ConfirmText.GiftBody(row.NpcTag, component.GiftCost, component.Treasury, cooldown),
+            ConfirmText.GiftBody(row.NpcTag, component.GiftCost, component.Treasury, cooldown,
+                DiplomacyText.GiftGainLine(row, component.Terms)),
             "Send gift", () => Send(WireDiplomacyAct.Gift));
     }
     private void OnPeaceClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Peace); }

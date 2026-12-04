@@ -543,6 +543,10 @@ namespace Factions
                     // anyway. Wrapping would turn a 256-hull convoy into a lone trader.
                     ConvoySize = (byte)(c.ConvoySize < 0 ? 0
                                         : c.ConvoySize > 255 ? 255 : c.ConvoySize),
+                    // Withhold has already cleared it below Identity; the tier test repeats that
+                    // here so a contact graded on another path cannot leak an owner it did not earn.
+                    OwnerTag = c.Kind != ScannerContactKind.Grid && !c.Unclaimed && IntelGrade.ShowsIdentity(c.Tier)
+                        ? c.OwnerTag : null,
                 });
             }
         }

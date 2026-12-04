@@ -33,6 +33,8 @@ namespace Factions.Core.Tests
                 TheyOffered = "Truce",
                 TheyOfferedExpiresTicks = Now.AddMinutes(7).Ticks,
                 GiftReadyTicks = Now.AddMinutes(3).Ticks,
+                TheirEarned = -0.25,
+                LastHostileActTicks = Now.AddMinutes(-130).Ticks,
             };
         }
 
@@ -255,6 +257,63 @@ namespace Factions.Core.Tests
             Assert.EndsWith("The next one can go in 3 min.", DiplomacyText.GiftLine(row, 50000, 80000, Now.Ticks));
             row.Implacable = true;
             Assert.Equal("IMPR cannot be swayed by gifts.", DiplomacyText.GiftLine(row, 50000, 80000, Now.Ticks));
+        }
+
+        [Fact]
+        public void DiplomacySnapshot_RoundTripsTheCauseFieldsAndTheTerms()
+        {
+            var rows = new List<WireDiplomacyRow> { Full(), new WireDiplomacyRow { NpcTag = "SPRT" } };
+            var terms = new WireDiplomacyTerms { HostileThreshold = -0.3, AllyThreshold = 0.5, GiftViewGain = 0.1 };
+            byte[] data = FactionsWire.WriteDiplomacySnapshot("EXP", true, 1, 2, Now.Ticks, rows, terms);
+
+            string tag; bool leader; long cost, treasury, now; List<WireDiplomacyRow> read; WireDiplomacyTerms t;
+            Assert.True(FactionsWire.TryReadDiplomacySnapshot(data, out tag, out leader, out cost, out treasury,
+                out now, out read, out t));
+            Assert.Equal(-0.25, read[0].TheirEarned);
+            Assert.Equal(Now.AddMinutes(-130).Ticks, read[0].LastHostileActTicks);
+            Assert.Equal(0.0, read[1].TheirEarned);
+            Assert.Equal(0L, read[1].LastHostileActTicks);
+            Assert.Equal(-0.3, t.HostileThreshold);
+            Assert.Equal(0.5, t.AllyThreshold);
+            Assert.Equal(0.1, t.GiftViewGain);
+        }
+
+        [Fact]
+        public void CauseLine_NamesTheLedgerAndTheLastBlows()
+        {
+            WireDiplomacyRow row = Full();
+            row.Implacable = false;
+            row.TruceUntilTicks = 0;
+            Assert.Equal("Why: acts between your factions have earned -0.25; your members' own conduct and IMPR's "
+                         + "temperament make up the rest. Last blows exchanged 2 h ago.",
+                DiplomacyText.CauseLine(row, Now.Ticks));
+            row.LastHostileActTicks = 0;
+            Assert.DoesNotContain("blows", DiplomacyText.CauseLine(row, Now.Ticks));
+            row.Implacable = true;
+            Assert.Contains("implacable", DiplomacyText.CauseLine(row, Now.Ticks));
+        }
+
+        [Fact]
+        public void BandsLine_StatesBothThresholds_AndIsEmptyWhenUnsent()
+        {
+            Assert.Equal("Hostile below -0.30, Friendly from +0.50.",
+                DiplomacyText.BandsLine(new WireDiplomacyTerms { HostileThreshold = -0.3, AllyThreshold = 0.5 }));
+            Assert.Equal("", DiplomacyText.BandsLine(default(WireDiplomacyTerms)));
+        }
+
+        [Fact]
+        public void GiftGainLine_ClampsAtTheCeiling_AndNamesABandCrossing()
+        {
+            var terms = new WireDiplomacyTerms { HostileThreshold = -0.3, AllyThreshold = 0.5, GiftViewGain = 0.1 };
+            var row = new WireDiplomacyRow { NpcTag = "IMPR", TheirView = -0.35, TheirBand = WireStanceBand.Hostile };
+            Assert.Equal("It lifts IMPR's view by +0.10 now (to -0.25, Neutral); IMPR's temperament decides how much of it lasts.",
+                DiplomacyText.GiftGainLine(row, terms));
+
+            row.TheirView = 0.95; row.TheirBand = WireStanceBand.Friendly;
+            Assert.Contains("by +0.05 now (to +1.00)", DiplomacyText.GiftGainLine(row, terms));
+
+            row.Implacable = true;
+            Assert.Equal("", DiplomacyText.GiftGainLine(row, terms));
         }
     }
 }

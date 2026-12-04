@@ -91,6 +91,10 @@ namespace Factions
             public MyCubeGrid Grid;
             public List<MyCubeGrid> Ship;
             public Dictionary<string, DockSupplyOffer> Offers;
+            /// <summary>The station's list prices before the friendly discount, by key.</summary>
+            public Dictionary<string, long> ListPrices;
+            /// <summary>The friendly-discount multiplier already in <see cref="Offers"/>; 1.0 for none.</summary>
+            public double Multiplier = 1.0;
         }
 
         private bool TryResolve(ulong steamId, long terminalEntityId, long gridEntityId,
@@ -145,12 +149,16 @@ namespace Factions
                 return false;
             }
 
+            double multiplier = OffersMultiplier(ctx);
+            var listPrices = new Dictionary<string, long>(StringComparer.Ordinal);
             dock = new DockContext
             {
                 Terminal = ctx,
                 Grid = grid,
                 Ship = ship,
-                Offers = OffersFor(ctx),
+                Offers = OffersFor(ctx, multiplier, listPrices),
+                ListPrices = listPrices,
+                Multiplier = multiplier,
             };
             refusal = null;
             return true;
@@ -171,13 +179,15 @@ namespace Factions
         }
 
         /// <summary>The station's offer rows as planner offers: quantities in inventory units, prices
-        /// with the caller's friendly discount.</summary>
-        private Dictionary<string, DockSupplyOffer> OffersFor(TerminalContext ctx)
+        /// with the caller's friendly discount. <paramref name="listPrices"/> receives each row's
+        /// undiscounted price, for the receipt's saving.</summary>
+        private Dictionary<string, DockSupplyOffer> OffersFor(TerminalContext ctx, double multiplier,
+            Dictionary<string, long> listPrices)
         {
-            double multiplier = OffersMultiplier(ctx);
             var offers = new Dictionary<string, DockSupplyOffer>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, StationListing> kv in _store.OffersFor(ctx.Node))
             {
+                listPrices[kv.Key] = kv.Value.UnitPrice;
                 offers[kv.Key] = new DockSupplyOffer
                 {
                     Available = DockSupply.OfferUnits(kv.Key, kv.Value.Quantity),
@@ -213,6 +223,34 @@ namespace Factions
             }
         }
 
+        /// <summary>The seller's terms for one answer: the buyer's balance before any charge, the
+        /// terminal's node and its owner, the friendly discount, and what
+        /// <paramref name="unitsByKey"/> would cost at the list price. Read from the node this shard's
+        /// gate resolved, so an agent fills it from the authority's snapshot.</summary>
+        private static WireSupplyTerms TermsFor(DockContext dock, long balanceBefore, IDictionary<string, long> unitsByKey)
+        {
+            SpatialNode node = dock.Terminal.Node;
+            long list = 0;
+            if (unitsByKey != null)
+            {
+                foreach (KeyValuePair<string, long> kv in unitsByKey)
+                {
+                    long price;
+                    if (kv.Value > 0 && dock.ListPrices.TryGetValue(kv.Key, out price))
+                        list += DockSupply.CreditsFor(kv.Key, kv.Value, price);
+                }
+            }
+            int permille = (int)Math.Round((1.0 - dock.Multiplier) * 1000.0);
+            return new WireSupplyTerms
+            {
+                Balance = balanceBefore,
+                StationName = node != null ? (string.IsNullOrEmpty(node.DisplayName) ? node.Id : node.DisplayName) : "",
+                SellerTag = node != null ? node.OwnerFactionTag ?? "" : "",
+                DiscountPermille = Math.Max(0, Math.Min(1000, permille)),
+                ListCredits = list,
+            };
+        }
+
         private static bool Usable(MyTerminalBlock block, long identityId)
         {
             return block != null && !block.Closed && !block.MarkedForClose && block.IsFunctional
@@ -237,11 +275,12 @@ namespace Factions
             bool ok = false;
             long litres = 0, credits = 0, balanceAfter = 0;
             WireReceiptLine[] receipt = null;
+            WireSupplyTerms terms = WireSupplyTerms.None;
             string message;
             try
             {
                 ok = TryRefuel(steamId, terminalEntityId, gridEntityId, gas, commit, maxCredits,
-                    out litres, out credits, out message, out balanceAfter, out receipt);
+                    out litres, out credits, out message, out balanceAfter, out receipt, out terms);
             }
             catch (Exception ex)
             {
@@ -255,17 +294,18 @@ namespace Factions
                 Log.Info("DOCK_SUPPLY_REFUSED service=refuel gas=" + gas + " player=" + steamId
                        + " grid=" + gridEntityId + " commit=" + commit + " reason=" + message);
             _uplink.Send(steamId, FactionsWire.WriteDockRefuelResult(gas, ok, ok && !commit, litres, credits, UiText.GuiReply(message),
-                balanceAfter, receipt));
+                balanceAfter, receipt, terms));
         }
 
         private bool TryRefuel(ulong steamId, long terminalEntityId, long gridEntityId, WireDockGas gas,
             bool commit, long maxCredits, out long litres, out long credits, out string message,
-            out long balanceAfter, out WireReceiptLine[] receipt)
+            out long balanceAfter, out WireReceiptLine[] receipt, out WireSupplyTerms terms)
         {
             litres = 0;
             credits = 0;
             balanceAfter = 0;
             receipt = null;
+            terms = WireSupplyTerms.None;
             DockContext dock;
             if (!TryResolve(steamId, terminalEntityId, gridEntityId, out dock, out message)) return false;
 
@@ -320,6 +360,7 @@ namespace Factions
             bool fillsAll = plan.Limit == DockSupplyLimit.None;
             litres = plan.TotalUnits;
             credits = plan.Credits;
+            terms = TermsFor(dock, balance, plan.UnitsByKey);
 
             if (!commit)
             {
@@ -606,10 +647,11 @@ namespace Factions
             string message;
             long balanceAfter = 0;
             WireReceiptLine[] receipt = null;
+            WireSupplyTerms terms = WireSupplyTerms.None;
             try
             {
                 ok = TryRearm(steamId, terminalEntityId, gridEntityId, maxCredits, picks, reserves, out message,
-                    out balanceAfter, out receipt);
+                    out balanceAfter, out receipt, out terms);
             }
             catch (Exception ex)
             {
@@ -622,15 +664,16 @@ namespace Factions
             if (!ok)
                 Log.Info("DOCK_SUPPLY_REFUSED service=rearm player=" + steamId + " grid=" + gridEntityId
                        + " reason=" + message);
-            _uplink.Send(steamId, FactionsWire.WriteRearmResult(ok, UiText.GuiReply(message), balanceAfter, receipt));
+            _uplink.Send(steamId, FactionsWire.WriteRearmResult(ok, UiText.GuiReply(message), balanceAfter, receipt, terms));
         }
 
         private bool TryRearm(ulong steamId, long terminalEntityId, long gridEntityId, long maxCredits,
             WireRearmPick[] picks, WireRearmReserve[] reserves, out string message,
-            out long balanceAfter, out WireReceiptLine[] receipt)
+            out long balanceAfter, out WireReceiptLine[] receipt, out WireSupplyTerms terms)
         {
             balanceAfter = 0;
             receipt = null;
+            terms = WireSupplyTerms.None;
             DockContext dock;
             if (!TryResolve(steamId, terminalEntityId, gridEntityId, out dock, out message)) return false;
 
@@ -799,6 +842,7 @@ namespace Factions
             message = text.ToString();
             balanceAfter = ServicesTerminalHelpers.BalanceOf(identityId);
             receipt = lines.ToArray();
+            terms = TermsFor(dock, balance, delivered);
             return true;
         }
 

@@ -128,6 +128,58 @@ internal static class NodeLabels
     };
 
 
+    /// <summary>Every capability in a bitmask, most significant first, as the node window lists
+    /// what is installed on a station its viewer does not own. Null for none.</summary>
+    public static string CapabilityList(ushort mask)
+    {
+        var m = (Capability)mask;
+        var text = new StringBuilder();
+        for (int i = 0; i < BySignificance.Length; i++)
+        {
+            if ((m & BySignificance[i]) == 0) continue;
+            if (text.Length > 0) text.Append(", ");
+            text.Append(Factions.Wire.UiText.Capability(BySignificance[i].ToString()));
+        }
+        return text.Length > 0 ? text.ToString() : null;
+    }
+
+    /// <summary>The map's one-word answer to "does it trade": what the selection panel writes after
+    /// "Store: ". Null when nothing is known (<see cref="Factions.Wire.WireStoreState.Unknown"/>).</summary>
+    public static string StoreShort(byte store)
+    {
+        switch ((Factions.Wire.WireStoreState)store)
+        {
+            case Factions.Wire.WireStoreState.Trades: return "trades with players";
+            case Factions.Wire.WireStoreState.None: return "none, its owner does not trade";
+            default: return null;
+        }
+    }
+
+    /// <summary>
+    /// The node window's store summary: whether the owner trades and, when the server allowed it,
+    /// how much is on offer. Null when nothing is known.
+    ///
+    /// <para>Counts are -1 when withheld, and the reason is said rather than left as a gap: an enemy
+    /// is shown nothing (the market's rule), and a station out of sensor contact has no count
+    /// anyone measured.</para>
+    /// </summary>
+    public static string StoreSummary(byte store, byte relation, int offers, int orders, int hulls)
+    {
+        var state = (Factions.Wire.WireStoreState)store;
+        if (state == Factions.Wire.WireStoreState.None) return "none - its owner does not trade with players";
+        if (state != Factions.Wire.WireStoreState.Trades) return null;
+        if (offers < 0 || orders < 0 || hulls < 0)
+            return relation == (byte)Factions.Wire.WireRelation.Enemy
+                ? "trades - hostile to you, so nothing is shown"
+                : "trades - out of sensor contact, contents unknown";
+        if (offers == 0 && orders == 0 && hulls == 0) return "trades - nothing listed right now";
+        var text = new StringBuilder();
+        text.Append("sells ").Append(offers).Append(offers == 1 ? " good" : " goods");
+        text.Append(", buys ").Append(orders);
+        text.Append(", ").Append(hulls).Append(hulls == 1 ? " hull" : " hulls");
+        return text.ToString();
+    }
+
     /// <summary>The most significant capability in a bitmask, or null for none.</summary>
     private static string DescribeCapabilities(ushort mask)
     {

@@ -517,7 +517,7 @@ namespace Factions.Core
                             // would have nominated anything else never ran for it, so a focus of
                             // any other provenance on such a faction is a leftover, not an order.
                             if (!brainDriven && !focus.PlayerIssued) continue;
-                            if (objective.Candidates.Count == 0) continue;
+                            if (objective.Candidates.Count == 0) { objective.Hold = CampaignHold.NoTarget; continue; }
                             // Tempo: how often ONE campaign may strike. Per objective, so a faction
                             // running two of them fights on two clocks.
                             if (objective.LastDispatchUtc != DateTime.MinValue
@@ -531,7 +531,7 @@ namespace Factions.Core
 
                             SpatialNode target = PickCampaignTarget(st, objective, world, tuning, focus.PlayerIssued,
                                                                     states, log);
-                            if (target == null) continue;
+                            if (target == null) { objective.Hold = CampaignHold.NoTarget; continue; }
 
                             // Soften, then finish: a conquest sends Raid while its best candidate is
                             // still held above the ceiling, and Conquer once one is at or under it.
@@ -591,7 +591,7 @@ namespace Factions.Core
 
                             long cost = kind == ActionKind.Conquer ? tuning.ConquerCost : tuning.RaidCost;
                             long offensiveTreasury = world.GetTreasury(st.Tag);
-                            if (offensiveTreasury < cost) continue;
+                            if (offensiveTreasury < cost) { objective.Hold = CampaignHold.Treasury; continue; }
                             long offensiveSurplus = tuning.RaidWealthFractionPerWindow > 0
                                 ? Economy.SpendableTreasurySurplus(offensiveTreasury, world.GetNetFlow(st.Tag), tuning)
                                 : 0;
@@ -599,7 +599,10 @@ namespace Factions.Core
                                                            tuning.RaidMaxIncomeFractionPerWindow, tuning.RaidBudgetFloor,
                                                            tuning.SpendBudgetWindowSeconds,
                                                            offensiveSurplus, tuning.RaidWealthFractionPerWindow))
+                            {
+                                objective.Hold = CampaignHold.Budget;
                                 continue;
+                            }
 
                             var offensiveIntent = new FactionIntent
                             {
@@ -657,6 +660,9 @@ namespace Factions.Core
                                         return false;
                                     }))
                             {
+                                // A refusal is an outcome of its own (LastOutcome); anything else is
+                                // a squadron that could not be assembled at all.
+                                objective.Hold = refusedByCommit ? CampaignHold.None : CampaignHold.NoShips;
                                 if (refusedByCommit)
                                 {
                                     // The tempo IS stamped, unlike the no-stock abort. That one
@@ -693,6 +699,7 @@ namespace Factions.Core
 
                             world.Spend(st.Tag, cost);
                             _offensiveBudget.Record(st.Tag, world.UtcNow, cost, tuning.SpendBudgetWindowSeconds);
+                            objective.Hold = CampaignHold.None;
                             objective.LastDispatchUtc = world.UtcNow;
                             objective.LastDispatchFleetId = offensiveFleet.FleetId;
                         }
@@ -724,6 +731,8 @@ namespace Factions.Core
                         // can be created yet, so this refuses every focus a player faction carries
                         // today and the seam is already the right shape when one can.
                         if (!brainDriven && !focus.PlayerIssued) continue;
+                        // Where this pass gives up on the circuit, and why (CampaignHold).
+                        CampaignObjective defendObjective = CampaignFocusLifecycle.DefendObjective(focus);
 
                         // Eligible circuit members: what this faction still owns inside the focus
                         // region, minus anything already visited inside the cooldown.
@@ -736,7 +745,8 @@ namespace Factions.Core
                             if (OnCooldown(st.PatrolNodeCooldowns, member.Id, world.UtcNow)) continue;
                             members.Add(member);
                         }
-                        if (members.Count == 0) continue;
+                        // Every member visited inside its cooldown is a circuit flown, not a hold.
+                        if (members.Count == 0) { defendObjective.Hold = CampaignHold.None; continue; }
 
                         // Threat orders, it does not gate: the worst member leads the circuit so a
                         // region that IS hot is answered at its hottest point first, and a region
@@ -751,14 +761,18 @@ namespace Factions.Core
                                 score += bonus;
                             if (score > leadScore) { leadScore = score; lead = members[mi]; }
                         }
-                        if (lead == null) continue;
+                        if (lead == null) { defendObjective.Hold = CampaignHold.NoTarget; continue; }
 
                         // The origin is never the destination. Passing null here is what made 55 of
                         // 121 live dispatches read Nxxx -> Nxxx: the threatened node was its own
                         // nearest source at distance 0 and always won, so the hull flew nowhere.
                         SpatialNode patrolOrigin = FindShipSource(world, tuning, st.Tag, lead.Id, lead.Id, "Patrol");
-                        if (patrolOrigin == null) continue;
-                        if (!ShipPool.HasSuitableForRole(patrolOrigin, "Patrol", world.PrefabCatalogue)) continue;
+                        if (patrolOrigin == null
+                            || !ShipPool.HasSuitableForRole(patrolOrigin, "Patrol", world.PrefabCatalogue))
+                        {
+                            defendObjective.Hold = CampaignHold.NoShips;
+                            continue;
+                        }
 
                         // The rest of the circuit, nearest-neighbour from the lead. The origin drops
                         // out of it -- a leg that ends where the fleet started is a zero-distance
@@ -787,12 +801,15 @@ namespace Factions.Core
                         long patrolSurplus = tuning.PatrolWealthFractionPerWindow > 0
                             ? Economy.SpendableTreasurySurplus(treasury, world.GetNetFlow(st.Tag), tuning)
                             : 0;
-                        if (treasury < tuning.PatrolCost) continue;
+                        if (treasury < tuning.PatrolCost) { defendObjective.Hold = CampaignHold.Treasury; continue; }
                         if (!_patrolBudget.CanSpend(st.Tag, world.UtcNow, st.CentralBankRecentIncome, tuning.PatrolCost,
                                                     tuning.PatrolMaxIncomeFractionPerWindow, tuning.PatrolBudgetFloor,
                                                     tuning.SpendBudgetWindowSeconds,
                                                     patrolSurplus, tuning.PatrolWealthFractionPerWindow))
+                        {
+                            defendObjective.Hold = CampaignHold.Budget;
                             continue;
+                        }
 
                         // Desired convoy size scales with MilitaryPosture the same way Enact's
                         // Raid/Retaliate/Conquer/Guard block does -- minus the MusterFocusTag bonus,
@@ -859,9 +876,11 @@ namespace Factions.Core
                             double circuitFloor = CombatFloorFor(st, world, tuning, out circuitBudget);
                             PostShipDemand(tuning, st.Tag, "Patrol", patrolOrigin.Id, lead.Id, world, log,
                                            circuitFloor, circuitBudget);
+                            defendObjective.Hold = CampaignHold.NoShips;
                             continue;
                         }
 
+                        defendObjective.Hold = CampaignHold.None;
                         world.Spend(st.Tag, tuning.PatrolCost);
                         _patrolBudget.Record(st.Tag, world.UtcNow, tuning.PatrolCost, tuning.SpendBudgetWindowSeconds);
                         // Every stop is claimed, not just the lead: the circuit is covering them all,

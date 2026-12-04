@@ -208,6 +208,17 @@ namespace Factions.Core
             return n;
         }
 
+        /// <summary>The focus's first <see cref="CampaignObjectiveKind.DefendRegion"/> objective, or
+        /// null.</summary>
+        public static CampaignObjective DefendObjective(CampaignFocus focus)
+        {
+            if (focus == null) return null;
+            for (int i = 0; i < focus.Objectives.Count; i++)
+                if (focus.Objectives[i] != null && focus.Objectives[i].Kind == CampaignObjectiveKind.DefendRegion)
+                    return focus.Objectives[i];
+            return null;
+        }
+
         public static bool HasDefendRegionObjective(CampaignFocus focus)
         {
             if (focus == null) return false;

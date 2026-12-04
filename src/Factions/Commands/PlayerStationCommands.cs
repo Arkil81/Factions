@@ -20,7 +20,7 @@ namespace Factions.Commands
     {
         // Node id is resolved from physical position when omitted (via PlayerCommandHelpers), since
         // a Factions node ID isn't shown anywhere in SE's own UI.
-        private const int MaxNameLength = 40;
+        private const int MaxNameLength = StationNaming.MaxNameLength;
 
         [Command("factions station status", "Show your faction's claimed/founded node(s): !factions station status [nodeId]")]
         [Permission(MyPromoteLevel.None)]
@@ -97,7 +97,7 @@ namespace Factions.Commands
             Context.Respond(FactionsPlugin.Instance.Runtime.RenameStationForPlayer(owner, nodeId, newName));
         }
 
-        [Command("factions station found", "Found a station on a claim your faction holds: !factions station found [nodeId] [standard|fortified]")]
+        [Command("factions station found", "Found a station on a claim your faction holds: !factions station found [nodeId] [keep|theme]")]
         [Permission(MyPromoteLevel.None)]
         public void Found(string firstToken = null, string secondToken = null)
         {
@@ -113,16 +113,16 @@ namespace Factions.Commands
                 .OwnedBy(owner.Tag).Where(n => n.StableStationId == 0).ToList();
 
             string nodeId;
-            string style;
+            string naming;
             if (!string.IsNullOrEmpty(firstToken)
                 && ownedUnfounded.Any(n => string.Equals(n.Id, firstToken, StringComparison.OrdinalIgnoreCase)))
             {
                 nodeId = firstToken;
-                style = secondToken;
+                naming = secondToken;
             }
             else
             {
-                style = firstToken;
+                naming = firstToken;
                 SpatialNode nearby;
                 string resolveError;
                 if (!PlayerCommandHelpers.TryResolveNearestOwnedNode(Context, ownedUnfounded, out nearby, out resolveError))
@@ -133,15 +133,55 @@ namespace Factions.Commands
                 nodeId = nearby.Id;
             }
 
-            bool isPirate = string.Equals(style, "fortified", StringComparison.OrdinalIgnoreCase);
-            if (!isPirate && !string.IsNullOrEmpty(style)
-                && !string.Equals(style, "standard", StringComparison.OrdinalIgnoreCase))
+            // keep: the node's current name; theme: a name from the faction's theme; neither: the
+            // faction's rename policy decides.
+            bool? keepName = null;
+            if (string.Equals(naming, "keep", StringComparison.OrdinalIgnoreCase)) keepName = true;
+            else if (string.Equals(naming, "theme", StringComparison.OrdinalIgnoreCase)) keepName = false;
+            else if (!string.IsNullOrEmpty(naming))
             {
-                Context.Respond("Usage: !factions station found [nodeId] [standard|fortified]");
+                Context.Respond("Usage: !factions station found [nodeId] [keep|theme]");
                 return;
             }
 
-            Context.Respond(FactionsPlugin.Instance.Runtime.FoundStationForPlayer(owner, nodeId, isPirate));
+            Context.Respond(FactionsPlugin.Instance.Runtime.FoundStationForPlayer(owner, nodeId, keepName));
+        }
+
+        [Command("factions station naming", "Your faction's station names: !factions station naming theme <Military|Miner|Trader|Builder|Pirate> | policy <ask|always|keep>")]
+        [Permission(MyPromoteLevel.None)]
+        public void Naming(string what = null, string value = null)
+        {
+            FactionState owner;
+            string error;
+            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
+
+            if (string.IsNullOrEmpty(what))
+            {
+                Context.Respond("[" + owner.Tag + "] names its stations from the " + StationNaming.ThemeOf(owner)
+                    + " theme; rename on acquisition: " + owner.RenamePolicy.ToString().ToLowerInvariant() + ".");
+                return;
+            }
+            if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
+
+            if (string.Equals(what, "theme", StringComparison.OrdinalIgnoreCase))
+            {
+                Context.Respond(FactionsPlugin.Instance.Runtime.SetNamingThemeForPlayer(owner, value));
+                return;
+            }
+            if (string.Equals(what, "policy", StringComparison.OrdinalIgnoreCase))
+            {
+                string v = (value ?? "").Trim().ToLowerInvariant();
+                StationRenamePolicy? policy = v == "ask" ? StationRenamePolicy.Ask
+                    : v == "always" ? StationRenamePolicy.Always
+                    : v == "keep" ? (StationRenamePolicy?)StationRenamePolicy.Keep : null;
+                if (policy.HasValue)
+                {
+                    Context.Respond(FactionsPlugin.Instance.Runtime.SetRenamePolicyForPlayer(owner, policy.Value));
+                    return;
+                }
+            }
+            Context.Respond("Usage: !factions station naming theme <" + string.Join("|", StationNaming.Themes)
+                + "> | policy <ask|always|keep>");
         }
 
         [Command("factions station develop", "Install a capability, toggle auto-investment, or rank its install: !factions station develop [nodeId] <capability> | <capability> reserve | <capability> priority <n> | <nodeId> <capability> <level> (admin)")]

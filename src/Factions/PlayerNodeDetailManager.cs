@@ -193,6 +193,11 @@ namespace Factions
             // and a defender reading this window during a raid is who needs it most.
             DescribeZone(node, ref detail);
 
+            // Above the seam too: what stands there and whether its owner trades, on the map's
+            // Identity gate, so a foreign station's window says what its marker already says.
+            detail.CapabilityMask = identified ? NodeDisplay.CapabilityMask(node) : (ushort)0;
+            DescribeStore(node, belief, tier, ref detail);
+
             // Everything past here is the node's own register, so it is gated on who holds it
             // *now* -- never on the belief above. A faction that has lost a node still remembers it
             // as theirs, and answering that memory with the new owner's stock and queues would hand
@@ -220,7 +225,7 @@ namespace Factions
             detail.Stock = DescribeStock(node, detail.HasStore ? store.OffersFor(node) : null);
             DescribeWorkers(node, ref detail);
             BuildSupply.EstateView estate = BuildSupply.EstateView.For(_runtime.World, owner, node);
-            detail.Builds = DescribeBuilds(node, estate);
+            detail.Builds = DescribeBuilds(node, estate, _runtime.World.Tuning);
             detail.Repairs = DescribeRepairs(node, estate);
             detail.RepairHulls = node.DamagedHulls.Count;
             detail.Ships = DescribeShips(node);
@@ -232,6 +237,10 @@ namespace Factions
             // Only for a founded station: nothing can be installed into a bare claim, so the whole
             // menu would be nine rows of the same refusal the window already says in its heading.
             if (founded) detail.Develop = DescribeDevelopOptions(owner, node);
+            detail.Treasury = _runtime.World.GetTreasury(owner.Tag);
+            double window = _runtime.World.Tuning.SpendBudgetWindowSeconds;
+            detail.BudgetWindowSeconds = window <= 0 ? 0 : window >= int.MaxValue ? int.MaxValue : (int)window;
+            detail.IdleBanks = DescribeIdleBanks(owner, node);
 
             // Hold upkeep. Offered on any owned node, founded or not: hold decays on a bare claim
             // too, and losing one costs the same territory.
@@ -247,6 +256,11 @@ namespace Factions
                 (byte)((owner.ReinforceIncomeFractionOverride.HasValue ? 1 : 0)
                      | (owner.ReinforceWealthFractionOverride.HasValue ? 2 : 0)
                      | (owner.ReinforceBudgetFloorOverride.HasValue ? 4 : 0));
+
+            // Naming. The theme and policy are faction-wide; the suggestion is this station's.
+            detail.NamingTheme = StationNaming.ThemeOf(owner);
+            detail.RenamePolicy = (byte)owner.RenamePolicy;
+            detail.SuggestedName = StationNaming.PendingSuggestion(node, owner.Tag) ?? "";
 
             // Trade. Faction-wide, like the develop reservation and the budget knobs above, and
             // carried here because the station window is where the player is standing.
@@ -271,6 +285,38 @@ namespace Factions
                 detail.TradeHasHull = OperationsManager.OwnsSuitableHull(_runtime.World, owner, ActionKind.Trade);
             }
             return detail;
+        }
+
+        /// <summary>Whether this station's owner trades with players, and -- when the viewer may be
+        /// told -- how many goods it sells and buys and how many hulls stand on its shelf. The rule
+        /// is <see cref="StoreDisclosure"/>'s, shared with the map marker. The counts are one node's
+        /// worth of the market's own listing pass, run only for a viewer allowed to see them.</summary>
+        private void DescribeStore(SpatialNode node, NodeBelief belief, IntelTier tier, ref WireNodeDetail detail)
+        {
+            detail.StoreOffers = -1;
+            detail.StoreOrders = -1;
+            detail.StoreHulls = -1;
+            StationStoreManager store = _store != null ? _store() : null;
+            if (store == null) return;
+
+            // The owner the viewer believes in: a stale belief names the faction it remembers, and
+            // whether that faction trades is what the viewer has learned.
+            StoreState state = StoreDisclosure.Of(tier, node.StableStationId != 0, store.OwnerKeepsStore(belief.OwnerTag));
+            detail.Store = (byte)state;
+            var relation = (WireRelation)detail.Relation;
+            // Own only while the belief still names the node's real owner: the counts are read off
+            // the node as it stands, and a faction that lost it must not read the new owner's.
+            bool own = relation == WireRelation.Own
+                && string.Equals(belief.OwnerTag, node.OwnerFactionTag, StringComparison.OrdinalIgnoreCase);
+            if (!StoreDisclosure.ShowsListingCounts(state, own,
+                                                    relation == WireRelation.Enemy, belief.IsLive))
+                return;
+
+            int offers, orders, hulls;
+            store.CountListings(node, out offers, out orders, out hulls);
+            detail.StoreOffers = offers;
+            detail.StoreOrders = orders;
+            detail.StoreHulls = hulls;
         }
 
         /// <summary>What founding a station on this claim would cost and what is stopping it, run
@@ -330,6 +376,40 @@ namespace Factions
                     // The raw rank the player set, not InstallRankFor's tuning-adjusted effective
                     // one: the window shows back what SetInstallPriorityForPlayer wrote.
                     Priority = owner.InstallRankFor(option.Capability),
+                    Bill = ToWireBill(option.Bill),
+                });
+            }
+            return rows.Count == 0 ? null : rows.ToArray();
+        }
+
+        internal static WireBillLine[] ToWireBill(List<DevelopBillLine> bill)
+        {
+            if (bill == null || bill.Count == 0) return null;
+            var lines = new WireBillLine[bill.Count];
+            for (int i = 0; i < bill.Count; i++)
+                lines[i] = new WireBillLine { Key = bill[i].Key, Need = bill[i].Need, Have = bill[i].Have };
+            return lines;
+        }
+
+        /// <summary>The banks installed here that ran nothing on their last production pass, and
+        /// why. A reading for a capability no longer installed is stale and dropped.</summary>
+        private WireNodeIdleBank[] DescribeIdleBanks(FactionState owner, SpatialNode node)
+        {
+            List<ProductionManager.BankIdleReading> idle = _runtime.IdleBanksFor(owner.Tag, node.Id);
+            if (idle.Count == 0) return null;
+            DateTime now = _runtime.World.UtcNow;
+            var rows = new List<WireNodeIdleBank>(idle.Count);
+            foreach (ProductionManager.BankIdleReading r in idle)
+            {
+                int level;
+                if (!node.Capabilities.TryGetValue(r.Capability, out level) || level < 1) continue;
+                double seconds = (now - r.SinceUtc).TotalSeconds;
+                rows.Add(new WireNodeIdleBank
+                {
+                    Cap = r.Capability.ToString(),
+                    Reason = (byte)r.Reason,
+                    Key = r.ShortKey ?? "",
+                    IdleSeconds = seconds <= 0 ? 0 : seconds >= int.MaxValue ? int.MaxValue : (int)seconds,
                 });
             }
             return rows.Count == 0 ? null : rows.ToArray();
@@ -438,7 +518,7 @@ namespace Factions
         /// <para>The per-component BOM rides along, because a summed total says how far a build has
         /// got and never why it stopped. <see cref="BuildSupply"/> answers that in Core, off one
         /// pass over the estate for the whole queue rather than one per entry.</para></summary>
-        private static WireNodeBuild[] DescribeBuilds(SpatialNode node, BuildSupply.EstateView estate)
+        private static WireNodeBuild[] DescribeBuilds(SpatialNode node, BuildSupply.EstateView estate, FactionTuning tuning)
         {
             if (node.BuildQueue.Count == 0) return null;
             List<BuildQueueEntry> ordered = node.OrderedBuildQueue();
@@ -467,6 +547,7 @@ namespace Factions
                     WaitingBehind = WaitingBehindOf(node, e),
                     Bom = DescribeBom(node, e, estate),
                     ReservedInputs = DescribeReservedInputs(e),
+                    AbandonInSeconds = ShipyardManager.SecondsToAbandon(e, tuning),
                 };
             }
             return rows;
@@ -737,21 +818,7 @@ namespace Factions
             if (owner != null && _runtime != null && _runtime.World != null)
             {
                 foreach (BuildPrefabOption option in _runtime.BuildOptionsForPlayer(owner, nodeId))
-                {
-                    prefabs.Add(new WireBuildPrefab
-                    {
-                        PrefabId = option.PrefabId ?? "",
-                        Label = option.Label ?? "",
-                        Roles = option.Roles.ToArray(),
-                        CargoLiters = option.CargoLiters,
-                        Dps = option.Dps,
-                        GridSize = option.GridSize ?? "",
-                        Propulsion = option.Propulsion ?? "",
-                        DrillYieldScore = option.DrillYieldScore,
-                        BomUnits = option.BomUnits,
-                        CanFlyFromHere = option.CanFlyFromHere,
-                    });
-                }
+                    prefabs.Add(PlayerFleetDoctrineManager.Describe(option));
             }
 
             _uplink.Send(steamId, FactionsWire.WriteBuildOptions(
@@ -875,12 +942,22 @@ namespace Factions
                 case WireNodeCommand.Recruit:
                     return _runtime.RecruitWorkersForPlayer(owner, nodeId, value);
                 case WireNodeCommand.Found:
-                    // Anything but the one word that means fortified is standard: a style is a look,
-                    // and a typo must not spend the faction's money on the wrong one or refuse a
-                    // purchase the player has already confirmed.
-                    return _runtime.FoundStationForPlayer(
-                        owner, nodeId,
-                        string.Equals(target, "fortified", StringComparison.OrdinalIgnoreCase));
+                    // Anything but the two naming words leaves the name to the faction's policy: a
+                    // typo must not refuse a purchase the player has already confirmed.
+                    return _runtime.FoundStationForPlayer(owner, nodeId,
+                        string.Equals(target, "keep", StringComparison.OrdinalIgnoreCase) ? true
+                        : string.Equals(target, "theme", StringComparison.OrdinalIgnoreCase) ? (bool?)false
+                        : null);
+                case WireNodeCommand.NamingTheme:
+                    return _runtime.SetNamingThemeForPlayer(owner, target);
+                case WireNodeCommand.RenamePolicy:
+                    if (value < (int)WireRenamePolicy.Ask || value > (int)WireRenamePolicy.Keep)
+                        return "Pick ask, always or keep.";
+                    return _runtime.SetRenamePolicyForPlayer(owner, StationNaming.PolicyFromOrdinal(value));
+                case WireNodeCommand.Rename:
+                    return _runtime.RenameStationForPlayer(owner, nodeId, target);
+                case WireNodeCommand.NameSuggestion:
+                    return _runtime.ResolveSuggestedNameForPlayer(owner, nodeId, value != 0);
                 default:
                     return null;
             }

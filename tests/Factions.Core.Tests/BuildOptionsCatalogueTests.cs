@@ -322,6 +322,43 @@ namespace Factions.Core.Tests
             Assert.Equal(1240, Row(rows, "Hauler").BomUnits);
         }
 
+        /// <summary>PRD-6: with a faction, each row carries its BOM line by line against what that
+        /// faction holds unreserved across its stations, so the Queue confirm can show what is short.
+        /// Without one, as the Sim and every older caller passes, the bill is empty.</summary>
+        [Fact]
+        public void Bill_IsTheBomAgainstTheFactionsUnreservedStock_OnlyWhenAFactionIsNamed()
+        {
+            var catalogue = new Catalogue().Hauler("Hauler", 42_000);
+            // The registry carries bare component subtypes; the BOM keys them as inventory keys.
+            Recipes recipes = new Recipes().Add("Hauler",
+                new KeyValuePair<string, long>("SteelPlate", 1000),
+                new KeyValuePair<string, long>("Construction", 240));
+            WorldModel world = MakeWorld(catalogue, recipes, gravity: 0.0);
+            SpatialNode yard = AddYard(world);
+            yard.Inventory["Comp:SteelPlate"] = 600;
+            yard.ReservedInventory["Comp:SteelPlate"] = 300;
+            SpatialNode other = world.Graph.Add(new Vec3(50, 0, 0), 1.0, "N2");
+            other.OwnerFactionTag = "EXP";
+            other.Inventory["Comp:Construction"] = 500;
+            SpatialNode foreign = world.Graph.Add(new Vec3(90, 0, 0), 1.0, "N3");
+            foreign.OwnerFactionTag = "THEM";
+            foreign.Inventory["Comp:SteelPlate"] = 5000;
+
+            BuildPrefabOption row = Row(BuildOptionsCatalogue.Assemble(
+                world, world.Tuning, yard, Candidates("Trade", "Hauler"), "EXP"), "Hauler");
+
+            Assert.Equal(2, row.Bill.Count);
+            Assert.Equal("Comp:Construction", row.Bill[0].Key);
+            Assert.Equal(240L, row.Bill[0].Need);
+            Assert.Equal(500L, row.Bill[0].Have);
+            Assert.Equal("Comp:SteelPlate", row.Bill[1].Key);
+            Assert.Equal(1000L, row.Bill[1].Need);
+            Assert.Equal(600L, row.Bill[1].Have);   // reserved stock and another faction's are not counted
+
+            Assert.Empty(Row(BuildOptionsCatalogue.Assemble(
+                world, world.Tuning, yard, Candidates("Trade", "Hauler")), "Hauler").Bill);
+        }
+
         [Fact]
         public void AHullWithNoRecipe_IsNotOffered()
         {

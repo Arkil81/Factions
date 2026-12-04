@@ -55,6 +55,10 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
     /// a real stored grid. Cleared on close so a stale screen's proxy is never used.</summary>
     private IMyGridStorageProxy _proxy;
 
+    /// <summary>The quoted countdown of the row the pending withdrawal asked for; zero means the
+    /// hull is held at this station and the server retrieves it at once.</summary>
+    private long _withdrawRetrievalSeconds;
+
     private MyServicesTerminalViewModel _viewModel;
 
     /// <summary>Server's verdict for this terminal. False means show nothing at all.</summary>
@@ -62,6 +66,10 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
 
     internal bool HasSnapshot { get; private set; }
     internal string NodeName { get; private set; }
+
+    /// <summary>The server's reason when it refused this terminal, or null. Shown on the greyed
+    /// buttons rather than only in the client log (FAC-575, audit SVC-1).</summary>
+    internal string Refusal { get; private set; }
 
     /// <summary>Synthetic rows by their deterministic id, in arrival order. The dictionary is the
     /// recognition test — a selected row is ours because it is in here, not because its guid looks
@@ -195,7 +203,10 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         if (!Available || TerminalEntityId == 0) return;
         if (Send(FactionsWire.WriteShipWithdrawRequest(TerminalEntityId, row.NodeId ?? "", row.PrefabId ?? ""),
                 "ship withdraw request"))
+        {
+            _withdrawRetrievalSeconds = row.RetrievalSeconds;
             Begin(PullKind);
+        }
     }
 
     internal void RequestSend(long gridEntityId)
@@ -252,6 +263,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         _rowOrder.Clear();
         MayUse = mayUse;
         NodeName = nodeName;
+        Refusal = !mayUse && !string.IsNullOrEmpty(message) ? message : null;
         HasSnapshot = true;
 
         if (mayUse && rows != null)
@@ -325,7 +337,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         }
 
         // The server's sentence tells the player to pull the hull; the retrieval above already has.
-        ShowMessage(ok ? "WITHDRAW" : "WITHDRAW REFUSED", ok ? ConfirmText.WithdrawLandedText(message, retrievalStarted) : message);
+        ShowMessage(ok ? "WITHDRAW" : "WITHDRAW REFUSED", ok ? ConfirmText.WithdrawLandedText(message, retrievalStarted, _withdrawRetrievalSeconds <= 0) : message);
         RefreshStoredGrids(requestVanillaList: true);
         RequestSnapshot();
     }
@@ -449,7 +461,7 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
             Owner = OwnerText(row),
             Id = id,
             OwnershipChangeAllowed = false,
-            OwnershipTooltip = "A faction ship asset. Its sharing follows the node that holds it.",
+            OwnershipTooltip = "A faction ship. Its sharing follows the node that holds it.",
         };
 
         var kinds = new ObservableCollection<OwnershipKindItemModel>();
@@ -485,6 +497,8 @@ public class TerminalShipAssetsComponent : MySessionComponentBase
         if (!string.IsNullOrEmpty(tag)) sb.Append('[').Append(tag).Append("] - ");
         sb.Append(string.IsNullOrEmpty(row.NodeName) ? (row.NodeId ?? "?") : row.NodeName);
         sb.Append(" - ").Append(row.DistanceKm.ToString("0.#", CultureInfo.InvariantCulture)).Append(" km");
+        // The countdown this terminal's retrieval would run, so rows can be compared before Pull (SVC-7).
+        sb.Append(" - ").Append(Factions.Wire.CostText.RetrievalCell(row.RetrievalSeconds));
         return sb.ToString();
     }
 

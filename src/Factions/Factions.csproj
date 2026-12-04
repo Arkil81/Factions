@@ -34,6 +34,7 @@
 
     <Reference Include="Sandbox.Common"><HintPath>$(SERefDir)\Sandbox.Common.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Sandbox.Game"><HintPath>$(SERefDir)\Sandbox.Game.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Sandbox.RenderDirect"><HintPath>$(SERefDir)\Sandbox.RenderDirect.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="SpaceEngineers.Game"><HintPath>$(SERefDir)\SpaceEngineers.Game.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="SpaceEngineers.ObjectBuilders"><HintPath>$(SERefDir)\SpaceEngineers.ObjectBuilders.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="VRage"><HintPath>$(SERefDir)\VRage.dll</HintPath><Private>false</Private></Reference>

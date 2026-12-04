@@ -77,6 +77,9 @@ namespace Factions.Wire
         /// <summary>"range" or "damage" while a running restore is paused; empty otherwise.</summary>
         public string PauseReason;
         public WireRestoreLine[] Lines;
+        /// <summary>The player's wallet, which a restore or registration is charged to, when the
+        /// server answered; -1 when not sent (protocol 65). Written after the lines.</summary>
+        public long Balance = -1;
     }
 
     public static partial class FactionsWire
@@ -100,7 +103,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RestoreQuoteRequest) return false;
@@ -146,6 +149,7 @@ namespace Factions.Wire
                 w.Write(n);
                 for (int i = 0; i < n; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireRestoreLine l = q.Lines[i];
                     w.Write(l.Name ?? "");
                     w.Write(l.Need);
@@ -155,7 +159,9 @@ namespace Factions.Wire
                     w.Write(l.FromBank);
                     w.Write(l.BankCredits);
                     w.Write(l.Short);
+                    WireFrame.End(w, frame0);
                 }
+                w.Write(q.Balance);
                 return ms.ToArray();
             }
         }
@@ -168,7 +174,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RestoreQuote) return false;
@@ -196,11 +202,14 @@ namespace Factions.Wire
                     q.Paid = r.ReadInt64();
                     q.PauseReason = r.ReadString();
                     int n = r.ReadInt32();
-                    // Eight fields, the shortest line is 57 bytes: a count past that is not a quote.
-                    if (n < 0 || n > (ms.Length - ms.Position) / 57) return false;
+                    // Each line is a framed record of at least its length byte: a count past the
+                    // bytes left is not a quote. Not the full line width, which an older peer's
+                    // shorter lines would fail.
+                    if (n < 0 || n > ms.Length - ms.Position) return false;
                     var lines = new WireRestoreLine[n];
                     for (int i = 0; i < n; i++)
                     {
+                        r.Enter();
                         lines[i].Name = r.ReadString();
                         lines[i].Need = r.ReadInt64();
                         lines[i].FromShip = r.ReadInt64();
@@ -209,8 +218,10 @@ namespace Factions.Wire
                         lines[i].FromBank = r.ReadInt64();
                         lines[i].BankCredits = r.ReadInt64();
                         lines[i].Short = r.ReadInt64();
+                        r.Leave();
                     }
                     q.Lines = lines;
+                    q.Balance = r.ReadInt64();
                     quote = q;
                     return true;
                 }
@@ -249,7 +260,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RestoreRequest) return false;
@@ -296,7 +307,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RestoreResult) return false;

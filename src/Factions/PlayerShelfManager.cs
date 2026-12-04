@@ -92,6 +92,7 @@ namespace Factions
         {
             var lines = new List<WireShelfLine>();
             var census = new List<WireShelfCensusRow>();
+            var sales = new List<WireSalesDay>();
             bool stockingOff = false;
 
             if (owner != null)
@@ -112,6 +113,7 @@ namespace Factions
                         Building = row.Building,
                         Role = row.Role ?? "",
                         BlockedReason = row.BlockedReason ?? "",
+                        UnitPrice = row.UnitPrice,
                     });
                 }
 
@@ -122,16 +124,28 @@ namespace Factions
                         PrefabId = row.PrefabId ?? "",
                         OnSale = row.OnSale,
                         Unlined = row.Unlined,
+                        UnitPrice = row.UnitPrice,
                     });
                 }
+
+                foreach (SalesDay day in owner.Sales.Days)
+                    sales.Add(new WireSalesDay
+                    {
+                        Day = day.Day, Hulls = day.Hulls, Goods = day.Goods,
+                        GoodsBought = day.GoodsBought, Bank = day.Bank,
+                    });
             }
 
             int cap = _runtime.Tuning != null ? _runtime.Tuning.PlayerShelfCap : 0;
+            // The day the ledger is counted against comes from the server's clock, so "today" in the
+            // window is the same day the ledger booked into.
+            int today = SalesLedger.DayOf(_runtime.World.UtcNow);
             _uplink.Send(steamId, FactionsWire.WritePlayerShelfSnapshot(
-                owner != null ? owner.Tag : "", cap, stockingOff, lines, census));
+                owner != null ? owner.Tag : "", cap, stockingOff, lines, census, today, sales));
             if (UplinkManager.DebugTraffic)
                 _uplink.WriteTraffic("SHELF_SNAPSHOT steam=" + steamId + " lines=" + lines.Count
-                                     + " census=" + census.Count + " off=" + stockingOff);
+                                     + " census=" + census.Count + " off=" + stockingOff
+                                     + " salesDays=" + sales.Count);
         }
 
         // ---- Commands -------------------------------------------------------------------------

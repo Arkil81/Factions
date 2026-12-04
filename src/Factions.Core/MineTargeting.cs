@@ -329,6 +329,18 @@ namespace Factions.Core
     /// testable and reusable regardless of which node the weights end up applied to.</summary>
     public static class OreWeightSpec
     {
+        /// <summary>The ore name a <see cref="TryParse"/> token uses for yield key
+        /// <paramref name="key"/> ("Ore:Iron" is written "Iron"), or null for a key a token cannot
+        /// name. The inverse of the key <see cref="TryParse"/> builds, so a pick-list offering these
+        /// names offers only what the parser will accept back.</summary>
+        public static string TokenName(string key)
+        {
+            const string prefix = "Ore:";
+            if (string.IsNullOrEmpty(key) || !key.StartsWith(prefix, StringComparison.Ordinal)) return null;
+            string name = key.Substring(prefix.Length);
+            return name.Length == 0 || name.IndexOf(':') >= 0 || name.IndexOf(',') >= 0 ? null : name;
+        }
+
         /// <summary>Attempts to parse <paramref name="spec"/>. Each comma-separated token must be
         /// <c>oreName:percentage</c> with a positive numeric percentage; <paramref name="weights"/> is
         /// keyed by the token's ore name prefixed "Ore:" (matching <see cref="NodeYieldEntry.SubTypeId"/>'s

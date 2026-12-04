@@ -60,6 +60,14 @@ namespace Factions.Core
         public DateTime? TheyOfferedExpiresUtc;
         /// <summary>When the next gift to this NPC may go, or null when one may go now.</summary>
         public DateTime? GiftReadyUtc;
+        /// <summary>The NPC's conduct ledger toward the player faction
+        /// (<see cref="FactionState.EarnedLedgerTo"/>): what the acts between the two factions have
+        /// earned, 0 when nothing has. The view is this plus the members' own record, weighed by the
+        /// NPC's temperament, so it is the part of the cause a leader's acts move.</summary>
+        public double TheirEarned;
+        /// <summary>When the two last exchanged blows (<see cref="FactionState.LastHostileActUtc"/>
+        /// on the NPC's side), or null for never.</summary>
+        public DateTime? LastHostileActUtc;
     }
 
     /// <summary>The outcome of one leader act. <see cref="LogLine"/> is null when nothing changed
@@ -475,6 +483,10 @@ namespace Factions.Core
             DateTime next;
             if (player.TradeDestCooldowns.TryGetValue(npc.Tag, out next) && nowUtc < next)
                 row.GiftReadyUtc = next;
+
+            row.TheirEarned = npc.EarnedLedgerTo(player.Tag);
+            DateTime blows;
+            if (npc.LastHostileActUtc.TryGetValue(player.Tag, out blows)) row.LastHostileActUtc = blows;
             return row;
         }
 

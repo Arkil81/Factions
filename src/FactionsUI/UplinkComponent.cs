@@ -88,6 +88,7 @@ public class UplinkComponent : MySessionComponentBase
         {
             MyAPIGateway.Multiplayer.RegisterSecureMessageHandler(FactionsWire.ChannelId, OnMessage);
             _registered = true;
+            Viewer.Register();
         }
         catch (Exception ex)
         {
@@ -105,6 +106,7 @@ public class UplinkComponent : MySessionComponentBase
         }
         Linked = false;
         _welcomed = false;
+        Viewer.Clear();
         Instance = null;
     }
 
@@ -167,6 +169,7 @@ public class UplinkComponent : MySessionComponentBase
         Linked = false;
         Features = WireFeatures.None;
         ServerVersion = null;
+        Viewer.Clear();
         _watch.Reset();
         Plugin.Log("UPLINK_RESET reason=" + reason + (wasLinked ? " (was linked)" : ""));
     }
@@ -205,9 +208,11 @@ public class UplinkComponent : MySessionComponentBase
                 }
                 Linked = true;
                 ServerVersion = serverVersion;
-                Features = features;
+                // A server one protocol apart may grant a feature whose payload changed meaning
+                // between the two; this side does not use it.
+                Features = features & ~FactionsWire.WithheldFeatures(protocolVersion);
                 _watch.Granted();
-                Plugin.Log("UPLINK_GRANTED server=" + serverVersion + " features=" + features);
+                Plugin.Log("UPLINK_GRANTED server=" + serverVersion + " protocol=" + protocolVersion + " features=" + Features);
                 Welcome();
                 return;
             }

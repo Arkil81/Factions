@@ -169,9 +169,10 @@ namespace Factions.Core.Tests
         public void RearmResult_FromAServerWithoutReceipts_ReadsWithAnEmptyReceipt()
         {
             // The first artifact to carry this kind ended the payload at the message. Its shape is
-            // the current one minus the tail: an 8-byte balance and a 4-byte zero count.
+            // the current one minus both tails: the receipt's 8-byte balance and 4-byte zero count,
+            // and the empty terms tail (8 + 1 + 1 + 4 + 8 bytes).
             byte[] current = FactionsWire.WriteRearmResult(true, "Loaded.");
-            byte[] legacy = new byte[current.Length - 12];
+            byte[] legacy = new byte[current.Length - 12 - TermsTailBytesWhenEmpty];
             System.Array.Copy(current, legacy, legacy.Length);
 
             bool ok;
@@ -199,6 +200,105 @@ namespace Factions.Core.Tests
             Assert.Equal(777L, balance);
             Assert.Single(read);
             Assert.Equal(40000L, read[0].Loaded);
+        }
+
+        /// <summary>The empty terms tail: Int64 balance, two one-byte empty strings, Int32 discount,
+        /// Int64 list total.</summary>
+        private const int TermsTailBytesWhenEmpty = 8 + 1 + 1 + 4 + 8;
+
+        private static WireSupplyTerms SampleTerms()
+        {
+            return new WireSupplyTerms
+            {
+                Balance = 1500000, StationName = "Ashfall Yard", SellerTag = "ABC", DiscountPermille = 75, ListCredits = 216,
+            };
+        }
+
+        [Fact]
+        public void DockRefuelResult_TermsRoundTrip()
+        {
+            byte[] data = FactionsWire.WriteDockRefuelResult(WireDockGas.Oxygen, true, true, 40000, 200, "Fill?",
+                0, null, SampleTerms());
+
+            WireDockGas gas;
+            bool ok, quote;
+            long litres, credits, balance;
+            string message;
+            WireReceiptLine[] read;
+            WireSupplyTerms terms;
+            Assert.True(FactionsWire.TryReadDockRefuelResult(data, out gas, out ok, out quote, out litres, out credits,
+                out message, out balance, out read, out terms));
+            Assert.Equal(WireDockGas.Oxygen, gas);
+            Assert.True(quote);
+            Assert.Equal(200L, credits);
+            Assert.Equal(1500000L, terms.Balance);
+            Assert.Equal("Ashfall Yard", terms.StationName);
+            Assert.Equal("ABC", terms.SellerTag);
+            Assert.Equal(75, terms.DiscountPermille);
+            Assert.Equal(216L, terms.ListCredits);
+        }
+
+        [Fact]
+        public void RearmResult_TermsRoundTrip()
+        {
+            var lines = new[] { new WireReceiptLine { Key = "Missile200mm", Name = "Rocket", Loaded = 2, UnitPrice = 100, Credits = 200 } };
+            byte[] data = FactionsWire.WriteRearmResult(true, "Loaded.", 900, lines, SampleTerms());
+
+            bool ok;
+            string message;
+            long balance;
+            WireReceiptLine[] read;
+            WireSupplyTerms terms;
+            Assert.True(FactionsWire.TryReadRearmResult(data, out ok, out message, out balance, out read, out terms));
+            Assert.Equal(900L, balance);
+            Assert.Single(read);
+            Assert.Equal("ABC", terms.SellerTag);
+            Assert.Equal(75, terms.DiscountPermille);
+            Assert.Equal(1500000L, terms.Balance);
+        }
+
+        [Fact]
+        public void Results_WithoutTheTermsTail_ReadAsUnknownTerms()
+        {
+            // A server that predates the terms ends both results at the receipt.
+            byte[] rearm = FactionsWire.WriteRearmResult(true, "Loaded.", 900, null);
+            byte[] legacyRearm = new byte[rearm.Length - TermsTailBytesWhenEmpty];
+            System.Array.Copy(rearm, legacyRearm, legacyRearm.Length);
+            bool ok;
+            string message;
+            long balance;
+            WireReceiptLine[] read;
+            WireSupplyTerms terms;
+            Assert.True(FactionsWire.TryReadRearmResult(legacyRearm, out ok, out message, out balance, out read, out terms));
+            Assert.Equal(900L, balance);
+            Assert.Equal(-1L, terms.Balance);
+            Assert.Equal("", terms.SellerTag);
+            Assert.Equal(0, terms.DiscountPermille);
+
+            byte[] refuel = FactionsWire.WriteDockRefuelResult(WireDockGas.Hydrogen, true, true, 1, 2, "q", 0, null);
+            byte[] legacyRefuel = new byte[refuel.Length - TermsTailBytesWhenEmpty];
+            System.Array.Copy(refuel, legacyRefuel, legacyRefuel.Length);
+            WireDockGas gas;
+            bool quote;
+            long litres, credits;
+            Assert.True(FactionsWire.TryReadDockRefuelResult(legacyRefuel, out gas, out ok, out quote, out litres,
+                out credits, out message, out balance, out read, out terms));
+            Assert.Equal(-1L, terms.Balance);
+            Assert.Equal("", terms.StationName);
+        }
+
+        [Fact]
+        public void Terms_WithADiscountOutOfRange_AreRefused()
+        {
+            WireSupplyTerms bad = SampleTerms();
+            bad.DiscountPermille = 1001;
+            byte[] data = FactionsWire.WriteRearmResult(true, "Loaded.", 900, null, bad);
+            bool ok;
+            string message;
+            long balance;
+            WireReceiptLine[] read;
+            WireSupplyTerms terms;
+            Assert.False(FactionsWire.TryReadRearmResult(data, out ok, out message, out balance, out read, out terms));
         }
 
         [Fact]

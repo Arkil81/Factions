@@ -994,6 +994,14 @@ namespace Factions.Core
         /// <summary>Human-readable grid name for E### nodes, populated at scan time and backfilled on reboot.
         /// Null for N### brain-generated nodes and for unspawned economy stations.</summary>
         public string DisplayName;
+        /// <summary>The name the owner's naming theme proposed when this station changed hands under a
+        /// rename policy of <see cref="StationRenamePolicy.Ask"/>; the station kept
+        /// <see cref="DisplayName"/>. Null when nothing is pending.</summary>
+        public string SuggestedName;
+        /// <summary>The faction <see cref="SuggestedName"/> was proposed for. A suggestion is
+        /// meaningful only while that faction still owns the node, so every ownership change voids it
+        /// without each transfer path having to clear it.</summary>
+        public string SuggestedNameTag;
 
         /// <summary>Canonical spawn position (km, world-space). Equal to <see cref="Position"/> for
         /// E### nodes. Never drifts across despawn/respawn cycles. Exposed as a named field so
@@ -2509,6 +2517,16 @@ namespace Factions.Core
         /// manager gate and a partner list.</para></summary>
         public bool TradeSellOptIn;
 
+        /// <summary>The station-name catalogue bucket a player faction draws from, one of
+        /// <see cref="StationNaming.Themes"/>. Null means Military, the bucket a faction with no
+        /// personality has always drawn from. Also sets the station look: see
+        /// <see cref="StationStyle.ForFaction"/>. Ignored for NPC factions, whose personality decides.</summary>
+        public string NamingTheme;
+
+        /// <summary>What happens to a station's name when this player faction acquires it. NPC
+        /// factions always rename.</summary>
+        public StationRenamePolicy RenamePolicy;
+
         /// <summary>Per-faction overrides for the three trade spend knobs; null means "use the
         /// world's tuning". The trade counterpart of
         /// <see cref="ReinforceIncomeFractionOverride"/> and friends, and null carries the same
@@ -2716,6 +2734,12 @@ namespace Factions.Core
         /// <para>Bounded by <see cref="FactionTuning.PlayerShelfCap"/> and persisted in
         /// <c>BrainDoc.Shelf</c>, omitted when empty.</para></summary>
         public readonly List<ShelfLine> Shelf = new List<ShelfLine>();
+
+        /// <summary>What this faction's stores and the central bank paid into its treasury, per UTC
+        /// day, for the last <see cref="SalesLedger.MaxDays"/> days (FAC-575, STO-2). Recorded for
+        /// player factions only, beside the ledger call it describes. Persisted in
+        /// <c>BrainDoc.Sales</c>, omitted when empty.</summary>
+        public readonly SalesLedger Sales = new SalesLedger();
 
         /// <summary>Design family → how many of its hulls may be in refit at once
         /// (<see cref="HullRefit"/>). Player-set; a family with no entry is never refit.</summary>
@@ -3315,6 +3339,34 @@ namespace Factions.Core
         /// survive a restart, and an objective that forgot which one it sent would take a loss as
         /// having no outcome at all.</para></summary>
         public string LastDispatchFleetId;
+
+        /// <summary>Why the last pass that was due to act under this objective did not, or
+        /// <see cref="CampaignHold.None"/> when it acted (or nothing was due). Stamped by
+        /// <c>FleetManager</c> where it gives up on the objective for that pass, and cleared where it
+        /// dispatches or refuses, so a campaign that reads "not yet" forever can say whether it lacks
+        /// ships, money or budget.
+        ///
+        /// <para><b>Not persisted</b>, like <see cref="Candidates"/>: it is a reading of the last
+        /// pass, and the first pass after a load stamps it again.</para></summary>
+        public CampaignHold Hold;
+    }
+
+    /// <summary>Why a campaign objective that was due to act did not, on the last pass that tried.
+    /// Ordinals cross the wire as <c>WireCampaign.Hold</c>.</summary>
+    public enum CampaignHold : byte
+    {
+        /// <summary>It acted, or nothing was due.</summary>
+        None = 0,
+        /// <summary>No candidate it may strike right now (none ranked, all recently refused or out of
+        /// reach), or, for a defend circuit, none of its stations is due a visit.</summary>
+        NoTarget = 1,
+        /// <summary>The treasury holds less than one strike or circuit costs.</summary>
+        Treasury = 2,
+        /// <summary>The treasury could pay, but the faction's spend budget for strikes or patrols in
+        /// the current window is used up.</summary>
+        Budget = 3,
+        /// <summary>No station could field a ship fit for the job.</summary>
+        NoShips = 4,
     }
 
     /// <summary>What became of a campaign objective's last attempt. Ordinals cross the wire as

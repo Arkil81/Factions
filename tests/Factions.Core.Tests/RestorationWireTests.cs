@@ -25,7 +25,7 @@ namespace Factions.Core.Tests
                 Message = "paused", Source = "matched:Laevateinn", Score = 0.912,
                 Welds = 219, Places = 3, Blocked = 1, Extra = 4, Unreachable = 2,
                 Credits = 1700, Seconds = 42, Placed = 5, Welded = 17, Skipped = 1, Total = 222, Paid = 900,
-                PauseReason = "range",
+                PauseReason = "range", Balance = 48250,
                 Lines = new[]
                 {
                     new WireRestoreLine { Name = "SteelPlate", Need = 20, FromShip = 7, FromNode = 5, NodeCredits = 500, FromBank = 8, BankCredits = 1200 },
@@ -54,6 +54,16 @@ namespace Factions.Core.Tests
             Assert.Equal(2, q.Lines.Length);
             Assert.Equal(1200, q.Lines[0].BankCredits);
             Assert.Equal(2, q.Lines[1].Short);
+            Assert.Equal(48250L, q.Balance);
+        }
+
+        [Fact]
+        public void A_quote_without_a_balance_reads_it_as_unknown()
+        {
+            WireRestoreQuote q;
+            Assert.True(FactionsWire.TryReadRestoreQuote(
+                FactionsWire.WriteRestoreQuote(new WireRestoreQuote { TerminalEntityId = 1, GridEntityId = 2 }), out q));
+            Assert.Equal(-1L, q.Balance);
         }
 
         [Fact]

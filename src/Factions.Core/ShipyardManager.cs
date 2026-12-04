@@ -90,6 +90,18 @@ namespace Factions.Core
             return hours > 0.0 ? hours * 3600.0 : double.PositiveInfinity;
         }
 
+        /// <summary>Serviced seconds without progress <paramref name="e"/> has left before the stall
+        /// rule abandons it, or -1 when stall abandonment is disabled. The clock only runs while the
+        /// entry holds a working slot at an unpaused yard, so for a waiting entry this is the whole
+        /// allowance it will get once it starts.</summary>
+        public static double SecondsToAbandon(BuildQueueEntry e, FactionTuning t)
+        {
+            double limit = StallLimitSeconds(t);
+            if (double.IsPositiveInfinity(limit)) return -1.0;
+            double stalled = e == null ? 0.0 : e.StalledSeconds;
+            return Math.Max(0.0, limit - stalled);
+        }
+
         /// <summary>"4 (Trade x3, Mine)" -- how many builds hold the slots <paramref name="entry"/>
         /// wants at this yard, and what they are. The count alone says a queue is deep; it does not
         /// say the depth is one role, which is the thing an operator is actually looking at when a
@@ -2059,15 +2071,44 @@ namespace Factions.Core
             {
                 if (!DoctrineScopeCovers(line, node.Id)) continue;
                 foreach (BuildQueueEntry e in node.BuildQueue)
-                {
-                    // A shelf build of the same hull is not this line's progress: its output is
-                    // reserved into ListedForSale, which CountDoctrineParkedStock subtracts straight
-                    // back out. Counted here the line would wait out a build it gets nothing from.
-                    if (e.DestinedForSale) continue;
-                    if (PrefabVersions.SameFamily(world.PrefabCatalogue, e.PrefabId, line.PrefabId)) building++;
-                }
+                    if (IsDoctrineProgress(world, e, line)) building++;
             }
             return building;
+        }
+
+        /// <summary>Whether queue entry <paramref name="e"/> is progress toward <paramref name="line"/>.
+        /// A shelf build of the same hull is not: its output is reserved into ListedForSale, which
+        /// CountDoctrineParkedStock subtracts straight back out. Counted, the line would wait out a
+        /// build it gets nothing from.</summary>
+        private static bool IsDoctrineProgress(WorldModel world, BuildQueueEntry e, DoctrineLine line)
+        {
+            if (e == null || e.DestinedForSale) return false;
+            return PrefabVersions.SameFamily(world.PrefabCatalogue, e.PrefabId, line.PrefabId);
+        }
+
+        /// <summary>The yards where <see cref="CountDoctrineBuildsInProgress"/> finds its builds, as
+        /// (node id, builds there), most builds first and then by node id. The counts sum to
+        /// <see cref="CountDoctrineBuildsInProgress"/> by construction: one predicate, one walk. For the
+        /// Fleet window, which names the yard a line is building at; the evaluator never needs it.</summary>
+        public static List<KeyValuePair<string, int>> DoctrineBuildYards(WorldModel world, string factionTag,
+                                                                         DoctrineLine line)
+        {
+            var yards = new List<KeyValuePair<string, int>>();
+            if (world == null || line == null || string.IsNullOrEmpty(line.PrefabId)) return yards;
+            foreach (SpatialNode node in world.Graph.OwnedBy(factionTag))
+            {
+                if (!DoctrineScopeCovers(line, node.Id)) continue;
+                int here = 0;
+                foreach (BuildQueueEntry e in node.BuildQueue)
+                    if (IsDoctrineProgress(world, e, line)) here++;
+                if (here > 0) yards.Add(new KeyValuePair<string, int>(node.Id, here));
+            }
+            yards.Sort(delegate (KeyValuePair<string, int> a, KeyValuePair<string, int> b)
+            {
+                int cmp = b.Value.CompareTo(a.Value);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.Key, b.Key);
+            });
+            return yards;
         }
 
         /// <summary>Hulls of <paramref name="line"/>'s prefab currently FLYING on

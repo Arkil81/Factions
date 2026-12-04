@@ -25,13 +25,13 @@ namespace FactionsUI.Nodes;
 /// <see cref="MyGuiScreenBase.CanHideOthers"/> stays false, so that window keeps drawing — and keeps
 /// re-asserting its own node watch — behind this one.</para>
 /// </summary>
-internal sealed class StationMineScreen : MyGuiScreenBase
+internal sealed class StationMineScreen : FactionsWindow
 {
     private const int OrderColumns = 6;
 
     /// <summary>Deliberately <c>NodeDetailScreen</c>'s: these interior offsets are the ones
     /// confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationMineScreen Instance { get; private set; }
 
@@ -69,17 +69,10 @@ internal sealed class StationMineScreen : MyGuiScreenBase
     private string _selectedOrderId;
 
     private StationMineScreen(string nodeId, string nodeName)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
         _nodeName = nodeName;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // Left false on purpose: the station window behind this one keeps drawing.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -140,8 +133,8 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         AddCaption("Orders");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -221,9 +214,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
             "Delete this order. The others keep their ids.",
             OnRemoveClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -330,7 +321,7 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 
@@ -498,6 +489,11 @@ internal sealed class StationMineScreen : MyGuiScreenBase
         bool modes = StationMineComponent.Available;
         if (_mineMode != null) _mineMode.Enabled = modes && _showStock;
         if (_stockMode != null) _stockMode.Enabled = modes && !_showStock;
+        Viewer.GateCommand(_pause);
+        Viewer.GateCommand(_remove);
+        Viewer.GateCommand(_priorityUp);
+        Viewer.GateCommand(_priorityDown);
+        Viewer.GateCommand(_newOrder);
     }
 
     private void RefreshDetail(StationMineComponent component)

@@ -88,6 +88,26 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void TheScanCapThatBindsIsTheLowerOfTheTwo()
+        {
+            Assert.Equal(3000, NexusCaptureCaps.Effective(5000, 3000));
+            Assert.Equal(3000, NexusCaptureCaps.Effective(3000, 5000));
+            Assert.Equal(5000, NexusCaptureCaps.Effective(5000, 0));
+            Assert.Equal(4000, NexusCaptureCaps.Effective(0, 4000));
+            Assert.Equal(0, NexusCaptureCaps.Effective(0, 0));
+        }
+
+        [Fact]
+        public void APreviewAnswerCarriesTheAuthoritysCap()
+        {
+            NexusCaptureResult read;
+            Assert.True(NexusCaptureResult.TryDecode(new NexusCaptureResult { Id = 7, MaxBlocks = 3000 }.Encode(), out read));
+            Assert.Equal(3000, read.MaxBlocks);
+            Assert.True(NexusCaptureResult.TryDecode(new NexusCaptureResult { Id = 7 }.Encode(), out read));
+            Assert.Equal(0, read.MaxBlocks);
+        }
+
+        [Fact]
         public void TheSnapshotCarriesTheCaptureGeneration()
         {
             NexusNodeSnapshot s = NexusNodeSnapshot.Build(null, new List<FactionState>(), 1);

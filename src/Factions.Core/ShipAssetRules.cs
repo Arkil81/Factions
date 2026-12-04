@@ -50,6 +50,65 @@ namespace Factions.Core
             return distanceM * distanceM <= maxDistanceM * maxDistanceM;
         }
 
+        /// <summary>The world settings vanilla's delayed retrieval reads
+        /// (<c>MyGridsStorageSessionComponent.EnqueueOrder</c>, <c>GetExpeditePrice</c>). Plain
+        /// numbers so the formula below runs without a session.</summary>
+        public struct RetrievalSettings
+        {
+            public float MinMinutes;
+            public float MinutesPerPcu;
+            public float MinutesPerKm;
+            public float TimeMultiplier;
+            public float MaxMinutes;
+            public float ExpediteCostPerSecond;
+        }
+
+        /// <summary>Vanilla's countdown for a delayed retrieval of a grid of <paramref name="pcu"/> PCU
+        /// stored <paramref name="distanceKm"/> km from the terminal, in whole seconds:
+        /// <c>clamp((min + perPcu*pcu + perKm*km) * multiplier, 0, max) * 60</c>. A multiplier of zero
+        /// or less is vanilla's instant retrieval, 0 s. Provenance: FAC-575 (SVC-7).</summary>
+        public static long RetrievalSeconds(RetrievalSettings s, int pcu, double distanceKm)
+        {
+            if (s.TimeMultiplier <= 0f) return 0;
+            float km = (float)Math.Max(0.0, distanceKm);
+            float minutes = (s.MinMinutes + s.MinutesPerPcu * Math.Max(0, pcu) + s.MinutesPerKm * km) * s.TimeMultiplier;
+            if (minutes > s.MaxMinutes) minutes = s.MaxMinutes;
+            if (minutes < 0f) minutes = 0f;
+            return (long)(minutes * 60f);
+        }
+
+        /// <summary>How far outside a station's grids a stored grid's <c>StorageEntityPosition</c> may
+        /// lie and still count as stored at that station. A grid stored by one of the station's own
+        /// terminals sits on the grid (distance 0); a hull withdrawn from a node is filed at the
+        /// node's position, which is the SE station's seed point and lies within a prefab's pivot
+        /// offset of its grids.</summary>
+        public const double SameStationToleranceM = 250.0;
+
+        /// <summary>Whether a stored grid whose storage position is <paramref name="distanceToStationM"/>
+        /// metres outside the pulling terminal's station grids was stored at that station. Such a pull
+        /// is retrieved at once instead of through vanilla's countdown.</summary>
+        public static bool IsStoredAtStation(double distanceToStationM)
+        {
+            return distanceToStationM >= 0.0 && distanceToStationM <= SameStationToleranceM;
+        }
+
+        /// <summary>The countdown a Factions station's terminal runs for a grid stored
+        /// <paramref name="distanceKm"/> km away: zero when it was stored at this station
+        /// (<paramref name="storedHere"/>), vanilla's <see cref="RetrievalSeconds(RetrievalSettings, int, double)"/>
+        /// otherwise.</summary>
+        public static long RetrievalSeconds(RetrievalSettings s, int pcu, double distanceKm, bool storedHere)
+        {
+            return storedHere ? 0 : RetrievalSeconds(s, pcu, distanceKm);
+        }
+
+        /// <summary>What vanilla's Expedite charges to skip a countdown of <paramref name="seconds"/>:
+        /// <c>seconds * GridStorageExpediteCostPerSecond</c>, truncated. Zero for no countdown.</summary>
+        public static long ExpediteCredits(RetrievalSettings s, long seconds)
+        {
+            if (seconds <= 0 || s.ExpediteCostPerSecond <= 0f) return 0;
+            return (long)(seconds * s.ExpediteCostPerSecond);
+        }
+
         /// <summary>Every prefab at one node with at least one hull spare, in the stock's own
         /// enumeration order.
         ///

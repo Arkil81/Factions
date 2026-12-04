@@ -30,11 +30,11 @@ namespace FactionsUI.Nodes;
 /// that the shipped treasury default (0.1%) cannot be typed at that resolution, so "Use world
 /// default" clears the override rather than a 0 that would mean a real zero.</para>
 /// </summary>
-internal sealed class StationHoldScreen : MyGuiScreenBase
+internal sealed class StationHoldScreen : FactionsWindow
 {
     /// <summary>Deliberately <see cref="StationDevelopScreen"/>'s, for the reason that screen
     /// records: these interior offsets are the ones confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationHoldScreen Instance { get; private set; }
 
@@ -57,15 +57,9 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
     private int _drawnRevision = -1;
 
     private StationHoldScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -114,8 +108,8 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
         AddCaption("Hold this node");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
         Vector2 buttonSize = new Vector2(0.16f, 0.04f);
         float gap = 0.17f;
 
@@ -157,9 +151,7 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
             "Clear your own budget settings and follow the world's. This is also the only way back "
             + "to a default finer than one percent.", OnBudgetDefaultClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -259,6 +251,8 @@ internal sealed class StationHoldScreen : MyGuiScreenBase
                       + Marker(detail.HoldBudgetOverrideMask, 2));
         sb.AppendLine("  floor    " + UiText.Credits(detail.HoldBudgetFloor)
                       + Marker(detail.HoldBudgetOverrideMask, 4));
+        sb.AppendLine(CostText.BudgetWindowLine(detail.BudgetWindowSeconds));
+        sb.AppendLine(CostText.TreasuryLine(detail.Treasury));
         sb.AppendLine();
         sb.AppendLine("Your treasury is the hard limit whatever the budget says. The floor is set "
                       + "with !factions station budget floor <credits>.");

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Factions.Core.Tests
 {
-    public sealed class MarketWireTests
+    public class MarketWireTests
     {
         private static List<string> Items()
         {

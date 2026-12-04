@@ -27,19 +27,20 @@ namespace FactionsUI.Store;
 /// the Assets register — that cache stops refreshing the moment the player leaves the tab this
 /// window was opened from.</para>
 /// </summary>
-internal sealed class ShelfScreen : MyGuiScreenBase
+internal sealed class ShelfScreen : FactionsWindow
 {
-    private const int LineColumns = 7;
-    private const int CensusColumns = 3;
+    private const int LineColumns = 8;
+    private const int CensusColumns = 4;
 
     /// <summary>The Fleet window's, which took it from the node window: these interior offsets are
     /// the ones confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static ShelfScreen Instance { get; private set; }
 
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
+    private MyGuiControlLabel _sales;
     private MyGuiControlTable _lines;
     private MyGuiControlTable _census;
     private MyGuiControlButton _newLine;
@@ -58,14 +59,8 @@ internal sealed class ShelfScreen : MyGuiScreenBase
     private string _selectedLineId;
 
     private ShelfScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -115,16 +110,23 @@ internal sealed class ShelfScreen : MyGuiScreenBase
     public override void RecreateControls(bool constructor)
     {
         base.RecreateControls(constructor);
-        AddCaption("Store");
+        AddCaption("Hull store");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
         Controls.Add(_heading);
+
+        // What the shop earned, beside the heading it belongs to (STO-2). Right-aligned so a long
+        // faction heading and the sales never share a column.
+        _sales = new MyGuiControlLabel(
+            new Vector2(left + 0.86f, top + 0.008f), null, "", null, 0.7f, "Blue",
+            MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
+        Controls.Add(_sales);
 
         // VisibleRowsCount, not Size.Y, decides how tall a table ends up: MyGuiControlTable's
         // RefreshInternals OVERWRITES Size.Y. Everything below a table is placed from its REAL size
@@ -140,14 +142,15 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             VisibleRowsCount = 7,
         };
         _lines.SetCustomColumnWidths(new float[LineColumns]
-            { 0.08f, 0.30f, 0.10f, 0.10f, 0.11f, 0.09f, 0.22f });
+            { 0.07f, 0.25f, 0.10f, 0.12f, 0.08f, 0.09f, 0.10f, 0.19f });
         _lines.SetColumnName(0, new StringBuilder("Id"));
         _lines.SetColumnName(1, new StringBuilder("Design"));
         _lines.SetColumnName(2, new StringBuilder("Listed as"));
-        _lines.SetColumnName(3, new StringBuilder("On sale"));
-        _lines.SetColumnName(4, new StringBuilder("Building"));
-        _lines.SetColumnName(5, new StringBuilder("Keep on sale"));
-        _lines.SetColumnName(6, new StringBuilder("State"));
+        _lines.SetColumnName(3, new StringBuilder("Price"));
+        _lines.SetColumnName(4, new StringBuilder("On sale"));
+        _lines.SetColumnName(5, new StringBuilder("Building"));
+        _lines.SetColumnName(6, new StringBuilder("Keep on sale"));
+        _lines.SetColumnName(7, new StringBuilder("State"));
         _lines.ItemSelected += OnLineSelected;
         Controls.Add(_lines);
 
@@ -191,6 +194,14 @@ internal sealed class ShelfScreen : MyGuiScreenBase
 
         float censusTop = buttonTop + 0.105f;
         AddSideLabel(new Vector2(left, censusTop), "On sale now");
+        // Where the rest of what a faction sells is governed (STO-3): this window is hulls only.
+        var goods = new MyGuiControlLabel(
+            new Vector2(left + 0.86f, censusTop + 0.004f), null,
+            "Goods: each station's Stock and Orders, and Bank sales", null, 0.65f, "Blue",
+            MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
+        goods.SetToolTip("This window sells ships only. What a station sells and buys is set in its own "
+                         + "window (Stock and Orders); what the central bank may buy from you is Bank sales.");
+        Controls.Add(goods);
 
         _census = new MyGuiControlTable
         {
@@ -201,10 +212,11 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             ColumnsCount = CensusColumns,
             VisibleRowsCount = 5,
         };
-        _census.SetCustomColumnWidths(new float[CensusColumns] { 0.45f, 0.15f, 0.40f });
+        _census.SetCustomColumnWidths(new float[CensusColumns] { 0.40f, 0.15f, 0.12f, 0.33f });
         _census.SetColumnName(0, new StringBuilder("Design"));
-        _census.SetColumnName(1, new StringBuilder("On sale"));
-        _census.SetColumnName(2, new StringBuilder(""));
+        _census.SetColumnName(1, new StringBuilder("Price"));
+        _census.SetColumnName(2, new StringBuilder("On sale"));
+        _census.SetColumnName(3, new StringBuilder(""));
         Controls.Add(_census);
 
         // One line, with no room under the census for a second: a status longer than the window is
@@ -277,7 +289,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 
@@ -287,6 +299,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         // Every snapshot rebuilds both tables; neither may throw the player back to row 0.
         TableRows.PreservingScroll(_lines, () => RebuildLines(component));
         TableRows.PreservingScroll(_census, () => RebuildCensus(component));
+        WriteSales(component);
         RefreshButtons();
         RefreshStatus(component);
     }
@@ -298,6 +311,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         if (_heading != null) _heading.Text = "Store";
         if (_lines != null) _lines.Clear();
         if (_census != null) _census.Clear();
+        if (_sales != null) { _sales.Text = ""; _sales.SetToolTip((string)null); }
         _selectedLineId = null;
         SetButtonsEnabled(false);
         SetStatus(message);
@@ -314,6 +328,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             row.AddCell(new MyGuiControlTable.Cell(Factions.Wire.UiText.Design(null, l.PrefabId ?? ""), null, "Design id " + l.PrefabId));
             row.AddCell(new MyGuiControlTable.Cell(string.IsNullOrEmpty(l.Role) ? "?" : Factions.Wire.UiText.Role(l.Role), null,
                 "The kind of ship players see it listed as in the store."));
+            row.AddCell(PriceCell(l.UnitPrice));
             row.AddCell(new MyGuiControlTable.Cell(l.OnSale.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(l.Building.ToString()));
             row.AddCell(new MyGuiControlTable.Cell(l.TargetCount.ToString()));
@@ -332,6 +347,7 @@ internal sealed class ShelfScreen : MyGuiScreenBase
             WireShelfCensusRow c = component.Census[i];
             var row = new MyGuiControlTable.Row(c);
             row.AddCell(new MyGuiControlTable.Cell(Factions.Wire.UiText.Design(null, c.PrefabId ?? ""), null, "Design id " + c.PrefabId));
+            row.AddCell(PriceCell(c.UnitPrice));
             row.AddCell(new MyGuiControlTable.Cell(c.OnSale.ToString()));
             // The marker is the point of this table: stock nothing named is what the shop is holding
             // that the player never asked for, and it is invisible everywhere else.
@@ -340,6 +356,39 @@ internal sealed class ShelfScreen : MyGuiScreenBase
                 c.Unlined ? "No store line asks for this design. It is handed back to your fleet over the next few minutes." : null));
             _census.Add(row);
         }
+    }
+
+    private const string PriceTip =
+        "The list price the store row asks. SE takes off the reputation discount it gives a buyer "
+        + "on good terms with your faction, so a friend pays less.";
+
+    /// <summary>The list price, or a dash from a server that predates it (zero on the wire).</summary>
+    private static MyGuiControlTable.Cell PriceCell(long price)
+    {
+        return new MyGuiControlTable.Cell(price > 0 ? Factions.Wire.UiText.Credits(price) : "-", null, PriceTip);
+    }
+
+    /// <summary>The sales line: what the shop and the bank paid into the treasury, today and over
+    /// the last week, with the split by channel in the tooltip. Counted against the server's day.</summary>
+    private void WriteSales(ShelfComponent component)
+    {
+        if (_sales == null) return;
+        long today = component.SalesTotal(SalesIn, 1);
+        long week = component.SalesTotal(SalesIn, 7);
+        _sales.Text = "Paid in: today " + Factions.Wire.UiText.Credits(today)
+                      + ", 7 days " + Factions.Wire.UiText.Credits(week);
+        _sales.SetToolTip("Last 7 days, paid into the treasury: hulls "
+            + Factions.Wire.UiText.Credits(component.SalesTotal(d => d.Hulls, 7))
+            + ", goods " + Factions.Wire.UiText.Credits(component.SalesTotal(d => d.Goods, 7))
+            + ", bank " + Factions.Wire.UiText.Credits(component.SalesTotal(d => d.Bank, 7))
+            + ". Paid out for goods players sold to your stations: "
+            + Factions.Wire.UiText.Credits(component.SalesTotal(d => d.GoodsBought, 7))
+            + ". Days are UTC.");
+    }
+
+    private static long SalesIn(WireSalesDay d)
+    {
+        return d.Hulls + d.Goods + d.Bank;
     }
 
     /// <summary>Derived here from the counts the snapshot carries rather than sent as a rendered
@@ -394,6 +443,12 @@ internal sealed class ShelfScreen : MyGuiScreenBase
         if (_newLine != null) _newLine.Enabled = ShelfComponent.Available;
         if (_stocking != null) _stocking.Enabled = ShelfComponent.Available;
         if (_bankSales != null) _bankSales.Enabled = ShelfComponent.Available;
+        Viewer.GateCommand(_pause);
+        Viewer.GateCommand(_remove);
+        Viewer.GateCommand(_targetUp);
+        Viewer.GateCommand(_targetDown);
+        Viewer.GateCommand(_newLine);
+        Viewer.GateCommand(_stocking);
     }
 
     private void RefreshStatus(ShelfComponent component)

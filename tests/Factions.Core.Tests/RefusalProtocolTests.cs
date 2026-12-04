@@ -17,17 +17,35 @@ namespace Factions.Core.Tests
             return data;
         }
 
-        /// <summary>The failure this exists for: the reason text is unreadable across the mismatch.</summary>
+        /// <summary>The failure this exists for: the reason text is unreadable across the mismatch.
+        /// Two apart is outside the window; one apart links (FAC-587).</summary>
         [Fact]
         public void TheVersionCheckedReader_CannotReadARefusalFromAnotherProtocol()
         {
             string reason;
-            Assert.False(FactionsWire.TryReadUplinkRefused(RefusalFrom(FactionsWire.ProtocolVersion + 1), out reason));
+            Assert.False(FactionsWire.TryReadUplinkRefused(RefusalFrom(FactionsWire.ProtocolVersion + 2), out reason));
+        }
+
+        [Fact]
+        public void ARefusalFromOneProtocolAhead_ReadsItsReason_AndIsNotAMismatch()
+        {
+            string reason;
+            Assert.True(FactionsWire.TryReadUplinkRefused(RefusalFrom(FactionsWire.ProtocolVersion + 1, "authority:offline"), out reason));
+            Assert.Equal("authority:offline", reason);
+            int server;
+            Assert.False(FactionsWire.TryReadRefusalProtocol(RefusalFrom(FactionsWire.ProtocolVersion + 1), out server));
+        }
+
+        [Fact]
+        public void ARefusalFromAnUnframedProtocol_IsAMismatch()
+        {
+            int server;
+            Assert.True(FactionsWire.TryReadRefusalProtocol(RefusalFrom(FactionsWire.OldestFramedProtocol - 1), out server));
         }
 
         [Theory]
-        [InlineData(1)]
-        [InlineData(-1)]
+        [InlineData(2)]
+        [InlineData(-2)]
         public void ARefusalFromAnotherProtocol_NamesTheServersVersion(int offset)
         {
             int server;
@@ -46,7 +64,7 @@ namespace Factions.Core.Tests
         public void AGrantFromAnotherProtocol_IsNotARefusal()
         {
             byte[] grant = FactionsWire.WriteUplinkGranted("1.0", WireFeatures.None);
-            Buffer.BlockCopy(BitConverter.GetBytes(FactionsWire.ProtocolVersion + 1), 0, grant, 2, 4);
+            Buffer.BlockCopy(BitConverter.GetBytes(FactionsWire.ProtocolVersion + 2), 0, grant, 2, 4);
             int server;
             Assert.False(FactionsWire.TryReadRefusalProtocol(grant, out server));
         }

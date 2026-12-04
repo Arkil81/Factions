@@ -119,6 +119,11 @@ public class MarketComponent : MySessionComponentBase
     /// presentation rather than a rule — and computing it server-side would put a second code path
     /// in a position to disagree with the price table it came from. Distance is <b>shown, not
     /// scored</b>, which is what keeps the ranking free of balance decisions the server owns.</para>
+    ///
+    /// <para><b>Measured from the player (KM-7).</b> The trip is the flight from where the player is
+    /// to the buy station, then the haul to the sell station; the haul alone said nothing about an
+    /// opportunity on the far side of the world. The window sorts on any column, so "nearest" is a
+    /// header click rather than a second ranking rule.</para>
     /// </summary>
     internal struct Opportunity
     {
@@ -129,12 +134,15 @@ public class MarketComponent : MySessionComponentBase
         public int SellPrice;
         public int MarginPerUnit;
         public int Units;           // min of the two quantities; -1 when either side is unknown
-        public double DistanceKm;
+        public double DistanceKm;   // the haul: buy station to sell station
+        public double ToBuyKm;      // from the player to the buy station
+        public double TripKm => ToBuyKm + DistanceKm;
         public bool Stale;          // either leg is remembered rather than live
     }
 
-    /// <summary>Cheapest offer paired against dearest order, per item. One pass over the rows.</summary>
-    internal List<Opportunity> BuildOpportunities()
+    /// <summary>Cheapest offer paired against dearest order, per item. One pass over the rows.
+    /// <paramref name="playerKm"/> is where the player is, in km, the unit the stations carry.</summary>
+    internal List<Opportunity> BuildOpportunities(double playerXKm, double playerYKm, double playerZKm)
     {
         var bestOffer = new Dictionary<ushort, int>();   // itemIndex -> row index
         var bestOrder = new Dictionary<ushort, int>();
@@ -182,6 +190,7 @@ public class MarketComponent : MySessionComponentBase
                     ? -1
                     : Math.Min(buy.Quantity, sell.Quantity),
                 DistanceKm = Distance(a, b),
+                ToBuyKm = Distance(a, playerXKm, playerYKm, playerZKm),
                 Stale = !a.Live || !b.Live,
             });
         }
@@ -192,7 +201,12 @@ public class MarketComponent : MySessionComponentBase
 
     private static double Distance(WireMarketStation a, WireMarketStation b)
     {
-        double dx = a.XKm - b.XKm, dy = a.YKm - b.YKm, dz = a.ZKm - b.ZKm;
+        return Distance(a, b.XKm, b.YKm, b.ZKm);
+    }
+
+    internal static double Distance(WireMarketStation a, double xKm, double yKm, double zKm)
+    {
+        double dx = a.XKm - xKm, dy = a.YKm - yKm, dz = a.ZKm - zKm;
         return Math.Sqrt(dx * dx + dy * dy + dz * dz);
     }
 }

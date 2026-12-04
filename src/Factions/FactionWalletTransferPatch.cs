@@ -4,6 +4,7 @@ using Factions.Core;
 using HarmonyLib;
 using Sandbox.Game.GameSystems.BankingAndCurrency;
 using Sandbox.Game.World;
+using Torch.Managers.PatchManager;
 using VRage.Game.ModAPI;
 
 namespace Factions
@@ -31,49 +32,78 @@ namespace Factions
     /// <para><c>Transfer_Internal</c> rather than the two RPC entry points: it is the only place that
     /// reports whether the transfer actually happened (SE validates online-ness, faction membership,
     /// and sufficient funds inside it, returning false on each), and it carries both identifiers and
-    /// the amount. The <c>MyAccount</c> out-parameters are deliberately not declared — Harmony binds
-    /// by name, and that type is not public to this assembly.</para>
+    /// the amount. The <c>MyAccount</c> out-parameters are deliberately not declared — the patch
+    /// binds by name, and that type is not public to this assembly.</para>
+    ///
+    /// <para><b>Registered with Torch's <see cref="PatchManager"/>, not Harmony</b> (FAC-579). NGPlugin's
+    /// <c>EconSync</c> patches this same method through Torch, and Torch rebuilds a method it patches
+    /// from the original IL plus its own registrations and writes its jump over the entry, so a Harmony
+    /// detour here was silently dropped on every Nexus shard: withdrawals were paid twice and deposits
+    /// lost. Registered with Torch, both suffixes are applied in one method (the reason
+    /// <see cref="EntityCostPatches"/> gives for the same choice).</para>
+    ///
+    /// <para><b>Only <c>validate: true</c> is booked.</b> SE's two faction-terminal RPCs are the only
+    /// callers that pass true. <c>validate: false</c> comes from <c>Transfer_Server</c> (a player-to-player
+    /// trade, which no faction end) and from <c>EconSync.ProcessBalanceTransfer</c>, which replays
+    /// another shard's transfer here. That shard already booked the replayed transfer: on an agent it
+    /// is relayed to the authority through <see cref="AgentSink"/>, and on the authority it is booked
+    /// directly. Booking the replay as well would count every cross-shard transfer twice.</para>
     /// </summary>
-    [HarmonyPatch(typeof(MyBankingSystem), "Transfer_Internal")]  // private; string required
     internal static class FactionWalletTransferPatch
     {
         private static readonly NLog.Logger Log = NLog.LogManager.GetCurrentClassLogger();
-
-        private static bool _outcomeLogged;
 
         /// <summary>A Nexus agent's route: it has no ledger, so the transfer goes to the authority's.
         /// Set by the plugin there, null elsewhere. Takes the debited and credited faction tags (null
         /// for a person) and the amount.</summary>
         internal static Action<string, string, long> AgentSink;
 
-        /// <summary>Resolved before Harmony binds anything. A miss disables this class only and must
-        /// never throw: a throw fails its whole patch group (<c>HarmonyPatcher</c>).</summary>
-        [HarmonyPrepare]
-        private static bool Prepare()
+        /// <summary>Registers the suffix with Torch, which commits it when the server starts. Never
+        /// throws: Torch does not catch a plugin's Init.</summary>
+        internal static void TryPatch(PatchManager patches)
         {
-            MethodInfo target = AccessTools.Method(typeof(MyBankingSystem), "Transfer_Internal");
-            bool resolved = target != null;
-            if (!_outcomeLogged)
+            try
             {
-                _outcomeLogged = true;
-                if (resolved)
-                    Log.Info("Faction wallet transfers: ledger capture bound.");
-                else
-                    Log.Error("Faction wallet transfers: MyBankingSystem.Transfer_Internal did not "
-                            + "resolve, so a member's Deposit or Withdraw on the faction terminal will "
-                            + "not reach the sim ledger. The treasury mirror will undo such a transfer "
-                            + "on its next push. Nothing else is affected.");
+                MethodInfo target = AccessTools.Method(typeof(MyBankingSystem), "Transfer_Internal");
+                MethodInfo suffix = typeof(FactionWalletTransferPatch).GetMethod(
+                    "Suffix", BindingFlags.NonPublic | BindingFlags.Static);
+                if (patches == null || target == null || suffix == null)
+                {
+                    Log.Error("Faction wallet transfers: not registered ("
+                              + (patches == null ? "no Torch patch manager" : target == null
+                                  ? "MyBankingSystem.Transfer_Internal did not resolve" : "suffix missing")
+                              + "). A member's Deposit or Withdraw on the faction terminal will not reach the "
+                              + "sim ledger, and the treasury mirror will undo it on its next push.");
+                    return;
+                }
+                patches.AcquireContext().GetPattern(target).Suffixes.Add(suffix);
+                Log.Info("Faction wallet transfers: ledger capture registered with Torch's patch manager.");
             }
-            return resolved;
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Faction wallet transfers: registration failed; terminal Deposit and Withdraw "
+                              + "will not reach the sim ledger.");
+            }
         }
 
         /// <summary>Both ends are checked independently: a transfer between two factions is one
-        /// debit and one credit, and neither side may be assumed to be a person.</summary>
-        [HarmonyPostfix]
-        private static void Postfix(long fromIdentifier, long toIdentifier, long amount, bool __result)
+        /// debit and one credit, and neither side may be assumed to be a person. Caught whole: a throw
+        /// here would surface inside SE's banking for every transfer on the server.</summary>
+        private static void Suffix(long fromIdentifier, long toIdentifier, long amount, bool validate, bool __result)
         {
-            if (!__result || amount <= 0) return;
+            if (!__result || !validate || amount <= 0) return;
+            try
+            {
+                Book(fromIdentifier, toIdentifier, amount);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(ex, "Faction wallet transfer of " + amount + " was not booked.");
+            }
+        }
 
+        private static void Book(long fromIdentifier, long toIdentifier, long amount)
+        {
             WorldModel world = FactionsPlugin.Instance?.Runtime?.World;
             if (world == null)
             {

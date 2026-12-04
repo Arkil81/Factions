@@ -156,6 +156,15 @@ public class StationMineComponent : MySessionComponentBase
     internal void SendCommand(WireStandingOrderCommand command, string orderId, int value)
     {
         if (!Available || string.IsNullOrEmpty(orderId)) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(
@@ -177,6 +186,15 @@ public class StationMineComponent : MySessionComponentBase
     internal void SendCreate(string hubNodeId, double periodSeconds, string oreWeights)
     {
         if (!Available) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(
@@ -199,6 +217,15 @@ public class StationMineComponent : MySessionComponentBase
     internal void SendCreateStock(string nodeId, string itemKey, long quantity)
     {
         if (!Available) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(

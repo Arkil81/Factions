@@ -196,6 +196,7 @@ namespace Factions
         private IPlanetCatalogue _agentPlanets;
         private PlayerCampaignsManager _playerCampaignsManager;
         private PlayerFactionDemandManager _playerFactionDemandManager;
+        private PlayerStandingManager _playerStandingManager;
         private GridSpeedManager      _gridSpeedManager;
         /// <summary>Tells linked players which of their blocks the load governor has paused.</summary>
         private BlockPauseNotices     _blockPauseNotices;
@@ -266,6 +267,10 @@ namespace Factions
             foreach (HarmonyPatcher.GroupFailure failure in patchReport.Failures)
                 Log.Error(failure.Exception, failure.Describe());
             Log.Info(patchReport.Summary());
+
+            // Through Torch, not Harmony: NGPlugin patches the same method with Torch, which would drop
+            // a Harmony detour on it (see the class).
+            FactionWalletTransferPatch.TryPatch(Torch.Managers.GetManager<global::Torch.Managers.PatchManager.PatchManager>());
 
             // Hand-applied rather than by attribute, each wrapping its own bind and reporting it.
             WeaponFireTelemetry.TryPatch(_harmony);
@@ -831,6 +836,8 @@ namespace Factions
                 _playerMapManager = new PlayerMapManager(_runtime, _uplinkManager, _playerScannerManager);
                 _playerScannerManager.Grids = ScannerGridsNow;
                 _playerMapManager.Grids = ScannerGridsNow;
+                // The store manager is built further down; the lambda reads the field per send.
+                _playerMapManager.KeepsStore = tag => _storeManager != null && _storeManager.OwnerKeepsStore(tag);
                 _playerExpandManager = new PlayerExpandManager(_runtime, _uplinkManager);
                 _playerAssetsManager = new PlayerAssetsManager(_runtime, _uplinkManager);
                 _playerNodeDetailManager = new PlayerNodeDetailManager(_runtime, _uplinkManager, _playerScannerManager,
@@ -858,6 +865,7 @@ namespace Factions
                 _runtime.AttachOccupationSink(_trespassHailer != null ? _trespassHailer.OnOccupation : (Action<OccupationNotice>)null);
                 _playerCampaignsManager = new PlayerCampaignsManager(_runtime, _uplinkManager, _playerScannerManager);
                 _playerFactionDemandManager = new PlayerFactionDemandManager(_runtime, _uplinkManager);
+                _playerStandingManager = new PlayerStandingManager(_runtime, _uplinkManager);
                 _playerRockManager = new PlayerRockManager(_runtime, _uplinkManager);
                 if (_nexusRole == NexusRole.Authority)
                 {
@@ -2648,12 +2656,13 @@ namespace Factions
         {
             _agentHands.Store = new StationStoreManager(null, null, null, null, _tuning, new HashSet<string>(), null);
             EconomyTickSlicer.AgentManages = tag => _agentHands != null && _agentHands.IsRegistryFaction(tag);
-            StoreShipSaleMarks.ShelfSoldRemote = (seller, prefab, buyer) =>
+            StoreShipSaleMarks.ShelfSoldRemote = (seller, prefab, buyer, credits) =>
             {
                 if (_agentHands == null) return;
                 _agentHands.RecordStoreEvent(new NexusStoreEvent
                 {
                     Kind = NexusStoreEventKind.Ship, Seller = seller, Prefab = prefab, Buyer = buyer, Steam = SteamOf(buyer),
+                    Credits = credits,
                 });
             };
             StoreTransactionHelpers.AgentStores = true;
@@ -3740,6 +3749,9 @@ namespace Factions
             try { _playerFactionDemandManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Faction demand manager close failed."); }
             _playerFactionDemandManager = null;
+            try { _playerStandingManager?.Close(); }
+            catch (Exception ex) { Log.Warn(ex, "Viewer standing manager close failed."); }
+            _playerStandingManager = null;
 
             try { _playerEventsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player events shutdown failed."); }
@@ -3911,6 +3923,7 @@ namespace Factions
             _playerDiplomacyManager?.PruneOffline(online);
             _playerCampaignsManager?.PruneOffline(online);
             _playerFactionDemandManager?.PruneOffline(online);
+            _playerStandingManager?.PruneOffline(online);
         }
 
         private static string SubtypeOf(Sandbox.Game.Entities.MyCubeBlock block)
@@ -5322,8 +5335,9 @@ namespace Factions
                     }
                     if (e.Kind == NexusStoreEventKind.Ship)
                     {
-                        ShipSaleDecrement d = _storeManager.OnPlayerBoughtShip(e.Seller, e.Prefab);
+                        ShipSaleDecrement d = _storeManager.OnPlayerBoughtShip(e.Seller, e.Prefab, e.Credits);
                         Log.Info("SHIP_SOLD prefab=" + e.Prefab + " server=" + home + " buyer=" + buyer + " seller=" + e.Seller
+                                 + " credits=" + e.Credits
                                  + (d.Sold
                                      ? " node=" + d.NodeId + " listed=" + d.ListedBefore + "->" + d.ListedAfter
                                        + " stock=" + d.StockBefore + "->" + d.StockAfter
@@ -6033,14 +6047,22 @@ namespace Factions
             RelationTrace.Tick(DateTime.UtcNow);
             if (_simulationDeferred)
             {
-                StallWatchdog.Enter("bridge");
-                if (++_tick % BridgePollTicks == 0) ProcessBridgeInbox();
-                if (_nexusRole == NexusRole.Agent)
+                long deferredStart = Stopwatch.GetTimestamp();
+                try
                 {
-                    try { TickAgent(); }
-                    catch (Exception ex) { Log.Warn(ex, "Agent tick failed."); }
+                    StallWatchdog.Enter("bridge");
+                    if (++_tick % BridgePollTicks == 0) ProcessBridgeInbox();
+                    if (_nexusRole == NexusRole.Agent)
+                    {
+                        try { TickAgent(); }
+                        catch (Exception ex) { Log.Warn(ex, "Agent tick failed."); }
+                    }
                 }
-                _lastFrameOwnTicks = 0;   // nothing of ours ran; a gap here is entirely outside us
+                finally
+                {
+                    // An agent's frame is ours too: the same figure the authority records below.
+                    _lastFrameOwnTicks = Stopwatch.GetTimestamp() - deferredStart;
+                }
                 return;
             }
             pre = AllocProbe.Begin();
@@ -6242,6 +6264,8 @@ namespace Factions
                     catch (Exception ex) { Log.Warn(ex, "Player campaigns tick failed."); }
                     try { _playerFactionDemandManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player faction demand tick failed."); }
+                    try { _playerStandingManager?.Tick(); }
+                    catch (Exception ex) { Log.Warn(ex, "Viewer standing tick failed."); }
                     try { PruneUplinks(); }
                     catch (Exception ex) { Log.Warn(ex, "Uplink prune failed."); }
                     StallWatchdog.Enter("debris");
@@ -7276,6 +7300,19 @@ namespace Factions
                         result = DescribePrefabCosts(prefabN);
                         return true;
                     }
+                    // 'factions serverperf hitches [n] [minMs]': the newest slow frames and where each went.
+                    if (t.Length > 2 && string.Equals(t[2], "hitches", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int hitchN = 10;
+                        double hitchMinMs = 0;
+                        if (t.Length > 3) int.TryParse(t[3], out hitchN);
+                        if (t.Length > 4) double.TryParse(t[4], System.Globalization.NumberStyles.Float,
+                                                          System.Globalization.CultureInfo.InvariantCulture, out hitchMinMs);
+                        result = _serverPerf != null
+                            ? _serverPerf.DescribeHitches(hitchN, hitchMinMs)
+                            : "serverperf hitches: server perf is not running (" + ServerPerfConfig.FileName + ").";
+                        return true;
+                    }
                     if (t.Length > 2 && string.Equals(t[2], "top", StringComparison.OrdinalIgnoreCase))
                     {
                         int topN = 10;
@@ -8133,7 +8170,7 @@ namespace Factions
         /// <summary>Bridge verb 'factions fixstationownership [apply]' -- dry-run by default; see
         /// <see cref="FactionRuntime.FixStationOwnershipMismatches"/>. One-time backfill for stations
         /// left registered under a stale previous owner by an ownership transfer that predates the
-        /// 2026-08-17 RenameConqueredStation fix.</summary>
+        /// 2026-08-17 TransferStation fix.</summary>
         private string HandleFixStationOwnership(string[] t)
         {
             if (_runtime == null) return "fixstationownership: runtime not started (no session loaded).";
@@ -9571,7 +9608,7 @@ namespace Factions
 
                 // UNKN (NeutralFaction.Tag) is the abandoned-node graveyard, not a real competitive
                 // faction — FactionLifecycle.IsDormant already keeps it out of Think()/managers
-                // regardless of PersonalityId; this only steers RenameConqueredStation toward the
+                // regardless of PersonalityId; this only steers TransferStation toward the
                 // "derelict" naming theme instead of whatever PersonalityFromFaction would guess.
                 var state = new FactionState
                 {

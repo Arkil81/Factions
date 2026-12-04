@@ -40,10 +40,10 @@ internal sealed class MapLegendPanel
     private const float RightMargin = 0.012f;
 
     private const string BlankTexture = "Textures\\GUI\\Blank.dds";
-    private static readonly Color Backdrop = new Color(0, 0, 0, 165);
-    private static readonly Color HeadingColour = new Color(200, 215, 230);
-    private static readonly Color TextColour = new Color(225, 230, 235);
-    private static readonly Color NoteColour = new Color(170, 180, 190);
+    private static readonly Color Backdrop = Palette.LegendBackdrop;
+    private static readonly Color HeadingColour = Palette.LegendHeading;
+    private static readonly Color TextColour = Palette.LegendText;
+    private static readonly Color NoteColour = Palette.LegendNote;
     private static readonly Color SampleColour = Color.White;
 
     private float _lastHeight;
@@ -132,6 +132,7 @@ internal sealed class MapLegendPanel
         }
         Break(ref cursor);
         Note(ref cursor, MapLegend.DefenceNote);
+        Note(ref cursor, MapLegend.StoreNote);
 
         Break(ref cursor);
         float firstBottom = cursor.Y;

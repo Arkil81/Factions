@@ -62,7 +62,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     return ReadHeader(r, out kind) && kind == WireMessageKind.NodeSpawnListRequest;
@@ -82,6 +82,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireNodeSpawnRow row = rows[i];
                     w.Write(row.NodeId ?? "");
                     w.Write(row.DisplayName ?? "");
@@ -89,6 +90,7 @@ namespace Factions.Wire
                     w.Write(row.Site);
                     w.Write(row.Block);
                     w.Write(row.CooldownSeconds);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -100,7 +102,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeSpawnList) return false;
@@ -109,6 +111,7 @@ namespace Factions.Wire
                     var read = new List<WireNodeSpawnRow>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         WireNodeSpawnRow row;
                         row.NodeId = r.ReadString();
                         row.DisplayName = r.ReadString();
@@ -117,6 +120,7 @@ namespace Factions.Wire
                         row.Block = r.ReadByte();
                         row.CooldownSeconds = r.ReadInt32();
                         read.Add(row);
+                        r.Leave();
                     }
                     rows = read;
                     return true;

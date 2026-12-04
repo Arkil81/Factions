@@ -335,6 +335,21 @@ namespace Factions.Core
         public DateTime CreatedUtc { get; set; }
     }
 
+    /// <summary>Persistence DTO for one <see cref="SalesDay"/>. Short names, zeros omitted: it repeats
+    /// per day per player faction, and most days carry one or two channels.</summary>
+    public sealed class SalesDayDoc
+    {
+        public int D { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long H { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long G { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long P { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long B { get; set; }
+    }
+
     /// <summary>One ore in a persisted <see cref="SourceDoc.Deposit"/>. Short property names: this
     /// repeats per ore per node across every brain file.</summary>
     public sealed class DepositEntryDoc
@@ -404,6 +419,10 @@ namespace Factions.Core
         public List<WeaponBand> StationWeapons { get; set; }
         /// <summary>Human-readable grid DisplayName for E### nodes. Null when not yet resolved.</summary>
         public string DisplayName { get; set; }
+        /// <summary><see cref="SpatialNode.SuggestedName"/>; omitted when nothing is pending.</summary>
+        public string SuggestedName { get; set; }
+        /// <summary><see cref="SpatialNode.SuggestedNameTag"/>; omitted with it.</summary>
+        public string SuggestedNameTag { get; set; }
         /// <summary><b>Retired.</b> The old node-kind ordinal, written by every brain file up to
         /// FAC-102 and read as authority by none since: a node's kind is derived from its deposit and
         /// its site on every boot, exactly as <see cref="SpatialNode.Zone"/> is. Kept as a field so an
@@ -1343,6 +1362,8 @@ namespace Factions.Core
         public bool? TradeBuyOptIn { get; set; }  // true only for a player faction that opted in to acquisition (omitted otherwise)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public bool? TradeSellOptIn { get; set; } // true only for a player faction that opted in to selling (omitted otherwise)
+        public string NamingTheme { get; set; }   // player faction's station-name theme (omitted for the default)
+        public int? RenamePolicy { get; set; }    // StationRenamePolicy ordinal (omitted for Ask, the default)
         public double? TradeIncomeFractionOverride { get; set; } // null = use world tuning
         public long? TradeBudgetFloorOverride { get; set; }      // null = use world tuning
         public double? TradeWealthFractionOverride { get; set; } // null = use world tuning
@@ -1358,6 +1379,8 @@ namespace Factions.Core
         public int DoctrineSeq { get; set; }                       // never-reused id counter behind DoctrineLine.Id (omitted when zero)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<ShelfLineDoc> Shelf { get; set; }              // what this faction keeps on sale (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<SalesDayDoc> Sales { get; set; }               // store and bank proceeds per UTC day, last 14 days (omitted when empty)
         public Dictionary<string, int> HullRefitCaps { get; set; } // design family -> hulls in refit at once, player-set (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public Dictionary<string, int> DecommissionOnReturn { get; set; } // design family -> flying hulls still to dismantle on return (omitted when empty)
@@ -2454,6 +2477,17 @@ namespace Factions.Core
                     });
             }
 
+            List<SalesDayDoc> sales = null;
+            if (!s.Sales.IsEmpty)
+            {
+                sales = new List<SalesDayDoc>(s.Sales.Days.Count);
+                foreach (SalesDay day in s.Sales.Days)
+                    sales.Add(new SalesDayDoc
+                    {
+                        D = day.Day, H = day.Hulls, G = day.Goods, P = day.GoodsBought, B = day.Bank,
+                    });
+            }
+
             List<FactionEventDoc> events = null;
             if (s.RecentEvents.Count > 0)
             {
@@ -2585,6 +2619,8 @@ namespace Factions.Core
                     StationBookValue = n.StationBookValue,
                     StationWeapons = n.StationWeapons,
                     DisplayName = n.DisplayName,
+                    SuggestedName = n.SuggestedName,
+                    SuggestedNameTag = n.SuggestedName != null ? n.SuggestedNameTag : null,
                     DominantOre = NodeDisplay.DominantOre(n),
                     Deposit = ToDepositDoc(n.Deposit),
                     DepositPoints = n.Deposit != null && n.Deposit.PointsExamined > 0
@@ -2895,6 +2931,8 @@ namespace Factions.Core
                 ReinforceWealthFractionOverride = s.ReinforceWealthFractionOverride,
                 TradeBuyOptIn = s.TradeBuyOptIn ? (bool?)true : null,
                 TradeSellOptIn = s.TradeSellOptIn ? (bool?)true : null,
+                NamingTheme = StationNaming.NormaliseTheme(s.NamingTheme),
+                RenamePolicy = s.RenamePolicy == StationRenamePolicy.Ask ? (int?)null : (int)s.RenamePolicy,
                 TradeIncomeFractionOverride = s.TradeIncomeFractionOverride,
                 TradeBudgetFloorOverride = s.TradeBudgetFloorOverride,
                 TradeWealthFractionOverride = s.TradeWealthFractionOverride,
@@ -2902,6 +2940,7 @@ namespace Factions.Core
                 FleetDoctrine = doctrine,
                 DoctrineSeq = s.DoctrineSeq,
                 Shelf = shelf,
+                Sales = sales,
                 ShelfSeq = s.ShelfSeq,
                 HullRefitCaps = s.HullRefitCaps.Count > 0 ? new Dictionary<string, int>(s.HullRefitCaps) : null,
                 DecommissionOnReturn = s.DecommissionOnReturn.Count > 0 ? new Dictionary<string, int>(s.DecommissionOnReturn) : null,
@@ -3406,6 +3445,17 @@ namespace Factions.Core
                     });
                 }
 
+            // Absent in every brain written before FAC-575: an empty ledger, which is the truth.
+            if (d.Sales != null)
+                foreach (SalesDayDoc day in d.Sales)
+                {
+                    if (day == null) continue;
+                    s.Sales.Restore(new SalesDay
+                    {
+                        Day = day.D, Hulls = day.H, Goods = day.G, GoodsBought = day.P, Bank = day.B,
+                    });
+                }
+
             s.DoctrineSeq = d.DoctrineSeq;
             if (d.FleetDoctrine != null)
                 foreach (DoctrineLineDoc l in d.FleetDoctrine)
@@ -3515,6 +3565,8 @@ namespace Factions.Core
             // behaviour that file was saved under.
             s.TradeBuyOptIn = d.TradeBuyOptIn ?? false;
             s.TradeSellOptIn = d.TradeSellOptIn ?? false;
+            s.NamingTheme = StationNaming.NormaliseTheme(d.NamingTheme);
+            s.RenamePolicy = StationNaming.PolicyFromOrdinal(d.RenamePolicy);
             s.TradeIncomeFractionOverride = d.TradeIncomeFractionOverride;
             s.TradeBudgetFloorOverride = d.TradeBudgetFloorOverride;
             s.TradeWealthFractionOverride = d.TradeWealthFractionOverride;
@@ -3756,6 +3808,8 @@ namespace Factions.Core
                     n.StationBookValue = sd.StationBookValue;
                     n.StationWeapons = sd.StationWeapons;
                     n.DisplayName = sd.DisplayName;
+                    n.SuggestedName = sd.SuggestedName;
+                    n.SuggestedNameTag = sd.SuggestedNameTag;
                     n.GpsAnchor = n.Position;  // same position, named for CrunchEcon consumers
                     // sd.Kind is read and dropped. A node's kind is derived from its deposit and its
                     // site by ReclassifyNodes, which runs once every brain is loaded; a persisted

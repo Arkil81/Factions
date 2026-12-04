@@ -38,6 +38,8 @@ public class DiplomacyComponent : MySessionComponentBase
 
     internal long GiftCost { get; private set; }
     internal long Treasury { get; private set; }
+    /// <summary>The band thresholds and gift lift the rows are read against.</summary>
+    internal WireDiplomacyTerms Terms { get; private set; }
 
     internal bool HasSnapshot { get; private set; }
 
@@ -131,6 +133,16 @@ public class DiplomacyComponent : MySessionComponentBase
     internal void SendCommand(WireDiplomacyAct act, string npcTag)
     {
         if (!Available || string.IsNullOrEmpty(npcTag)) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            LastCommandTag = npcTag;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(
@@ -152,7 +164,8 @@ public class DiplomacyComponent : MySessionComponentBase
         bool leader;
         long cost, treasury, now;
         List<WireDiplomacyRow> rows;
-        if (!FactionsWire.TryReadDiplomacySnapshot(data, out tag, out leader, out cost, out treasury, out now, out rows))
+        WireDiplomacyTerms terms;
+        if (!FactionsWire.TryReadDiplomacySnapshot(data, out tag, out leader, out cost, out treasury, out now, out rows, out terms))
         {
             Plugin.Log("DIPLOMACY_SNAPSHOT unreadable");
             return;
@@ -166,6 +179,7 @@ public class DiplomacyComponent : MySessionComponentBase
         IsLeader = leader;
         GiftCost = cost;
         Treasury = treasury;
+        Terms = terms;
         _serverNowTicks = now;
         _receivedUtc = DateTime.UtcNow;
         Rows = byTag;

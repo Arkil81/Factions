@@ -20,7 +20,7 @@ namespace FactionsUI.Demand;
 /// Same chrome contract as <see cref="Campaigns.CampaignsScreen"/>: opened from the Assets tab, draws
 /// over its opener, data from <see cref="FactionDemandComponent"/>'s own subscription.
 /// </summary>
-internal sealed class FactionDemandScreen : MyGuiScreenBase
+internal sealed class FactionDemandScreen : FactionsWindow
 {
     private const int OpenColumns = 8;
     private const int EndedColumns = 7;
@@ -28,9 +28,9 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
     private const long FilterAll = -1;
     private const long FilterFactionWide = -2;
     private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.86f);
-    private static readonly Color Warn = new Color(255, 120, 100);
-    private static readonly Color Muted = new Color(150, 160, 170);
-    private static readonly Color Produced = new Color(46, 204, 113);
+    private static readonly Color Warn = Palette.Attention;
+    private static readonly Color Muted = Palette.Muted;
+    private static readonly Color Produced = Palette.Good;
 
     internal static FactionDemandScreen Instance { get; private set; }
 
@@ -61,14 +61,8 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
     private readonly List<string> _stationIds = new List<string>();
 
     private FactionDemandScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -115,9 +109,9 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
         AddCaption("Demand");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
+        float left = topLeft.X + LeftMargin;
         float right = -topLeft.X - 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top + 0.008f), null, "", null, 0.9f, "Blue",
@@ -275,7 +269,7 @@ internal sealed class FactionDemandScreen : MyGuiScreenBase
         WireFactionDemand s = component.Snapshot;
         if (string.IsNullOrEmpty(s.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 

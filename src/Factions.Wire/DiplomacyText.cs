@@ -173,6 +173,86 @@ namespace Factions.Wire
             return sb.ToString();
         }
 
+        /// <summary>The Diplomacy window's detail block with the cause and the bands under the
+        /// view line, and what a gift would add on the gift line.</summary>
+        public static string Readout(WireDiplomacyRow row, string yourTag, long giftCost, long treasury, long nowTicks,
+            WireDiplomacyTerms terms)
+        {
+            string you = string.IsNullOrEmpty(yourTag) ? "your faction" : "[" + yourTag + "]";
+            var sb = new StringBuilder();
+            sb.Append(row.NpcTag).Append("'s view of ").Append(you).Append(": ")
+              .Append(BandName(row.TheirBand)).Append(' ').Append(Signed(row.TheirView)).Append('\n');
+            sb.Append("  ").Append(CauseLine(row, nowTicks)).Append('\n');
+            string bands = BandsLine(terms);
+            if (bands.Length > 0) sb.Append("  ").Append(bands).Append('\n');
+            sb.Append(you).Append("'s stance toward ").Append(row.NpcTag).Append(": ")
+              .Append(BandName(row.YourBand)).Append(' ').Append(Signed(row.YourStance))
+              .Append("  (set by your leader; it does not drift)\n");
+            sb.Append("Embargo: ").Append(EmbargoText(row)).Append('\n');
+            sb.Append("Trade: ").Append(row.TradeBarred ? "barred both ways" : "open").Append('\n');
+            string truce = TruceLeft(row, nowTicks);
+            sb.Append("Truce: ").Append(truce.Length == 0 ? "none" : "holds for " + truce).Append('\n');
+            if (row.Allied) sb.Append("Allied.\n");
+            sb.Append('\n');
+            sb.Append(OffersLine(row, nowTicks, true)).Append('\n');
+            sb.Append(OffersLine(row, nowTicks, false)).Append('\n');
+            sb.Append('\n');
+            sb.Append(GiftLine(row, giftCost, treasury, nowTicks));
+            string gain = GiftGainLine(row, terms);
+            if (gain.Length > 0) sb.Append(' ').Append(gain);
+            return sb.ToString();
+        }
+
+        /// <summary>Why the NPC's view stands where it does: the conduct ledger between the two
+        /// factions, and when blows were last exchanged. An implacable NPC's view is pinned, and a
+        /// truce holds it, so those say that instead.</summary>
+        public static string CauseLine(WireDiplomacyRow row, long nowTicks)
+        {
+            if (row.Implacable) return "Why: " + row.NpcTag + " is implacable; its view is fixed whatever your faction does.";
+            var sb = new StringBuilder("Why: acts between your factions have earned ");
+            sb.Append(Signed(row.TheirEarned));
+            sb.Append("; your members' own conduct and ").Append(row.NpcTag).Append("'s temperament make up the rest.");
+            if (TruceLeft(row, nowTicks).Length > 0) sb.Append(" The truce holds it where it is.");
+            if (row.LastHostileActTicks > 0)
+                sb.Append(" Last blows exchanged ").Append(Ago(row.LastHostileActTicks, nowTicks)).Append('.');
+            return sb.ToString();
+        }
+
+        /// <summary>"Hostile below -0.30, Friendly from +0.50." Empty when the thresholds were not
+        /// sent (both zero).</summary>
+        public static string BandsLine(WireDiplomacyTerms terms)
+        {
+            if (terms.HostileThreshold == 0 && terms.AllyThreshold == 0) return "";
+            return "Hostile below " + Signed(terms.HostileThreshold) + ", Friendly from " + Signed(terms.AllyThreshold) + ".";
+        }
+
+        /// <summary>What a gift does to the NPC's view: "It lifts IMPR's view by +0.10 now (to
+        /// +0.05)." Clamped at +1. Empty for an implacable NPC or when no gain was sent.</summary>
+        public static string GiftGainLine(WireDiplomacyRow row, WireDiplomacyTerms terms)
+        {
+            if (row.Implacable || terms.GiftViewGain <= 0) return "";
+            double gain = Math.Min(terms.GiftViewGain, Math.Max(0.0, 1.0 - row.TheirView));
+            if (gain <= 0) return row.NpcTag + "'s view is already at its ceiling; a gift adds nothing.";
+            double after = row.TheirView + gain;
+            string band = "";
+            if (terms.HostileThreshold != 0 || terms.AllyThreshold != 0)
+            {
+                WireStanceBand to = after < terms.HostileThreshold ? WireStanceBand.Hostile
+                    : after >= terms.AllyThreshold ? WireStanceBand.Friendly : WireStanceBand.Neutral;
+                if (to != row.TheirBand) band = ", " + BandName(to);
+            }
+            return "It lifts " + row.NpcTag + "'s view by " + Signed(gain) + " now (to " + Signed(after) + band
+                   + "); " + row.NpcTag + "'s temperament decides how much of it lasts.";
+        }
+
+        /// <summary>How long ago <paramref name="ticks"/> was, by <see cref="UiText.Ago"/>. Empty for 0.</summary>
+        public static string Ago(long ticks, long nowTicks)
+        {
+            if (ticks <= 0) return "";
+            long delta = nowTicks - ticks;
+            return UiText.Ago(delta <= 0 ? 0 : delta / TimeSpan.TicksPerSecond);
+        }
+
         /// <summary>What a gift would cost and whether it can go now.</summary>
         public static string GiftLine(WireDiplomacyRow row, long giftCost, long treasury, long nowTicks)
         {

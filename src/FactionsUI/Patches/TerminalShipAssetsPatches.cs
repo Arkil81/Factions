@@ -161,7 +161,8 @@ internal static class TerminalShipAssetsPatches
                 WireShipAssetRow asked = row;
                 MyStoredGridsViewModel vm = __instance;
                 string holder = string.IsNullOrEmpty(asked.NodeName) ? asked.NodeId : asked.NodeName;
-                Confirm.Ask("WITHDRAW", ConfirmText.WithdrawBody(asked.PrefabId, holder, asked.DistanceKm),
+                Confirm.Ask("WITHDRAW", ConfirmText.WithdrawBody(asked.PrefabId, holder, asked.DistanceKm,
+                        asked.RetrievalSeconds, asked.ExpediteCredits, Confirm.WalletBalance()),
                     "Withdraw", delegate
                     {
                         TerminalShipAssetsComponent current = TerminalShipAssetsComponent.Instance;

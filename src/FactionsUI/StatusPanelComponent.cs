@@ -44,11 +44,11 @@ public class StatusPanelComponent : MySessionComponentBase
     /// 0.80 leaves a fifth of the screen, room for the longest line at 0.6 scale.</para></summary>
     private static readonly Vector2 Anchor = new Vector2(0.80f, 0.32f);
 
-    private static readonly Color InfoColour = new Color(210, 210, 210);
-    private static readonly Color PendingColour = new Color(235, 190, 90);
-    private static readonly Color ReadyColour = new Color(110, 255, 140);
-    private static readonly Color DangerColour = new Color(255, 90, 80);
-    private static readonly Color DetailColour = new Color(195, 195, 195);
+    private static readonly Color InfoColour = Palette.HudInfo;
+    private static readonly Color PendingColour = Palette.HudPending;
+    private static readonly Color ReadyColour = Palette.HudReady;
+    private static readonly Color DangerColour = Palette.HudDanger;
+    private static readonly Color DetailColour = Palette.HudDetail;
 
     private List<WireStatusPanelItem> _items = new List<WireStatusPanelItem>();
     private DateTime _receivedUtc;

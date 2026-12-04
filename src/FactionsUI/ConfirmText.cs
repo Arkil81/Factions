@@ -95,12 +95,20 @@ internal static class ConfirmText
 
     internal static string GiftBody(string npcTag, long cost, long treasury, string cooldownLeft)
     {
+        return GiftBody(npcTag, cost, treasury, cooldownLeft, null);
+    }
+
+    /// <summary><paramref name="gainLine"/> is <see cref="Factions.Wire.DiplomacyText.GiftGainLine"/>:
+    /// what the gift adds to their view, in place of the bare "it warms" when the server sent it.</summary>
+    internal static string GiftBody(string npcTag, long cost, long treasury, string cooldownLeft, string gainLine)
+    {
         return Body(
             "Send " + npcTag + " a gift?",
             CostLine(cost, ConfirmPayer.Treasury, treasury),
             new[]
             {
-                "It warms " + npcTag + "'s view of your faction. Your own stance toward them does not change.",
+                (string.IsNullOrEmpty(gainLine) ? "It warms " + npcTag + "'s view of your faction." : gainLine)
+                    + " Your own stance toward them does not change.",
                 string.IsNullOrEmpty(cooldownLeft) || cooldownLeft == "now"
                     ? null
                     : "A gift went recently: the next one can go in " + cooldownLeft + ", and this one will be refused until then. Nothing is paid on a refusal.",
@@ -175,6 +183,26 @@ internal static class ConfirmText
 
     // ---- Shipyard (PRD-6, PRD-7) --------------------------------------------------------------
 
+    /// <summary>The Queue confirm with the hull's bill, have against need, short lines first. Without
+    /// a bill (an older server, or a hull with no recipe) it reads as the overload below.</summary>
+    internal static string QueueBody(string prefabId, string stationLabel, long bomUnits, bool canFly,
+                                     Factions.Wire.WireBillLine[] bill, Func<string, string> nameOf)
+    {
+        if (bill == null || bill.Length == 0) return QueueBody(prefabId, stationLabel, bomUnits, canFly);
+        var lines = new List<string>
+        {
+            "It uses " + bomUnits.ToString("N0", CultureInfo.InvariantCulture)
+            + " units of components from your faction's stock, collected while it builds. No credits are charged.",
+            Factions.Wire.CostText.BillSummary(bill) + ":",
+        };
+        foreach (string line in Factions.Wire.CostText.BillLines(bill, nameOf)) lines.Add("  " + line);
+        if (Factions.Wire.CostText.ShortCount(bill) > 0)
+            lines.Add("It is queued anyway and collects what is short as it arrives; a build that takes in nothing for too long is abandoned.");
+        if (!canFly) lines.Add("This design cannot fly out of this shipyard: it would be built and stranded here.");
+        lines.Add("Built once: nothing rebuilds it if it is lost. Cancel build in the Shipyard window returns what it collected.");
+        return Body("Queue one " + Name(prefabId) + " at " + stationLabel + "?", null, lines, irreversible: false);
+    }
+
     internal static string QueueBody(string prefabId, string stationLabel, long bomUnits, bool canFly)
     {
         return Body(
@@ -218,6 +246,16 @@ internal static class ConfirmText
     /// <summary>What happens to a stalled build. The server abandons one that absorbs nothing for its
     /// configured no-progress limit; the limit itself is not on the wire, so the sentence states the
     /// rule without the number (PRD-5).</summary>
+    /// <summary>The stall line with the time left before abandonment, which the server now sends
+    /// (<see cref="Factions.Wire.WireNodeBuild.AbandonInSeconds"/>).</summary>
+    internal static string StallConsequence(double stalledSeconds, double abandonInSeconds, bool working)
+    {
+        string head = stalledSeconds > 0
+            ? "Nothing has landed in it for " + Duration(stalledSeconds) + ". "
+            : working ? "It is absorbing components now. " : "";
+        return head + Factions.Wire.CostText.AbandonLine(abandonInSeconds, working);
+    }
+
     internal static string StallConsequence(double stalledSeconds)
     {
         if (stalledSeconds <= 0)
@@ -251,6 +289,43 @@ internal static class ConfirmText
         }
     }
 
+    /// <summary>A per-dispatch price against the treasury: "Cost: 5,000 cr from the faction account
+    /// per strike, each time one is sent. Nothing is paid now; it holds 12,000 cr." With a balance
+    /// below one dispatch, it says none is sent until the account covers one.</summary>
+    internal static string PerDispatchCostLine(long cost, string unit, long treasury)
+    {
+        var sb = new StringBuilder("Cost: ").Append(Credits(cost)).Append(' ')
+            .Append(PayerPhrase(ConfirmPayer.Treasury)).Append(" per ").Append(unit)
+            .Append(", each time one is sent. Nothing is paid now");
+        if (treasury >= 0)
+        {
+            sb.Append("; it holds ").Append(Credits(treasury));
+            if (treasury < cost) sb.Append(", so none is sent until it covers one");
+        }
+        return sb.Append('.').ToString();
+    }
+
+    /// <summary>The strike confirm with the terms the campaigns snapshot carries: the treasury
+    /// beside the price, and how long the campaign stands. Without them (an older server) it reads as
+    /// the overload below.</summary>
+    internal static string StrikeBody(bool conquest, string targetName, string owner, long costPerStrike, bool costKnown,
+                                      Factions.Wire.WireCampaignTerms terms)
+    {
+        if (!terms.Sent || !costKnown) return StrikeBody(conquest, targetName, owner, costPerStrike, costKnown);
+        string what = conquest ? "Conquer" : "Raid";
+        return Body(
+            what + " " + targetName + ", held by " + owner + "?",
+            PerDispatchCostLine(costPerStrike, "strike", terms.Treasury),
+            new[]
+            {
+                "Your faction's combat ships are sent against it whenever it can field them and the account covers a strike"
+                + (conquest ? "; a Conquer fleet follows once its hold is low enough." : "."),
+                "This is an act of war against its owner.",
+                Factions.Wire.CampaignText.DurationLine(terms.DurationSeconds),
+            },
+            irreversible: false);
+    }
+
     internal static string StrikeBody(bool conquest, string targetName, string owner, long costPerStrike, bool costKnown)
     {
         string what = conquest ? "Conquer" : "Raid";
@@ -265,6 +340,23 @@ internal static class ConfirmText
                 + (conquest ? "; a Conquer fleet follows once its hold is low enough." : "."),
                 "This is an act of war against its owner.",
                 "It stands until it expires (the Campaigns window shows when) or you cancel it.",
+            },
+            irreversible: false);
+    }
+
+    /// <summary>The defend confirm with the circuit's price, the treasury and the duration. Without
+    /// the terms (an older server) it reads as the overload below.</summary>
+    internal static string DefendBody(string targetName, Factions.Wire.WireCampaignTerms terms)
+    {
+        if (!terms.Sent) return DefendBody(targetName);
+        return Body(
+            "Defend " + targetName + "?",
+            PerDispatchCostLine(terms.DefendCostPerCircuit, "circuit", terms.Treasury),
+            new[]
+            {
+                "Your faction keeps a patrol circuit over this station and your stations near it, flown from wherever it has combat ships.",
+                "A patrol that finds a station under threat stays to defend it.",
+                Factions.Wire.CampaignText.DurationLine(terms.DurationSeconds),
             },
             irreversible: false);
     }
@@ -343,30 +435,42 @@ internal static class ConfirmText
             irreversible: false);
     }
 
-    internal static string WithdrawBody(string prefabId, string holder, double distanceKm)
+    /// <param name="retrievalSeconds">The row's countdown under this world's grid-storage settings.</param>
+    /// <param name="expediteCredits">What Expedite would charge to skip it; 0 for none.</param>
+    /// <param name="balance">The wallet Expedite would draw on; negative when unknown.</param>
+    internal static string WithdrawBody(string prefabId, string holder, double distanceKm,
+                                        long retrievalSeconds, long expediteCredits, long balance)
     {
+        string retrieval = Factions.Wire.CostText.RetrievalLine(retrievalSeconds, expediteCredits);
+        if (expediteCredits > 0 && balance >= 0)
+            retrieval += " You have " + Factions.Wire.UiText.Credits(balance) + ".";
         return Body(
             "Withdraw one " + Name(prefabId) + " from " + holder
             + (distanceKm > 0 ? " (" + distanceKm.ToString("0.#", CultureInfo.InvariantCulture) + " km away)" : "") + "?",
             null,
             new[]
             {
-                "It leaves your faction's stock at once and goes into storage here, then this terminal's retrieval brings it out: its countdown and fee apply.",
+                "It leaves your faction's stock at once and goes into storage here, then this terminal's retrieval brings it out.",
+                retrieval,
                 "To put it back you would send it to the node again.",
             },
             irreversible: false);
     }
 
     /// <summary>The withdraw result box. The server's sentence ends by telling the player to pull the
-    /// hull, but the client has already started the retrieval; that instruction is replaced.</summary>
-    internal static string WithdrawLandedText(string serverMessage, bool retrievalStarted)
+    /// hull, but the client has already started the retrieval; that instruction is replaced. A hull
+    /// held at this terminal's own station (<paramref name="immediate"/>) has no countdown and is
+    /// brought out at once.</summary>
+    internal static string WithdrawLandedText(string serverMessage, bool retrievalStarted, bool immediate = false)
     {
         string text = (serverMessage ?? "").Trim();
         const string pull = "Pull it to bring it here.";
         if (retrievalStarted && text.EndsWith(pull, StringComparison.Ordinal))
             text = text.Substring(0, text.Length - pull.Length).TrimEnd();
         if (retrievalStarted)
-            text += (text.Length > 0 ? " " : "") + "Its retrieval has started: watch the countdown in this terminal's storage list.";
+            text += (text.Length > 0 ? " " : "") + (immediate
+                ? "It is being brought out at this terminal now."
+                : "Its retrieval has started: watch the countdown in this terminal's storage list.");
         return text;
     }
 
@@ -411,6 +515,24 @@ internal static class ConfirmText
 
     /// <summary>The install confirm. The credit cost is the snapshot's; the components an install
     /// also consumes are not on the wire, so the body says they exist rather than listing them.</summary>
+    /// <summary>The install confirm with the whole requirement, have against need, in place of
+    /// the note that the list is not shown. Without a bill it reads as the overload below.</summary>
+    internal static string InstallBody(string cap, int level, int maxLevel, long cost, long treasury,
+                                       string whatItDoes, Factions.Wire.WireBillLine[] bill, Func<string, string> nameOf)
+    {
+        if (bill == null || bill.Length == 0) return InstallBody(cap, level, maxLevel, cost, treasury, whatItDoes);
+        var lines = new List<string> { whatItDoes, "It also uses from your faction's stock:" };
+        foreach (string line in Factions.Wire.CostText.BillLines(bill, nameOf)) lines.Add("  " + line);
+        if (Factions.Wire.CostText.ShortCount(bill) > 0)
+            lines.Add("While anything is short the install is refused; nothing is paid on a refusal.");
+        return Body(
+            "Install " + cap + " level " + (level + 1).ToString(CultureInfo.InvariantCulture)
+            + " of " + maxLevel.ToString(CultureInfo.InvariantCulture) + " here?",
+            cost > 0 ? CostLine(cost, ConfirmPayer.Treasury, treasury) : null,
+            lines,
+            irreversible: true);
+    }
+
     internal static string InstallBody(string cap, int level, int maxLevel, long cost, long treasury,
                                        string whatItDoes)
     {

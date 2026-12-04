@@ -23,7 +23,7 @@ namespace FactionsUI.Nodes;
 /// <para>The station is the one the window was opened on, and the server re-validates the node, the
 /// item and the list cap through the same entry point as the chat verb.</para>
 /// </summary>
-internal sealed class NewStockOrderScreen : MyGuiScreenBase
+internal sealed class NewStockOrderScreen : FactionsWindow
 {
     private const int ItemColumns = 3;
 
@@ -48,16 +48,10 @@ internal sealed class NewStockOrderScreen : MyGuiScreenBase
     private List<WireStockItem> _drawnItems;
 
     private NewStockOrderScreen(string nodeId, string nodeLabel)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
         _nodeLabel = nodeLabel;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -105,7 +99,7 @@ internal sealed class NewStockOrderScreen : MyGuiScreenBase
         AddCaption("New stock order");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
+        float left = topLeft.X + LeftMargin;
         float fieldLeft = left + 0.13f;
         float row = topLeft.Y + 0.09f;
 
@@ -121,7 +115,7 @@ internal sealed class NewStockOrderScreen : MyGuiScreenBase
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, row),
-            Size = new Vector2(0.74f, 0f),
+            Size = new Vector2(0.76f, 0f),
             Name = "NewStockItems",
             ColumnsCount = ItemColumns,
             VisibleRowsCount = 9,

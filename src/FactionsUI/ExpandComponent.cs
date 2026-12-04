@@ -42,9 +42,9 @@ public class ExpandComponent : MySessionComponentBase
     /// <summary>The same two colours the map overlay uses, so a ring and the line describing it are
     /// never two different reds. Saturated deliberately: this draws over the game world, which runs
     /// from near-black space to a lit planet, and a muted tint holds against neither.</summary>
-    private static readonly Color ClearColour = new Color(110, 255, 140);
-    private static readonly Color OccupiedColour = new Color(255, 64, 64);
-    private static readonly Color WaitingColour = new Color(200, 200, 200);
+    private static readonly Color ClearColour = Palette.GroundClear;
+    private static readonly Color OccupiedColour = Palette.GroundOccupied;
+    private static readonly Color WaitingColour = Palette.HudWaiting;
 
     /// <summary>Top centre. The bottom-left column belongs to the signature readout and to vanilla's
     /// own furniture, and this line was drawing over both — it is queued in the HUD's draw pass, so
@@ -160,6 +160,7 @@ public class ExpandComponent : MySessionComponentBase
         if (Confirm.IsOpen) return;
         string refusal = FirstContactText.CommitKeyRefusal(IsOpen, _status != null,
             _status != null && _status.Value.Clear, Config.Current.ExpandKey.Display);
+        if (refusal == null) refusal = Viewer.ExpandBlocked;
         if (refusal != null)
         {
             Plugin.Notify(refusal, 4000);
@@ -170,7 +171,7 @@ public class ExpandComponent : MySessionComponentBase
 
     /// <summary>True when the last quote says the site may be bought: what the map's Create button
     /// is offered on.</summary>
-    internal bool CanCommit { get { return IsOpen && _status != null && _status.Value.Clear; } }
+    internal bool CanCommit { get { return IsOpen && _status != null && _status.Value.Clear && Viewer.ExpandBlocked == null; } }
 
     /// <summary>Ask to create the node the last status quoted, after the player confirms. The quote
     /// id is echoed rather than a position: the server re-derives the site from the player's live
@@ -321,7 +322,19 @@ public class ExpandComponent : MySessionComponentBase
         return "SITE  CLEAR  (" + Km(s.SeparationKm) + " separation, " + ZoneName(s.Zone) + ")"
                + LandingShort(s)
                + "  " + Factions.Wire.UiText.Credits(s.CostCredits) + " from faction"
-               + FirstContactText.CommitHint(Config.Current.ExpandCommitKey.Display);
+               + BuyerNote(s.CostCredits, Viewer.ExpandBlocked, Confirm.TreasuryBalance(),
+                           Config.Current.ExpandCommitKey.Display);
+    }
+
+    /// <summary>What follows the price on a CLEAR readout: how to buy, or why this player cannot. A
+    /// clear site with a price read as an offer to someone who could not take it (FAC-575, audit
+    /// HUD-11): a member is told who can, and a faction account short of the price says so.</summary>
+    internal static string BuyerNote(long cost, string notAllowed, long balance, string commitKey)
+    {
+        if (!string.IsNullOrEmpty(notAllowed)) return "  -  " + notAllowed;
+        if (balance >= 0 && balance < cost)
+            return "  -  the faction account holds " + Factions.Wire.UiText.Credits(balance) + ", short of it";
+        return FirstContactText.CommitHint(commitKey);
     }
 
     /// <summary>

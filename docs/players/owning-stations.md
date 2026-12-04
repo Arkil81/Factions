@@ -99,7 +99,8 @@ That total is then raised or lowered:
 - for 12 hours after the seller last sold a node.
 
 **What you get.** The node becomes yours at full hold, with its safe zone up. Its stock and
-capabilities come with it, and the station is renamed for your faction. The seller's ships based
+capabilities come with it, and its name follows your faction's naming settings (see
+[Naming your stations](#naming-your-stations)). The seller's ships based
 there fly home; they are not part of the sale. Buying does not change your standing with the
 seller. A bought station costs the same upkeep as a founded one (see
 [Founding a station](#founding-a-station)).
@@ -124,17 +125,34 @@ hold falls to zero is lost.
 ## Founding a station
 
 A claimed node starts as a bare site. **Founding** it builds a station there, with a safe zone,
-stores and services. Founding costs 100,000 credits and gives you a choice of two styles,
-**standard** (a civilian station with a store, contracts and a medical bay) or **fortified** (an armed
-station). The style cannot be changed later. The station is ready-made: you do not build it. It
-appears whenever a player is within about 15 km of the node, with a 500 m safe zone.
+stores and services. Founding costs 100,000 credits. The station's look follows your faction's
+naming theme: the Pirate theme builds an armed, pirate-cut station, every other theme a civilian
+station with a store, contracts and a medical bay. The look cannot be changed later except by a Refit.
+The station is ready-made: you do not build it. It appears whenever a player is within about 15 km of
+the node, with a 500 m safe zone.
 
 Every founded station costs upkeep, about 30,000 credits an hour, from the faction's account. A site
 with no station costs nothing to hold.
 
 Open the node's node window and press **Found…**, or use `!factions station found`.
 
-Once founded, you can rename the station with `!factions station rename`.
+Once founded, you can rename the station in its **Naming** window or with `!factions station rename`.
+
+## Naming your stations
+
+The **Naming…** button on a station window's heading row opens your faction's naming settings. The
+leader sets them; they apply to every station.
+
+- **Theme**: Military, Miner, Trader, Builder or Pirate. New station names come from it, and so does
+  the look of stations you found. Stations already standing keep their names and looks.
+- **Taken stations**: what happens to a station's name when you found, claim, capture or buy it.
+  - *Keep the name, suggest one* (the default): the station keeps its name. You are told the theme's
+    suggestion in chat, and the button reads **Naming (1)** until you take it or leave it. Nothing
+    pops up, so a capture in the middle of a fight never takes your controls.
+  - *Rename from the theme*: the station is renamed straight away.
+  - *Keep the name*: nothing changes and nothing is suggested.
+
+The same window renames the station you have open.
 
 ## Building up a station
 
@@ -172,7 +190,9 @@ At your own station's Services Terminal, with the client plugin:
 
 - **Send to Node** turns a docked ship into a stored ship at the node. Its cargo is added to the
   station's stock.
-- Stored ships appear in **Stored Grids**, and **Pull** brings one back out.
+- Stored ships appear in **Stored Grids**, and **Pull** brings one back out. A ship held at the
+  station you are standing in comes out at once; one held at another station takes the server's
+  usual retrieval time, longer the farther away it is.
 
 ### Mining and standing orders
 

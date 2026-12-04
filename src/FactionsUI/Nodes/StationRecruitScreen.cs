@@ -23,7 +23,7 @@ namespace FactionsUI.Nodes;
 /// <para>The server trims a request to the beds left and what the treasury buys, so the buttons ask
 /// for a number and the reply is the answer. FAC-493.</para>
 /// </summary>
-internal sealed class StationRecruitScreen : MyGuiScreenBase
+internal sealed class StationRecruitScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.55f, 0.42f);
 
@@ -45,15 +45,9 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
     private int _drawnRevision = -1;
 
     private StationRecruitScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -101,8 +95,8 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         AddCaption("Recruit workers");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -138,9 +132,7 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         _fill = AddActionButton(new Vector2(left + 0.34f, buttonTop), buttonSize, "Fill the beds",
             "Recruit a worker for every empty bed, or as many as the treasury buys.", b => Send(_room));
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -240,6 +232,7 @@ internal sealed class StationRecruitScreen : MyGuiScreenBase
         AppendLine("Workers:  " + detail.Workers + " of " + detail.WorkerBeds + " beds");
         if (detail.RecruitPrice > 0)
             AppendLine("Price:    " + UiText.Credits(detail.RecruitPrice) + " a worker, from the faction treasury");
+            AppendLine(CostText.TreasuryLine(detail.Treasury));
         AppendLine("Supplies: " + NodeDetailScreen.DescribeWorkerSupply(detail));
         AppendLine("");
 

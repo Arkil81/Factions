@@ -46,7 +46,8 @@ namespace Factions
         internal static string SpendRefusal(long identityId, string factionTag)
         {
             if (MayCommand(identityId, factionTag)) return null;
-            return "Only a leader of [" + factionTag + "] can spend its treasury or components, or change what it is set to spend.";
+            // One sentence with the client's disabled-button reason (FAC-575 part 1).
+            return Factions.Wire.ViewerText.LeaderOnly(factionTag);
         }
     }
 }

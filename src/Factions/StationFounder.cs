@@ -264,7 +264,7 @@ namespace Factions
         /// Must be called from the SE game thread.
         /// </summary>
         public bool FoundStation(string nodeId, FactionState st, SpatialGraph graph,
-            bool? isPirateStyleOverride = null)
+            bool keepNodeName = false)
         {
             if (MySession.Static == null) return false;
 
@@ -287,12 +287,11 @@ namespace Factions
                 node.Position.Y * 1000.0,
                 node.Position.Z * 1000.0);
 
-            // Environment and style stay two independent axes: the caller may override style (a
-            // Magnate-tier player picking a pirate look in a ring band is a real combination) but
-            // never where the station is.
+            // Environment and style stay two independent axes: the faction decides the look, the
+            // node decides where the station is.
             StationSite site = SiteFor(node);
             bool isSpace  = site != StationSite.Surface;
-            string style = StationStyle.Resolve(isPirateStyleOverride, st.PersonalityId);
+            string style = StationStyle.ForFaction(st);
             string prefabName = PickPrefab(isSpace, style);
 
             // Must match PickPrefab's own environment split above, or a surface node gets an
@@ -306,11 +305,12 @@ namespace Factions
             // Choose the vanilla FactionNames category that matches the physical node environment.
             string stationType = StationTypeFor(site);
 
-            // Try to select a catalogue name; fall back to a tag-free generic name if unavailable.
-            string stationName = null;
-            if (_nameSelector != null)
+            // The node's own name when the caller keeps it, else a catalogue name; a tag-free generic
+            // name when neither exists.
+            string stationName = keepNodeName && StationNaming.HasOwnName(node) ? node.DisplayName : null;
+            if (stationName == null && _nameSelector != null)
             {
-                stationName = _nameSelector.SelectName(st.Tag, st.PersonalityId, stationType, nodeId);
+                stationName = _nameSelector.SelectName(st.Tag, StationNaming.NamePoolFor(st), stationType, nodeId);
             }
             if (string.IsNullOrEmpty(stationName))
             {
@@ -344,6 +344,7 @@ namespace Factions
             StationMaterializer.MarkClaimsDirty();
             node.StationPrefabId = prefabName;
             node.DisplayName = stationName;
+            StationNaming.ClearSuggestion(node);
             if (_bookValueLookup != null)
             {
                 long bookValue = _bookValueLookup(prefabName);
@@ -375,7 +376,7 @@ namespace Factions
 
             StationSite site = SiteFor(node);
             MyStationTypeEnum type = StationTypeEnumFor(site);
-            string style = StationStyle.ForPersonality(owner != null ? owner.PersonalityId : null);
+            string style = StationStyle.ForFaction(owner);
             string sePrefabName = SeFacingPrefabName(null, node.StationPrefabId, site, style);
             if (string.IsNullOrEmpty(sePrefabName)) { detail = "no SE prefab for '" + node.StationPrefabId + "'"; return false; }
 
@@ -439,7 +440,7 @@ namespace Factions
                     FactionState st;
                     string style = node.OwnerFactionTag != null
                         && stateByTag.TryGetValue(node.OwnerFactionTag, out st)
-                        ? StationStyle.ForPersonality(st.PersonalityId)
+                        ? StationStyle.ForFaction(st)
                         : StationStyle.Civilian;
                     node.StationPrefabId = PickPrefab(isSpace, style);
                     needsValue = !node.StationBookValue.HasValue || node.StationBookValue.Value <= 0;
@@ -525,7 +526,7 @@ namespace Factions
 
                 FactionState st;
                 stateByTag.TryGetValue(node.OwnerFactionTag, out st);
-                string style = st != null ? StationStyle.ForPersonality(st.PersonalityId) : StationStyle.Civilian;
+                string style = StationStyle.ForFaction(st);
                 bool isSpace = site != StationSite.Surface;
                 bool typeWrong = station.Type != wantType;
                 PoolMismatch poolWrong = PoolMismatch.None;
@@ -642,7 +643,7 @@ namespace Factions
 
             StationSite site = SiteFor(node);
             MyStationTypeEnum wantType = StationTypeEnumFor(site);
-            string style = StationStyle.ForPersonality(owner != null ? owner.PersonalityId : null);
+            string style = StationStyle.ForFaction(owner);
             string sePrefabName = SeFacingPrefabName(station.PrefabName, prefabId, site, style);
 
             string oldPrefab = node.StationPrefabId;
@@ -870,72 +871,63 @@ namespace Factions
         }
 
         /// <summary>
-        /// Renames a successfully conquered station for its new owner. This is intentionally called
-        /// only by the successful Conquer resolution path; startup/backfill never renames stations.
-        /// Updates the save-backed MyFactionStation, an already-materialized grid when present,
-        /// and the persisted node display name. Also migrates the MyFactionStation's own
-        /// registration to the new owner's <c>m_stations</c> dict (see
-        /// <see cref="MigrateStationRegistration"/>) -- a rename alone leaves the station enumerable
-        /// only under whichever faction originally founded it, so every subsequent
-        /// faction.GetStationById(...) lookup scoped to the new owner (StationMaterializer's
-        /// BeginSpawn/ForceRespawn, MigrateMismatchedStationPrefabs) keeps silently missing it.
+        /// Moves a founded station to its new owner after an ownership change, and does to its name
+        /// what <paramref name="action"/> says. Called by every transfer path -- Conquer, Claim,
+        /// capture, give, abandonment -- and never at startup.
+        ///
+        /// <para>The MyFactionStation's own registration always moves to the new owner's
+        /// <c>m_stations</c> dict (see <see cref="MigrateStationRegistration"/>), whatever happens to
+        /// the name: a station left filed under its old owner is missed by every
+        /// faction.GetStationById(...) lookup scoped to the new one (StationMaterializer's
+        /// BeginSpawn/ForceRespawn, MigrateMismatchedStationPrefabs).</para>
+        ///
+        /// <para><paramref name="themeName"/> is the catalogue's pick for the new owner, chosen for
+        /// Apply and Suggest and null for Keep. Apply writes it to the save-backed station, any
+        /// materialized grid and the node; Suggest stores it on the node and leaves the name alone.
+        /// A lazy-despawned grid receives the node's name when StationMaterializer next spawns it.</para>
+        ///
+        /// Returns false only for a node with no founded station, which has nothing to move.
         /// </summary>
-        public bool RenameConqueredStation(SpatialNode node, FactionState newOwner)
+        public bool TransferStation(SpatialNode node, FactionState newOwner, StationNameAction action,
+                                    out string themeName)
         {
-            if (node == null || newOwner == null || node.StableStationId == 0 || _nameSelector == null)
-                return false;
+            themeName = null;
+            if (node == null || newOwner == null || node.StableStationId == 0) return false;
 
-            string stationName = _nameSelector.SelectName(newOwner.Tag, newOwner.PersonalityId,
-                StationTypeFor(SiteFor(node)), node.Id);
-            if (string.IsNullOrEmpty(stationName)) return false;
-
-            string gridName = stationName;
             MyFaction currentOwningFaction;
             MyFactionStation station = FindStation(node.StableStationId, out currentOwningFaction);
             if (station != null)
-            {
                 MigrateStationRegistration(node.StableStationId, station, currentOwningFaction, newOwner.Tag);
 
-                try
-                {
-                    if (StationNameSetter != null)
-                    {
-                        StationNameSetter.Invoke(station, new object[] { stationName });
-                    }
-                }
-                catch (Exception ex)
-                {
-                    FactionsPlugin.Log.Warn("Could not rename MyFactionStation " + node.StableStationId + ": " + ex.Message);
-                }
+            if (action != StationNameAction.Keep && _nameSelector != null)
+                themeName = _nameSelector.SelectName(newOwner.Tag, StationNaming.NamePoolFor(newOwner),
+                    StationTypeFor(SiteFor(node)), node.Id);
 
-                if (station.StationEntityId != 0)
-                {
-                    MyCubeGrid materialized;
-                    if (MyEntities.TryGetEntityById(station.StationEntityId, out materialized, false))
-                    {
-                        materialized.DisplayName = gridName;
-                        RenameBeacons(materialized, gridName);
-                    }
-                }
-            }
-
-            // Scan-backed nodes use their grid entity ID as StableStationId rather than a station ID.
-            MyCubeGrid directGrid;
-            if (MyEntities.TryGetEntityById(node.StableStationId, out directGrid, false))
+            if (action == StationNameAction.Apply && !string.IsNullOrEmpty(themeName))
             {
-                directGrid.DisplayName = gridName;
-                RenameBeacons(directGrid, gridName);
+                node.DisplayName = themeName;
+                StationNaming.ClearSuggestion(node);
+                ApplyPersistedDisplayName(node);
             }
-
-            // Persist even if the grid is currently lazy-despawned. It will receive the station
-            // name when StationMaterializer next spawns it.
-            node.DisplayName = gridName;
+            else if (action == StationNameAction.Suggest)
+                StationNaming.Suggest(node, newOwner.Tag, themeName);
+            else
+                StationNaming.ClearSuggestion(node);
             return true;
+        }
+
+        /// <summary>A fresh catalogue name for <paramref name="owner"/> at <paramref name="node"/>,
+        /// from its theme or personality; null when the catalogue has none.</summary>
+        public string SelectThemeName(SpatialNode node, FactionState owner)
+        {
+            if (node == null || owner == null || _nameSelector == null) return null;
+            return _nameSelector.SelectName(owner.Tag, StationNaming.NamePoolFor(owner),
+                StationTypeFor(SiteFor(node)), node.Id);
         }
 
         /// <summary>
         /// One-time operator backfill for founded stations whose MyFactionStation registration
-        /// predates the <see cref="RenameConqueredStation"/> fix above (2026-08-17) that started
+        /// predates the <see cref="TransferStation"/> fix above (2026-08-17) that started
         /// migrating <c>MyFaction.m_stations</c> membership alongside every ownership-transfer
         /// rename. Every Conquer/Claim/Withdraw that happened before that fix shipped left its
         /// station filed under whichever faction founded it, invisible to every subsequent
@@ -1017,7 +1009,7 @@ namespace Factions
                 FactionState st;
                 if (!stateByTag.TryGetValue(node.OwnerFactionTag, out st)) continue;
 
-                string newName = _nameSelector.SelectName(node.OwnerFactionTag, st.PersonalityId, StationTypeFor(SiteFor(node)), node.Id);
+                string newName = _nameSelector.SelectName(node.OwnerFactionTag, StationNaming.NamePoolFor(st), StationTypeFor(SiteFor(node)), node.Id);
                 if (string.IsNullOrEmpty(newName)) continue;  // no usable catalogue entry -- retry next boot
 
                 node.DisplayName = newName;

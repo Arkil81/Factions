@@ -200,7 +200,7 @@ internal sealed class ShipAssetButtons
     // Refuel and Rearm need a connector locked to this station. Each tip also says where the button
     // works, because the buttons are shown on the Stored Grids tab the terminal opens on, disabled.
     private const string ActiveTabRule = " Select a ship in Active Grids (within 200 m of this terminal).";
-    private const string SendTip = "Give your ship to your faction: it becomes one ship asset at this "
+    private const string SendTip = "Give your ship to your faction: it becomes one of its ships at this "
                                    + "node and its cargo goes into node stock. Unlike Store, it stops being "
                                    + "yours." + ActiveTabRule;
     private const string ScanTip = "Record your ship as a faction design your shipyards can build. Free."
@@ -211,6 +211,15 @@ internal sealed class ShipAssetButtons
     {
         return action + ", paid from your own account. The ship must be docked: one of its connectors "
                + "locked to this station. Select it in Active Grids.";
+    }
+
+    /// <summary>Replaces a button's tip only when the text changed, so a refresh per property event
+    /// does not rebuild it.</summary>
+    private static void SetTip(Button button, string tip)
+    {
+        ToolTip current = button.ToolTip as ToolTip;
+        if (current != null && string.Equals(current.Content as string, tip)) return;
+        button.ToolTip = new ToolTip { Content = tip };
     }
 
     private static Button NewButton(string text, float width, string tip)
@@ -382,16 +391,24 @@ internal sealed class ShipAssetButtons
 
             bool ships = usable && TerminalShipAssetsComponent.Available;
             bool enabled = ships && activeTab && SelectedGrid() != null && !component.HullRequestPending;
+            // A refusal that says why keeps the buttons on screen, greyed, with the reason as their
+            // tip: they used to vanish and the reason reached only the client log (FAC-575, SVC-1).
+            string refusal = !usable && component != null ? component.Refusal : null;
 
-            Visibility visibility = ships ? Visibility.Visible : Visibility.Collapsed;
+            bool showShips = ships || (refusal != null && TerminalShipAssetsComponent.Available);
+            Visibility visibility = showShips ? Visibility.Visible : Visibility.Collapsed;
             _send.Visibility = visibility;
             _scan.Visibility = visibility;
             _send.IsEnabled = enabled;
             _scan.IsEnabled = enabled;
+            SetTip(_send, refusal ?? SendTip);
+            SetTip(_scan, refusal ?? ScanTip);
 
             bool station = usable && Nodes.StationRefitComponent.Available;
-            _scanStation.Visibility = station ? Visibility.Visible : Visibility.Collapsed;
+            bool showStation = station || (refusal != null && Nodes.StationRefitComponent.Available);
+            _scanStation.Visibility = showStation ? Visibility.Visible : Visibility.Collapsed;
             _scanStation.IsEnabled = station;
+            SetTip(_scanStation, refusal ?? ScanStationTip);
 
             // Not gated on mayUse: that answers "is this your faction's node", and a customer at
             // anyone's station may buy fuel. The server applies the customer's own gate.

@@ -130,8 +130,10 @@ namespace Factions.Wire
         /// every other plugin's; Nexus routes by it and does not otherwise interpret it.</summary>
         public const long ModChannelId = 4207935489L;   // 0xFAC70001
 
-        /// <summary>Bumped on any change to the frame layout below.</summary>
-        public const int RelayVersion = 1;
+        /// <summary>Bumped on any change to the frame layout below. 2: list elements in the inner
+        /// payloads are framed records (<see cref="WireFrame"/>), so a field appended at the end of a
+        /// record or of a payload no longer needs a bump.</summary>
+        public const int RelayVersion = 2;
 
         /// <summary>Upper bound on the inner payload, so a corrupt length cannot pre-allocate an
         /// enormous buffer before the read fails.</summary>
@@ -165,7 +167,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     if (r.ReadInt32() != RelayVersion) return false;
                     kind = (RelayKind)r.ReadByte();
@@ -212,7 +214,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(payload))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     var x = new RelayChatCommand();
                     x.Id = r.ReadInt64();
@@ -222,7 +224,6 @@ namespace Factions.Wire
                     x.Promote = r.ReadByte();
                     x.HasPosition = r.ReadBoolean();
                     x.X = r.ReadDouble(); x.Y = r.ReadDouble(); x.Z = r.ReadDouble();
-                    if (ms.Position != ms.Length) return false;
                     c = x;
                     return true;
                 }
@@ -240,7 +241,12 @@ namespace Factions.Wire
             {
                 w.Write(id);
                 w.Write(n);
-                for (int i = 0; i < n; i++) w.Write(lines[i] ?? "");
+                for (int i = 0; i < n; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    w.Write(lines[i] ?? "");
+                    WireFrame.End(w, frame0);
+                }
                 return ms.ToArray();
             }
         }
@@ -252,14 +258,18 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(payload))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     id = r.ReadInt64();
                     int n = r.ReadInt32();
                     if (n < 0 || n > MaxChatReplyLines) return false;
                     var list = new List<string>(n);
-                    for (int i = 0; i < n; i++) list.Add(r.ReadString());
-                    if (ms.Position != ms.Length) return false;
+                    for (int i = 0; i < n; i++)
+                    {
+                        r.Enter();
+                        list.Add(r.ReadString());
+                        r.Leave();
+                    }
                     lines = list;
                     return true;
                 }
@@ -284,21 +294,25 @@ namespace Factions.Wire
                 w.Write(n);
                 for (int i = 0; i < n; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     RelayPlayerPosition p = players[i];
                     w.Write(p.SteamId);
                     w.Write(p.IdentityId);
                     w.Write(p.X); w.Write(p.Y); w.Write(p.Z);
                     w.Write(p.Vx); w.Write(p.Vy); w.Write(p.Vz);
+                    WireFrame.End(w, frame0);
                 }
                 // The seat block follows the whole position block, so a reader that predates it
                 // still finds every position where it was.
                 for (int i = 0; i < n; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     RelayPlayerPosition p = players[i];
                     w.Write(p.SeatGridId);
                     w.Write(p.GridX); w.Write(p.GridY); w.Write(p.GridZ);
                     w.Write(p.SensorKm);
                     w.Write(p.AntennaCount);
+                    WireFrame.End(w, frame1);
                 }
                 return ms.ToArray();
             }
@@ -311,32 +325,35 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(payload))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     int n = r.ReadInt32();
                     if (n < 0 || n > MaxPositionsPerFrame) return false;
                     var list = new List<RelayPlayerPosition>(n);
                     for (int i = 0; i < n; i++)
                     {
+                        r.Enter();
                         var p = new RelayPlayerPosition();
                         p.SteamId = r.ReadUInt64();
                         p.IdentityId = r.ReadInt64();
                         p.X = r.ReadDouble(); p.Y = r.ReadDouble(); p.Z = r.ReadDouble();
                         p.Vx = r.ReadSingle(); p.Vy = r.ReadSingle(); p.Vz = r.ReadSingle();
                         list.Add(p);
+                        r.Leave();
                     }
                     // A report with no seat block is a whole report from an older agent.
-                    if (ms.Position != ms.Length)
+                    if (!r.AtEnd)
                     {
-                        if (ms.Length - ms.Position != (long)n * SeatBytes) return false;
                         for (int i = 0; i < n; i++)
                         {
+                            r.Enter();
                             RelayPlayerPosition p = list[i];
                             p.SeatGridId = r.ReadInt64();
                             p.GridX = r.ReadDouble(); p.GridY = r.ReadDouble(); p.GridZ = r.ReadDouble();
                             p.SensorKm = r.ReadSingle();
                             p.AntennaCount = r.ReadInt32();
                             list[i] = p;
+                            r.Leave();
                         }
                     }
                     players = list;

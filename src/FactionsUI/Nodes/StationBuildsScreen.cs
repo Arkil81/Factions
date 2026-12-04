@@ -29,14 +29,14 @@ namespace FactionsUI.Nodes;
 /// than holding a subscription of its own, re-asserts that watch each frame so it keeps updating if
 /// the window behind it closes first, and never releases one.</para>
 /// </summary>
-internal sealed class StationBuildsScreen : MyGuiScreenBase
+internal sealed class StationBuildsScreen : FactionsWindow
 {
     private const int BuildColumns = 7;
     private const int ComponentColumns = 7;
 
     /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s, for the reason
     /// <c>FleetDoctrineScreen</c> records: these interior offsets are the ones confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationBuildsScreen Instance { get; private set; }
 
@@ -76,15 +76,9 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
     private const double LeftQueueSeconds = 300.0;
 
     private StationBuildsScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -134,8 +128,8 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         AddCaption("Shipyard");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -242,9 +236,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
             "Lower the selected build's claim on a contested component.",
             OnPriorityDownClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -524,9 +516,7 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         AppendLine(SlotTooltip(selected, detail));
         AppendLine("");
         AppendLine("Queued " + Ago(selected.CreatedUtcTicks) + " ago.");
-        AppendLine(selected.StalledSeconds > 0
-            ? ConfirmText.StallConsequence(selected.StalledSeconds)
-            : "It is absorbing components now. " + ConfirmText.StallConsequence(0));
+        AppendLine(ConfirmText.StallConsequence(selected.StalledSeconds, selected.AbandonInSeconds, selected.Working));
 
         WireBuildComponent blocker;
         if (TryGetBlocker(selected, out blocker))
@@ -584,10 +574,11 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         SetButtonsEnabled(detail.Owned, detail.Owned && TryGetSelected(out selected));
         UplinkComponent uplink = UplinkComponent.Instance;
         bool yard = NodeDetailScreen.HasShipyard(detail);
-        DisabledReason.Apply(_newBuild, detail.Owned && yard && StationBuildComponent.Available,
+        string leader = detail.Owned ? Viewer.CommandBlocked : null;
+        DisabledReason.Apply(_newBuild, detail.Owned && yard && StationBuildComponent.Available && leader == null,
             !detail.Owned ? "Only your own faction's shipyards take builds."
-            : !yard ? "This station has no Shipyard."
-            : StatusText.NotOffered(uplink != null && uplink.Linked, "one-off builds"));
+            : leader ?? (!yard ? "This station has no Shipyard."
+            : StatusText.NotOffered(uplink != null && uplink.Linked, "one-off builds")));
     }
 
     private void SetButtonsEnabled(bool shipyardActions, bool entryActions)
@@ -599,6 +590,10 @@ internal sealed class StationBuildsScreen : MyGuiScreenBase
         // Not an entry action: a queue with nothing in it is exactly when a player wants to add
         // one. Feature-gated, and disabled rather than hidden when the server withholds the bit.
         if (_newBuild != null) _newBuild.Enabled = shipyardActions && StationBuildComponent.Available;
+        Viewer.GateCommand(_pause);
+        Viewer.GateCommand(_cancel);
+        Viewer.GateCommand(_priorityUp);
+        Viewer.GateCommand(_priorityDown);
     }
 
     private void RefreshStatus(NodeDetailComponent component, WireNodeDetail detail)

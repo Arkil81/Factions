@@ -19,7 +19,7 @@ namespace FactionsUI.Ships;
 /// under the table are the server's own words, verbatim, for what the table cannot say: a line the
 /// station ran out of, a refund for magazines that did not fit.</para>
 /// </summary>
-internal sealed class ReceiptScreen : MyGuiScreenBase
+internal sealed class ReceiptScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.66f, 0.58f);
     private const int Columns = 5;
@@ -29,29 +29,27 @@ internal sealed class ReceiptScreen : MyGuiScreenBase
     private readonly WireReceiptLine[] _lines;
     private readonly long _balanceAfter;
     private readonly string _notes;
+    private readonly WireSupplyTerms _terms;
 
-    private ReceiptScreen(string caption, bool gas, WireReceiptLine[] lines, long balanceAfter, string notes)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+    private ReceiptScreen(string caption, bool gas, WireReceiptLine[] lines, long balanceAfter, string notes,
+                          WireSupplyTerms terms)
+        : base(WindowSize)
     {
         _caption = caption;
         _gas = gas;
         _lines = lines ?? new WireReceiptLine[0];
         _balanceAfter = balanceAfter;
         _notes = notes ?? "";
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
+        _terms = terms;
         RecreateControls(constructor: true);
     }
 
-    internal static void Open(string caption, bool gas, WireReceiptLine[] lines, long balanceAfter, string notes)
+    internal static void Open(string caption, bool gas, WireReceiptLine[] lines, long balanceAfter, string notes,
+                              WireSupplyTerms terms)
     {
         try
         {
-            MyGuiSandbox.AddScreen(new ReceiptScreen(caption, gas, lines, balanceAfter, notes));
+            MyGuiSandbox.AddScreen(new ReceiptScreen(caption, gas, lines, balanceAfter, notes, terms));
         }
         catch (Exception ex)
         {
@@ -71,8 +69,8 @@ internal sealed class ReceiptScreen : MyGuiScreenBase
         AddCaption(_caption);
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
-        float width = WindowSize.X - 0.06f;
+        float left = topLeft.X + LeftMargin;
+        float width = WindowSize.X - 0.04f;
         float y = topLeft.Y + 0.09f;
 
         var table = new MyGuiControlTable
@@ -110,7 +108,21 @@ internal sealed class ReceiptScreen : MyGuiScreenBase
         AddLabel(new Vector2(left, y), "Total charged to your wallet: " + Num(total) + " cr", 0.85f);
         y += 0.035f;
         AddLabel(new Vector2(left, y), "Wallet balance now: " + Num(_balanceAfter) + " cr", 0.75f);
-        y += 0.04f;
+        y += 0.035f;
+        // Who sold it and what standing took off; absent from a server that predates the terms.
+        string seller = CostText.SellerLine(_terms);
+        if (seller.Length > 0)
+        {
+            AddLabel(new Vector2(left, y), seller, 0.75f);
+            y += 0.03f;
+        }
+        string discount = CostText.DiscountLine(_terms, total);
+        if (discount.Length > 0)
+        {
+            AddLabel(new Vector2(left, y), discount, 0.7f);
+            y += 0.03f;
+        }
+        y += 0.005f;
 
         if (_notes.Length > 0)
         {

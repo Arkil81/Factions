@@ -314,6 +314,7 @@ namespace Factions
             }
             if (reply == null) return;
             reply.Managed = managed;
+            if (managed && gridEntityId != 0) reply.Balance = WalletOf(steamId);
             _uplink.Send(steamId, FactionsWire.WriteRestoreQuote(reply));
         }
 
@@ -418,7 +419,17 @@ namespace Factions
                 reply = Refusal(terminalEntityId, gridEntityId, "The restore quote failed on the server.");
             }
             reply.Managed = true;
+            reply.Balance = WalletOf(steamId);
             _uplink.Send(steamId, FactionsWire.WriteRestoreQuote(reply));
+        }
+
+        /// <summary>The caller's wallet, which a restore or registration is charged to; -1 when the
+        /// caller has no identity here.</summary>
+        private static long WalletOf(ulong steamId)
+        {
+            if (MySession.Static == null || MySession.Static.Players == null) return -1;
+            long identity = MySession.Static.Players.TryGetIdentityId(steamId);
+            return identity == 0 ? -1 : ServicesTerminalHelpers.BalanceOf(identity);
         }
 
         /// <summary>No design is known. A whole ship can be registered; a damaged one cannot.</summary>

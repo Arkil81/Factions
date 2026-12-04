@@ -6,9 +6,13 @@ digest. The isolation check is the part a report must not skip: a native run tha
 scirix run whose hook never fired, is not a data point for its arm.
 """
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
+
+
+SCIRIX_CMD = re.compile(r"(?:^|[\s;|&(`/])scirix\s+(?:rm|preprompt|update|auth|ns|task|goal|repository|hooks|skills|namespaces|--)")
 
 
 def load(path):
@@ -60,7 +64,8 @@ def main(out_dir):
     for cid, b in calls.items():
         inp = b.get("input") or {}
         cmd = inp.get("command", "") if b.get("name") == "Bash" else ""
-        if "scirix" in cmd or (b.get("name") == "Skill" and "scirix" in json.dumps(inp)):
+        # The command word, not the substring: a study worktree's own path contains "scirix".
+        if SCIRIX_CMD.search(cmd) or (b.get("name") == "Skill" and "scirix" in json.dumps(inp)):
             scirix_calls.append({"tool": b.get("name"), "input": cmd or inp,
                                  "result_head": results.get(cid, "")[:600]})
 

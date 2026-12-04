@@ -37,6 +37,9 @@ public class CampaignsComponent : MySessionComponentBase
     internal int Cap { get; private set; }
     internal long RaidCost { get; private set; }
     internal long ConquerCost { get; private set; }
+    /// <summary>The treasury, the campaign duration and the defend cost per circuit.
+    /// <see cref="WireCampaignTerms.Sent"/> is false from a server that predates them.</summary>
+    internal WireCampaignTerms Terms { get; private set; }
 
     internal List<WireCampaign> Campaigns { get; private set; } = new List<WireCampaign>();
 
@@ -111,6 +114,15 @@ public class CampaignsComponent : MySessionComponentBase
     internal void SendPlace(string nodeId, byte kind)
     {
         if (!Available || string.IsNullOrEmpty(nodeId)) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(
@@ -130,6 +142,15 @@ public class CampaignsComponent : MySessionComponentBase
     internal void SendCancel(string focusId)
     {
         if (!Available || string.IsNullOrEmpty(focusId)) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(
@@ -168,7 +189,9 @@ public class CampaignsComponent : MySessionComponentBase
         int cap;
         long raidCost, conquerCost;
         List<WireCampaign> campaigns;
-        if (!FactionsWire.TryReadCampaignsSnapshot(data, out tag, out cap, out raidCost, out conquerCost, out campaigns))
+        WireCampaignTerms terms;
+        if (!FactionsWire.TryReadCampaignsSnapshot(data, out tag, out cap, out raidCost, out conquerCost, out campaigns,
+                                                   out terms))
         {
             Plugin.Log("CAMPAIGNS_SNAPSHOT unreadable");
             return;
@@ -177,6 +200,7 @@ public class CampaignsComponent : MySessionComponentBase
         Cap = cap;
         RaidCost = raidCost;
         ConquerCost = conquerCost;
+        Terms = terms;
         Campaigns = campaigns ?? new List<WireCampaign>();
         HasSnapshot = true;
         LastSnapshotUtc = DateTime.UtcNow;

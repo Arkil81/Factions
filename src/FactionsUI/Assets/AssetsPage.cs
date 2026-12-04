@@ -64,6 +64,7 @@ internal sealed class AssetsPage
     /// <summary>Last register revision drawn, so the table is only rebuilt when the data actually
     /// changed rather than on every frame the tab is up.</summary>
     private int _drawnRevision = -1;
+    private int _drawnViewer = -1;
 
     /// <summary>Filter the table down to one category, or <see cref="FilterAll"/>.</summary>
     private int _filter = FilterAll;
@@ -285,9 +286,10 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Your faction's Store: the ship designs you keep on sale, and what is for sale "
-                     + "right now, including ships no store line of yours asked for.",
-            text: new StringBuilder("Store"),
+            toolTip: "Your faction's hull store: the ship designs you keep on sale, their prices, what is "
+                     + "for sale right now, and what sales paid in. Goods are not sold here: each station's "
+                     + "Stock and Orders decide those, and Bank sales what the bank may buy.",
+            text: new StringBuilder("Hull store"),
             textScale: 0.7f)
         {
             Name = "AssetsOpenStore",
@@ -420,6 +422,12 @@ internal sealed class AssetsPage
             // A snapshot, not a choice the player made: their place in the list stays put.
             TableRows.PreservingScroll(_table, Rebuild);
             return;   // Rebuild already wrote fresh numbers and status
+        }
+        if (_drawnViewer != Viewer.Revision)
+        {
+            // The faction-window buttons gate on who the player is, which moves without a snapshot.
+            _drawnViewer = Viewer.Revision;
+            RestoreSelection();
         }
 
         double now = NowSeconds();
@@ -596,18 +604,21 @@ internal sealed class AssetsPage
         }
         // Deliberately not gated on a selection: the doctrine belongs to the faction, not to
         // whichever row happens to be highlighted.
-        DisabledReason.Apply(_openFleet, Fleet.FleetDoctrineComponent.Available,
-            StatusText.NotOffered(linked, "the fleet window"));
+        // The four faction windows also need a faction the server tracks: for anyone else each
+        // opened onto its own "unavailable" line (FAC-575, audit KM-18). The market does not.
+        string noFaction = Viewer.FactionBlocked;
+        DisabledReason.Apply(_openFleet, Fleet.FleetDoctrineComponent.Available && noFaction == null,
+            noFaction ?? StatusText.NotOffered(linked, "the fleet window"));
         // Same reasoning: the shelf belongs to the faction, not to the highlighted row.
-        DisabledReason.Apply(_openStore, Store.ShelfComponent.Available,
-            StatusText.NotOffered(linked, "the store window"));
+        DisabledReason.Apply(_openStore, Store.ShelfComponent.Available && noFaction == null,
+            noFaction ?? StatusText.NotOffered(linked, "the store window"));
         // Same reasoning: the market is faction-wide, so it never takes the highlighted row.
         DisabledReason.Apply(_openMarket, Market.MarketComponent.Available,
             StatusText.NotOffered(linked, "the market window"));
-        DisabledReason.Apply(_openCampaigns, Campaigns.CampaignsComponent.Available,
-            StatusText.NotOffered(linked, "the campaigns window"));
-        DisabledReason.Apply(_openDemand, Demand.FactionDemandComponent.Available,
-            StatusText.NotOffered(linked, "the demand window"));
+        DisabledReason.Apply(_openCampaigns, Campaigns.CampaignsComponent.Available && noFaction == null,
+            noFaction ?? StatusText.NotOffered(linked, "the campaigns window"));
+        DisabledReason.Apply(_openDemand, Demand.FactionDemandComponent.Available && noFaction == null,
+            noFaction ?? StatusText.NotOffered(linked, "the demand window"));
     }
 
     private void OnFilterChanged(MyGuiControlCombobox filter)

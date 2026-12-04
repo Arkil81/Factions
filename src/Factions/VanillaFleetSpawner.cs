@@ -1945,6 +1945,10 @@ namespace Factions
                 int projectionsCleared = NpcProjections.ClearSaved(resultList);
                 if (costTrace) StepMs(steps, "proj", ref tStep);
 
+                // Before the autopilot is wired: a thruster the prefab saved switched off is lift the
+                // hull will never have otherwise.
+                int propulsionOn = FleetHullPropulsion.SwitchOn(resultList);
+
                 // Wire autopilot.
                 WireAutopilot(grid, capturedTarget);
                 if (costTrace) StepMs(steps, "ap", ref tStep);
@@ -1996,6 +2000,7 @@ namespace Factions
                              + " prefab=" + prefabName + " eid=" + eid + " grids=" + marked
                              + " broadcasts=" + broadcasts
                              + (projectionsCleared > 0 ? " projectionsCleared=" + projectionsCleared : "")
+                             + (propulsionOn > 0 ? " propulsionOn=" + propulsionOn : "")
                              + (pacedWait >= 0.05 ? " waited=" + pacedWait.ToString("F1") + "s" : "");
                 Log.Info(msg);
                 bool kindDebug = (capturedKind == ActionKind.Trade   && DebugTrade)
@@ -2366,11 +2371,13 @@ namespace Factions
         private bool WireAutopilot(MyCubeGrid grid, Vector3D targetWorld, bool collisionAvoidance = true)
         {
             // Try legacy RemoteControl first (most vanilla cargo ships pre-2025 updates).
+            // A working one first: a hull that lost an earlier RC keeps the dead block, and a later
+            // injected one sits beside it.
             MyRemoteControl rc = null;
             foreach (MyRemoteControl block in grid.GetFatBlocks<MyRemoteControl>())
             {
-                rc = block;
-                break;
+                if (rc == null) rc = block;
+                if (block.IsFunctional) { rc = block; break; }
             }
 
             // A present RC is not a working one: WireRemoteControl reports whether the autopilot
@@ -2408,6 +2415,7 @@ namespace Factions
         internal static MyRemoteControl InjectRc(MyCubeGrid grid, out string donor)
         {
             MyRemoteControl rc;
+            LastRcExhaustSkipped = 0;
             if (grid.GridSizeEnum == MyCubeSize.Small)
             {
                 rc = TrySwapArmorForRc(grid);
@@ -2417,8 +2425,9 @@ namespace Factions
             rc = TrySwapCockpitForRc(grid);
             if (rc != null) { donor = "seat"; return rc; }
 
-            rc = TryAddRcOnFrontFace(grid);
-            if (rc != null) { donor = "front-face armor"; return rc; }
+            string face;
+            rc = TryAddRcOnFrontFace(grid, out face);
+            if (rc != null) { donor = face == "nose" ? "front-face armor" : face + "-face armor"; return rc; }
 
             donor = null;
             return null;
@@ -2787,6 +2796,9 @@ namespace Factions
         private static VRageMath.Vector3I LastRcCell;
         private static int LastRcNeighbours;
         private static int LastRcReach;
+        /// <summary>Cells passed over for lying in a thruster's exhaust, counted since the last
+        /// <see cref="InjectRc"/> began.</summary>
+        private static int LastRcExhaustSkipped;
 
         private static string RcOrientationTag()
         {
@@ -2794,7 +2806,8 @@ namespace Factions
                  + " src=" + LastRcNoseSource
                  + " cell=" + LastRcCell.X + "," + LastRcCell.Y + "," + LastRcCell.Z
                  + " neighbours=" + LastRcNeighbours
-                 + " reach=" + LastRcReach;
+                 + " reach=" + LastRcReach
+                 + (LastRcExhaustSkipped > 0 ? " exhaustSkipped=" + LastRcExhaustSkipped : "");
         }
 
         /// <summary>Places a remote control in the first cell of the vacated volume
@@ -2828,6 +2841,8 @@ namespace Factions
             for (int z = min.Z; z <= max.Z; z++)
             {
                 var cell = new VRageMath.Vector3I(x, y, z);
+                // An RC in its own hull's exhaust burns out the first time that thruster fires.
+                if (gridHasThrust && ThrusterExhaustCells.InAnyExhaust(grid, cell)) { LastRcExhaustSkipped++; continue; }
                 var placed = _addBlockMethod.Invoke(grid, new object[] { MakeRcOb(grid, cell, facing), false })
                              as Sandbox.Game.Entities.Cube.MySlimBlock;
                 if (placed == null) continue;
@@ -2870,8 +2885,9 @@ namespace Factions
         /// "Front face" is the face on the hull's own nose (<see cref="HullOrientation.SelectNose"/>),
         /// which is grid-local −Z only on a hull that was built that way.
         /// </summary>
-        private static MyRemoteControl TryAddRcOnFrontFace(MyCubeGrid grid)
+        private static MyRemoteControl TryAddRcOnFrontFace(MyCubeGrid grid, out string face)
         {
+            face = null;
             if (!EnsureAddBlockMethod()) return null;
 
             VRageMath.Vector3I gMin = grid.Min;
@@ -2913,6 +2929,8 @@ namespace Factions
                 if (rc != null)
                 {
                     LastRcNoseSource = source;
+                    // Slot 0 is the nose face; a hull whose nose holds no armor gets another one.
+                    face = f == 0 ? "nose" : FaceName(axis, coord, gMin);
                     return rc;
                 }
 
@@ -2922,6 +2940,12 @@ namespace Factions
             }
 
             return null;
+        }
+
+        private static string FaceName(int axis, int coord, VRageMath.Vector3I gMin)
+        {
+            string sign = coord == (axis == 0 ? gMin.X : axis == 1 ? gMin.Y : gMin.Z) ? "-" : "+";
+            return sign + (axis == 0 ? "X" : axis == 1 ? "Y" : "Z");
         }
 
         /// <summary>Swaps the face on <paramref name="nose"/> into slot 0 of <paramref name="faces"/>,

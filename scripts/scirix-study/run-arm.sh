@@ -5,10 +5,12 @@
 #   run-arm.sh <native|scirix> <study-dir> <run-id> <commit> <prompt-file> [read|edit]
 #
 # Both arms get the same model, effort, commit, tool whitelist and CLAUDE.md, except:
-#   native  no Scirix hook, no skills, `scirix` shadowed on PATH, CLAUDE.md's Scirix section removed
+#   native  no Scirix hook, no skills, `scirix` shadowed on PATH, every Scirix passage removed from
+#           CLAUDE.md and AGENTS.md
 #   scirix  the UserPromptSubmit preprompt hook, the skill, and read-only `scirix rm`
 # User settings are never loaded (--setting-sources project,local), so neither arm inherits the
-# operator's hooks, permissions or auto-memory; the worktree path gives it an empty memory dir.
+# operator's hooks or permissions. Both arms do load the operator's auto-memory: a worktree resolves
+# to the main repository's memory directory.
 set -euo pipefail
 
 ARM=$1 STUDY=$2 RUN=$3 COMMIT=$4 PROMPT=$5 MODE=${6:-read}
@@ -42,14 +44,27 @@ ARGS=(-p --model "$MODEL" --effort "$EFFORT" --setting-sources project,local
   --permission-mode dontAsk --output-format stream-json --verbose --strict-mcp-config)
 
 if [ "$ARM" = native ]; then
-  python3 - "$WT/CLAUDE.md" <<'PY'
+  # The project instructions are AGENTS.md, imported by CLAUDE.md; both name Scirix.
+  python3 - "$WT" <<'PY'
 import re, sys
-p = sys.argv[1]
-s = open(p, encoding="utf-8").read()
-s2 = re.sub(r"(?ms)^## Investigation tooling — use Scirix\n.*?(?=^## )", "", s)
-if s2 == s:
-    sys.exit("CLAUDE.md: Scirix section not found; update run-arm.sh before running")
-open(p, "w", encoding="utf-8").write(s2)
+wt = sys.argv[1]
+def rewrite(name, subs):
+    p = wt + "/" + name
+    s = open(p, encoding="utf-8").read()
+    for pattern, repl in subs:
+        s2 = re.sub(pattern, repl, s)
+        if s2 == s:
+            sys.exit("%s: nothing matched %r; update run-arm.sh before running" % (name, pattern))
+        s = s2
+    if re.search("(?i)scirix", s):
+        sys.exit("%s still names Scirix; update run-arm.sh before running" % name)
+    open(p, "w", encoding="utf-8").write(s)
+rewrite("AGENTS.md", [
+    (r"(?ms)^## Investigation tooling — use Scirix\n.*?(?=^## )", ""),
+    (r"(?ms)^- Codex gets no automatic Scirix context\..*?(?=^- )", ""),
+    (r" \(the Scirix skill\nand hook, ", " ("),
+])
+rewrite("CLAUDE.md", [(r"(?ms)^- \*\*Scirix\.\*\*.*?(?=^- \*\*)", "")])
 PY
   SHIM=$STUDY/shim
   mkdir -p "$SHIM"

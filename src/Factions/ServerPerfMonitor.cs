@@ -1353,6 +1353,18 @@ namespace Factions
             return string.IsNullOrEmpty(h.TopComponent) ? "other" : h.TopComponent;
         }
 
+        /// <summary>The slow frames behind <c>factions serverperf hitches</c>: the rows built for the
+        /// <c>hitch</c> points, newest kept. Written and read on the game thread.</summary>
+        private readonly HitchLog _hitchLog = new HitchLog(512, HitchProbe.SectionNames);
+
+        internal string DescribeHitches(int n, double minMs)
+        {
+            if (!HitchProbe.Bound)
+                return "serverperf hitches: the hitch probe is not bound (needs EntityCostEnabled in "
+                       + ServerPerfConfig.FileName + ", read at boot).";
+            return _hitchLog.Format(n, minMs, ToMs(HitchProbe.ThresholdTicks));
+        }
+
         private void BuildHitchPoints(long timestamp)
         {
             int dropped;
@@ -1360,6 +1372,17 @@ namespace Factions
             foreach (HitchProbe.Hitch h in hitches)
             {
                 AddToTail(h);
+                _hitchLog.Add(new HitchLog.Entry
+                {
+                    Utc = h.Utc, FrameMs = h.FrameMs, Cause = TailCause(h), SectionMs = h.SectionMs,
+                    ComponentsMs = h.ComponentsMs, TopComponent = h.TopComponent, TopComponentMs = h.TopComponentMs,
+                    PluginsMs = h.PluginsMs, TopPlugin = h.TopPlugin, TopPluginMs = h.TopPluginMs,
+                    EntityMs = h.EntityMs, TopEntity = h.TopEntity, TopEntityMs = h.TopEntityMs,
+                    TopEntityGrid = h.TopEntityGrid == 0 ? "" : GridName(h.TopEntityGrid),
+                    ParallelWallMs = h.ParallelWallMs, ScriptMs = h.ScriptMs, TopScriptMs = h.TopScriptMs,
+                    TopScriptBlock = h.TopScriptBlock == 0 ? "" : BlockName(h.TopScriptBlock),
+                    Gc0 = h.Gc0, Gc1 = h.Gc1, Gc2 = h.Gc2,
+                });
                 var p = _batch.Point("hitch", InfluxLineProtocol.ToUnixNanos(h.Utc))
                     .Tag("topComponent", Safe(h.TopComponent))
                     .Tag("topPlugin", Safe(h.TopPlugin))

@@ -3,6 +3,20 @@ using System.Text;
 
 namespace Factions.Wire
 {
+    /// <summary>What a player wants from station traffic (<see cref="WireMessageKind.TrafficVoicePreference"/>).
+    /// One byte where a bool used to be, with the old values kept: 0 was "voice off" and 1 "voice on".
+    /// A value is never renumbered.</summary>
+    public enum WireTrafficVoicePreference : byte
+    {
+        /// <summary>No voice; the fleet chat whispers instead. The old "off".</summary>
+        Whispers = 0,
+        /// <summary>The traffic voice, which replaces the whispers. The old "on".</summary>
+        Voice = 1,
+        /// <summary>Neither the voice nor the whispers (FAC-575, audit HUD-18): before it, switching
+        /// the voice off always brought the chat lines back.</summary>
+        Silent = 2,
+    }
+
     /// <summary>What happened at the station. The byte values are Core's <c>TrafficEventKind</c>;
     /// a value is never renumbered.</summary>
     public enum WireTrafficEvent : byte
@@ -146,7 +160,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TrafficPilotCall) return false;
@@ -177,7 +191,7 @@ namespace Factions.Wire
             w.Write(a.ParabolicGainDb); w.Write(a.ParabolicBeamwidthDeg);
         }
 
-        private static WireRadioAim ReadAim(BinaryReader r)
+        private static WireRadioAim ReadAim(WireReader r)
         {
             var a = new WireRadioAim();
             a.SourceX = r.ReadSingle(); a.SourceY = r.ReadSingle(); a.SourceZ = r.ReadSingle();
@@ -187,32 +201,36 @@ namespace Factions.Wire
             return a;
         }
 
-        public static byte[] WriteTrafficVoicePreference(bool enabled)
+        public static byte[] WriteTrafficVoicePreference(WireTrafficVoicePreference preference)
         {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
                 WriteHeader(w, WireMessageKind.TrafficVoicePreference);
-                w.Write(enabled);
+                w.Write((byte)preference);
                 return ms.ToArray();
             }
         }
 
-        public static bool TryReadTrafficVoicePreference(byte[] data, out bool enabled)
+        /// <summary>Reads a preference. An unknown value reads as <see cref="WireTrafficVoicePreference.Voice"/>,
+        /// the state a granted client starts in.</summary>
+        public static bool TryReadTrafficVoicePreference(byte[] data, out WireTrafficVoicePreference preference)
         {
-            enabled = true;
+            preference = WireTrafficVoicePreference.Voice;
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TrafficVoicePreference) return false;
-                    enabled = r.ReadBoolean();
+                    byte value = r.ReadByte();
+                    preference = value <= (byte)WireTrafficVoicePreference.Silent
+                        ? (WireTrafficVoicePreference)value : WireTrafficVoicePreference.Voice;
                     return true;
                 }
             }
-            catch { enabled = true; return false; }
+            catch { preference = WireTrafficVoicePreference.Voice; return false; }
         }
 
         public static byte[] WriteTrafficCallout(WireTrafficCallout c)
@@ -247,7 +265,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TrafficCallout) return false;

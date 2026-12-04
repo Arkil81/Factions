@@ -55,6 +55,21 @@ public class ShelfComponent : MySessionComponentBase
     /// no other window in the game shows.</summary>
     internal List<WireShelfCensusRow> Census { get; private set; } = new List<WireShelfCensusRow>();
 
+    /// <summary>What the faction's stores and the central bank paid into its treasury, per UTC day
+    /// (STO-2). Counted against <see cref="SalesToday"/>, the server's day, never this machine's.</summary>
+    internal List<WireSalesDay> Sales { get; private set; } = new List<WireSalesDay>();
+    internal int SalesToday { get; private set; }
+
+    /// <summary>The sum of one channel over the <paramref name="days"/> days ending today.</summary>
+    internal long SalesTotal(Func<WireSalesDay, long> channel, int days)
+    {
+        long sum = 0;
+        int first = SalesToday - days + 1;
+        for (int i = 0; i < Sales.Count; i++)
+            if (Sales[i].Day >= first && Sales[i].Day <= SalesToday) sum += channel(Sales[i]);
+        return sum;
+    }
+
     internal bool HasSnapshot { get; private set; }
     internal DateTime LastSnapshotUtc { get; private set; }
 
@@ -78,6 +93,7 @@ public class ShelfComponent : MySessionComponentBase
         HasSnapshot = false;
         Lines = new List<WireShelfLine>();
         Census = new List<WireShelfCensusRow>();
+        Sales = new List<WireSalesDay>();
         Instance = null;
     }
 
@@ -125,6 +141,15 @@ public class ShelfComponent : MySessionComponentBase
     internal void SendCommand(WireShelfCommand command, string lineId, int value)
     {
         if (!Available) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         bool shopWide = command == WireShelfCommand.StockingOff || command == WireShelfCommand.StockingOn;
         if (!shopWide && string.IsNullOrEmpty(lineId)) return;
         try
@@ -148,6 +173,15 @@ public class ShelfComponent : MySessionComponentBase
     internal void SendCreate(string prefabId, int targetCount)
     {
         if (!Available) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         try
         {
             MyAPIGateway.Multiplayer.SendMessageToServer(
@@ -170,7 +204,10 @@ public class ShelfComponent : MySessionComponentBase
         bool off;
         List<WireShelfLine> lines;
         List<WireShelfCensusRow> census;
-        if (!FactionsWire.TryReadPlayerShelfSnapshot(data, out tag, out cap, out off, out lines, out census))
+        int today;
+        List<WireSalesDay> sales;
+        if (!FactionsWire.TryReadPlayerShelfSnapshot(data, out tag, out cap, out off, out lines, out census,
+                                                     out today, out sales))
         {
             Plugin.Log("SHELF_SNAPSHOT unreadable");
             return;
@@ -181,6 +218,8 @@ public class ShelfComponent : MySessionComponentBase
         StockingOff = off;
         Lines = lines ?? new List<WireShelfLine>();
         Census = census ?? new List<WireShelfCensusRow>();
+        Sales = sales ?? new List<WireSalesDay>();
+        SalesToday = today;
         HasSnapshot = true;
         LastSnapshotUtc = DateTime.UtcNow;
         Revision++;

@@ -93,6 +93,15 @@ public class BankSalesComponent : MySessionComponentBase
     internal void SendCommand(byte mode, long target, IList<string> keys)
     {
         if (!Available || keys == null || keys.Count == 0) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastCommandMessage = blocked;
+            LastCommandUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         if (keys.Count > FactionsWire.MaxBankSalesRows)
         {
             LastCommandMessage = "Too many items at once; narrow the filter.";

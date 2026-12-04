@@ -236,6 +236,7 @@ namespace Factions
         private WireShipAssetRow[] DescribeRows(TerminalContext ctx)
         {
             Vector3D terminal = ctx.Block.PositionComp.GetPosition();
+            ShipAssetRules.RetrievalSettings retrieval = RetrievalSettingsOfWorld();
             var rows = new List<WireShipAssetRow>();
             SpatialGraph graph = Graph;
             if (graph == null) return null;
@@ -245,10 +246,15 @@ namespace Factions
                 List<ShipAssetOffer> offers = ShipAssetRules.WithdrawableAt(node.ShipStock, node.ListedForSale);
                 if (offers.Count == 0) continue;
 
-                double distanceKm = Vector3D.Distance(terminal, WorldPositionOf(node)) / 1000.0;
+                Vector3D held = WorldPositionOf(node);
+                double distanceKm = Vector3D.Distance(terminal, held) / 1000.0;
+                // A hull held at this terminal's own station comes out at once (SameStationRetrievalPatch).
+                bool storedHere = ShipAssetRules.IsStoredAtStation(
+                    SameStationRetrieval.DistanceToStationM(ctx.Block.CubeGrid, held));
                 foreach (ShipAssetOffer offer in offers)
                 {
                     PrefabStats stats = StatsFor(offer.PrefabId);
+                    long retrievalSeconds = ShipAssetRules.RetrievalSeconds(retrieval, stats.Pcu, distanceKm, storedHere);
                     rows.Add(new WireShipAssetRow
                     {
                         NodeId = node.Id,
@@ -259,10 +265,30 @@ namespace Factions
                         Pcu = stats.Pcu,
                         GridSize = stats.GridSize ?? "",
                         DistanceKm = distanceKm,
+                        RetrievalSeconds = retrievalSeconds,
+                        ExpediteCredits = ShipAssetRules.ExpediteCredits(retrieval, retrievalSeconds),
                     });
                 }
             }
             return rows.Count == 0 ? null : rows.ToArray();
+        }
+
+        /// <summary>The world's grid-storage settings vanilla's delayed retrieval reads, so each row
+        /// can state the countdown and Expedite fee the terminal will apply. A missing session reads
+        /// as instant retrieval.</summary>
+        private static ShipAssetRules.RetrievalSettings RetrievalSettingsOfWorld()
+        {
+            var settings = MySession.Static != null ? MySession.Static.Settings : null;
+            if (settings == null) return new ShipAssetRules.RetrievalSettings();
+            return new ShipAssetRules.RetrievalSettings
+            {
+                MinMinutes = settings.GridStorageRetrievalTimeMinMinutes,
+                MinutesPerPcu = settings.GridStorageMinutesPerPCU,
+                MinutesPerKm = settings.GridStorageMinutesPerKm,
+                TimeMultiplier = settings.GridStorageRetrievalTimeMultiplier,
+                MaxMinutes = settings.GridStorageRetrievalTimeMaxMinutes,
+                ExpediteCostPerSecond = settings.GridStorageExpediteCostPerSecond,
+            };
         }
 
         private static Vector3D WorldPositionOf(SpatialNode node)

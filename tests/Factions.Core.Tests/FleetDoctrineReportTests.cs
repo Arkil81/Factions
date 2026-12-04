@@ -148,6 +148,37 @@ namespace Factions.Core.Tests
                          LineNamed(report, scoped.Id).Building);
         }
 
+        /// <summary>PRD-9: the line names the yard its builds are at -- the busiest, ties by id --
+        /// and how many yards they are spread over, from the same walk that counts them, so the two
+        /// can never disagree. A shelf build of the same hull is not the line's and is not a yard.</summary>
+        [Fact]
+        public void LineBuildYard_IsTheBusiestYardInScope_AndTheCountSumsToBuilding()
+        {
+            WorldModel world = MakeWorld();
+            FactionState st = MakeFaction();
+            SpatialNode a = AddYard(world, "N1", st.Tag);
+            SpatialNode b = AddYard(world, "N2", st.Tag, x: 5000);
+            SpatialNode c = AddYard(world, "N3", st.Tag, x: 9000);
+            a.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
+            b.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
+            b.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
+            c.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade", DestinedForSale = true });
+
+            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 6);
+            DoctrineLineReport row = LineNamed(FleetDoctrineReport.Build(world, st), line.Id);
+
+            Assert.Equal(3, row.Building);
+            Assert.Equal(ShipyardManager.CountDoctrineBuildsInProgress(world, st.Tag, line), row.Building);
+            Assert.Equal("N2", row.BuildNodeId);
+            Assert.Equal(2, row.BuildYards);
+
+            // Nothing building: no yard.
+            DoctrineLine idle = StandingOrderFixtures.AddDoctrineLine(st, "BigHauler", targetCount: 1);
+            DoctrineLineReport idleRow = LineNamed(FleetDoctrineReport.Build(world, st), idle.Id);
+            Assert.Null(idleRow.BuildNodeId);
+            Assert.Equal(0, idleRow.BuildYards);
+        }
+
         [Fact]
         public void RouteBlocked_MirrorsTheManagersOwnBlockedState()
         {

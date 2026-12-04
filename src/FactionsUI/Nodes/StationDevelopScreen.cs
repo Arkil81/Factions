@@ -25,13 +25,13 @@ namespace FactionsUI.Nodes;
 /// does re-assert that watch each frame, so the menu keeps updating even if the window behind it is
 /// closed first, but it never releases one: the station window owns that lifecycle.</para>
 /// </summary>
-internal sealed class StationDevelopScreen : MyGuiScreenBase
+internal sealed class StationDevelopScreen : FactionsWindow
 {
     private const int CapabilityColumns = 6;
 
     /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s, for the reason
     /// <c>FleetDoctrineScreen</c> records: these interior offsets are the ones confirmed in-game.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationDevelopScreen Instance { get; private set; }
 
@@ -53,17 +53,9 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
     private string _selectedCap;
 
     private StationDevelopScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // Left false on purpose: the station window that opened this keeps drawing behind it, and
-        // its own Draw is what holds the server-side watch this menu reads.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -114,8 +106,8 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         AddCaption("Develop station");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -192,9 +184,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
             "Lower this install's claim on contested components. At 0, ship builds win.",
             OnPriorityDownClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -351,6 +341,13 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         AppendLine("");
         AppendLine(LongStatus(selected));
         if (selected.Cost > 0) AppendLine("Cost: " + UiText.Credits(selected.Cost));
+        AppendLine(Factions.Wire.CostText.TreasuryLine(detail.Treasury));
+        if (selected.Bill != null && selected.Bill.Length > 0)
+        {
+            AppendLine("");
+            AppendLine(Factions.Wire.CostText.BillSummary(selected.Bill) + ":");
+            foreach (string line in Factions.Wire.CostText.BillLines(selected.Bill, ItemNames.Describe)) AppendLine("  " + line);
+        }
         AppendLine("");
         AppendLine("Auto-invest: " + (selected.Reserved ? "on" : "off"));
         AppendLine(selected.Reserved
@@ -361,6 +358,15 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         AppendLine(selected.Priority > 0
             ? "Outranks any ship build below " + selected.Priority + " for contested components."
             : "Ship builds claim contested components first (the default).");
+    }
+
+    /// <summary>The treasury the last snapshot carried, which is the account the server gates the
+    /// install on; the client's own copy of the SE account only when no snapshot has arrived.</summary>
+    private static long TreasuryForConfirm()
+    {
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        if (component != null && component.HasSnapshot && component.Detail.Owned) return component.Detail.Treasury;
+        return Confirm.TreasuryBalance();
     }
 
     private void AppendLine(string text)
@@ -436,7 +442,7 @@ internal sealed class StationDevelopScreen : MyGuiScreenBase
         string cap = selected.Cap;
         Confirm.Ask("Install " + cap,
             ConfirmText.InstallBody(cap, selected.Level, selected.MaxLevel, selected.Cost,
-                Confirm.TreasuryBalance(), CapabilityText.Describe(cap)),
+                TreasuryForConfirm(), CapabilityText.Describe(cap), selected.Bill, ItemNames.Describe),
             "Install", delegate
             {
                 NodeDetailComponent component = NodeDetailComponent.Instance;

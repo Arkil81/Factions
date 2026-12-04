@@ -138,6 +138,15 @@ namespace Factions
                        || reply.StartsWith(PublishedReplyPrefix, StringComparison.Ordinal));
         }
 
+        /// <summary>The block cap a ship or station scan is held to here
+        /// (<see cref="FactionTuning.ShipCaptureMaxBlocks"/>, <see cref="FactionTuning.StationCaptureMaxBlocks"/>);
+        /// 0 when tuning is not loaded.</summary>
+        internal int CaptureMaxBlocks(bool station)
+        {
+            if (_tuning == null) return 0;
+            return Math.Max(0, station ? _tuning.StationCaptureMaxBlocks : _tuning.ShipCaptureMaxBlocks);
+        }
+
         /// <summary>The scan dialogs' "Publish as" answer for a grid or station on an agent.</summary>
         private NexusCaptureResult Preview(NexusCaptureUpload up, FactionState owner, NexusCaptureResult result)
         {
@@ -167,6 +176,7 @@ namespace Factions
             result.ScopeAll = preview.ScopeAll;
             result.ScopeLabel = preview.ScopeLabel;
             result.Reason = preview.Reason;
+            result.MaxBlocks = CaptureMaxBlocks(station);
             return result;
         }
     }

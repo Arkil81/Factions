@@ -389,7 +389,7 @@ namespace Factions.Core.Tests
             // A payload stamped with a different protocol version: byte 0 is the kind, bytes 1-4
             // the version. The reader must refuse it rather than decode the trailing fields.
             byte[] data = FactionsWire.WriteUplinkRequest("0.1.0.0");
-            data[2] = (byte)(FactionsWire.ProtocolVersion + 1);   // the version follows the two-byte kind
+            data[2] = (byte)(FactionsWire.ProtocolVersion + 2);   // the version follows the two-byte kind; one apart links
 
             string clientVersion;
             Assert.False(FactionsWire.TryReadUplinkRequest(data, out clientVersion));
@@ -400,6 +400,20 @@ namespace Factions.Core.Tests
             Assert.True(FactionsWire.TryReadHeader(data, out kind, out protocolVersion));
             Assert.Equal(WireMessageKind.UplinkRequest, kind);
             Assert.NotEqual(FactionsWire.ProtocolVersion, protocolVersion);
+        }
+
+        [Fact]
+        public void AProtocolOneEitherSide_IsReadNotRefused()
+        {
+            foreach (int offset in new[] { 1, -1 })
+            {
+                int peer = FactionsWire.ProtocolVersion + offset;
+                byte[] data = FactionsWire.WriteUplinkRequest("0.1.0.0");
+                data[2] = (byte)peer;
+                string clientVersion;
+                Assert.Equal(FactionsWire.IsCompatibleProtocol(peer), FactionsWire.TryReadUplinkRequest(data, out clientVersion));
+            }
+            Assert.True(FactionsWire.IsCompatibleProtocol(FactionsWire.ProtocolVersion + 1));
         }
 
         [Theory]
@@ -764,7 +778,7 @@ namespace Factions.Core.Tests
         public void MapMessages_FromAForeignProtocol_AreRejected()
         {
             byte[] data = FactionsWire.WriteMapWorld(new List<WireMapNode>(), new List<WireMapFaction>());
-            data[2] = (byte)(FactionsWire.ProtocolVersion + 1);   // the version follows the two-byte kind
+            data[2] = (byte)(FactionsWire.ProtocolVersion + 2);   // the version follows the two-byte kind; one apart links
 
             List<WireMapNode> nodes;
             List<WireMapFaction> factions;
@@ -957,7 +971,7 @@ namespace Factions.Core.Tests
         public void AssetsMessages_FromAForeignProtocol_AreRejected()
         {
             byte[] data = FactionsWire.WriteAssetsSnapshot("T", "T", null, null, null);
-            data[2] = (byte)(FactionsWire.ProtocolVersion + 1);   // the version follows the two-byte kind
+            data[2] = (byte)(FactionsWire.ProtocolVersion + 2);   // the version follows the two-byte kind; one apart links
 
             string tag, name;
             List<WireAssetNode> nodes;
@@ -2417,6 +2431,17 @@ namespace Factions.Core.Tests
             // detail (FAC-531).
             //   64 adds the grid flag, label and name to every map fleet row (FAC-533). A 63 client
             // reads the flag as the flight-plan byte.
+            //   65 is the UI wire bundle (FAC-575). Part 4+5: a store state on every map node; the
+            // capability mask, store state and three store counts on node detail, above the
+            // ownership seam; a unit price on every shelf line and census row, and a daily sales
+            // ledger at the end of the shelf snapshot. A 64 client reads the next node's id length
+            // from the store byte.
+            // Part 2+3 appends the cause and terms to the diplomacy snapshot, the defence-reading age to
+            // map nodes, and the treasury, budget window, abandonment times, develop bills and idle
+            // banks to node detail (FAC-575).
+            // Station naming appends the naming theme, rename policy and suggested name to owned node
+            // detail, adds four node-command verbs, and turns Found's target from a style into a
+            // naming choice (FAC-586).
             Assert.Null(ReleasedProtocol.Verdict(ReleasedProtocol.Released.Value, FactionsWire.ProtocolVersion));
         }
 
@@ -2744,6 +2769,7 @@ namespace Factions.Core.Tests
                 {
                     NodeId = "N019", NodeName = "Redcrown Depot", PrefabId = "AWL_Scout",
                     Count = 1, Blocks = 88, Pcu = 1240, GridSize = "Small", DistanceKm = 1842.75,
+                    RetrievalSeconds = 863, ExpediteCredits = 863000,
                 },
             };
 
@@ -2771,6 +2797,9 @@ namespace Factions.Core.Tests
             Assert.Equal(1240, got[1].Pcu);
             Assert.Equal("Small", got[1].GridSize);
             Assert.Equal(1842.75, got[1].DistanceKm, 9);
+            Assert.Equal(863L, got[1].RetrievalSeconds);
+            Assert.Equal(863000L, got[1].ExpediteCredits);
+            Assert.Equal(0L, got[0].RetrievalSeconds);
         }
 
         [Fact]
@@ -2914,6 +2943,7 @@ namespace Factions.Core.Tests
                 w.Write(declaredCount);
                 for (int i = 0; i < rowsWritten; i++)
                 {
+                    int row = WireFrame.Begin(w);
                     w.Write("N" + i);
                     w.Write("");
                     w.Write("P" + i);
@@ -2922,6 +2952,9 @@ namespace Factions.Core.Tests
                     w.Write(0);
                     w.Write("Large");
                     w.Write(0.0);
+                    w.Write(0L);   // RetrievalSeconds
+                    w.Write(0L);   // ExpediteCredits
+                    WireFrame.End(w, row);
                 }
                 return ms.ToArray();
             }
@@ -3061,7 +3094,8 @@ namespace Factions.Core.Tests
         public void ShipSendResult_RejectsATruncatedBuffer()
         {
             byte[] data = FactionsWire.WriteShipSendResult(true, "AWL_Hauler_Mk2", "Sent.");
-            var cut = new byte[data.Length - 6];
+            // Through the message string: a cut on a field boundary reads as an older writer's.
+            var cut = new byte[data.Length - 3];
             System.Array.Copy(data, cut, cut.Length);
 
             bool ok;
@@ -3366,6 +3400,7 @@ namespace Factions.Core.Tests
                 w.Write(candidates);
                 for (int i = 0; i < candidates; i++)
                 {
+                    int candidate = WireFrame.Begin(w);
                     w.Write("P" + i);
                     w.Write("vanilla");
                     w.Write("Space");
@@ -3378,6 +3413,7 @@ namespace Factions.Core.Tests
                     w.Write(bomRows);
                     for (int b = 0; b < bomRows; b++)
                     {
+                        int row = WireFrame.Begin(w);
                         w.Write("C" + b);
                         w.Write(1L);
                         w.Write(0L);
@@ -3385,7 +3421,9 @@ namespace Factions.Core.Tests
                         w.Write(0L);
                         w.Write(0L);
                         w.Write(false);
+                        WireFrame.End(w, row);
                     }
+                    WireFrame.End(w, candidate);
                 }
                 return ms.ToArray();
             }
@@ -3517,7 +3555,8 @@ namespace Factions.Core.Tests
         public void ShipScanResult_RejectsATruncatedBufferAndAForeignKind()
         {
             byte[] data = FactionsWire.WriteShipScanResult(true, "Scanned.");
-            var cut = new byte[6];
+            // Header, flag, and the message's length byte with none of its text.
+            var cut = new byte[8];
             System.Array.Copy(data, cut, cut.Length);
 
             bool ok;
@@ -4044,10 +4083,12 @@ namespace Factions.Core.Tests
             {
                 EntityId = 22L, Station = false, Offered = true, Family = "Naginata", CurrentId = "Naginata@2",
                 NextId = "Naginata@3", ScopeAll = false, ScopeLabel = "[EXP] only", Reason = "",
+                MaxBlocks = 12000,
             };
             WireDesignVersionInfo read;
             Assert.True(FactionsWire.TryReadDesignVersionInfo(FactionsWire.WriteDesignVersionInfo(sent), out read));
             Assert.Equal(sent.EntityId, read.EntityId);
+            Assert.Equal(12000, read.MaxBlocks);
             Assert.True(read.Offered);
             Assert.Equal("Naginata", read.Family);
             Assert.Equal("Naginata@2", read.CurrentId);
@@ -4056,6 +4097,14 @@ namespace Factions.Core.Tests
             Assert.Equal("[EXP] only", read.ScopeLabel);
             Assert.False(FactionsWire.TryReadDesignVersionQuery(FactionsWire.WriteDesignVersionInfo(sent),
                 out terminal, out grid, out station));
+        }
+
+        [Fact]
+        public void DesignVersionInfo_WithANegativeCap_IsRefused()
+        {
+            var sent = new WireDesignVersionInfo { EntityId = 1L, MaxBlocks = -1 };
+            WireDesignVersionInfo read;
+            Assert.False(FactionsWire.TryReadDesignVersionInfo(FactionsWire.WriteDesignVersionInfo(sent), out read));
         }
 
         [Fact]

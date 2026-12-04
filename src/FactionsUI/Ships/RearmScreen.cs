@@ -29,7 +29,7 @@ namespace FactionsUI.Ships;
 /// <see cref="ShipScanScreen"/> gives: controls injected into SE's generated EmptyKeys view cannot be
 /// given binding paths, and this dialog is two tables and a row of buttons.</para>
 /// </summary>
-internal sealed class RearmScreen : MyGuiScreenBase
+internal sealed class RearmScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.80f, 0.80f);
     private const int GroupColumns = 6;
@@ -85,8 +85,7 @@ internal sealed class RearmScreen : MyGuiScreenBase
 
     private RearmScreen(long gridEntityId, long balance, double cargoFreeLitres,
         WireRearmMagazine[] magazines, WireRearmGroup[] groups, string shipName)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _gridEntityId = gridEntityId;
         _balance = balance;
@@ -113,11 +112,6 @@ internal sealed class RearmScreen : MyGuiScreenBase
             _groups.Add(choice);
         }
 
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -162,8 +156,8 @@ internal sealed class RearmScreen : MyGuiScreenBase
         _steps.Clear();
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.03f;
-        float width = WindowSize.X - 0.06f;
+        float left = topLeft.X + LeftMargin;
+        float width = WindowSize.X - 0.04f;
         float y = topLeft.Y + 0.09f;
 
         _heading = AddLabel(new Vector2(left, y), "", 0.8f);

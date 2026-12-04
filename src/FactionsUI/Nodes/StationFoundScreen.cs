@@ -10,23 +10,25 @@ using VRageMath;
 namespace FactionsUI.Nodes;
 
 /// <summary>
-/// Founding one claim: what a station there costs, what the faction has, and the two styles it can
-/// be built in.
+/// Founding one claim: what a station there costs, what the faction has, and what the station will
+/// be called.
 ///
 /// <para><b>Why a window and not a bare button.</b> Founding spends the faction's money in one
-/// irreversible step and picks a look that cannot be changed afterwards, so the claim's own window
-/// offers it and this one confirms it — the same shape <see cref="StationDevelopScreen"/> uses for
-/// the other purchase a station window can make. The two style buttons are the confirmation: there
-/// is no separate "yes", because choosing a style already is one.</para>
+/// irreversible step, so the claim's own window offers it and this one confirms it — the same shape
+/// <see cref="StationDevelopScreen"/> uses for the other purchase a station window can make. The
+/// found button is the confirmation. The look is not chosen here: it follows the faction's naming
+/// theme, set under Naming. Under the Ask policy, a node that already carries a name gets two found
+/// buttons, one keeping it and one taking a theme name; this window is one the player opened, so the
+/// question costs nothing in flight.</para>
 ///
 /// <para>It reads <see cref="NodeDetailComponent"/>'s snapshot rather than holding a subscription of
 /// its own, and closes itself if the window behind is retargeted onto another node — both for the
 /// reasons <see cref="StationDevelopScreen"/> records.</para>
 /// </summary>
-internal sealed class StationFoundScreen : MyGuiScreenBase
+internal sealed class StationFoundScreen : FactionsWindow
 {
     /// <summary>Deliberately narrower than the develop menu's: there is no table here, only a
-    /// paragraph and two buttons.</summary>
+    /// paragraph and one or two buttons.</summary>
     private static readonly Vector2 WindowSize = new Vector2(0.55f, 0.42f);
 
     internal static StationFoundScreen Instance { get; private set; }
@@ -36,21 +38,18 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
     private MyGuiControlMultilineText _detail;
-    private MyGuiControlButton _standard;
-    private MyGuiControlButton _fortified;
+    /// <summary>Found with a name from the theme, or by the policy when only one button shows.</summary>
+    private MyGuiControlButton _foundTheme;
+    /// <summary>Found keeping the node's current name. Shown only under Ask on a named node.</summary>
+    private MyGuiControlButton _foundKeep;
+    private string _primaryTarget = "theme";
 
     private int _drawnRevision = -1;
 
     private StationFoundScreen(string nodeId)
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
         _nodeId = nodeId;
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -98,8 +97,8 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
         AddCaption("Found station");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -128,16 +127,15 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
 
         var buttonSize = new Vector2(0.23f, 0.04f);
         float buttonTop = top + 0.04f + _detail.Size.Y + 0.02f;
-        _standard = AddActionButton(new Vector2(left, buttonTop), buttonSize, "Found: standard",
-            "Build the station in your faction's own style, and pay for it now.",
-            OnStandardClicked);
-        _fortified = AddActionButton(new Vector2(left + 0.25f, buttonTop), buttonSize, "Found: fortified",
-            "Build the station in the heavier, pirate-cut style. Same price; only the look differs.",
-            OnFortifiedClicked);
+        _foundTheme = AddActionButton(new Vector2(left, buttonTop), buttonSize, "Found",
+            "Build the station in your faction's style, and pay for it now.",
+            b => Send(_primaryTarget));
+        _foundKeep = AddActionButton(new Vector2(left + 0.25f, buttonTop), buttonSize, "Found: keep name",
+            "Build the station and keep this node's current name, and pay for it now.",
+            b => Send("keep"));
+        _foundKeep.Visible = false;
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -215,8 +213,18 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
         // The block travels from the same validator the command runs, so a button offered here is
         // one the server will honour.
         bool ready = (WireFoundBlock)detail.FoundBlock == WireFoundBlock.None;
-        if (_standard != null) _standard.Enabled = ready;
-        if (_fortified != null) _fortified.Enabled = ready;
+        bool ask = (WireRenamePolicy)detail.RenamePolicy == WireRenamePolicy.Ask && HasOwnName(detail);
+        _primaryTarget = (WireRenamePolicy)detail.RenamePolicy == WireRenamePolicy.Keep ? "keep" : "theme";
+        if (_foundTheme != null)
+        {
+            _foundTheme.Text = ask ? "Found: theme name" : "Found";
+            _foundTheme.Enabled = ready;
+        }
+        if (_foundKeep != null)
+        {
+            _foundKeep.Visible = ask;
+            _foundKeep.Enabled = ready && ask;
+        }
         RefreshStatus(component, detail);
     }
 
@@ -224,8 +232,8 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
     {
         if (_heading != null) _heading.Text = _nodeId;
         if (_detail != null) { _detail.Clear(); _detail.AppendText(message); }
-        if (_standard != null) _standard.Enabled = false;
-        if (_fortified != null) _fortified.Enabled = false;
+        if (_foundTheme != null) _foundTheme.Enabled = false;
+        if (_foundKeep != null) _foundKeep.Enabled = false;
         if (_status != null) _status.Text = message;
     }
 
@@ -242,9 +250,8 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
         switch ((WireFoundBlock)detail.FoundBlock)
         {
             case WireFoundBlock.None:
-                AppendLine("Pick a style below. The style is the station's look; it does not change what "
-                           + "the station can do or what it costs. Refit... in the station window can "
-                           + "rebuild it as another design later, for a component bill.");
+                AppendLine(LookLine(detail.NamingTheme));
+                AppendLine(NameLine(detail));
                 break;
             case WireFoundBlock.AlreadyFounded:
                 AppendLine("This node already has a station.");
@@ -283,28 +290,48 @@ internal sealed class StationFoundScreen : MyGuiScreenBase
         return string.IsNullOrEmpty(text) ? "" : text.Replace('\n', ' ').Replace('\r', ' ');
     }
 
+    private static bool HasOwnName(WireNodeDetail detail)
+    {
+        return !string.IsNullOrWhiteSpace(detail.DisplayName)
+               && !string.Equals(detail.DisplayName, detail.Id, StringComparison.Ordinal);
+    }
+
+    private static string LookLine(string theme)
+    {
+        string t = string.IsNullOrEmpty(theme) ? "Military" : theme;
+        return "Look: " + (t == "Pirate" ? "pirate-cut" : "standard") + ", from your " + t
+               + " theme (Naming... in the station window changes it). The look does not change what "
+               + "the station can do or what it costs; Refit... can rebuild it as another design later.";
+    }
+
+    private static string NameLine(WireNodeDetail detail)
+    {
+        string current = HasOwnName(detail) ? detail.DisplayName : null;
+        switch ((WireRenamePolicy)detail.RenamePolicy)
+        {
+            case WireRenamePolicy.Keep:
+                return current != null ? "Name: keeps \"" + current + "\"." : "Name: drawn from your theme.";
+            case WireRenamePolicy.Always:
+                return "Name: drawn from your theme.";
+            default:
+                return current != null
+                    ? "Name: keep \"" + current + "\", or take one from your theme."
+                    : "Name: drawn from your theme.";
+        }
+    }
+
     // ---- Actions ------------------------------------------------------------------------------
 
-    private void OnStandardClicked(MyGuiControlButton button)
-    {
-        Send("standard");
-    }
-
-    private void OnFortifiedClicked(MyGuiControlButton button)
-    {
-        Send("fortified");
-    }
-
     /// <summary>Closes on the way out rather than waiting for the reply. The purchase is one-shot
-    /// and the claim's own window is behind this one showing the result, so leaving a live pair of
-    /// Found buttons over a node that now has a station invites a second click at a refusal.</summary>
-    private void Send(string style)
+    /// and the claim's own window is behind this one showing the result, so leaving a live Found
+    /// button over a node that now has a station invites a second click at a refusal.</summary>
+    private void Send(string naming)
     {
         NodeDetailComponent component = NodeDetailComponent.Instance;
         if (component == null) return;
-        if (_standard != null) _standard.Enabled = false;
-        if (_fortified != null) _fortified.Enabled = false;
-        component.SendCommand(WireNodeCommand.Found, style, 0);
+        if (_foundTheme != null) _foundTheme.Enabled = false;
+        if (_foundKeep != null) _foundKeep.Enabled = false;
+        component.SendCommand(WireNodeCommand.Found, naming, 0);
         CloseScreen();
     }
 }

@@ -395,5 +395,72 @@ namespace Factions.Core.Tests
             Assert.Equal(CampaignCause.Directive, focus.Objectives[0].Cause);
             Assert.Equal("T1", focus.Objectives[0].TargetNodeId);
         }
+
+        // ---- hold reasons (KM-5) ---------------------------------------------------------------
+
+        /// <summary>A campaign that reads "not yet" says why: the treasury, the spend budget, or no
+        /// ship to send. Each pass that gives up stamps its reason; the pass that dispatches clears it.</summary>
+        [Fact]
+        public void Strike_StampsWhyItDidNotGo_AndClearsItOnDispatch()
+        {
+            FactionState st; WorldModel w = PlayerWorld(out st); FactionTuning t = PlayerTuning();
+            CampaignFocus placed;
+            Assert.Equal(OffensiveCampaigns.PlayerResult.Ok, Place(st, w, t, "T1", CampaignObjectiveKind.Terrorise, out placed));
+            CampaignObjective objective = placed.Objectives[0];
+            var log = new List<string>();
+
+            w.SetTreasury("EXP", t.RaidCost - 1);
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Empty(st.PendingFleets);
+            Assert.Equal(CampaignHold.Treasury, objective.Hold);
+
+            w.SetTreasury("EXP", 5000000);
+            w.Graph.Nodes["HOME"].ShipStock.Clear();
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Empty(st.PendingFleets);
+            Assert.Equal(CampaignHold.NoShips, objective.Hold);
+
+            w.Graph.Nodes["HOME"].ShipStock["Gunship"] = 4;
+            t.RaidBudgetFloor = t.RaidCost - 1;
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Empty(st.PendingFleets);
+            Assert.Equal(CampaignHold.Budget, objective.Hold);
+
+            t.RaidBudgetFloor = 1000000;
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Single(st.PendingFleets);
+            Assert.Equal(CampaignHold.None, objective.Hold);
+        }
+
+        [Fact]
+        public void DefendCircuit_StampsWhyItDidNotFly_AndClearsItOnDispatch()
+        {
+            FactionState st; WorldModel w = PlayerWorld(out st); FactionTuning t = PlayerTuning();
+            t.PatrolCost = 1000;
+            t.PatrolBurstSize = 1;
+            t.MusterConvoyScaleMax = 1.0;
+            t.PatrolCircuitMaxStops = 4;
+            t.PatrolNodeCooldown = TimeSpan.FromSeconds(900);
+            CampaignFocus placed;
+            Assert.Equal(OffensiveCampaigns.PlayerResult.Ok, Defend(st, w, t, "MINE", out placed));
+            CampaignObjective objective = CampaignFocusLifecycle.DefendObjective(placed);
+            var log = new List<string>();
+
+            w.SetTreasury("EXP", t.PatrolCost - 1);
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Empty(st.PendingFleets);
+            Assert.Equal(CampaignHold.Treasury, objective.Hold);
+
+            w.SetTreasury("EXP", 5000000);
+            w.Graph.Nodes["HOME"].ShipStock.Clear();
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Empty(st.PendingFleets);
+            Assert.Equal(CampaignHold.NoShips, objective.Hold);
+
+            w.Graph.Nodes["HOME"].ShipStock["Gunship"] = 4;
+            new FleetManager().Tick(new[] { st }, w, t, log);
+            Assert.Single(st.PendingFleets.Where(f => f.Kind == ActionKind.Patrol));
+            Assert.Equal(CampaignHold.None, objective.Hold);
+        }
     }
 }

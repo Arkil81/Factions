@@ -21,10 +21,10 @@ namespace FactionsUI.Market;
 /// Draws over its opener (<see cref="MyGuiScreenBase.CanHideOthers"/> stays false), and takes its
 /// own subscription rather than reading the map's cache, which stops refreshing when the map closes.
 /// </summary>
-internal sealed class MarketScreen : MyGuiScreenBase
+internal sealed class MarketScreen : FactionsWindow
 {
     private const int Columns = 6;
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static MarketScreen Instance { get; private set; }
 
@@ -40,14 +40,8 @@ internal sealed class MarketScreen : MyGuiScreenBase
     private string _lastFilter = "";
 
     private MarketScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -97,8 +91,8 @@ internal sealed class MarketScreen : MyGuiScreenBase
         AddCaption("Market");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -118,6 +112,9 @@ internal sealed class MarketScreen : MyGuiScreenBase
             VisibleRowsCount = 13,
         };
         _table.SetCustomColumnWidths(new float[Columns] { 0.24f, 0.24f, 0.10f, 0.14f, 0.14f, 0.14f });
+        // A header click sorts on the cell's raw value (KM-13): hundreds of price rows in server
+        // order were unreadable at 13 visible.
+        for (int i = 0; i < Columns; i++) _table.SetColumnComparison(i, CompareCells);
         Controls.Add(_table);
         ApplyColumnNames();
 
@@ -172,9 +169,7 @@ internal sealed class MarketScreen : MyGuiScreenBase
             Controls.Add(_rowButtons[i]);
         }
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -189,7 +184,7 @@ internal sealed class MarketScreen : MyGuiScreenBase
             _table.SetColumnName(2, new StringBuilder("Price (cr)"));
             _table.SetColumnName(3, new StringBuilder("Sell at"));
             _table.SetColumnName(4, new StringBuilder("Profit/unit (cr)"));
-            _table.SetColumnName(5, new StringBuilder("Distance"));
+            _table.SetColumnName(5, new StringBuilder("Trip from you"));
         }
         else
         {
@@ -230,8 +225,11 @@ internal sealed class MarketScreen : MyGuiScreenBase
         _lastFilter = filter;
         // A new snapshot keeps the player's place in the list; a new filter is a new list and
         // starts at its top.
-        if (sameFilter) TableRows.PreservingScroll(_table, () => Rebuild(component, filter));
-        else Rebuild(component, filter);
+        // The order the player last clicked survives a rebuild; until a header is clicked the
+        // server's order (Prices) or the margin ranking (Opportunities) stands.
+        Action rebuild = () => { Rebuild(component, filter); _table.Sort(switchSort: false); };
+        if (sameFilter) TableRows.PreservingScroll(_table, rebuild);
+        else rebuild();
         return result;
     }
 
@@ -286,9 +284,11 @@ internal sealed class MarketScreen : MyGuiScreenBase
             // Named from the station's side and saying so: a bare "Buy" for an Offer read as the
             // station buying, the opposite of what it meant (KM-6).
             row.AddCell(Cell(r.Side == 0 ? "Station sells" : "Station buys"));
-            row.AddCell(Cell(UiText.Number(r.UnitPrice)));
-            row.AddCell(Cell(r.Quantity < 0 ? "unknown" : UiText.Number(r.Quantity)));
-            row.AddCell(Cell(st.Live ? "live" : Ago(DateTime.UtcNow - new DateTime(st.AsOfUtcTicks, DateTimeKind.Utc))));
+            row.AddCell(Cell(UiText.Number(r.UnitPrice), (double)r.UnitPrice));
+            // Unknown sorts below every known quantity.
+            row.AddCell(Cell(r.Quantity < 0 ? "unknown" : UiText.Number(r.Quantity), (double)r.Quantity));
+            long ageSeconds = st.Live ? 0 : (long)Math.Max(0, (DateTime.UtcNow - new DateTime(st.AsOfUtcTicks, DateTimeKind.Utc)).TotalSeconds);
+            row.AddCell(Cell(st.Live ? "live" : UiText.Ago(ageSeconds), (double)ageSeconds));
             _table.Add(row);
             shown++;
         }
@@ -297,7 +297,8 @@ internal sealed class MarketScreen : MyGuiScreenBase
 
     private int FillOpportunities(MarketComponent component, string filter)
     {
-        List<MarketComponent.Opportunity> ops = component.BuildOpportunities();
+        VRageMath.Vector3D me = Map.MapComponent.LocalPlayerPosition();
+        List<MarketComponent.Opportunity> ops = component.BuildOpportunities(me.X / 1000.0, me.Y / 1000.0, me.Z / 1000.0);
         int shown = 0;
         for (int i = 0; i < ops.Count; i++)
         {
@@ -310,11 +311,15 @@ internal sealed class MarketScreen : MyGuiScreenBase
             var row = new MyGuiControlTable.Row(a);
             row.AddCell(ItemCell(label, o.Item, o.Stale));
             row.AddCell(Cell(StationLabel(a)));
-            row.AddCell(Cell(UiText.Number(o.BuyPrice)));
+            row.AddCell(Cell(UiText.Number(o.BuyPrice), (double)o.BuyPrice));
             row.AddCell(Cell(StationLabel(b) + "  at " + UiText.Credits(o.SellPrice)));
             row.AddCell(Cell(UiText.Number(o.MarginPerUnit)
-                             + (o.Units >= 0 ? "  x " + UiText.Number(o.Units) + " units" : "")));
-            row.AddCell(Cell(UiText.Distance(o.DistanceKm * 1000.0)));
+                             + (o.Units >= 0 ? "  x " + UiText.Number(o.Units) + " units" : ""), (double)o.MarginPerUnit));
+            // The whole trip, from where the player is; the tooltip splits it into its two legs.
+            string trip = UiText.Distance(o.TripKm * 1000.0);
+            row.AddCell(new MyGuiControlTable.Cell(trip, o.TripKm,
+                trip + ": " + UiText.Distance(o.ToBuyKm * 1000.0) + " from you to " + StationLabel(a)
+                + ", then " + UiText.Distance(o.DistanceKm * 1000.0) + " to " + StationLabel(b)));
             _table.Add(row);
             shown++;
         }
@@ -357,7 +362,22 @@ internal sealed class MarketScreen : MyGuiScreenBase
     /// its column, and the table clips rather than wraps.</summary>
     private static MyGuiControlTable.Cell Cell(string text)
     {
-        return new MyGuiControlTable.Cell(text, null, text);
+        return new MyGuiControlTable.Cell(text, text, text);
+    }
+
+    /// <summary>A number's cell: the formatted text shown, the raw value sorted on.</summary>
+    private static MyGuiControlTable.Cell Cell(string text, double sortKey)
+    {
+        return new MyGuiControlTable.Cell(text, sortKey, text);
+    }
+
+    /// <summary>Numbers by value, text by text: each cell's user data is its sort key.</summary>
+    private static int CompareCells(MyGuiControlTable.Cell a, MyGuiControlTable.Cell b)
+    {
+        object x = a != null ? a.UserData : null;
+        object y = b != null ? b.UserData : null;
+        if (x is double && y is double) return ((double)x).CompareTo((double)y);
+        return string.Compare(x as string ?? "", y as string ?? "", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool Matches(string filter, params string[] fields)
@@ -375,7 +395,7 @@ internal sealed class MarketScreen : MyGuiScreenBase
     {
         string tip = label;
         if (stale) tip += "  -  one side of this trade is a last known price, not a live one";
-        return new MyGuiControlTable.Cell(stale ? label + " *" : label, null, tip);
+        return new MyGuiControlTable.Cell(stale ? label + " *" : label, label, tip);
     }
 
     private static string StationLabel(WireMarketStation st)

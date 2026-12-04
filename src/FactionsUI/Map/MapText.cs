@@ -69,7 +69,14 @@ internal static class MapText
     /// line tells the two apart.</summary>
     internal static string DefenceLine(byte band, bool hasStation)
     {
-        string defence = NodeLabels.Defence(band, 0);
+        return DefenceLine(band, hasStation, 0);
+    }
+
+    /// <summary>The defence line with how old the reading is ("Defence: light (1/3), 3 h ago"), so a
+    /// remembered band is not read as today's.</summary>
+    internal static string DefenceLine(byte band, bool hasStation, int ageSeconds)
+    {
+        string defence = NodeLabels.Defence(band, ageSeconds);
         if (defence != null) return "Defence: " + defence;
         return hasStation ? "Defence: not scanned yet (fly closer)" : null;
     }

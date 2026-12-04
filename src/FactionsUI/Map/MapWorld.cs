@@ -205,6 +205,24 @@ internal sealed class MapWorld
         /// <summary>A <see cref="WireDefenceBand"/>; Unknown until the viewer has read it at
         /// Armament.</summary>
         public readonly byte Defence;
+        /// <summary>A <see cref="WireStoreState"/>: whether the owner trades with players there.
+        /// Unknown below Identity and for a node with no station.</summary>
+        public readonly byte Store;
+        /// <summary>Identified as a station whose owner trades with players: the map's store mark.</summary>
+        public bool Trades => Store == (byte)WireStoreState.Trades;
+        /// <summary>When <see cref="Defence"/> was read, on this client's clock: receipt less the age
+        /// the server sent. Null when it is live or unknown.</summary>
+        public readonly DateTime? DefenceReadUtc;
+        /// <summary>Seconds since <see cref="DefenceReadUtc"/>; 0 when live or unknown.</summary>
+        public int DefenceAgeSeconds
+        {
+            get
+            {
+                if (!DefenceReadUtc.HasValue) return 0;
+                double s = (DateTime.UtcNow - DefenceReadUtc.Value).TotalSeconds;
+                return s <= 0 ? 0 : s >= int.MaxValue ? int.MaxValue : (int)s;
+            }
+        }
         /// <summary>Name, owner and relation colour are known. Below this the marker is grey and the
         /// label, if any, is the stage word.</summary>
         public bool Identified => Tier >= (byte)WireIntelTier.Identity;
@@ -232,6 +250,8 @@ internal sealed class MapWorld
             Tier = w.Tier;
             Stage = w.Stage;
             Defence = w.Defence;
+            Store = w.Store;
+            DefenceReadUtc = w.DefenceAgeSeconds > 0 ? DateTime.UtcNow.AddSeconds(-w.DefenceAgeSeconds) : (DateTime?)null;
             // Below Identity there is no name, and the id is a key rather than something to show:
             // MarkDistinctNames skips a node whose name is its id, so it is left unlabelled there.
             DisplayName = string.IsNullOrEmpty(w.DisplayName) ? w.Id : w.DisplayName;

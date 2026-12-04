@@ -31,6 +31,9 @@ namespace Factions.Core
         /// now". Recomputing it would be a second answer to a question the evaluator already
         /// answers.</para></summary>
         public string BlockedReason;
+        /// <summary><see cref="PlayerShelfReport.ListPrice"/>: what one hull sells for at the
+        /// faction's stores.</summary>
+        public long UnitPrice;
     }
 
     /// <summary>One hull this faction holds reserved for sale, across every node it owns.</summary>
@@ -45,6 +48,8 @@ namespace Factions.Core
         /// no window in the game showed them before this one. A doctrine census cannot: its rows are
         /// <c>UnlistedStockAt</c>, which subtracts exactly this stock out.</summary>
         public bool Unlined;
+        /// <summary><see cref="PlayerShelfReport.ListPrice"/>.</summary>
+        public long UnitPrice;
     }
 
     /// <summary>
@@ -74,6 +79,21 @@ namespace Factions.Core
         /// it is the one state an empty list cannot express, and because a shelf that is full and
         /// switched off looks identical to one that is full and working.</summary>
         public bool StockingOff;
+
+        /// <summary>
+        /// The list price of one shelf hull: the prefab's component-price sum, never below one credit.
+        ///
+        /// <para><b>The one price rule for a shelf hull.</b> The store manager writes exactly this into
+        /// the SE store row, and the Store window shows exactly this, so the two cannot disagree. SE
+        /// takes its own friendly discount off it at the till for a buyer whose faction is Friends with
+        /// the seller; that is SE's, and it is not modelled here.</para>
+        /// </summary>
+        public static long ListPrice(IPrefabCatalogue catalogue, string prefabId)
+        {
+            long cost = catalogue != null && !string.IsNullOrEmpty(prefabId) ? catalogue.Cost(prefabId) : 0;
+            return Math.Max(1, cost);
+        }
+
         /// <summary>Assembles the report for one faction. An empty shelf is a real answer, not a
         /// missing one: the census still describes what the shop is holding, which is exactly the
         /// state the window is first opened in.</summary>
@@ -95,10 +115,11 @@ namespace Factions.Core
                     Building = StoreStockManager.CountShelfBuildsInProgress(owned, line.PrefabId, world.PrefabCatalogue),
                     Role = StoreShelfPlan.ClassOf(world.PrefabCatalogue, line.PrefabId),
                     BlockedReason = BlockedReasonOf(line),
+                    UnitPrice = ListPrice(world.PrefabCatalogue, line.PrefabId),
                 });
             }
 
-            BuildCensus(st, owned, report);
+            BuildCensus(st, owned, world.PrefabCatalogue, report);
             return report;
         }
 
@@ -119,7 +140,8 @@ namespace Factions.Core
 
         /// <summary>Every prefab with a reservation anywhere on the estate, summed and marked with
         /// whether the shelf still names it.</summary>
-        private static void BuildCensus(FactionState st, List<SpatialNode> owned, PlayerShelfReport report)
+        private static void BuildCensus(FactionState st, List<SpatialNode> owned, IPrefabCatalogue catalogue,
+                                        PlayerShelfReport report)
         {
             var onSale = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (SpatialNode node in owned)
@@ -139,6 +161,7 @@ namespace Factions.Core
                     PrefabId = id,
                     OnSale = onSale[id],
                     Unlined = st.ShelfLineFor(id) == null,
+                    UnitPrice = ListPrice(catalogue, id),
                 });
         }
     }

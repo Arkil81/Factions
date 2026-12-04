@@ -79,6 +79,19 @@ namespace Factions.Core
         }
     }
 
+    /// <summary>The scan block cap a player is held to on a Nexus agent: the agent refuses past its
+    /// own, the authority past its own, so the cap that binds is the lower one. A side that does not
+    /// say (0) does not bind. Provenance: FAC-575 (SVC-21).</summary>
+    public static class NexusCaptureCaps
+    {
+        public static int Effective(int agentCap, int authorityCap)
+        {
+            if (agentCap <= 0) return Math.Max(0, authorityCap);
+            if (authorityCap <= 0) return agentCap;
+            return Math.Min(agentCap, authorityCap);
+        }
+    }
+
     /// <summary>The authority's answer to a <see cref="NexusCaptureUpload"/>.</summary>
     public sealed class NexusCaptureResult
     {
@@ -96,6 +109,9 @@ namespace Factions.Core
         public bool ScopeAll;
         public string ScopeLabel;
         public string Reason;
+        /// <summary>A preview's answer: the authority's block cap for a scan of that kind, so the
+        /// agent can state the lower of its own and this. 0 from an authority that predates it.</summary>
+        public int MaxBlocks;
 
         public byte[] Encode() { return NexusHandsCodec.Encode(this, NexusHandsCodec.Lean); }
 

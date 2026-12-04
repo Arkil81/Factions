@@ -30,7 +30,8 @@ Most commands print help when given `help`, for example `!factions station queue
 | `!factions station status` | any member | Lists your faction's nodes with their hold. |
 | `!factions station status (nodeId)` | any member | Details of one node: hold, capabilities, top stock. |
 | `!factions station rename [nodeId] (name)` | any member | Renames a founded station (up to 40 characters). |
-| `!factions station found [nodeId] [standard\|fortified]` | leader | Builds a station on a claimed node. The style cannot be changed later. |
+| `!factions station found [nodeId] [keep\|theme]` | leader | Builds a station on a claimed node, in your faction's style. `keep` keeps the node's current name, `theme` takes one from your theme; neither follows your naming settings. |
+| `!factions station naming [theme (name)\|policy (ask\|always\|keep)]` | leader to change | Shows or sets your faction's naming theme and what happens to a taken station's name. |
 | `!factions station develop [nodeId] (capability)` | leader | Adds a capability, or raises its level. |
 | `!factions station develop (capability) reserve` | leader | Lets production set components aside for that capability. |
 | `!factions station develop (capability) priority (n)` | leader | How that capability ranks against ship builds for parts. |

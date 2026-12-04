@@ -456,24 +456,36 @@ internal sealed class RepairPanel
              + (q.Extra > 0 ? ", your additions " + q.Extra + " (kept)" : "");
     }
 
+    /// <summary>The bill's total line, then the wallet it is paid from (SVC-23); the wallet is left
+    /// out when the server did not send it.</summary>
     private static string Total(WireRestoreQuote q)
     {
         if (q == null) return "";
+        string head;
+        long cost;
         switch (q.Offer)
         {
             case WireRestoreOffer.Restore:
             case WireRestoreOffer.None when q.Lines != null && q.Lines.Length > 0:
                 long station = 0, bank = 0;
                 foreach (WireRestoreLine l in q.Lines) { station += l.NodeCredits; bank += l.BankCredits; }
-                return "Total " + Num(q.Credits) + " cr (station " + Num(station) + ", bank " + Num(bank)
+                head = "Total " + Num(q.Credits) + " cr (station " + Num(station) + ", bank " + Num(bank)
                      + " at a premium), about " + Duration(q.Seconds);
+                cost = q.Credits;
+                break;
             case WireRestoreOffer.Register:
-                return "Registration fee " + Num(q.Credits) + " cr";
+                head = "Registration fee " + Num(q.Credits) + " cr";
+                cost = q.Credits;
+                break;
             case WireRestoreOffer.Running:
-                return "About " + Duration(q.Seconds) + " left";
+                head = "About " + Duration(q.Seconds) + " left";
+                cost = 0;
+                break;
             default:
                 return "";
         }
+        string wallet = Factions.Wire.CostText.RepairWalletLine(q.Balance, cost);
+        return wallet.Length == 0 ? head : head + "\n" + wallet;
     }
 
     private void SetButton(WireRestoreQuote q)
@@ -537,7 +549,8 @@ internal sealed class RepairPanel
         long fee = q.Credits;
         bool replaces = q.Message != null && q.Message.IndexOf("replaces", StringComparison.OrdinalIgnoreCase) >= 0;
         Confirm.Ask("Register design",
-            ConfirmText.RegisterBody(_shipName, fee, Confirm.WalletBalance(), replaces), "Register", delegate
+            ConfirmText.RegisterBody(_shipName, fee, q.Balance >= 0 ? q.Balance : Confirm.WalletBalance(), replaces),
+            "Register", delegate
             {
                 RestorationComponent component = RestorationComponent.Instance;
                 if (component == null || gridId != _gridId) return;

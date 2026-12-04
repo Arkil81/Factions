@@ -181,10 +181,12 @@ internal sealed class HullPicker
                 row.AddCell(NumberCell(p.DrillYieldScore,
                     p.DrillYieldScore > 0 ? p.DrillYieldScore.ToString("N1", CultureInfo.InvariantCulture) : "-",
                     null));
-                row.AddCell(CountCell(p.BomUnits, " units"));
+                string billSummary = Factions.Wire.CostText.BillSummary(p.Bill);
+                row.AddCell(NumberCell(p.BomUnits, Quantities.Count(p.BomUnits),
+                    Quantities.Exact(p.BomUnits) + " units" + (billSummary.Length > 0 ? " - " + billSummary : "")));
                 row.AddCell(new MyGuiControlTable.Cell(
                     p.CanFlyFromHere ? "yes" : "no", p.CanFlyFromHere ? 1.0 : 0.0, null,
-                    p.CanFlyFromHere ? (Color?)null : new Color(230, 90, 60)));
+                    p.CanFlyFromHere ? (Color?)null : Palette.HullCannotLeave));
                 _table.Add(row);
             }
             // The order the player last clicked survives a rebuild. A no-op until a header is
@@ -223,6 +225,7 @@ internal sealed class HullPicker
             sb.Append('|').Append(p.PrefabId).Append(';').Append(p.Label)
               .Append(';').Append(p.CargoLiters).Append(';').Append(p.Dps.ToString(CultureInfo.InvariantCulture))
               .Append(';').Append(p.BomUnits).Append(';').Append(p.CanFlyFromHere ? '1' : '0')
+              .Append(';').Append(Factions.Wire.CostText.ShortCount(p.Bill))
               .Append(';').Append(p.Roles == null ? "" : string.Join(",", p.Roles));
         return sb.ToString();
     }

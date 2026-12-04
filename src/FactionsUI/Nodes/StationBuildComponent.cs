@@ -121,6 +121,15 @@ public class StationBuildComponent : MySessionComponentBase
     internal void SendBuild(string nodeId, string prefabId)
     {
         if (!Available || string.IsNullOrEmpty(nodeId)) return;
+        // Refused here, with the server's own sentence, when the server has said this player may
+        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
+        if (Viewer.CommandBlocked is string blocked)
+        {
+            LastResultMessage = blocked;
+            LastResultUtc = DateTime.UtcNow;
+            Revision++;
+            return;
+        }
         Send(FactionsWire.WriteBuildRequest(nodeId, prefabId ?? ""), "build request");
     }
 

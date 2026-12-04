@@ -30,7 +30,7 @@ namespace FactionsUI.Fleet;
 /// that cache stops refreshing the moment the player leaves the tab this window was opened
 /// from.</para>
 /// </summary>
-internal sealed class FleetDoctrineScreen : MyGuiScreenBase
+internal sealed class FleetDoctrineScreen : FactionsWindow
 {
     private const int LineColumns = 10;
     private const int PressureColumns = 3;
@@ -39,7 +39,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
     /// <summary>Deliberately the retired standing-order window's, which took it from
     /// <see cref="Nodes.NodeDetailScreen"/>: these interior offsets are the ones confirmed in-game,
     /// and the one window that invented its own put a button outside its own frame.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     internal static FleetDoctrineScreen Instance { get; private set; }
 
@@ -64,6 +64,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
     private MyGuiControlButton _tactics;
     private MyGuiControlButton _refits;
     private MyGuiControlButton _decommission;
+    private MyGuiControlButton _showYard;
     /// <summary>The census row's prefab, held across rebuilds as the line selection is.</summary>
     private string _selectedCensusId;
 
@@ -75,15 +76,8 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
     private string _selectedLineId;
 
     private FleetDoctrineScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // Left false on purpose: the terminal behind this window keeps drawing.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -137,13 +131,30 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         AddCaption("Fleet");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
         Controls.Add(_heading);
+
+        // On the heading's row, at its right end: the one place left in this window that moves
+        // nothing below it. Opening a map is not a command, so it is not role-gated.
+        var yardSize = new Vector2(0.18f, 0.035f);
+        _showYard = new MyGuiControlButton(
+            position: new Vector2(-topLeft.X - 0.02f - yardSize.X, top - 0.005f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: yardSize,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Open the map on the shipyard building the selected line's ships.",
+            text: new StringBuilder("Show yard on map"),
+            textScale: 0.7f,
+            onButtonClick: _ => ShowYardOnMap())
+        {
+            Enabled = false,
+        };
+        Controls.Add(_showYard);
 
         // VisibleRowsCount, not Size.Y, decides how tall a table ends up: MyGuiControlTable's
         // RefreshInternals OVERWRITES Size.Y with RowHeight * (VisibleRowsCount + 1) plus its
@@ -264,9 +275,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         _census.ItemSelected += OnCensusSelected;
         Controls.Add(_census);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawnRevision = -1;
@@ -333,7 +342,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 
@@ -356,6 +365,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         if (_census != null) _census.Clear();
         _selectedLineId = null;
         SetButtonsEnabled(false);
+        if (_showYard != null) _showYard.Enabled = false;
         _blocked = message;
     }
 
@@ -488,7 +498,7 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         else if (l.RouteBlocked)
             state = "blocked: cannot fly from "
                     + (string.IsNullOrEmpty(l.ScopeNodeId) ? "any shipyard" : ScopeColumn(l));
-        else if (l.Building > 0) state = "building " + l.Building;
+        else if (l.Building > 0) state = CampaignText.BuildingAt(l.Building, l.BuildNodeName, l.BuildNodeId, l.BuildYards);
         else if (l.Have >= l.TargetCount) state = "at target";
         else state = "short " + (l.TargetCount - l.Have);
 
@@ -505,6 +515,15 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         if (_pause == null) return;
         WireDoctrineLine? line = SelectedLine();
         _pause.Text = line.HasValue && line.Value.Paused ? "Resume" : "Pause";
+        if (_showYard != null)
+            _showYard.Enabled = line.HasValue && !string.IsNullOrEmpty(line.Value.BuildNodeId) && Map.MapLinks.Available;
+    }
+
+    private void ShowYardOnMap()
+    {
+        WireDoctrineLine? line = SelectedLine();
+        if (!line.HasValue || string.IsNullOrEmpty(line.Value.BuildNodeId)) return;
+        Map.MapLinks.ShowNode(line.Value.BuildNodeId, null, line.Value.BuildNodeName, this);
     }
 
     /// <summary><paramref name="enabled"/> gates the six actions that act on the selected row.
@@ -525,6 +544,14 @@ internal sealed class FleetDoctrineScreen : MyGuiScreenBase
         if (_refits != null) _refits.Enabled = FleetDoctrineComponent.Available;
         if (_decommission != null)
             _decommission.Enabled = FleetDoctrineComponent.Available && SelectedCensus().HasValue;
+        Viewer.GateCommand(_pause);
+        Viewer.GateCommand(_remove);
+        Viewer.GateCommand(_priorityUp);
+        Viewer.GateCommand(_priorityDown);
+        Viewer.GateCommand(_targetUp);
+        Viewer.GateCommand(_targetDown);
+        Viewer.GateCommand(_newLine);
+        Viewer.GateCommand(_decommission);
     }
 
     /// <summary>The newest of the server's reply and this window's own message while fresh, else why

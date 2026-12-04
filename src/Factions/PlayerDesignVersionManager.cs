@@ -52,6 +52,7 @@ namespace Factions
             {
                 EntityId = station ? terminalEntityId : gridEntityId,
                 Station = station,
+                MaxBlocks = _runtime != null ? _runtime.CaptureMaxBlocks(station) : 0,
             };
             try
             {

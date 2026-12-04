@@ -15,7 +15,7 @@ namespace FactionsUI.Fleet;
 /// at once. The rows ride the Fleet window's own subscription (<see cref="FleetDoctrineComponent.Refits"/>);
 /// a cap change is the same command the chat verb <c>!factions fleet refit</c> runs.
 /// </summary>
-internal sealed class HullRefitScreen : MyGuiScreenBase
+internal sealed class HullRefitScreen : FactionsWindow
 {
     private const int Columns = 6;
 
@@ -37,15 +37,8 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
     private string _selectedFamily;
 
     private HullRefitScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        // The Fleet window behind this one keeps drawing and owns the subscription.
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -87,8 +80,8 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         AddCaption("Refits");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         Controls.Add(new MyGuiControlMultilineText(
             new Vector2(left, top), new Vector2(WindowSize.X - 0.04f, 0.06f), null, "Blue", 0.7f,
@@ -128,9 +121,7 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         _stop = AddButton(new Vector2(left + buttonGap * 2f, buttonTop), buttonSize, "Stop",
             "Take no more of this design into refit. Ships already in refit finish.", OnStopClicked);
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
         SetButtonsEnabled(false);
     }
@@ -185,7 +176,7 @@ internal sealed class HullRefitScreen : MyGuiScreenBase
         _blocked = !FleetDoctrineComponent.Available
             ? StatusText.NotOffered(uplink != null && uplink.Linked, "the fleet window")
             : !component.HasSnapshot ? "Waiting for the server..."
-            : string.IsNullOrEmpty(component.FactionTag) ? "You are not in a faction Factions has registered."
+            : string.IsNullOrEmpty(component.FactionTag) ? Viewer.NoFactionText
             : null;
         if (_blocked != null)
         {

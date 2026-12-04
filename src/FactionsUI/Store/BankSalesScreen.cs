@@ -26,15 +26,15 @@ namespace FactionsUI.Store;
 /// margin to the header and the rows with opposite signs, which is the header/number mismatch the
 /// station window had to correct.</para>
 /// </summary>
-internal sealed class BankSalesScreen : MyGuiScreenBase
+internal sealed class BankSalesScreen : FactionsWindow
 {
     private const int Columns = 5;
 
     /// <summary>The Store window's, so the two line up when one is opened over the other.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.8f);
+    private static readonly Vector2 WindowSize = FullSize;
 
-    private static readonly Color DontSellColor = new Color(240, 120, 60);
-    private static readonly Color TargetColor = new Color(240, 190, 60);
+    private static readonly Color DontSellColor = Palette.BankDontSell;
+    private static readonly Color TargetColor = Palette.BankTarget;
 
     internal static BankSalesScreen Instance { get; private set; }
 
@@ -63,14 +63,8 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
     private string _selectedKey;
 
     private BankSalesScreen()
-        : base(new Vector2(0.5f, 0.5f), MyGuiConstants.SCREEN_BACKGROUND_COLOR, WindowSize, false, null,
-               MySandboxGame.Config.UIBkOpacity, MySandboxGame.Config.UIOpacity)
+        : base(WindowSize)
     {
-        m_closeOnEsc = true;
-        CanBeHidden = true;
-        CanHideOthers = false;
-        CloseButtonEnabled = true;
-        EnabledBackgroundFade = true;
         RecreateControls(constructor: true);
     }
 
@@ -119,8 +113,8 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         AddCaption("Bank sales");
 
         Vector2 topLeft = -WindowSize * 0.5f;
-        float left = topLeft.X + 0.02f;
-        float top = topLeft.Y + 0.09f;
+        float left = topLeft.X + LeftMargin;
+        float top = topLeft.Y + ContentTop;
 
         _heading = new MyGuiControlLabel(
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
@@ -211,9 +205,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
             "Sell oversupply above the target box's amount, for every item the filter shows.",
             b => SendShown(WireAboveTarget));
 
-        _status = new MyGuiControlLabel(
-            new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+        _status = NewStatusLabel(left);
         Controls.Add(_status);
 
         _drawn = null;
@@ -278,7 +270,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         }
         if (string.IsNullOrEmpty(component.FactionTag))
         {
-            WriteUnavailable("You are not in a player faction that Factions knows yet.");
+            WriteUnavailable(Viewer.NoFactionText);
             return;
         }
 
@@ -341,6 +333,7 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         if (_sellShown != null) _sellShown.Enabled = any;
         if (_dontSellShown != null) _dontSellShown.Enabled = any;
         if (_aboveTargetShown != null) _aboveTargetShown.Enabled = any;
+        GateCommands();
     }
 
     private void SetEnabled(bool row, bool shown)
@@ -351,6 +344,18 @@ internal sealed class BankSalesScreen : MyGuiScreenBase
         if (_sellShown != null) _sellShown.Enabled = shown;
         if (_dontSellShown != null) _dontSellShown.Enabled = shown;
         if (_aboveTargetShown != null) _aboveTargetShown.Enabled = shown;
+        GateCommands();
+    }
+
+    /// <summary>Every button here changes what the faction sells: leader-only on the server.</summary>
+    private void GateCommands()
+    {
+        Viewer.GateCommand(_sell);
+        Viewer.GateCommand(_dontSell);
+        Viewer.GateCommand(_aboveTarget);
+        Viewer.GateCommand(_sellShown);
+        Viewer.GateCommand(_dontSellShown);
+        Viewer.GateCommand(_aboveTargetShown);
     }
 
     /// <summary>The newest of the server's reply and this window's own validation message while

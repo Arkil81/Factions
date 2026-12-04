@@ -4528,6 +4528,39 @@ namespace Factions.Core
             return FindMineCatchment(hub, ownedNodes, tuning, null, registry, false, foreignNodes).Count > 0;
         }
 
+        /// <summary>The ores a standing Mine order anchored at <paramref name="hub"/> can reach, for
+        /// a player's pick-list: every Ore/RareOre key a catchment deposit yields in its natural mix
+        /// (<see cref="MineTargeting.ComputeTargetWeights"/> with no request), with the number of
+        /// deposits yielding it. Ordered by deposits, most first, then by key. Empty when the hub has
+        /// no catchment, which is exactly when <see cref="HasMineCatchment"/> is false.
+        ///
+        /// <para>Same catchment as the scan (<see cref="FindMineCatchment"/>), so an ore offered here
+        /// is one an order naming it can actually be given; one the catchment does not yield would only
+        /// be refused as invalid weights at the first scan.</para></summary>
+        public static List<KeyValuePair<string, int>> MineCatchmentOres(SpatialNode hub, List<SpatialNode> ownedNodes,
+            FactionTuning tuning, IItemRegistry registry = null, List<SpatialNode> foreignNodes = null)
+        {
+            var result = new List<KeyValuePair<string, int>>();
+            if (hub == null || ownedNodes == null) return result;
+            var deposits = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (SpatialNode n in FindMineCatchment(hub, ownedNodes, tuning, null, registry, false, foreignNodes))
+            {
+                foreach (string key in MineTargeting.ComputeTargetWeights(n, tuning, null, registry).Keys)
+                {
+                    int count;
+                    deposits.TryGetValue(key, out count);
+                    deposits[key] = count + 1;
+                }
+            }
+            foreach (KeyValuePair<string, int> kv in deposits) result.Add(kv);
+            result.Sort(delegate (KeyValuePair<string, int> a, KeyValuePair<string, int> b)
+            {
+                int cmp = b.Value.CompareTo(a.Value);
+                return cmp != 0 ? cmp : string.CompareOrdinal(a.Key, b.Key);
+            });
+            return result;
+        }
+
         /// <summary>The mineable deposits other factions own that <paramref name="st"/> may work
         /// (<see cref="ForeignMining.IsOpenTo"/>), anywhere in the world: the tail of every catchment
         /// it builds. Empty while <see cref="WorldModel.ForeignMiningOn"/> is off or with no roster.

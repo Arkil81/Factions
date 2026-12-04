@@ -60,6 +60,9 @@ namespace Factions.Core
         /// <summary>The selling faction's tag when the item bought was a Factions shelf listing;
         /// null for any other store.</summary>
         public string ShelfFactionTag;
+        /// <summary>What SE charged the buyer and pays the seller: its own <c>totalPrice</c>,
+        /// friendly discount included.</summary>
+        public long TotalPrice;
         public DateTime AtUtc;
     }
 

@@ -568,8 +568,8 @@ namespace Factions.Wire
         /// garbled; the client picks the words (FAC-419 slice 5).</summary>
         TrafficPilotCall = 248,
 
-        /// <summary>Client -> server. Whether this player wants the traffic voice. Off gives them back
-        /// the fleet chat whispers the voice replaces.</summary>
+        /// <summary>Client -> server. What this player wants from station traffic: the voice, the
+        /// fleet chat whispers the voice replaces, or neither (<see cref="WireTrafficVoicePreference"/>).</summary>
         TrafficVoicePreference = 249,
         /// <summary>Server → client, once per Orders-window subscribe: every item a Stock order may name,
         /// with who could supply it. See <see cref="WireStockItem"/>.</summary>
@@ -659,6 +659,14 @@ namespace Factions.Wire
 
         /// <summary>Server -> client. One <see cref="WireFactionIntel"/>, the answer to a request.</summary>
         FactionIntelSnapshot = 266,
+
+        // ---- Viewer standing. No feature grant: every linked client is sent it. ----
+
+        /// <summary>Server -> client. Who the player is to the server: in no faction, in one Factions
+        /// has not registered, in an NPC faction, a member, or a leader who may command it. Sent on
+        /// link and whenever it changes, so leader-only controls can disable with a reason instead of
+        /// being refused after the click (FAC-575 part 1). See <see cref="WireViewerStanding"/>.</summary>
+        ViewerStanding = 267,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -716,6 +724,26 @@ namespace Factions.Wire
         public long TheyOfferedExpiresTicks;
         /// <summary>When the next gift may go; 0 when one may go now.</summary>
         public long GiftReadyTicks;
+        /// <summary>The NPC's conduct ledger toward the viewer's faction, -1..1: what the acts
+        /// between the two factions have earned, before the members' own record and the NPC's
+        /// temperament are applied. 0 when nothing has happened between them.</summary>
+        public double TheirEarned;
+        /// <summary>When the two factions last exchanged blows (a raid or a conquest either way);
+        /// 0 for never.</summary>
+        public long LastHostileActTicks;
+    }
+
+    /// <summary>The numbers a <see cref="WireDiplomacyRow"/> is read against, carried once per
+    /// <see cref="WireMessageKind.DiplomacySnapshot"/>: the band thresholds, and how far one gift
+    /// lifts an NPC's view.</summary>
+    public struct WireDiplomacyTerms
+    {
+        /// <summary>A view below this is Hostile.</summary>
+        public double HostileThreshold;
+        /// <summary>A view at or above this is Friendly.</summary>
+        public double AllyThreshold;
+        /// <summary>What one gift adds to the NPC's view, before the +1 ceiling.</summary>
+        public double GiftViewGain;
     }
 
     /// <summary>One line of a <see cref="WireStatusPanelItem"/>. <see cref="ClockToken"/> in the text
@@ -764,6 +792,18 @@ namespace Factions.Wire
         /// to, so the dialog can filter one flat list by the selected role.</summary>
         public string Label;
         public int Flags;
+        /// <summary>For a <see cref="WireNodeOptionFlags.MineHub"/> node in
+        /// <see cref="WireMessageKind.StandingOrderOptions"/>: the ores its catchment yields, most
+        /// deposits first. Null from a server that predates it and on every other list.</summary>
+        public WireCatchmentOre[] Ores;
+    }
+
+    /// <summary>One ore a Mine hub's catchment can reach: the yield key ("Ore:Iron") and how many
+    /// deposits in reach yield it.</summary>
+    public struct WireCatchmentOre
+    {
+        public string Key;
+        public int Deposits;
     }
 
     /// <summary>Bits on <see cref="WireOrderOption.Flags"/> for a node option.</summary>
@@ -918,6 +958,28 @@ namespace Factions.Wire
         /// none.</summary>
         public int LastOutcomeHullsLost;
         public int LastOutcomeHullsTotal;
+
+        /// <summary>Why the last pass that was due to act under it did not, matching
+        /// <c>Factions.Core.CampaignHold</c> by ordinal: 0 it acted (or nothing was due), 1 no
+        /// target, 2 treasury short of one strike or circuit, 3 spend budget used up, 4 no ship fit
+        /// for it. 0 from a server that predates it.</summary>
+        public byte Hold;
+    }
+
+    /// <summary>The faction-wide terms a campaign is placed under, carried on the campaigns
+    /// snapshot beside the per-dispatch costs so the map's confirm and the Campaigns window can
+    /// state them without a second request.</summary>
+    public struct WireCampaignTerms
+    {
+        /// <summary>True when the snapshot carried this block; false from a server that predates it,
+        /// and then every other field is 0 and means "not sent", not zero.</summary>
+        public bool Sent;
+        /// <summary>The faction treasury, which pays every strike and circuit.</summary>
+        public long Treasury;
+        /// <summary>How long a player-placed campaign stands before it expires, in seconds.</summary>
+        public long DurationSeconds;
+        /// <summary>What one defend circuit charges the treasury.</summary>
+        public long DefendCostPerCircuit;
     }
 
     /// <summary>One pristine feature-rock object as it crosses the wire: everything the client
@@ -1216,6 +1278,12 @@ namespace Factions.Wire
         /// identically. Absent and zero on the same condition as <see cref="FleetKind"/>; zero also
         /// means "a legacy fleet that never wrote a size", which reads as one hull.</summary>
         public byte ConvoySize;
+        /// <summary>The owner faction's tag for a node or fleet contact, or empty: unowned, or
+        /// below the identity tier, where the server has already withheld it. Absent from the wire
+        /// for a grid, whose label names its owner. The HUD names it while Alt is held, so
+        /// "whose is it" is answerable in words and not only as a relation colour (FAC-575, audit
+        /// HUD-8).</summary>
+        public string OwnerTag;
     }
 
     /// <summary>One world node as the map sees it. Positions are km, matching Core; the client
@@ -1264,6 +1332,24 @@ namespace Factions.Wire
         /// <summary>A <see cref="WireDefenceBand"/>: the band at the viewer's last reading at Armament
         /// or better, live for their own estate; Unknown when never read.</summary>
         public byte Defence;
+        /// <summary>How old <see cref="Defence"/> was when the server sent it, in seconds; 0 when it
+        /// is live (own estate) or unknown. The client adds the time since receipt.</summary>
+        public int DefenceAgeSeconds;
+        /// <summary>A <see cref="WireStoreState"/>: whether the station's owner trades with players
+        /// there. Unknown below Identity and for a node with no station (protocol 65).</summary>
+        public byte Store;
+    }
+
+    /// <summary>Whether a station keeps a store for players, as far as the viewer may know. Mirrors
+    /// Core's <c>StoreState</c> by ordinal (protocol 65).</summary>
+    public enum WireStoreState : byte
+    {
+        /// <summary>Not identified yet, or no station: nothing is known.</summary>
+        Unknown = 0,
+        /// <summary>Its owner keeps no store for players.</summary>
+        None = 1,
+        /// <summary>Its owner trades with players there.</summary>
+        Trades = 2,
     }
 
     /// <summary>A node's defence as scanned. Mirrors Core's DefenceBand by ordinal; pips are the
@@ -1802,6 +1888,43 @@ namespace Factions.Wire
         public WireBuildComponent[] Bom;
         /// <summary>Null or empty when nothing is staged toward this build.</summary>
         public WireBuildReservedInput[] ReservedInputs;
+        /// <summary>Serviced seconds without progress left before the stall rule abandons this
+        /// build and refunds what it collected; -1 when abandonment is off. The clock runs only
+        /// while the build is <see cref="Working"/> at an unpaused yard.</summary>
+        public double AbandonInSeconds;
+    }
+
+    /// <summary>One line of a cost bill: an inventory key (or an item-kind name for a flat
+    /// install cost), what the thing needs, and what the viewer's faction holds of it.</summary>
+    public struct WireBillLine
+    {
+        public string Key;
+        public long Need;
+        public long Have;
+    }
+
+    /// <summary>Why a capability bank at a node ran no recipe on its last pass. Mirrors Core's
+    /// <c>ProductionManager.BankIdleReason</c> by ordinal.</summary>
+    public enum WireIdleReason : byte
+    {
+        None = 0,
+        NoDemand = 1,
+        Oversupplied = 2,
+        NoInput = 3,
+    }
+
+    /// <summary>One idle capability bank in a node detail.</summary>
+    public struct WireNodeIdleBank
+    {
+        /// <summary>Capability enum name, as <see cref="WireNodeCapabilityOption.Cap"/>.</summary>
+        public string Cap;
+        /// <summary>A <see cref="WireIdleReason"/> ordinal.</summary>
+        public byte Reason;
+        /// <summary>For NoInput: the inventory key the first blocked recipe is shortest of; empty
+        /// otherwise.</summary>
+        public string Key;
+        /// <summary>How long the bank has been idle for this reason, in seconds, when sent.</summary>
+        public int IdleSeconds;
     }
 
     /// <summary>Where a row of a node's repair queue stands. Mirrors the server's
@@ -1931,6 +2054,9 @@ namespace Factions.Wire
         /// for the same components (<c>FactionState.InstallPriority</c>). 0 is the default, where
         /// builds win.</summary>
         public int Priority;
+        /// <summary>The whole install requirement, have against need per line. Null or empty for a
+        /// row the gate stops before the materials (at its ceiling, or missing a prerequisite).</summary>
+        public WireBillLine[] Bill;
     }
 
     /// <summary>
@@ -1995,6 +2121,19 @@ namespace Factions.Wire
         /// besieged, the moment protection returns while down, 0 otherwise.</summary>
         public long ZoneUntilUtcTicks;
 
+        /// <summary>The map's capability bitmask (<see cref="WireMapNode.CapabilityMask"/>), from the
+        /// same source and on the same Identity gate. Above the seam so a foreign station's window
+        /// can say what stands there, as its map marker already does (protocol 65).</summary>
+        public ushort CapabilityMask;
+        /// <summary>A <see cref="WireStoreState"/>, on the same rule as the map's (protocol 65).</summary>
+        public byte Store;
+        /// <summary>How many goods the store sells, how many it buys, and how many hulls are on its
+        /// shelf; -1 each when the viewer may not be told (not trading, hostile, or out of sensor
+        /// contact). Counts, never prices: prices are the Market window's (protocol 65).</summary>
+        public int StoreOffers;
+        public int StoreOrders;
+        public int StoreHulls;
+
         /// <summary>True when the viewing player's faction holds this node. Everything below is
         /// default or empty when it is false.</summary>
         public bool Owned;
@@ -2008,6 +2147,13 @@ namespace Factions.Wire
         public long FoundHave;
         /// <summary>A <see cref="WireFoundBlock"/> ordinal.</summary>
         public byte FoundBlock;
+        /// <summary>The viewer faction's station-name theme ("Military" when it never chose one) and
+        /// its <see cref="WireRenamePolicy"/>. Faction-wide, carried here like the trade switches.</summary>
+        public string NamingTheme;
+        public byte RenamePolicy;
+        /// <summary>The name the theme suggested when this station became the viewer's faction's and
+        /// it kept its old one; empty when nothing is pending.</summary>
+        public string SuggestedName;
         public bool ShipyardPaused;
         /// <summary>True when this station runs a player store, so <see cref="WireNodeStockItem.ForSale"/>
         /// means something.</summary>
@@ -2120,6 +2266,15 @@ namespace Factions.Wire
         /// <summary>How far back <see cref="EndedDemand"/> reaches, in seconds; the server's
         /// retention, sent for the same reason as <see cref="ProductionWindowSeconds"/>.</summary>
         public int DemandWindowSeconds;
+
+        /// <summary>The viewer's faction treasury, for the Hold, Trade, Recruit and Develop tabs
+        /// that spend from it.</summary>
+        public long Treasury;
+        /// <summary>The length of the "per window" every faction spend budget is counted over;
+        /// 0 or less means the budgets are uncapped.</summary>
+        public int BudgetWindowSeconds;
+        /// <summary>Capability banks here that ran nothing on their last pass, and why.</summary>
+        public WireNodeIdleBank[] IdleBanks;
     }
 
     /// <summary>Why a demand was raised. Mirrors <c>Factions.Core.DemandClass</c> ordinal for
@@ -2250,9 +2405,9 @@ namespace Factions.Wire
         /// is also the only way to reach a default finer than a percent: the shipped treasury
         /// fraction is 0.001, and whole percent cannot express it.</para></summary>
         HoldBudget = 10,
-        /// <summary>Found a station on this claim, paying its treasury cost. Uses the style name in
-        /// the target ("standard" or "fortified"); an unrecognised or empty target means
-        /// standard.</summary>
+        /// <summary>Found a station on this claim, paying its treasury cost, in the faction's own
+        /// style. Uses the target for the name: "keep" keeps the node's current name, "theme" draws
+        /// one from the faction's naming theme, and anything else leaves it to the rename policy.</summary>
         Found = 11,
         /// <summary>Flip one direction of automated trade for this faction. Faction-wide despite
         /// arriving with a node id, like the two develop verbs and the three hold ones. Uses the
@@ -2268,6 +2423,26 @@ namespace Factions.Wire
         /// value as the number asked for; the server trims it to the beds left and what the treasury
         /// buys. FAC-493.</summary>
         Recruit = 14,
+        /// <summary>Set the faction's station-name theme, which also sets the look of the stations
+        /// it founds. Faction-wide. Uses the theme name in the target.</summary>
+        NamingTheme = 15,
+        /// <summary>Set the faction's rename policy. Faction-wide. Uses the value: a
+        /// <see cref="WireRenamePolicy"/> ordinal.</summary>
+        RenamePolicy = 16,
+        /// <summary>Rename this station. Uses the new name in the target.</summary>
+        Rename = 17,
+        /// <summary>Take (value 1) or leave (value 0) the name the theme suggested when this station
+        /// became the faction's.</summary>
+        NameSuggestion = 18,
+    }
+
+    /// <summary>What happens to a station's name when the faction acquires it; mirrors the server's
+    /// <c>StationRenamePolicy</c> ordinals.</summary>
+    public enum WireRenamePolicy : byte
+    {
+        Ask = 0,
+        Always = 1,
+        Keep = 2,
     }
 
     /// <summary>One withdrawable ship asset: a (node, prefab) pair the caller's faction holds
@@ -2299,6 +2474,13 @@ namespace Factions.Wire
         /// <summary>From the terminal to the holding node. What vanilla's retrieval formula charges
         /// time for, so it is shown rather than left for the countdown to reveal.</summary>
         public double DistanceKm;
+        /// <summary>Vanilla's retrieval countdown for one hull pulled at this terminal, from the
+        /// world's grid-storage settings, this distance and the hull's PCU. 0 when retrieval is
+        /// instant (protocol 65).</summary>
+        public long RetrievalSeconds;
+        /// <summary>What vanilla's Expedite charges the player's wallet to skip that countdown;
+        /// 0 when there is no countdown or expediting is free.</summary>
+        public long ExpediteCredits;
     }
 
     /// <summary>What a <see cref="WireMessageKind.DockRefuelRequest"/> fills. Hydrogen and oxygen
@@ -2375,6 +2557,33 @@ namespace Factions.Wire
         /// <summary>Per priced unit: per magazine, or per 1,000 L of gas.</summary>
         public long UnitPrice;
         public long Credits;
+    }
+
+    /// <summary>Who sells a refuel or rearm and on what terms, on the tail of
+    /// <see cref="WireMessageKind.DockRefuelResult"/> and <see cref="WireMessageKind.RearmResult"/>
+    /// after the receipt (protocol 65). Filled by whichever shard answers the request, from the
+    /// terminal's node and the buyer's SE reputation with the station's faction.</summary>
+    public struct WireSupplyTerms
+    {
+        /// <summary>The buyer's wallet when the server answered, before anything was charged; -1
+        /// when not sent. A quote's confirm states it against the total.</summary>
+        public long Balance;
+        /// <summary>The selling station's display name; empty when unknown.</summary>
+        public string StationName;
+        /// <summary>The faction that owns it and is paid; empty when unknown.</summary>
+        public string SellerTag;
+        /// <summary>SE's friendly-reputation discount already in the prices, in thousandths
+        /// (75 = 7.5%); 0 for none.</summary>
+        public int DiscountPermille;
+        /// <summary>What the same goods cost at the station's list price, before the discount; 0
+        /// when not known.</summary>
+        public long ListCredits;
+
+        /// <summary>No terms: what a reader returns for a payload without the tail.</summary>
+        public static WireSupplyTerms None
+        {
+            get { return new WireSupplyTerms { Balance = -1, StationName = "", SellerTag = "" }; }
+        }
     }
 
     /// <summary>What a <see cref="WireMessageKind.StationRefitCommandRequest"/> asks for. The four
@@ -2504,6 +2713,10 @@ namespace Factions.Wire
         /// new-line dialog can usefully warn about. Which yards those are is reported afterwards, on
         /// the line itself, by <see cref="WireDoctrineLine.RouteBlocked"/>.</para></summary>
         public bool CanFlyFromHere;
+        /// <summary>The hull's BOM line by line, need against what the faction holds unreserved
+        /// across its stations, so the Queue confirm can show what a build will draw before it is
+        /// asked for. Null from a server that predates it; empty for a hull with no recipe.</summary>
+        public WireBillLine[] Bill;
     }
 
     /// <summary>What a <see cref="WireMessageKind.FleetDoctrineCommandRequest"/> asks for. The two
@@ -2572,6 +2785,14 @@ namespace Factions.Wire
         /// still short of parts, and with their parts in.</summary>
         public int RepairWaiting;
         public int Repairing;
+
+        /// <summary>The yard holding most of <see cref="Building"/>, and its name resolved
+        /// server-side; empty while nothing is building or from a server that predates them.</summary>
+        public string BuildNodeId;
+        public string BuildNodeName;
+        /// <summary>How many yards <see cref="Building"/> is spread over: 0 while nothing is building,
+        /// above 1 when <see cref="BuildNodeId"/> is only the busiest.</summary>
+        public int BuildYards;
     }
 
     /// <summary>Work waiting on hulls that no unpaused line covers: a <c>Ship:{role}</c> demand at a
@@ -2718,6 +2939,9 @@ namespace Factions.Wire
         /// <summary>Why no version is offered, when one is not; empty when the grid matches no
         /// design at all.</summary>
         public string Reason;
+        /// <summary>The most blocks a scan of this kind (ship or station) may have on the server
+        /// that registers it; 0 when not sent (protocol 65).</summary>
+        public int MaxBlocks;
     }
 
     /// <summary>What a <see cref="WireMessageKind.PlayerShelfCommandRequest"/> asks for. No relative
@@ -2786,6 +3010,10 @@ namespace Factions.Wire
         /// <c>unclassed</c>, <c>route</c>, <c>unsellable</c>. Empty until the first store pass after
         /// a restart, for the reason the Core report's own field records.</summary>
         public string BlockedReason;
+        /// <summary>The list price one hull of <see cref="PrefabId"/> sells for at the faction's
+        /// stores, in credits: the price the store row carries. SE applies its own friendly discount
+        /// on top for a buyer whose faction is Friends with the seller (protocol 65).</summary>
+        public long UnitPrice;
     }
 
     /// <summary>One hull actually on sale, counted across every node the faction holds.
@@ -2801,6 +3029,24 @@ namespace Factions.Wire
         public long OnSale;
         /// <summary>No shelf line names this hull.</summary>
         public bool Unlined;
+        /// <summary>The list price, as <see cref="WireShelfLine.UnitPrice"/> (protocol 65).</summary>
+        public long UnitPrice;
+    }
+
+    /// <summary>One UTC day of what the faction's stores and the central bank paid into its treasury,
+    /// in credits. Mirrors Core's <c>SalesDay</c> (protocol 65).</summary>
+    public struct WireSalesDay
+    {
+        /// <summary>Days since 0001-01-01 UTC, on the server's clock.</summary>
+        public int Day;
+        /// <summary>Hulls bought off the shelf.</summary>
+        public long Hulls;
+        /// <summary>Goods, fuel and ammunition players bought at the stores.</summary>
+        public long Goods;
+        /// <summary>What the stores paid players for goods they sold. Money out.</summary>
+        public long GoodsBought;
+        /// <summary>Surplus the central bank bought.</summary>
+        public long Bank;
     }
 
     /// <summary>
@@ -2816,14 +3062,74 @@ namespace Factions.Wire
     /// feature adds its own kinds and its own bit in <see cref="WireFeatures"/>. Adding one must
     /// never require touching the handshake.
     /// </summary>
+    /// <summary>One row of <see cref="FactionsWire.MeaningChanges"/>: <see cref="Feature"/>'s payload
+    /// changed meaning at <see cref="Protocol"/>.</summary>
+    public struct WireMeaningChange
+    {
+        public readonly WireFeatures Feature;
+        public readonly int Protocol;
+
+        public WireMeaningChange(WireFeatures feature, int protocol)
+        {
+            Feature = feature;
+            Protocol = protocol;
+        }
+    }
+
     public static partial class FactionsWire
     {
         /// <summary>Mod-message channel id. Both ends must agree; see docs/client-plugin.md.</summary>
         public const ushort ChannelId = 0xFAC7;
 
-        /// <summary>Bumped on any breaking change to the payload shapes. A client whose version the
-        /// server does not recognise is refused and left on the server-only path.</summary>
-        public const int ProtocolVersion = 64;  // 64: grid contacts (scanner kind 9, map fleets flagged IsGrid with a label and name); 63: faction intel request and snapshot (the Factions page Overview); 62: map nodes and node detail carry the scanned defence band, and node detail its age; 61: map nodes and node detail carry an intel tier, and map nodes a stage; 60: contacts and map fleets carry an intel tier, and a destination only when offered; 59: a Stock order can cover every station; 58: node detail splits worker supply into food hours and air hours; 57: occupation hails (traffic events 13, 14); 56: traffic callouts carry the speaker, and trespass hails are callouts; 55: node detail no longer carries the Found bar
+        /// <summary>Moved only when an existing field changes meaning; a field added at the end of
+        /// its record or of its message is not a move (<see cref="WireFrame"/>). Peers one version
+        /// apart still link (<see cref="IsCompatibleProtocol(int)"/>), and a feature whose meaning
+        /// changed between them is withheld (<see cref="WithheldFeatures(int)"/>).</summary>
+        public const int ProtocolVersion = 66;  // 66: every list element is a length-framed record (WireFrame), and peers one protocol apart link (IsCompatibleProtocol); 65: the UI wire bundle -- station naming: node detail carries the faction's naming theme, rename policy and the station's suggested name; node commands NamingTheme, RenamePolicy, Rename and NameSuggestion; Found's target names the naming choice, not a style; map nodes carry a store state; node detail carries the capability mask, store state and store counts above the ownership seam; shelf lines and census rows carry a unit price, and the shelf snapshot a daily sales ledger; viewer standing (who the player is to the server), node and fleet contacts carry the owner tag, and the traffic voice preference has a third state; part 2+3: diplomacy rows carry their cause, the band thresholds and the gift's lift; map nodes carry the age of their defence reading; node detail carries the treasury, the budget window, each build's time to abandonment, each develop row's bill and each idle bank's reason; services terminal: ship-asset rows carry the retrieval countdown and expedite fee, refuel and rearm results carry the seller's terms (wallet balance, station, faction, discount, list total), design version info carries the scan block cap, and restore quotes carry the wallet balance; remainder: the campaigns snapshot carries the treasury, the campaign duration, the defend cost per circuit and each campaign's hold reason; doctrine lines carry the yard they build at; build and doctrine hull rows carry their component bill; mine hub options carry the ores in reach; 64: grid contacts (scanner kind 9, map fleets flagged IsGrid with a label and name); 63: faction intel request and snapshot (the Factions page Overview); 62: map nodes and node detail carry the scanned defence band, and node detail its age; 61: map nodes and node detail carry an intel tier, and map nodes a stage; 60: contacts and map fleets carry an intel tier, and a destination only when offered; 59: a Stock order can cover every station; 58: node detail splits worker supply into food hours and air hours; 57: occupation hails (traffic events 13, 14); 56: traffic callouts carry the speaker, and trespass hails are callouts; 55: node detail no longer carries the Found bar
+
+        /// <summary>The first protocol whose records are framed. Nothing older is ever accepted: its
+        /// lists cannot be read by a framed reader, nor it read a framed one.</summary>
+        public const int OldestFramedProtocol = 66;
+
+        /// <summary>Whether a peer speaking <paramref name="peerProtocol"/> may link: this build's
+        /// protocol or one either side of it, and never one older than
+        /// <see cref="OldestFramedProtocol"/>. Provenance: FAC-587.</summary>
+        public static bool IsCompatibleProtocol(int peerProtocol)
+        {
+            return IsCompatibleProtocol(peerProtocol, ProtocolVersion);
+        }
+
+        /// <summary>As <see cref="IsCompatibleProtocol(int)"/>, for a build at <paramref name="ownProtocol"/>.</summary>
+        public static bool IsCompatibleProtocol(int peerProtocol, int ownProtocol)
+        {
+            if (peerProtocol < OldestFramedProtocol) return false;
+            return peerProtocol >= ownProtocol - 1 && peerProtocol <= ownProtocol + 1;
+        }
+
+        /// <summary>Features whose payload changed meaning at a protocol, the one kind of change that
+        /// still moves <see cref="ProtocolVersion"/>. Add a row in the same commit as the move:
+        /// <c>new WireMeaningChange(WireFeatures.X, 67)</c>.</summary>
+        public static readonly WireMeaningChange[] MeaningChanges = new WireMeaningChange[0];
+
+        /// <summary>The features a peer at <paramref name="peerProtocol"/> must not use with this build:
+        /// those whose meaning changed between the two protocols. The server takes them out of the
+        /// grant; the client takes them out of what it was granted.</summary>
+        public static WireFeatures WithheldFeatures(int peerProtocol)
+        {
+            return WithheldFeatures(peerProtocol, ProtocolVersion, MeaningChanges);
+        }
+
+        /// <summary>As <see cref="WithheldFeatures(int)"/>, against an explicit table.</summary>
+        public static WireFeatures WithheldFeatures(int peerProtocol, int ownProtocol, IList<WireMeaningChange> changes)
+        {
+            WireFeatures withheld = WireFeatures.None;
+            if (changes == null) return withheld;
+            int low = Math.Min(peerProtocol, ownProtocol);
+            int high = Math.Max(peerProtocol, ownProtocol);
+            for (int i = 0; i < changes.Count; i++)
+                if (changes[i].Protocol > low && changes[i].Protocol <= high) withheld |= changes[i].Feature;
+            return withheld;
+        }
 
         /// <summary><c>ScannerContactKind.Fleet</c>. Named here because the contact codec branches
         /// on it; see <see cref="ContactCarriesFleetFields"/>.</summary>
@@ -2868,6 +3174,7 @@ namespace Factions.Wire
         private const int MaxCampaignsPerMessage = 64;
         private const int MaxPausedBlocksPerMessage = 16384;
         private const int MaxOrderOptionsPerMessage = 4096;
+        private const int MaxCatchmentOresPerNode = 64;
         private const int MaxStockItemsPerMessage = 8192;
         private const int MaxAssetNodesPerMessage = 1024;
         private const int MaxAssetFleetsPerMessage = 1024;
@@ -2878,6 +3185,9 @@ namespace Factions.Wire
         /// <summary>Bound on the develop menu. One row per capability, so this is the enum's length
         /// with room to grow, not a payload-shaped guess.</summary>
         private const int MaxDevelopOptionsPerNode = 64;
+        /// <summary>Lines in one cost bill (an install requirement or a hull BOM).</summary>
+        public const int MaxBillLines = 256;
+        private const int MaxIdleBanksPerNode = 64;
         /// <summary>Bound on one node's Stock rows. The host sends every row up to this
         /// (<c>PlayerNodeDetailManager.DescribeStock</c>), so it is internal rather than private.</summary>
         internal const int MaxStockItemsPerNode = 1024;
@@ -2979,7 +3289,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.UplinkRequest) return false;
@@ -3009,7 +3319,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.UplinkGranted) return false;
@@ -3038,7 +3348,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.UplinkRefused) return false;
@@ -3058,7 +3368,7 @@ namespace Factions.Wire
         {
             WireMessageKind kind;
             if (!TryReadHeader(data, out kind, out serverVersion)) return false;
-            return kind == WireMessageKind.UplinkRefused && serverVersion != ProtocolVersion;
+            return kind == WireMessageKind.UplinkRefused && !IsCompatibleProtocol(serverVersion);
         }
 
         /// <summary>What a player refused for a protocol mismatch is told, on screen. Only a mismatch
@@ -3094,7 +3404,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.SignatureStatus) return false;
@@ -3124,7 +3434,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.GridSpeedConfig) return false;
@@ -3157,7 +3467,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NetTraceStart) return false;
@@ -3187,7 +3497,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.MunitionSpeedConfig) return false;
@@ -3220,7 +3530,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ScannerConfig) return false;
@@ -3254,6 +3564,7 @@ namespace Factions.Wire
                 w.Write(presentCount);
                 for (int i = 0; i < presentCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireContact c = present[i];
                     w.Write(c.Key ?? "");
                     w.Write(c.Kind);
@@ -3288,10 +3599,17 @@ namespace Factions.Wire
                     {
                         w.Write(c.DisplayName ?? "");
                     }
+                    if (c.Kind != ContactKindGrid) w.Write(c.OwnerTag ?? "");
+                    WireFrame.End(w, frame0);
                 }
                 int removedCount = removedKeys == null ? 0 : removedKeys.Count;
                 w.Write(removedCount);
-                for (int i = 0; i < removedCount; i++) w.Write(removedKeys[i] ?? "");
+                for (int i = 0; i < removedCount; i++)
+                {
+                    int frame1 = WireFrame.Begin(w);
+                    w.Write(removedKeys[i] ?? "");
+                    WireFrame.End(w, frame1);
+                }
                 return ms.ToArray();
             }
         }
@@ -3305,7 +3623,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ScannerContacts) return false;
@@ -3316,6 +3634,7 @@ namespace Factions.Wire
                     var readPresent = new List<WireContact>(presentCount);
                     for (int i = 0; i < presentCount; i++)
                     {
+                        r.Enter();
                         var c = new WireContact();
                         c.Key = r.ReadString();
                         c.Kind = r.ReadByte();
@@ -3350,13 +3669,20 @@ namespace Factions.Wire
                         {
                             c.DisplayName = r.ReadString();
                         }
+                        c.OwnerTag = c.Kind != ContactKindGrid ? r.ReadString() : "";
                         readPresent.Add(c);
+                        r.Leave();
                     }
 
                     int removedCount = r.ReadInt32();
                     if (removedCount < 0 || removedCount > MaxContactsPerMessage) return false;
                     var readRemoved = new List<string>(removedCount);
-                    for (int i = 0; i < removedCount; i++) readRemoved.Add(r.ReadString());
+                    for (int i = 0; i < removedCount; i++)
+                    {
+                        r.Enter();
+                        readRemoved.Add(r.ReadString());
+                        r.Leave();
+                    }
 
                     present = readPresent;
                     removedKeys = readRemoved;
@@ -3387,7 +3713,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.MapRequest) return false;
@@ -3411,6 +3737,7 @@ namespace Factions.Wire
                 w.Write(nodeCount);
                 for (int i = 0; i < nodeCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireMapNode n = nodes[i];
                     w.Write(n.Id ?? "");
                     w.Write(n.DisplayName ?? "");
@@ -3431,15 +3758,20 @@ namespace Factions.Wire
                     w.Write(n.Tier);
                     w.Write(n.Stage);
                     w.Write(n.Defence);
+                    w.Write(n.Store);
+                    w.Write(n.DefenceAgeSeconds);
+                    WireFrame.End(w, frame0);
                 }
                 int factionCount = factions == null ? 0 : factions.Count;
                 w.Write(factionCount);
                 for (int i = 0; i < factionCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     WireMapFaction f = factions[i];
                     w.Write(f.Tag ?? "");
                     w.Write(f.Relation);
                     w.Write(f.NodeCount);
+                    WireFrame.End(w, frame1);
                 }
                 return ms.ToArray();
             }
@@ -3453,7 +3785,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.MapWorld) return false;
@@ -3463,6 +3795,7 @@ namespace Factions.Wire
                     var readNodes = new List<WireMapNode>(nodeCount);
                     for (int i = 0; i < nodeCount; i++)
                     {
+                        r.Enter();
                         var n = new WireMapNode();
                         n.Id = r.ReadString();
                         n.DisplayName = r.ReadString();
@@ -3483,7 +3816,10 @@ namespace Factions.Wire
                         n.Tier = r.ReadByte();
                         n.Stage = r.ReadByte();
                         n.Defence = r.ReadByte();
+                        n.Store = r.ReadByte();
+                        n.DefenceAgeSeconds = r.ReadInt32();
                         readNodes.Add(n);
+                        r.Leave();
                     }
 
                     int factionCount = r.ReadInt32();
@@ -3491,11 +3827,13 @@ namespace Factions.Wire
                     var readFactions = new List<WireMapFaction>(factionCount);
                     for (int i = 0; i < factionCount; i++)
                     {
+                        r.Enter();
                         var f = new WireMapFaction();
                         f.Tag = r.ReadString();
                         f.Relation = r.ReadByte();
                         f.NodeCount = r.ReadInt32();
                         readFactions.Add(f);
+                        r.Leave();
                     }
 
                     nodes = readNodes;
@@ -3521,6 +3859,7 @@ namespace Factions.Wire
                 w.Write(fleetCount);
                 for (int i = 0; i < fleetCount; i++)
                 {
+                    int fleetFrame = WireFrame.Begin(w);
                     WireMapFleet f = fleets[i];
                     w.Write(f.Key ?? "");
                     w.Write(f.Tier);
@@ -3542,23 +3881,27 @@ namespace Factions.Wire
                         w.Write(f.Name ?? "");
                     }
                     w.Write(f.HasFlightPlan);
-                    if (!f.HasFlightPlan) continue;
-
-                    w.Write(f.TargetXKm);
-                    w.Write(f.TargetYKm);
-                    w.Write(f.TargetZKm);
-                    w.Write(f.EtaUtcTicks);
-                    int stopCount = f.RoutedStops == null ? 0 : f.RoutedStops.Length;
-                    if (stopCount > MaxStopsPerFleet) stopCount = MaxStopsPerFleet;
-                    w.Write(stopCount);
-                    for (int s = 0; s < stopCount; s++)
+                    if (f.HasFlightPlan)
                     {
-                        WireMapStop stop = f.RoutedStops[s];
-                        w.Write(stop.XKm);
-                        w.Write(stop.YKm);
-                        w.Write(stop.ZKm);
-                        w.Write(stop.Kind);
+                        w.Write(f.TargetXKm);
+                        w.Write(f.TargetYKm);
+                        w.Write(f.TargetZKm);
+                        w.Write(f.EtaUtcTicks);
+                        int stopCount = f.RoutedStops == null ? 0 : f.RoutedStops.Length;
+                        if (stopCount > MaxStopsPerFleet) stopCount = MaxStopsPerFleet;
+                        w.Write(stopCount);
+                        for (int s = 0; s < stopCount; s++)
+                        {
+                            int frame0 = WireFrame.Begin(w);
+                            WireMapStop stop = f.RoutedStops[s];
+                            w.Write(stop.XKm);
+                            w.Write(stop.YKm);
+                            w.Write(stop.ZKm);
+                            w.Write(stop.Kind);
+                            WireFrame.End(w, frame0);
+                        }
                     }
+                    WireFrame.End(w, fleetFrame);
                 }
 
                 int alarmCount = alarms == null ? 0 : alarms.Count;
@@ -3566,12 +3909,14 @@ namespace Factions.Wire
                 w.Write(alarmCount);
                 for (int i = 0; i < alarmCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     WireMapAlarm a = alarms[i];
                     w.Write(a.NodeId ?? "");
                     w.Write(a.State);
                     w.Write(a.ZoneIntegrity);
                     w.Write(a.RaidProgress);
                     w.Write(a.UntilUtcTicks);
+                    WireFrame.End(w, frame1);
                 }
                 return ms.ToArray();
             }
@@ -3585,7 +3930,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.MapFleets) return false;
@@ -3595,6 +3940,7 @@ namespace Factions.Wire
                     var readFleets = new List<WireMapFleet>(fleetCount);
                     for (int i = 0; i < fleetCount; i++)
                     {
+                        r.Enter();
                         var f = new WireMapFleet();
                         f.Key = r.ReadString();
                         f.Tier = r.ReadByte();
@@ -3619,27 +3965,30 @@ namespace Factions.Wire
                         if (!f.HasFlightPlan)
                         {
                             f.RoutedStops = new WireMapStop[0];
-                            readFleets.Add(f);
-                            continue;
                         }
-
-                        f.TargetXKm = r.ReadDouble();
-                        f.TargetYKm = r.ReadDouble();
-                        f.TargetZKm = r.ReadDouble();
-                        f.EtaUtcTicks = r.ReadInt64();
-                        int stopCount = r.ReadInt32();
-                        if (stopCount < 0 || stopCount > MaxStopsPerFleet) return false;
-                        var stops = new WireMapStop[stopCount];
-                        for (int s = 0; s < stopCount; s++)
+                        else
                         {
-                            var stop = new WireMapStop();
-                            stop.XKm = r.ReadDouble();
-                            stop.YKm = r.ReadDouble();
-                            stop.ZKm = r.ReadDouble();
-                            stop.Kind = r.ReadByte();
-                            stops[s] = stop;
+                            f.TargetXKm = r.ReadDouble();
+                            f.TargetYKm = r.ReadDouble();
+                            f.TargetZKm = r.ReadDouble();
+                            f.EtaUtcTicks = r.ReadInt64();
+                            int stopCount = r.ReadInt32();
+                            if (stopCount < 0 || stopCount > MaxStopsPerFleet) return false;
+                            var stops = new WireMapStop[stopCount];
+                            for (int s = 0; s < stopCount; s++)
+                            {
+                                r.Enter();
+                                var stop = new WireMapStop();
+                                stop.XKm = r.ReadDouble();
+                                stop.YKm = r.ReadDouble();
+                                stop.ZKm = r.ReadDouble();
+                                stop.Kind = r.ReadByte();
+                                stops[s] = stop;
+                                r.Leave();
+                            }
+                            f.RoutedStops = stops;
                         }
-                        f.RoutedStops = stops;
+                        r.Leave();
                         readFleets.Add(f);
                     }
 
@@ -3648,6 +3997,7 @@ namespace Factions.Wire
                     var readAlarms = new List<WireMapAlarm>(alarmCount);
                     for (int i = 0; i < alarmCount; i++)
                     {
+                        r.Enter();
                         var a = new WireMapAlarm();
                         a.NodeId = r.ReadString();
                         a.State = r.ReadByte();
@@ -3655,6 +4005,7 @@ namespace Factions.Wire
                         a.RaidProgress = r.ReadDouble();
                         a.UntilUtcTicks = r.ReadInt64();
                         readAlarms.Add(a);
+                        r.Leave();
                     }
 
                     fleets = readFleets;
@@ -3687,7 +4038,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.AssetsRequest) return false;
@@ -3721,6 +4072,7 @@ namespace Factions.Wire
                 w.Write(nodeCount);
                 for (int i = 0; i < nodeCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireAssetNode n = nodes[i];
                     w.Write(n.Id ?? "");
                     w.Write(n.DisplayName ?? "");
@@ -3743,15 +4095,19 @@ namespace Factions.Wire
                     w.Write(capCount);
                     for (int c = 0; c < capCount; c++)
                     {
+                        int frame1 = WireFrame.Begin(w);
                         w.Write(n.Capabilities[c].Cap ?? "");
                         w.Write(n.Capabilities[c].Level);
+                        WireFrame.End(w, frame1);
                     }
+                    WireFrame.End(w, frame0);
                 }
 
                 int fleetCount = fleets == null ? 0 : fleets.Count;
                 w.Write(fleetCount);
                 for (int i = 0; i < fleetCount; i++)
                 {
+                    int frame2 = WireFrame.Begin(w);
                     WireAssetFleet f = fleets[i];
                     w.Write(f.Key ?? "");
                     w.Write(f.Kind);
@@ -3766,12 +4122,14 @@ namespace Factions.Wire
                     w.Write(f.EtaUtcTicks);
                     w.Write(f.ConvoySize);
                     w.Write(f.EntityId);
+                    WireFrame.End(w, frame2);
                 }
 
                 int gridCount = grids == null ? 0 : grids.Count;
                 w.Write(gridCount);
                 for (int i = 0; i < gridCount; i++)
                 {
+                    int frame3 = WireFrame.Begin(w);
                     WireAssetGrid g = grids[i];
                     w.Write(g.EntityId);
                     w.Write(g.Name ?? "");
@@ -3783,6 +4141,7 @@ namespace Factions.Wire
                     w.Write(g.ZKm);
                     w.Write(g.OwnedPersonally);
                     w.Write(g.OwnerName ?? "");
+                    WireFrame.End(w, frame3);
                 }
                 return ms.ToArray();
             }
@@ -3800,7 +4159,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.AssetsSnapshot) return false;
@@ -3813,6 +4172,7 @@ namespace Factions.Wire
                     var readNodes = new List<WireAssetNode>(nodeCount);
                     for (int i = 0; i < nodeCount; i++)
                     {
+                        r.Enter();
                         var n = new WireAssetNode();
                         n.Id = r.ReadString();
                         n.DisplayName = r.ReadString();
@@ -3836,11 +4196,14 @@ namespace Factions.Wire
                         var caps = new WireAssetCapability[capCount];
                         for (int c = 0; c < capCount; c++)
                         {
+                            r.Enter();
                             caps[c].Cap = r.ReadString();
                             caps[c].Level = r.ReadInt32();
+                            r.Leave();
                         }
                         n.Capabilities = caps;
                         readNodes.Add(n);
+                        r.Leave();
                     }
 
                     int fleetCount = r.ReadInt32();
@@ -3848,6 +4211,7 @@ namespace Factions.Wire
                     var readFleets = new List<WireAssetFleet>(fleetCount);
                     for (int i = 0; i < fleetCount; i++)
                     {
+                        r.Enter();
                         var f = new WireAssetFleet();
                         f.Key = r.ReadString();
                         f.Kind = r.ReadByte();
@@ -3863,6 +4227,7 @@ namespace Factions.Wire
                         f.ConvoySize = r.ReadInt32();
                         f.EntityId = r.ReadInt64();
                         readFleets.Add(f);
+                        r.Leave();
                     }
 
                     int gridCount = r.ReadInt32();
@@ -3870,6 +4235,7 @@ namespace Factions.Wire
                     var readGrids = new List<WireAssetGrid>(gridCount);
                     for (int i = 0; i < gridCount; i++)
                     {
+                        r.Enter();
                         var g = new WireAssetGrid();
                         g.EntityId = r.ReadInt64();
                         g.Name = r.ReadString();
@@ -3882,6 +4248,7 @@ namespace Factions.Wire
                         g.OwnedPersonally = r.ReadBoolean();
                         g.OwnerName = r.ReadString();
                         readGrids.Add(g);
+                        r.Leave();
                     }
 
                     factionTag = readTag;
@@ -3917,7 +4284,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FactionIntelRequest) return false;
@@ -3962,7 +4329,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FactionIntelSnapshot) return false;
@@ -4005,7 +4372,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeDetailRequest) return false;
@@ -4053,6 +4420,11 @@ namespace Factions.Wire
                 w.Write(detail.ZoneIntegrity);
                 w.Write(detail.ZoneRaidProgress);
                 w.Write(detail.ZoneUntilUtcTicks);
+                w.Write(detail.CapabilityMask);
+                w.Write(detail.Store);
+                w.Write(detail.StoreOffers);
+                w.Write(detail.StoreOrders);
+                w.Write(detail.StoreHulls);
 
                 w.Write(detail.Owned);
                 if (!detail.Owned)
@@ -4081,37 +4453,44 @@ namespace Factions.Wire
                 w.Write(oreCount);
                 for (int i = 0; i < oreCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(detail.Ores[i].SubTypeId ?? "");
                     w.Write(detail.Ores[i].Share);
                     w.Write(detail.Ores[i].PriceRatio);
                     w.Write(detail.Ores[i].WorthShare);
                     w.Write(detail.Ores[i].Resolved);
+                    WireFrame.End(w, frame0);
                 }
 
                 int capCount = detail.Capabilities == null ? 0 : detail.Capabilities.Length;
                 w.Write(capCount);
                 for (int i = 0; i < capCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     w.Write(detail.Capabilities[i].Cap ?? "");
                     w.Write(detail.Capabilities[i].Level);
+                    WireFrame.End(w, frame1);
                 }
 
                 int stockCount = detail.Stock == null ? 0 : detail.Stock.Length;
                 w.Write(stockCount);
                 for (int i = 0; i < stockCount; i++)
                 {
+                    int frame2 = WireFrame.Begin(w);
                     w.Write(detail.Stock[i].Key ?? "");
                     w.Write(detail.Stock[i].Quantity);
                     w.Write(detail.Stock[i].Reserved);
                     w.Write(detail.Stock[i].ForSale);
                     w.Write(detail.Stock[i].Target);
                     w.Write(detail.Stock[i].KeptFor);
+                    WireFrame.End(w, frame2);
                 }
 
                 int buildCount = detail.Builds == null ? 0 : detail.Builds.Length;
                 w.Write(buildCount);
                 for (int i = 0; i < buildCount; i++)
                 {
+                    int frame3 = WireFrame.Begin(w);
                     WireNodeBuild b = detail.Builds[i];
                     w.Write(b.Id ?? "");
                     w.Write(b.Role ?? "");
@@ -4129,6 +4508,7 @@ namespace Factions.Wire
                     w.Write(bomCount);
                     for (int c = 0; c < bomCount; c++)
                     {
+                        int frame4 = WireFrame.Begin(w);
                         w.Write(b.Bom[c].Key ?? "");
                         w.Write(b.Bom[c].Need);
                         w.Write(b.Bom[c].Have);
@@ -4136,30 +4516,37 @@ namespace Factions.Wire
                         w.Write(b.Bom[c].Elsewhere);
                         w.Write(b.Bom[c].EnRoute);
                         w.Write(b.Bom[c].Unserved);
+                        WireFrame.End(w, frame4);
                     }
 
                     int reservedCount = b.ReservedInputs == null ? 0 : b.ReservedInputs.Length;
                     w.Write(reservedCount);
                     for (int c = 0; c < reservedCount; c++)
                     {
+                        int frame5 = WireFrame.Begin(w);
                         w.Write(b.ReservedInputs[c].Key ?? "");
                         w.Write(b.ReservedInputs[c].Quantity);
+                        WireFrame.End(w, frame5);
                     }
+                    WireFrame.End(w, frame3);
                 }
 
                 int shipCount = detail.Ships == null ? 0 : detail.Ships.Length;
                 w.Write(shipCount);
                 for (int i = 0; i < shipCount; i++)
                 {
+                    int frame6 = WireFrame.Begin(w);
                     w.Write(detail.Ships[i].PrefabId ?? "");
                     w.Write(detail.Ships[i].Ready);
                     w.Write(detail.Ships[i].ListedForSale);
+                    WireFrame.End(w, frame6);
                 }
 
                 int developCount = detail.Develop == null ? 0 : detail.Develop.Length;
                 w.Write(developCount);
                 for (int i = 0; i < developCount; i++)
                 {
+                    int frame7 = WireFrame.Begin(w);
                     WireNodeCapabilityOption o = detail.Develop[i];
                     w.Write(o.Cap ?? "");
                     w.Write(o.Level);
@@ -4171,6 +4558,7 @@ namespace Factions.Wire
                     w.Write(o.BlockNeed);
                     w.Write(o.Reserved);
                     w.Write(o.Priority);
+                    WireFrame.End(w, frame7);
                 }
 
                 // Hold upkeep. Written last so the block is a pure append against protocol 15's
@@ -4203,6 +4591,7 @@ namespace Factions.Wire
                 w.Write(repairCount);
                 for (int i = 0; i < repairCount; i++)
                 {
+                    int frame8 = WireFrame.Begin(w);
                     WireNodeRepair rp = detail.Repairs[i];
                     w.Write(rp.PrefabId ?? "");
                     w.Write(rp.Count);
@@ -4217,7 +4606,13 @@ namespace Factions.Wire
                     int billCount = rp.Bill == null ? 0 : rp.Bill.Length;
                     if (billCount > MaxBomRowsPerBuild) billCount = MaxBomRowsPerBuild;
                     w.Write(billCount);
-                    for (int c = 0; c < billCount; c++) WriteBuildComponent(w, rp.Bill[c]);
+                    for (int c = 0; c < billCount; c++)
+                    {
+                        int frame9 = WireFrame.Begin(w);
+                        WriteBuildComponent(w, rp.Bill[c]);
+                        WireFrame.End(w, frame9);
+                    }
+                    WireFrame.End(w, frame8);
                 }
                 w.Write(detail.RepairHulls);
 
@@ -4227,6 +4622,7 @@ namespace Factions.Wire
                 w.Write(productionCount);
                 for (int i = 0; i < productionCount; i++)
                 {
+                    int frame10 = WireFrame.Begin(w);
                     WireNodeProductionSpan span = detail.Production[i];
                     w.Write(span.RecipeId ?? "");
                     w.Write(span.Key ?? "");
@@ -4234,6 +4630,7 @@ namespace Factions.Wire
                     w.Write(span.Quantity);
                     w.Write(span.StartUtcTicks);
                     w.Write(span.EndUtcTicks);
+                    WireFrame.End(w, frame10);
                 }
                 w.Write(detail.ProductionWindowSeconds);
 
@@ -4243,6 +4640,7 @@ namespace Factions.Wire
                 w.Write(demandCount);
                 for (int i = 0; i < demandCount; i++)
                 {
+                    int frame11 = WireFrame.Begin(w);
                     WireNodeDemand d = detail.Demand[i];
                     w.Write(d.Kind ?? "");
                     w.Write(d.DestNodeId ?? "");
@@ -4253,12 +4651,14 @@ namespace Factions.Wire
                     w.Write(d.Class);
                     w.Write(d.DestinedForSale);
                     w.Write(d.FirstPostedUtcTicks);
+                    WireFrame.End(w, frame11);
                 }
                 int endedCount = detail.EndedDemand == null ? 0 : detail.EndedDemand.Length;
                 if (endedCount > MaxEndedDemandRowsPerNode) endedCount = MaxEndedDemandRowsPerNode;
                 w.Write(endedCount);
                 for (int i = 0; i < endedCount; i++)
                 {
+                    int frame12 = WireFrame.Begin(w);
                     WireNodeEndedDemand e = detail.EndedDemand[i];
                     w.Write(e.Kind ?? "");
                     w.Write(e.DestNodeId ?? "");
@@ -4268,8 +4668,42 @@ namespace Factions.Wire
                     w.Write(e.Consumed);
                     w.Write(e.FirstPostedUtcTicks);
                     w.Write(e.EndedUtcTicks);
+                    WireFrame.End(w, frame12);
                 }
                 w.Write(detail.DemandWindowSeconds);
+
+                // Causes and costs, appended as one block. The per-build and per-develop-row parts
+                // are parallel to the arrays written above, in the same order and count.
+                w.Write(detail.Treasury);
+                w.Write(detail.BudgetWindowSeconds);
+                for (int i = 0; i < buildCount; i++)
+                {
+                    int frame13 = WireFrame.Begin(w);
+                    w.Write(detail.Builds[i].AbandonInSeconds);
+                    WireFrame.End(w, frame13);
+                }
+                for (int i = 0; i < developCount; i++)
+                {
+                    int frame14 = WireFrame.Begin(w);
+                    WriteBill(w, detail.Develop[i].Bill);
+                    WireFrame.End(w, frame14);
+                }
+                int idleCount = detail.IdleBanks == null ? 0 : detail.IdleBanks.Length;
+                if (idleCount > MaxIdleBanksPerNode) idleCount = MaxIdleBanksPerNode;
+                w.Write(idleCount);
+                for (int i = 0; i < idleCount; i++)
+                {
+                    int frame15 = WireFrame.Begin(w);
+                    WireNodeIdleBank b = detail.IdleBanks[i];
+                    w.Write(b.Cap ?? "");
+                    w.Write(b.Reason);
+                    w.Write(b.Key ?? "");
+                    w.Write(b.IdleSeconds);
+                    WireFrame.End(w, frame15);
+                }
+                w.Write(detail.NamingTheme ?? "");
+                w.Write(detail.RenamePolicy);
+                w.Write(detail.SuggestedName ?? "");
 
                 return ms.ToArray();
             }
@@ -4281,7 +4715,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeDetailSnapshot) return false;
@@ -4307,6 +4741,11 @@ namespace Factions.Wire
                     read.ZoneIntegrity = r.ReadDouble();
                     read.ZoneRaidProgress = r.ReadDouble();
                     read.ZoneUntilUtcTicks = r.ReadInt64();
+                    read.CapabilityMask = r.ReadUInt16();
+                    read.Store = r.ReadByte();
+                    read.StoreOffers = r.ReadInt32();
+                    read.StoreOrders = r.ReadInt32();
+                    read.StoreHulls = r.ReadInt32();
 
                     read.Owned = r.ReadBoolean();
                     // Empty arrays rather than null throughout, so a caller never has to tell
@@ -4321,6 +4760,7 @@ namespace Factions.Wire
                     read.Production = new WireNodeProductionSpan[0];
                     read.Demand = new WireNodeDemand[0];
                     read.EndedDemand = new WireNodeEndedDemand[0];
+                    read.IdleBanks = new WireNodeIdleBank[0];
                     if (!read.Owned)
                     {
                         detail = read;
@@ -4349,11 +4789,13 @@ namespace Factions.Wire
                     var ores = new WireNodeOre[oreCount];
                     for (int i = 0; i < oreCount; i++)
                     {
+                        r.Enter();
                         ores[i].SubTypeId = r.ReadString();
                         ores[i].Share = r.ReadDouble();
                         ores[i].PriceRatio = r.ReadDouble();
                         ores[i].WorthShare = r.ReadDouble();
                         ores[i].Resolved = r.ReadBoolean();
+                        r.Leave();
                     }
                     read.Ores = ores;
 
@@ -4362,8 +4804,10 @@ namespace Factions.Wire
                     var caps = new WireAssetCapability[capCount];
                     for (int i = 0; i < capCount; i++)
                     {
+                        r.Enter();
                         caps[i].Cap = r.ReadString();
                         caps[i].Level = r.ReadInt32();
+                        r.Leave();
                     }
                     read.Capabilities = caps;
 
@@ -4372,12 +4816,14 @@ namespace Factions.Wire
                     var stock = new WireNodeStockItem[stockCount];
                     for (int i = 0; i < stockCount; i++)
                     {
+                        r.Enter();
                         stock[i].Key = r.ReadString();
                         stock[i].Quantity = r.ReadInt64();
                         stock[i].Reserved = r.ReadInt64();
                         stock[i].ForSale = r.ReadInt64();
                         stock[i].Target = r.ReadInt64();
                         stock[i].KeptFor = r.ReadByte();
+                        r.Leave();
                     }
                     read.Stock = stock;
 
@@ -4386,6 +4832,7 @@ namespace Factions.Wire
                     var builds = new WireNodeBuild[buildCount];
                     for (int i = 0; i < buildCount; i++)
                     {
+                        r.Enter();
                         builds[i].Id = r.ReadString();
                         builds[i].Role = r.ReadString();
                         builds[i].PrefabId = r.ReadString();
@@ -4403,6 +4850,7 @@ namespace Factions.Wire
                         var bom = new WireBuildComponent[bomCount];
                         for (int c = 0; c < bomCount; c++)
                         {
+                            r.Enter();
                             bom[c].Key = r.ReadString();
                             bom[c].Need = r.ReadInt64();
                             bom[c].Have = r.ReadInt64();
@@ -4410,6 +4858,7 @@ namespace Factions.Wire
                             bom[c].Elsewhere = r.ReadInt64();
                             bom[c].EnRoute = r.ReadInt64();
                             bom[c].Unserved = r.ReadBoolean();
+                            r.Leave();
                         }
                         builds[i].Bom = bom;
 
@@ -4418,10 +4867,13 @@ namespace Factions.Wire
                         var reserved = new WireBuildReservedInput[reservedCount];
                         for (int c = 0; c < reservedCount; c++)
                         {
+                            r.Enter();
                             reserved[c].Key = r.ReadString();
                             reserved[c].Quantity = r.ReadInt64();
+                            r.Leave();
                         }
                         builds[i].ReservedInputs = reserved;
+                        r.Leave();
                     }
                     read.Builds = builds;
 
@@ -4430,9 +4882,11 @@ namespace Factions.Wire
                     var ships = new WireNodeShip[shipCount];
                     for (int i = 0; i < shipCount; i++)
                     {
+                        r.Enter();
                         ships[i].PrefabId = r.ReadString();
                         ships[i].Ready = r.ReadInt32();
                         ships[i].ListedForSale = r.ReadInt32();
+                        r.Leave();
                     }
                     read.Ships = ships;
 
@@ -4441,6 +4895,7 @@ namespace Factions.Wire
                     var develop = new WireNodeCapabilityOption[developCount];
                     for (int i = 0; i < developCount; i++)
                     {
+                        r.Enter();
                         develop[i].Cap = r.ReadString();
                         develop[i].Level = r.ReadInt32();
                         develop[i].MaxLevel = r.ReadInt32();
@@ -4451,6 +4906,7 @@ namespace Factions.Wire
                         develop[i].BlockNeed = r.ReadInt64();
                         develop[i].Reserved = r.ReadBoolean();
                         develop[i].Priority = r.ReadInt32();
+                        r.Leave();
                     }
                     read.Develop = develop;
 
@@ -4479,6 +4935,7 @@ namespace Factions.Wire
                     var repairs = new WireNodeRepair[repairCount];
                     for (int i = 0; i < repairCount; i++)
                     {
+                        r.Enter();
                         repairs[i].PrefabId = r.ReadString();
                         repairs[i].Count = r.ReadInt32();
                         repairs[i].Position = r.ReadInt32();
@@ -4492,8 +4949,14 @@ namespace Factions.Wire
                         int billCount = r.ReadInt32();
                         if (billCount < 0 || billCount > MaxBomRowsPerBuild) return false;
                         var bill = new WireBuildComponent[billCount];
-                        for (int c = 0; c < billCount; c++) bill[c] = ReadBuildComponent(r);
+                        for (int c = 0; c < billCount; c++)
+                        {
+                            r.Enter();
+                            bill[c] = ReadBuildComponent(r);
+                            r.Leave();
+                        }
                         repairs[i].Bill = bill;
+                        r.Leave();
                     }
                     read.Repairs = repairs;
                     read.RepairHulls = r.ReadInt32();
@@ -4503,12 +4966,14 @@ namespace Factions.Wire
                     var production = new WireNodeProductionSpan[productionCount];
                     for (int i = 0; i < productionCount; i++)
                     {
+                        r.Enter();
                         production[i].RecipeId = r.ReadString();
                         production[i].Key = r.ReadString();
                         production[i].IsOutput = r.ReadBoolean();
                         production[i].Quantity = r.ReadInt64();
                         production[i].StartUtcTicks = r.ReadInt64();
                         production[i].EndUtcTicks = r.ReadInt64();
+                        r.Leave();
                     }
                     read.Production = production;
                     read.ProductionWindowSeconds = r.ReadInt32();
@@ -4518,6 +4983,7 @@ namespace Factions.Wire
                     var demand = new WireNodeDemand[demandCount];
                     for (int i = 0; i < demandCount; i++)
                     {
+                        r.Enter();
                         demand[i].Kind = r.ReadString();
                         demand[i].DestNodeId = r.ReadString();
                         demand[i].Quantity = r.ReadInt64();
@@ -4527,6 +4993,7 @@ namespace Factions.Wire
                         demand[i].Class = r.ReadByte();
                         demand[i].DestinedForSale = r.ReadBoolean();
                         demand[i].FirstPostedUtcTicks = r.ReadInt64();
+                        r.Leave();
                     }
                     read.Demand = demand;
                     int endedCount = r.ReadInt32();
@@ -4534,6 +5001,7 @@ namespace Factions.Wire
                     var ended = new WireNodeEndedDemand[endedCount];
                     for (int i = 0; i < endedCount; i++)
                     {
+                        r.Enter();
                         ended[i].Kind = r.ReadString();
                         ended[i].DestNodeId = r.ReadString();
                         ended[i].PeakQuantity = r.ReadInt64();
@@ -4542,15 +5010,83 @@ namespace Factions.Wire
                         ended[i].Consumed = r.ReadBoolean();
                         ended[i].FirstPostedUtcTicks = r.ReadInt64();
                         ended[i].EndedUtcTicks = r.ReadInt64();
+                        r.Leave();
                     }
                     read.EndedDemand = ended;
                     read.DemandWindowSeconds = r.ReadInt32();
+
+                    read.Treasury = r.ReadInt64();
+                    read.BudgetWindowSeconds = r.ReadInt32();
+                    for (int i = 0; i < read.Builds.Length; i++)
+                    {
+                        r.Enter();
+                        read.Builds[i].AbandonInSeconds = r.ReadDouble();
+                        r.Leave();
+                    }
+                    for (int i = 0; i < read.Develop.Length; i++)
+                    {
+                        r.Enter();
+                        WireBillLine[] bill;
+                        if (!TryReadBill(r, out bill)) return false;
+                        read.Develop[i].Bill = bill;
+                        r.Leave();
+                    }
+                    int idleCount = r.ReadInt32();
+                    if (idleCount < 0 || idleCount > MaxIdleBanksPerNode) return false;
+                    var idle = new WireNodeIdleBank[idleCount];
+                    for (int i = 0; i < idleCount; i++)
+                    {
+                        r.Enter();
+                        idle[i].Cap = r.ReadString();
+                        idle[i].Reason = r.ReadByte();
+                        idle[i].Key = r.ReadString();
+                        idle[i].IdleSeconds = r.ReadInt32();
+                        r.Leave();
+                    }
+                    read.IdleBanks = idle;
+                    read.NamingTheme = r.ReadString();
+                    read.RenamePolicy = r.ReadByte();
+                    read.SuggestedName = r.ReadString();
 
                     detail = read;
                     return true;
                 }
             }
             catch { detail = new WireNodeDetail(); return false; }
+        }
+
+        /// <summary>A bill as a count and its lines; null writes as empty.</summary>
+        private static void WriteBill(BinaryWriter w, WireBillLine[] bill)
+        {
+            int count = bill == null ? 0 : bill.Length;
+            if (count > MaxBillLines) count = MaxBillLines;
+            w.Write(count);
+            for (int i = 0; i < count; i++)
+            {
+                int frame0 = WireFrame.Begin(w);
+                w.Write(bill[i].Key ?? "");
+                w.Write(bill[i].Need);
+                w.Write(bill[i].Have);
+                WireFrame.End(w, frame0);
+            }
+        }
+
+        private static bool TryReadBill(WireReader r, out WireBillLine[] bill)
+        {
+            bill = null;
+            int count = r.ReadInt32();
+            if (count < 0 || count > MaxBillLines) return false;
+            var lines = new WireBillLine[count];
+            for (int i = 0; i < count; i++)
+            {
+                r.Enter();
+                lines[i].Key = r.ReadString();
+                lines[i].Need = r.ReadInt64();
+                lines[i].Have = r.ReadInt64();
+                r.Leave();
+            }
+            bill = lines;
+            return true;
         }
 
         private static void WriteBuildComponent(BinaryWriter w, WireBuildComponent c)
@@ -4564,7 +5100,7 @@ namespace Factions.Wire
             w.Write(c.Unserved);
         }
 
-        private static WireBuildComponent ReadBuildComponent(BinaryReader r)
+        private static WireBuildComponent ReadBuildComponent(WireReader r)
         {
             var c = new WireBuildComponent();
             c.Key = r.ReadString();
@@ -4607,7 +5143,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeCommandRequest) return false;
@@ -4646,7 +5182,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeCommandResult) return false;
@@ -4684,7 +5220,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeStockRequest) return false;
@@ -4717,10 +5253,12 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(rows[i].Key ?? "");
                     w.Write(rows[i].Label ?? "");
                     w.Write(rows[i].Available);
                     w.Write(rows[i].Reserved);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -4738,7 +5276,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeStockSnapshot) return false;
@@ -4751,10 +5289,12 @@ namespace Factions.Wire
                     var read = new WireNodeTransferRow[count];
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         read[i].Key = r.ReadString();
                         read[i].Label = r.ReadString();
                         read[i].Available = r.ReadInt64();
                         read[i].Reserved = r.ReadInt64();
+                        r.Leave();
                     }
                     nodeId = readNode;
                     nodeName = readName;
@@ -4800,7 +5340,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeTransferRequest) return false;
@@ -4847,7 +5387,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.NodeTransferResult) return false;
@@ -4881,7 +5421,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.EventsRequest) return false;
@@ -4912,6 +5452,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireFactionEvent e = events[i];
                     w.Write(e.UtcTicks);
                     w.Write(e.Kind);
@@ -4922,6 +5463,7 @@ namespace Factions.Wire
                     w.Write(e.Amount);
                     w.Write(e.Ratio);
                     w.Write(e.ViewerIsActor);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -4935,7 +5477,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.EventsSnapshot) return false;
@@ -4947,6 +5489,7 @@ namespace Factions.Wire
                     var readEvents = new List<WireFactionEvent>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         var e = new WireFactionEvent();
                         e.UtcTicks = r.ReadInt64();
                         e.Kind = r.ReadByte();
@@ -4958,6 +5501,7 @@ namespace Factions.Wire
                         e.Ratio = r.ReadDouble();
                         e.ViewerIsActor = r.ReadBoolean();
                         readEvents.Add(e);
+                        r.Leave();
                     }
 
                     factionTag = readTag;
@@ -4987,7 +5531,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.CampaignsRequest) return false;
@@ -5003,6 +5547,14 @@ namespace Factions.Wire
         public static byte[] WriteCampaignsSnapshot(string factionTag, int cap, long raidCost, long conquerCost,
                                                     IList<WireCampaign> campaigns)
         {
+            return WriteCampaignsSnapshot(factionTag, cap, raidCost, conquerCost, campaigns, default(WireCampaignTerms));
+        }
+
+        /// <summary>With the terms block and each campaign's <see cref="WireCampaign.Hold"/>, both
+        /// appended after the list so a reader that predates them stops where it always did.</summary>
+        public static byte[] WriteCampaignsSnapshot(string factionTag, int cap, long raidCost, long conquerCost,
+                                                    IList<WireCampaign> campaigns, WireCampaignTerms terms)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
@@ -5016,6 +5568,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireCampaign c = campaigns[i];
                     w.Write(c.FocusId ?? "");
                     w.Write(c.Kind);
@@ -5035,6 +5588,17 @@ namespace Factions.Wire
                     w.Write(c.LastOutcomeOpposedDps);
                     w.Write(c.LastOutcomeHullsLost);
                     w.Write(c.LastOutcomeHullsTotal);
+                    WireFrame.End(w, frame0);
+                }
+                // Appended (65).
+                w.Write(terms.Treasury);
+                w.Write(terms.DurationSeconds);
+                w.Write(terms.DefendCostPerCircuit);
+                for (int i = 0; i < count; i++)
+                {
+                    int frame1 = WireFrame.Begin(w);
+                    w.Write(campaigns[i].Hold);
+                    WireFrame.End(w, frame1);
                 }
                 return ms.ToArray();
             }
@@ -5044,6 +5608,19 @@ namespace Factions.Wire
                                                     out long raidCost, out long conquerCost,
                                                     out List<WireCampaign> campaigns)
         {
+            WireCampaignTerms terms;
+            return TryReadCampaignsSnapshot(data, out factionTag, out cap, out raidCost, out conquerCost,
+                                            out campaigns, out terms);
+        }
+
+        /// <summary>Also reads the terms block and each <see cref="WireCampaign.Hold"/>; from a server
+        /// that predates them, <paramref name="terms"/> reads <see cref="WireCampaignTerms.Sent"/> false
+        /// and every hold 0.</summary>
+        public static bool TryReadCampaignsSnapshot(byte[] data, out string factionTag, out int cap,
+                                                    out long raidCost, out long conquerCost,
+                                                    out List<WireCampaign> campaigns, out WireCampaignTerms terms)
+        {
+            terms = default(WireCampaignTerms);
             factionTag = null;
             cap = 0;
             raidCost = 0;
@@ -5052,7 +5629,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.CampaignsSnapshot) return false;
@@ -5065,6 +5642,7 @@ namespace Factions.Wire
                     var list = new List<WireCampaign>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         var c = new WireCampaign();
                         c.FocusId = r.ReadString();
                         c.Kind = r.ReadByte();
@@ -5085,7 +5663,25 @@ namespace Factions.Wire
                         c.LastOutcomeHullsLost = r.ReadInt32();
                         c.LastOutcomeHullsTotal = r.ReadInt32();
                         list.Add(c);
+                        r.Leave();
                     }
+                    var readTerms = default(WireCampaignTerms);
+                    if (ms.Position < ms.Length)
+                    {
+                        readTerms.Sent = true;
+                        readTerms.Treasury = r.ReadInt64();
+                        readTerms.DurationSeconds = r.ReadInt64();
+                        readTerms.DefendCostPerCircuit = r.ReadInt64();
+                        for (int i = 0; i < count; i++)
+                        {
+                            r.Enter();
+                            WireCampaign c = list[i];
+                            c.Hold = r.ReadByte();
+                            list[i] = c;
+                            r.Leave();
+                        }
+                    }
+                    terms = readTerms;
                     factionTag = readTag;
                     cap = readCap;
                     raidCost = readRaid;
@@ -5125,7 +5721,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind k;
                     if (!ReadHeader(r, out k) || k != WireMessageKind.CampaignCommandRequest) return false;
@@ -5161,7 +5757,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.CampaignCommandResult) return false;
@@ -5193,7 +5789,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StandingOrdersRequest) return false;
@@ -5218,6 +5814,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireStandingOrder o = orders[i];
                     w.Write(o.Id ?? "");
                     w.Write(o.Kind);
@@ -5240,9 +5837,12 @@ namespace Factions.Wire
                     w.Write(stations);
                     for (int s = 0; s < stations; s++)
                     {
+                        int frame1 = WireFrame.Begin(w);
                         w.Write(o.StationIds[s] ?? "");
                         w.Write(o.StationHaves[s]);
+                        WireFrame.End(w, frame1);
                     }
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -5257,7 +5857,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StandingOrdersSnapshot) return false;
@@ -5270,6 +5870,7 @@ namespace Factions.Wire
                     var readOrders = new List<WireStandingOrder>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         var o = new WireStandingOrder();
                         o.Id = r.ReadString();
                         o.Kind = r.ReadByte();
@@ -5294,11 +5895,14 @@ namespace Factions.Wire
                             o.StationHaves = new long[stations];
                             for (int s = 0; s < stations; s++)
                             {
+                                r.Enter();
                                 o.StationIds[s] = r.ReadString();
                                 o.StationHaves[s] = r.ReadInt64();
+                                r.Leave();
                             }
                         }
                         readOrders.Add(o);
+                        r.Leave();
                     }
 
                     factionTag = readTag;
@@ -5332,7 +5936,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StandingOrderCommandRequest) return false;
@@ -5364,7 +5968,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StandingOrderCommandResult) return false;
@@ -5387,6 +5991,24 @@ namespace Factions.Wire
             {
                 WriteHeader(w, WireMessageKind.StandingOrderOptions);
                 WriteOptionList(w, nodes);
+                // Appended (65): each node's catchment ores, parallel to the list above. A reader
+                // that predates it stops after the list.
+                int count = nodes == null ? 0 : Math.Min(nodes.Count, MaxOrderOptionsPerMessage);
+                for (int i = 0; i < count; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    WireCatchmentOre[] ores = nodes[i].Ores;
+                    int n = ores == null ? 0 : Math.Min(ores.Length, MaxCatchmentOresPerNode);
+                    w.Write(n);
+                    for (int j = 0; j < n; j++)
+                    {
+                        int frame1 = WireFrame.Begin(w);
+                        w.Write(ores[j].Key ?? "");
+                        w.Write(ores[j].Deposits);
+                        WireFrame.End(w, frame1);
+                    }
+                    WireFrame.End(w, frame0);
+                }
                 return ms.ToArray();
             }
         }
@@ -5397,12 +6019,33 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StandingOrderOptions) return false;
                     List<WireOrderOption> readNodes;
                     if (!TryReadOptionList(r, out readNodes)) return false;
+                    if (ms.Position < ms.Length)
+                    {
+                        for (int i = 0; i < readNodes.Count; i++)
+                        {
+                            r.Enter();
+                            int n = r.ReadInt32();
+                            if (n < 0 || n > MaxCatchmentOresPerNode) return false;
+                            var ores = new WireCatchmentOre[n];
+                            for (int j = 0; j < n; j++)
+                            {
+                                r.Enter();
+                                ores[j].Key = r.ReadString();
+                                ores[j].Deposits = r.ReadInt32();
+                                r.Leave();
+                            }
+                            WireOrderOption o = readNodes[i];
+                            o.Ores = ores;
+                            readNodes[i] = o;
+                            r.Leave();
+                        }
+                    }
                     nodes = readNodes;
                     return true;
                 }
@@ -5417,14 +6060,16 @@ namespace Factions.Wire
             w.Write(count);
             for (int i = 0; i < count; i++)
             {
+                int frame0 = WireFrame.Begin(w);
                 WireOrderOption o = options[i];
                 w.Write(o.Id ?? "");
                 w.Write(o.Label ?? "");
                 w.Write(o.Flags);
+                WireFrame.End(w, frame0);
             }
         }
 
-        private static bool TryReadOptionList(BinaryReader r, out List<WireOrderOption> options)
+        private static bool TryReadOptionList(WireReader r, out List<WireOrderOption> options)
         {
             options = null;
             int count = r.ReadInt32();
@@ -5432,11 +6077,13 @@ namespace Factions.Wire
             var read = new List<WireOrderOption>(count);
             for (int i = 0; i < count; i++)
             {
+                r.Enter();
                 var o = new WireOrderOption();
                 o.Id = r.ReadString();
                 o.Label = r.ReadString();
                 o.Flags = r.ReadInt32();
                 read.Add(o);
+                r.Leave();
             }
             options = read;
             return true;
@@ -5477,7 +6124,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind messageKind;
                     if (!ReadHeader(r, out messageKind)
@@ -5505,12 +6152,14 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireStockItem it = items[i];
                     w.Write(it.Key ?? "");
                     w.Write(it.Name ?? "");
                     w.Write(it.Category ?? "");
                     w.Write(it.Source ?? "");
                     w.Write(it.Flags);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -5522,7 +6171,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StockItemOptions) return false;
@@ -5531,6 +6180,7 @@ namespace Factions.Wire
                     var read = new List<WireStockItem>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         var it = new WireStockItem();
                         it.Key = r.ReadString();
                         it.Name = r.ReadString();
@@ -5538,6 +6188,7 @@ namespace Factions.Wire
                         it.Source = r.ReadString();
                         it.Flags = r.ReadInt32();
                         read.Add(it);
+                        r.Leave();
                     }
                     items = read;
                     return true;
@@ -5587,7 +6238,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.MarketRequest) return false;
@@ -5610,12 +6261,18 @@ namespace Factions.Wire
 
                 int itemCount = items == null ? 0 : items.Count;
                 w.Write(itemCount);
-                for (int i = 0; i < itemCount; i++) w.Write(items[i] ?? "");
+                for (int i = 0; i < itemCount; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    w.Write(items[i] ?? "");
+                    WireFrame.End(w, frame0);
+                }
 
                 int stationCount = stations == null ? 0 : stations.Count;
                 w.Write(stationCount);
                 for (int i = 0; i < stationCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     WireMarketStation st = stations[i];
                     w.Write(st.NodeId ?? "");
                     w.Write(st.DisplayName ?? "");
@@ -5626,18 +6283,21 @@ namespace Factions.Wire
                     w.Write(st.ZKm);
                     w.Write(st.Live);
                     w.Write(st.AsOfUtcTicks);
+                    WireFrame.End(w, frame1);
                 }
 
                 int rowCount = rows == null ? 0 : rows.Count;
                 w.Write(rowCount);
                 for (int i = 0; i < rowCount; i++)
                 {
+                    int frame2 = WireFrame.Begin(w);
                     WireMarketRow row = rows[i];
                     w.Write(row.StationIndex);
                     w.Write(row.ItemIndex);
                     w.Write(row.Side);
                     w.Write(row.UnitPrice);
                     w.Write(row.Quantity);
+                    WireFrame.End(w, frame2);
                 }
                 return ms.ToArray();
             }
@@ -5653,7 +6313,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.MarketSnapshot) return false;
@@ -5661,13 +6321,19 @@ namespace Factions.Wire
                     int itemCount = r.ReadInt32();
                     if (itemCount < 0 || itemCount > MaxMarketItemsPerMessage) return false;
                     var itemList = new List<string>(itemCount);
-                    for (int i = 0; i < itemCount; i++) itemList.Add(r.ReadString());
+                    for (int i = 0; i < itemCount; i++)
+                    {
+                        r.Enter();
+                        itemList.Add(r.ReadString());
+                        r.Leave();
+                    }
 
                     int stationCount = r.ReadInt32();
                     if (stationCount < 0 || stationCount > MaxMarketStationsPerMessage) return false;
                     var stationList = new List<WireMarketStation>(stationCount);
                     for (int i = 0; i < stationCount; i++)
                     {
+                        r.Enter();
                         stationList.Add(new WireMarketStation
                         {
                             NodeId       = r.ReadString(),
@@ -5680,6 +6346,7 @@ namespace Factions.Wire
                             Live         = r.ReadBoolean(),
                             AsOfUtcTicks = r.ReadInt64(),
                         });
+                        r.Leave();
                     }
 
                     int rowCount = r.ReadInt32();
@@ -5687,6 +6354,7 @@ namespace Factions.Wire
                     var rowList = new List<WireMarketRow>(rowCount);
                     for (int i = 0; i < rowCount; i++)
                     {
+                        r.Enter();
                         var row = new WireMarketRow
                         {
                             StationIndex = r.ReadUInt16(),
@@ -5701,6 +6369,7 @@ namespace Factions.Wire
                         if (row.StationIndex >= stationList.Count || row.ItemIndex >= itemList.Count)
                             return false;
                         rowList.Add(row);
+                        r.Leave();
                     }
 
                     items = itemList;
@@ -5737,7 +6406,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ExpandRequest) return false;
@@ -5790,7 +6459,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ExpandStatus) return false;
@@ -5836,7 +6505,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TerminalAssetsRequest) return false;
@@ -5868,6 +6537,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(rows[i].NodeId ?? "");
                     w.Write(rows[i].NodeName ?? "");
                     w.Write(rows[i].PrefabId ?? "");
@@ -5876,6 +6546,9 @@ namespace Factions.Wire
                     w.Write(rows[i].Pcu);
                     w.Write(rows[i].GridSize ?? "");
                     w.Write(rows[i].DistanceKm);
+                    w.Write(rows[i].RetrievalSeconds);
+                    w.Write(rows[i].ExpediteCredits);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -5894,7 +6567,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TerminalAssetsSnapshot) return false;
@@ -5908,6 +6581,7 @@ namespace Factions.Wire
                     var read = new WireShipAssetRow[count];
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         read[i].NodeId = r.ReadString();
                         read[i].NodeName = r.ReadString();
                         read[i].PrefabId = r.ReadString();
@@ -5916,6 +6590,9 @@ namespace Factions.Wire
                         read[i].Pcu = r.ReadInt32();
                         read[i].GridSize = r.ReadString();
                         read[i].DistanceKm = r.ReadDouble();
+                        read[i].RetrievalSeconds = r.ReadInt64();
+                        read[i].ExpediteCredits = r.ReadInt64();
+                        r.Leave();
                     }
                     terminalEntityId = readTerminal;
                     nodeId = readNode;
@@ -5955,7 +6632,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ShipWithdrawRequest) return false;
@@ -5999,7 +6676,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ShipWithdrawResult) return false;
@@ -6040,7 +6717,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ShipSendRequest) return false;
@@ -6077,7 +6754,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ShipSendResult) return false;
@@ -6118,7 +6795,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ShipScanRequest) return false;
@@ -6159,7 +6836,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.ShipScanResult) return false;
@@ -6203,7 +6880,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DockRefuelRequest) return false;
@@ -6238,6 +6915,15 @@ namespace Factions.Wire
         public static byte[] WriteDockRefuelResult(WireDockGas gas, bool ok, bool quote, long litres,
             long credits, string message, long balanceAfter, WireReceiptLine[] receipt)
         {
+            return WriteDockRefuelResult(gas, ok, quote, litres, credits, message, balanceAfter, receipt,
+                WireSupplyTerms.None);
+        }
+
+        /// <summary>With the seller's terms after the receipt: the buyer's balance for a quote's
+        /// confirm, and the station, faction and discount for the receipt.</summary>
+        public static byte[] WriteDockRefuelResult(WireDockGas gas, bool ok, bool quote, long litres,
+            long credits, string message, long balanceAfter, WireReceiptLine[] receipt, WireSupplyTerms terms)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
@@ -6249,6 +6935,7 @@ namespace Factions.Wire
                 w.Write(credits);
                 w.Write(message ?? "");
                 WriteReceiptTail(w, balanceAfter, receipt);
+                WriteTermsTail(w, terms);
                 return ms.ToArray();
             }
         }
@@ -6268,6 +6955,18 @@ namespace Factions.Wire
             out bool quote, out long litres, out long credits, out string message,
             out long balanceAfter, out WireReceiptLine[] receipt)
         {
+            WireSupplyTerms terms;
+            return TryReadDockRefuelResult(data, out gas, out ok, out quote, out litres, out credits,
+                out message, out balanceAfter, out receipt, out terms);
+        }
+
+        /// <summary>The terms tail is optional like the receipt: absent, <paramref name="terms"/> is
+        /// <see cref="WireSupplyTerms.None"/>.</summary>
+        public static bool TryReadDockRefuelResult(byte[] data, out WireDockGas gas, out bool ok,
+            out bool quote, out long litres, out long credits, out string message,
+            out long balanceAfter, out WireReceiptLine[] receipt, out WireSupplyTerms terms)
+        {
+            terms = WireSupplyTerms.None;
             balanceAfter = 0;
             receipt = new WireReceiptLine[0];
             gas = WireDockGas.Hydrogen;
@@ -6279,7 +6978,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DockRefuelResult) return false;
@@ -6293,6 +6992,9 @@ namespace Factions.Wire
                     long readBalance;
                     WireReceiptLine[] readReceipt;
                     if (!TryReadReceiptTail(ms, r, out readBalance, out readReceipt)) return false;
+                    WireSupplyTerms readTerms;
+                    if (!TryReadTermsTail(ms, r, out readTerms)) return false;
+                    terms = readTerms;
                     gas = (WireDockGas)readGas;
                     ok = readOk;
                     quote = readQuote;
@@ -6326,7 +7028,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RearmSurveyRequest) return false;
@@ -6360,16 +7062,19 @@ namespace Factions.Wire
                 w.Write(magCount);
                 for (int i = 0; i < magCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(magazines[i].Key ?? "");
                     w.Write(magazines[i].Name ?? "");
                     w.Write(magazines[i].UnitPrice);
                     w.Write(magazines[i].Available);
                     w.Write(magazines[i].UnitLitres);
+                    WireFrame.End(w, frame0);
                 }
                 int groupCount = groups == null ? 0 : Math.Min(groups.Length, MaxRearmGroups);
                 w.Write(groupCount);
                 for (int i = 0; i < groupCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     w.Write(groups[i].GroupId ?? "");
                     w.Write(groups[i].Name ?? "");
                     w.Write(groups[i].Blocks);
@@ -6379,9 +7084,12 @@ namespace Factions.Wire
                     w.Write(optionCount);
                     for (int j = 0; j < optionCount; j++)
                     {
+                        int frame2 = WireFrame.Begin(w);
                         w.Write(options[j].Key ?? "");
                         w.Write(options[j].Fits);
+                        WireFrame.End(w, frame2);
                     }
+                    WireFrame.End(w, frame1);
                 }
                 return ms.ToArray();
             }
@@ -6402,7 +7110,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RearmSurvey) return false;
@@ -6418,11 +7126,13 @@ namespace Factions.Wire
                     var readMags = new WireRearmMagazine[magCount];
                     for (int i = 0; i < magCount; i++)
                     {
+                        r.Enter();
                         readMags[i].Key = r.ReadString();
                         readMags[i].Name = r.ReadString();
                         readMags[i].UnitPrice = r.ReadInt64();
                         readMags[i].Available = r.ReadInt64();
                         readMags[i].UnitLitres = r.ReadDouble();
+                        r.Leave();
                     }
 
                     int groupCount = r.ReadInt32();
@@ -6430,6 +7140,7 @@ namespace Factions.Wire
                     var readGroups = new WireRearmGroup[groupCount];
                     for (int i = 0; i < groupCount; i++)
                     {
+                        r.Enter();
                         readGroups[i].GroupId = r.ReadString();
                         readGroups[i].Name = r.ReadString();
                         readGroups[i].Blocks = r.ReadInt32();
@@ -6439,10 +7150,13 @@ namespace Factions.Wire
                         var options = new WireRearmOption[optionCount];
                         for (int j = 0; j < optionCount; j++)
                         {
+                            r.Enter();
                             options[j].Key = r.ReadString();
                             options[j].Fits = r.ReadInt64();
+                            r.Leave();
                         }
                         readGroups[i].Options = options;
+                        r.Leave();
                     }
 
                     terminalEntityId = readTerminal;
@@ -6473,15 +7187,19 @@ namespace Factions.Wire
                 w.Write(pickCount);
                 for (int i = 0; i < pickCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(picks[i].GroupId ?? "");
                     w.Write(picks[i].Key ?? "");
+                    WireFrame.End(w, frame0);
                 }
                 int reserveCount = reserves == null ? 0 : Math.Min(reserves.Length, MaxRearmMagazines);
                 w.Write(reserveCount);
                 for (int i = 0; i < reserveCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     w.Write(reserves[i].Key ?? "");
                     w.Write(reserves[i].Count);
+                    WireFrame.End(w, frame1);
                 }
                 return ms.ToArray();
             }
@@ -6501,7 +7219,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RearmRequest) return false;
@@ -6514,10 +7232,12 @@ namespace Factions.Wire
                     var readPicks = new WireRearmPick[pickCount];
                     for (int i = 0; i < pickCount; i++)
                     {
+                        r.Enter();
                         readPicks[i].GroupId = r.ReadString();
                         readPicks[i].Key = r.ReadString();
                         if (readPicks[i].GroupId.Length > MaxCommandTokenLength) return false;
                         if (readPicks[i].Key.Length > MaxCommandTokenLength) return false;
+                        r.Leave();
                     }
 
                     int reserveCount = r.ReadInt32();
@@ -6525,9 +7245,11 @@ namespace Factions.Wire
                     var readReserves = new WireRearmReserve[reserveCount];
                     for (int i = 0; i < reserveCount; i++)
                     {
+                        r.Enter();
                         readReserves[i].Key = r.ReadString();
                         readReserves[i].Count = r.ReadInt64();
                         if (readReserves[i].Key.Length > MaxCommandTokenLength) return false;
+                        r.Leave();
                     }
 
                     terminalEntityId = readTerminal;
@@ -6551,6 +7273,12 @@ namespace Factions.Wire
         /// gives.</summary>
         public static byte[] WriteRearmResult(bool ok, string message, long balanceAfter, WireReceiptLine[] receipt)
         {
+            return WriteRearmResult(ok, message, balanceAfter, receipt, WireSupplyTerms.None);
+        }
+
+        public static byte[] WriteRearmResult(bool ok, string message, long balanceAfter, WireReceiptLine[] receipt,
+            WireSupplyTerms terms)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
@@ -6558,6 +7286,7 @@ namespace Factions.Wire
                 w.Write(ok);
                 w.Write(message ?? "");
                 WriteReceiptTail(w, balanceAfter, receipt);
+                WriteTermsTail(w, terms);
                 return ms.ToArray();
             }
         }
@@ -6572,6 +7301,14 @@ namespace Factions.Wire
         public static bool TryReadRearmResult(byte[] data, out bool ok, out string message,
             out long balanceAfter, out WireReceiptLine[] receipt)
         {
+            WireSupplyTerms terms;
+            return TryReadRearmResult(data, out ok, out message, out balanceAfter, out receipt, out terms);
+        }
+
+        public static bool TryReadRearmResult(byte[] data, out bool ok, out string message,
+            out long balanceAfter, out WireReceiptLine[] receipt, out WireSupplyTerms terms)
+        {
+            terms = WireSupplyTerms.None;
             balanceAfter = 0;
             receipt = new WireReceiptLine[0];
             ok = false;
@@ -6579,7 +7316,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.RearmResult) return false;
@@ -6588,6 +7325,9 @@ namespace Factions.Wire
                     long readBalance;
                     WireReceiptLine[] readReceipt;
                     if (!TryReadReceiptTail(ms, r, out readBalance, out readReceipt)) return false;
+                    WireSupplyTerms readTerms;
+                    if (!TryReadTermsTail(ms, r, out readTerms)) return false;
+                    terms = readTerms;
                     ok = readOk;
                     message = readMessage;
                     balanceAfter = readBalance;
@@ -6605,18 +7345,55 @@ namespace Factions.Wire
             w.Write(count);
             for (int i = 0; i < count; i++)
             {
+                int frame0 = WireFrame.Begin(w);
                 w.Write(receipt[i].Key ?? "");
                 w.Write(receipt[i].Name ?? "");
                 w.Write(receipt[i].Loaded);
                 w.Write(receipt[i].Cargo);
                 w.Write(receipt[i].UnitPrice);
                 w.Write(receipt[i].Credits);
+                WireFrame.End(w, frame0);
             }
+        }
+
+        private static void WriteTermsTail(BinaryWriter w, WireSupplyTerms terms)
+        {
+            w.Write(terms.Balance);
+            w.Write(ClipTerm(terms.StationName, MaxCommandTokenLength * 4));
+            w.Write(ClipTerm(terms.SellerTag, MaxCommandTokenLength));
+            w.Write(terms.DiscountPermille);
+            w.Write(terms.ListCredits);
+        }
+
+        private static string ClipTerm(string value, int max)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            return value.Length <= max ? value : value.Substring(0, max);
+        }
+
+        /// <summary>Reads the terms tail when the payload carries one past the receipt.</summary>
+        private static bool TryReadTermsTail(MemoryStream ms, WireReader r, out WireSupplyTerms terms)
+        {
+            terms = WireSupplyTerms.None;
+            if (ms.Position >= ms.Length) return true;
+            long balance = r.ReadInt64();
+            string station = r.ReadString();
+            string seller = r.ReadString();
+            int discount = r.ReadInt32();
+            long list = r.ReadInt64();
+            if (station.Length > MaxCommandTokenLength * 4 || seller.Length > MaxCommandTokenLength) return false;
+            if (discount < 0 || discount > 1000) return false;
+            terms = new WireSupplyTerms
+            {
+                Balance = balance, StationName = station, SellerTag = seller,
+                DiscountPermille = discount, ListCredits = list,
+            };
+            return true;
         }
 
         /// <summary>Reads the receipt tail when the payload carries one; a payload that ends after the
         /// message is a result without a receipt, not a malformed one.</summary>
-        private static bool TryReadReceiptTail(MemoryStream ms, BinaryReader r, out long balanceAfter,
+        private static bool TryReadReceiptTail(MemoryStream ms, WireReader r, out long balanceAfter,
             out WireReceiptLine[] receipt)
         {
             balanceAfter = 0;
@@ -6628,12 +7405,14 @@ namespace Factions.Wire
             var lines = new WireReceiptLine[count];
             for (int i = 0; i < count; i++)
             {
+                r.Enter();
                 lines[i].Key = r.ReadString();
                 lines[i].Name = r.ReadString();
                 lines[i].Loaded = r.ReadInt64();
                 lines[i].Cargo = r.ReadInt64();
                 lines[i].UnitPrice = r.ReadInt64();
                 lines[i].Credits = r.ReadInt64();
+                r.Leave();
             }
             receipt = lines;
             return true;
@@ -6661,7 +7440,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StationRefitRequest) return false;
@@ -6696,6 +7475,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireStationRefitCandidate c = refit.Candidates[i];
                     w.Write(c.Id ?? "");
                     w.Write(c.Kind ?? "");
@@ -6710,6 +7490,7 @@ namespace Factions.Wire
                     w.Write(bomCount);
                     for (int b = 0; b < bomCount; b++)
                     {
+                        int frame1 = WireFrame.Begin(w);
                         w.Write(c.NetBom[b].Key ?? "");
                         w.Write(c.NetBom[b].Need);
                         w.Write(c.NetBom[b].Have);
@@ -6717,7 +7498,9 @@ namespace Factions.Wire
                         w.Write(c.NetBom[b].Elsewhere);
                         w.Write(c.NetBom[b].EnRoute);
                         w.Write(c.NetBom[b].Unserved);
+                        WireFrame.End(w, frame1);
                     }
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -6729,7 +7512,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StationRefitSnapshot) return false;
@@ -6752,6 +7535,7 @@ namespace Factions.Wire
                     var candidates = new WireStationRefitCandidate[count];
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         var c = new WireStationRefitCandidate();
                         c.Id = r.ReadString();
                         c.Kind = r.ReadString();
@@ -6767,6 +7551,7 @@ namespace Factions.Wire
                         var bom = new WireBuildComponent[bomCount];
                         for (int b = 0; b < bomCount; b++)
                         {
+                            r.Enter();
                             bom[b] = new WireBuildComponent
                             {
                                 Key = r.ReadString(),
@@ -6777,9 +7562,11 @@ namespace Factions.Wire
                                 EnRoute = r.ReadInt64(),
                                 Unserved = r.ReadBoolean(),
                             };
+                            r.Leave();
                         }
                         c.NetBom = bom;
                         candidates[i] = c;
+                        r.Leave();
                     }
                     read.Candidates = candidates;
                     refit = read;
@@ -6829,7 +7616,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StationRefitCommandRequest)
@@ -6875,7 +7662,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StationRefitCommandResult)
@@ -6907,7 +7694,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BuildOptionsRequest) return false;
@@ -6931,9 +7718,15 @@ namespace Factions.Wire
                 int roleCount = roles == null ? 0 : roles.Count;
                 if (roleCount > MaxBuildRolesPerMessage) roleCount = MaxBuildRolesPerMessage;
                 w.Write(roleCount);
-                for (int i = 0; i < roleCount; i++) w.Write(roles[i] ?? "");
+                for (int i = 0; i < roleCount; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    w.Write(roles[i] ?? "");
+                    WireFrame.End(w, frame0);
+                }
 
                 WriteBuildPrefabList(w, prefabs);
+                WriteBuildPrefabBills(w, prefabs);
                 return ms.ToArray();
             }
         }
@@ -6947,7 +7740,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BuildOptions) return false;
@@ -6957,10 +7750,16 @@ namespace Factions.Wire
                     int roleCount = r.ReadInt32();
                     if (roleCount < 0 || roleCount > MaxBuildRolesPerMessage) return false;
                     var readRoles = new List<string>(roleCount);
-                    for (int i = 0; i < roleCount; i++) readRoles.Add(r.ReadString());
+                    for (int i = 0; i < roleCount; i++)
+                    {
+                        r.Enter();
+                        readRoles.Add(r.ReadString());
+                        r.Leave();
+                    }
 
                     List<WireBuildPrefab> readPrefabs;
                     if (!TryReadBuildPrefabList(r, out readPrefabs)) return false;
+                    if (ms.Position < ms.Length && !TryReadBuildPrefabBills(r, readPrefabs)) return false;
 
                     nodeId = readNodeId;
                     roles = readRoles;
@@ -6983,6 +7782,7 @@ namespace Factions.Wire
             w.Write(count);
             for (int i = 0; i < count; i++)
             {
+                int frame0 = WireFrame.Begin(w);
                 WireBuildPrefab p = prefabs[i];
                 w.Write(p.PrefabId ?? "");
                 w.Write(p.Label ?? "");
@@ -6990,7 +7790,12 @@ namespace Factions.Wire
                 int prefabRoleCount = prefabRoles.Length;
                 if (prefabRoleCount > MaxRolesPerBuildPrefab) prefabRoleCount = MaxRolesPerBuildPrefab;
                 w.Write(prefabRoleCount);
-                for (int j = 0; j < prefabRoleCount; j++) w.Write(prefabRoles[j] ?? "");
+                for (int j = 0; j < prefabRoleCount; j++)
+                {
+                    int frame1 = WireFrame.Begin(w);
+                    w.Write(prefabRoles[j] ?? "");
+                    WireFrame.End(w, frame1);
+                }
                 w.Write(p.CargoLiters);
                 w.Write(p.Dps);
                 w.Write(p.GridSize ?? "");
@@ -6998,10 +7803,40 @@ namespace Factions.Wire
                 w.Write(p.DrillYieldScore);
                 w.Write(p.BomUnits);
                 w.Write(p.CanFlyFromHere);
+                WireFrame.End(w, frame0);
             }
         }
 
-        private static bool TryReadBuildPrefabList(BinaryReader r, out List<WireBuildPrefab> prefabs)
+        /// <summary>Each hull's <see cref="WireBuildPrefab.Bill"/>, parallel to the list
+        /// <see cref="WriteBuildPrefabList"/> wrote and appended after it (65), so a reader that
+        /// predates it stops at the end of the list.</summary>
+        private static void WriteBuildPrefabBills(BinaryWriter w, IList<WireBuildPrefab> prefabs)
+        {
+            int count = prefabs == null ? 0 : Math.Min(prefabs.Count, MaxBuildPrefabsPerMessage);
+            for (int i = 0; i < count; i++)
+            {
+                int frame0 = WireFrame.Begin(w);
+                WriteBill(w, prefabs[i].Bill);
+                WireFrame.End(w, frame0);
+            }
+        }
+
+        private static bool TryReadBuildPrefabBills(WireReader r, List<WireBuildPrefab> prefabs)
+        {
+            for (int i = 0; i < prefabs.Count; i++)
+            {
+                r.Enter();
+                WireBillLine[] bill;
+                if (!TryReadBill(r, out bill)) return false;
+                WireBuildPrefab p = prefabs[i];
+                p.Bill = bill;
+                prefabs[i] = p;
+                r.Leave();
+            }
+            return true;
+        }
+
+        private static bool TryReadBuildPrefabList(WireReader r, out List<WireBuildPrefab> prefabs)
         {
             prefabs = null;
             int count = r.ReadInt32();
@@ -7009,13 +7844,19 @@ namespace Factions.Wire
             var read = new List<WireBuildPrefab>(count);
             for (int i = 0; i < count; i++)
             {
+                r.Enter();
                 var p = new WireBuildPrefab();
                 p.PrefabId = r.ReadString();
                 p.Label = r.ReadString();
                 int prefabRoleCount = r.ReadInt32();
                 if (prefabRoleCount < 0 || prefabRoleCount > MaxRolesPerBuildPrefab) return false;
                 var prefabRoles = new string[prefabRoleCount];
-                for (int j = 0; j < prefabRoleCount; j++) prefabRoles[j] = r.ReadString();
+                for (int j = 0; j < prefabRoleCount; j++)
+                {
+                    r.Enter();
+                    prefabRoles[j] = r.ReadString();
+                    r.Leave();
+                }
                 p.Roles = prefabRoles;
                 p.CargoLiters = r.ReadInt64();
                 p.Dps = r.ReadDouble();
@@ -7025,6 +7866,7 @@ namespace Factions.Wire
                 p.BomUnits = r.ReadInt64();
                 p.CanFlyFromHere = r.ReadBoolean();
                 read.Add(p);
+                r.Leave();
             }
             prefabs = read;
             return true;
@@ -7051,7 +7893,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BuildRequest) return false;
@@ -7082,7 +7924,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BuildResult) return false;
@@ -7113,7 +7955,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FleetDoctrineRequest) return false;
@@ -7146,6 +7988,7 @@ namespace Factions.Wire
                 w.Write(lineCount);
                 for (int i = 0; i < lineCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireDoctrineLine l = lines[i];
                     w.Write(l.Id ?? "");
                     w.Write(l.Priority);
@@ -7165,6 +8008,7 @@ namespace Factions.Wire
                     w.Write(l.Banned);
                     w.Write(l.RepairWaiting);
                     w.Write(l.Repairing);
+                    WireFrame.End(w, frame0);
                 }
 
                 int unlinedCount = unlined == null ? 0 : unlined.Count;
@@ -7172,11 +8016,13 @@ namespace Factions.Wire
                 w.Write(unlinedCount);
                 for (int i = 0; i < unlinedCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     WireDoctrinePressureRow p = unlined[i];
                     w.Write(p.Role ?? "");
                     w.Write(p.NodeId ?? "");
                     w.Write(p.NodeName ?? "");
                     w.Write(p.Demands);
+                    WireFrame.End(w, frame1);
                 }
 
                 int censusCount = census == null ? 0 : census.Count;
@@ -7184,12 +8030,14 @@ namespace Factions.Wire
                 w.Write(censusCount);
                 for (int i = 0; i < censusCount; i++)
                 {
+                    int frame2 = WireFrame.Begin(w);
                     WireFleetCensusRow c = census[i];
                     w.Write(c.PrefabId ?? "");
                     w.Write(c.Parked);
                     w.Write(c.Flying);
                     w.Write(c.RepairWaiting);
                     w.Write(c.Repairing);
+                    WireFrame.End(w, frame2);
                 }
 
                 // Appended last: a reader that predates it stops before it, and a reader that
@@ -7199,6 +8047,7 @@ namespace Factions.Wire
                 w.Write(refitCount);
                 for (int i = 0; i < refitCount; i++)
                 {
+                    int frame3 = WireFrame.Begin(w);
                     WireHullRefitRow f = refits[i];
                     w.Write(f.Family ?? "");
                     w.Write(f.Latest ?? "");
@@ -7207,6 +8056,18 @@ namespace Factions.Wire
                     w.Write(f.OutdatedParked);
                     w.Write(f.OutdatedAtYards);
                     w.Write(f.Blocked ?? "");
+                    WireFrame.End(w, frame3);
+                }
+
+                // Appended (65), after the refits: each line's build yard, parallel to the lines.
+                for (int i = 0; i < lineCount; i++)
+                {
+                    int frame4 = WireFrame.Begin(w);
+                    WireDoctrineLine l = lines[i];
+                    w.Write(l.BuildNodeId ?? "");
+                    w.Write(l.BuildNodeName ?? "");
+                    w.Write(l.BuildYards);
+                    WireFrame.End(w, frame4);
                 }
                 return ms.ToArray();
             }
@@ -7236,7 +8097,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FleetDoctrineSnapshot) return false;
@@ -7250,6 +8111,7 @@ namespace Factions.Wire
                     var readLines = new List<WireDoctrineLine>(lineCount);
                     for (int i = 0; i < lineCount; i++)
                     {
+                        r.Enter();
                         var l = new WireDoctrineLine();
                         l.Id = r.ReadString();
                         l.Priority = r.ReadInt32();
@@ -7270,6 +8132,7 @@ namespace Factions.Wire
                         l.RepairWaiting = r.ReadInt32();
                         l.Repairing = r.ReadInt32();
                         readLines.Add(l);
+                        r.Leave();
                     }
 
                     int unlinedCount = r.ReadInt32();
@@ -7277,12 +8140,14 @@ namespace Factions.Wire
                     var readUnlined = new List<WireDoctrinePressureRow>(unlinedCount);
                     for (int i = 0; i < unlinedCount; i++)
                     {
+                        r.Enter();
                         var p = new WireDoctrinePressureRow();
                         p.Role = r.ReadString();
                         p.NodeId = r.ReadString();
                         p.NodeName = r.ReadString();
                         p.Demands = r.ReadInt32();
                         readUnlined.Add(p);
+                        r.Leave();
                     }
 
                     int censusCount = r.ReadInt32();
@@ -7290,6 +8155,7 @@ namespace Factions.Wire
                     var readCensus = new List<WireFleetCensusRow>(censusCount);
                     for (int i = 0; i < censusCount; i++)
                     {
+                        r.Enter();
                         var c = new WireFleetCensusRow();
                         c.PrefabId = r.ReadString();
                         c.Parked = r.ReadInt64();
@@ -7297,6 +8163,7 @@ namespace Factions.Wire
                         c.RepairWaiting = r.ReadInt32();
                         c.Repairing = r.ReadInt32();
                         readCensus.Add(c);
+                        r.Leave();
                     }
 
                     var readRefits = new List<WireHullRefitRow>();
@@ -7306,6 +8173,7 @@ namespace Factions.Wire
                         if (refitCount < 0 || refitCount > MaxFleetCensusRowsPerMessage) return false;
                         for (int i = 0; i < refitCount; i++)
                         {
+                            r.Enter();
                             var f = new WireHullRefitRow();
                             f.Family = r.ReadString();
                             f.Latest = r.ReadString();
@@ -7315,6 +8183,21 @@ namespace Factions.Wire
                             f.OutdatedAtYards = r.ReadInt32();
                             f.Blocked = r.ReadString();
                             readRefits.Add(f);
+                            r.Leave();
+                        }
+                    }
+
+                    if (ms.Position < ms.Length)
+                    {
+                        for (int i = 0; i < readLines.Count; i++)
+                        {
+                            r.Enter();
+                            WireDoctrineLine l = readLines[i];
+                            l.BuildNodeId = r.ReadString();
+                            l.BuildNodeName = r.ReadString();
+                            l.BuildYards = r.ReadInt32();
+                            readLines[i] = l;
+                            r.Leave();
                         }
                     }
 
@@ -7354,7 +8237,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TacticsRequest) return false;
@@ -7384,6 +8267,7 @@ namespace Factions.Wire
                 w.Write(oppCount);
                 for (int i = 0; i < oppCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireTacticOpponent o = opponents[i];
                     w.Write(o.Tag ?? "");
                     w.Write(o.LastUtcTicks);
@@ -7393,19 +8277,28 @@ namespace Factions.Wire
                     w.Write(ctxCount);
                     for (int c = 0; c < ctxCount; c++)
                     {
+                        int frame1 = WireFrame.Begin(w);
                         WireTacticContext ctx = o.Contexts[c];
                         w.Write(ctx.Context ?? "");
                         w.Write(ctx.Evidence);
                         int cellCount = ctx.Cells == null ? 0 : Math.Min(ctx.Cells.Length, MaxTacticCellsPerContext);
                         w.Write(cellCount);
-                        for (int k = 0; k < cellCount; k++) WriteTacticCell(w, ctx.Cells[k]);
+                        for (int k = 0; k < cellCount; k++)
+                        {
+                            int frame2 = WireFrame.Begin(w);
+                            WriteTacticCell(w, ctx.Cells[k]);
+                            WireFrame.End(w, frame2);
+                        }
+                        WireFrame.End(w, frame1);
                     }
+                    WireFrame.End(w, frame0);
                 }
 
                 int reviewCount = reviews == null ? 0 : Math.Min(reviews.Count, MaxTacticReviewsPerMessage);
                 w.Write(reviewCount);
                 for (int i = 0; i < reviewCount; i++)
                 {
+                    int frame3 = WireFrame.Begin(w);
                     WireTacticReview rv = reviews[i];
                     w.Write(rv.UtcTicks);
                     w.Write(rv.Opponent ?? "");
@@ -7418,6 +8311,7 @@ namespace Factions.Wire
                     w.Write(rv.Mistake);
                     w.Write(rv.HullsLost);
                     w.Write(rv.HullsBrought);
+                    WireFrame.End(w, frame3);
                 }
                 return ms.ToArray();
             }
@@ -7432,7 +8326,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.TacticsSnapshot) return false;
@@ -7449,6 +8343,7 @@ namespace Factions.Wire
                     var readOpponents = new List<WireTacticOpponent>(oppCount);
                     for (int i = 0; i < oppCount; i++)
                     {
+                        r.Enter();
                         var o = new WireTacticOpponent();
                         o.Tag = r.ReadString();
                         o.LastUtcTicks = r.ReadInt64();
@@ -7459,16 +8354,24 @@ namespace Factions.Wire
                         o.Contexts = new WireTacticContext[ctxCount];
                         for (int c = 0; c < ctxCount; c++)
                         {
+                            r.Enter();
                             var ctx = new WireTacticContext();
                             ctx.Context = r.ReadString();
                             ctx.Evidence = r.ReadSingle();
                             int cellCount = r.ReadInt32();
                             if (cellCount < 0 || cellCount > MaxTacticCellsPerContext) return false;
                             ctx.Cells = new WireTacticCell[cellCount];
-                            for (int k = 0; k < cellCount; k++) ctx.Cells[k] = ReadTacticCell(r);
+                            for (int k = 0; k < cellCount; k++)
+                            {
+                                r.Enter();
+                                ctx.Cells[k] = ReadTacticCell(r);
+                                r.Leave();
+                            }
                             o.Contexts[c] = ctx;
+                            r.Leave();
                         }
                         readOpponents.Add(o);
+                        r.Leave();
                     }
 
                     int reviewCount = r.ReadInt32();
@@ -7476,6 +8379,7 @@ namespace Factions.Wire
                     var readReviews = new List<WireTacticReview>(reviewCount);
                     for (int i = 0; i < reviewCount; i++)
                     {
+                        r.Enter();
                         var rv = new WireTacticReview();
                         rv.UtcTicks = r.ReadInt64();
                         rv.Opponent = r.ReadString();
@@ -7489,6 +8393,7 @@ namespace Factions.Wire
                         rv.HullsLost = r.ReadByte();
                         rv.HullsBrought = r.ReadByte();
                         readReviews.Add(rv);
+                        r.Leave();
                     }
 
                     header = h;
@@ -7514,7 +8419,7 @@ namespace Factions.Wire
             w.Write(c.Evidence);
         }
 
-        private static WireTacticCell ReadTacticCell(BinaryReader r)
+        private static WireTacticCell ReadTacticCell(WireReader r)
         {
             var c = new WireTacticCell();
             c.Arm = r.ReadByte();
@@ -7543,7 +8448,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BankSalesRequest) return false;
@@ -7568,6 +8473,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireBankSalesRow row = rows[i];
                     w.Write(row.Key ?? "");
                     w.Write(row.Name ?? "");
@@ -7576,6 +8482,7 @@ namespace Factions.Wire
                     w.Write(row.UnitValue);
                     w.Write(row.Mode);
                     w.Write(row.Target);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -7588,7 +8495,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BankSalesSnapshot) return false;
@@ -7597,6 +8504,8 @@ namespace Factions.Wire
                     if (count < 0 || count > MaxBankSalesRows) return false;
                     var readRows = new List<WireBankSalesRow>(count);
                     for (int i = 0; i < count; i++)
+                        {
+                        r.Enter();
                         readRows.Add(new WireBankSalesRow
                         {
                             Key = r.ReadString(),
@@ -7607,6 +8516,8 @@ namespace Factions.Wire
                             Mode = r.ReadByte(),
                             Target = r.ReadInt64(),
                         });
+                        r.Leave();
+                    }
                     factionTag = readTag;
                     rows = readRows;
                     return true;
@@ -7629,7 +8540,12 @@ namespace Factions.Wire
                 w.Write(target);
                 int count = keys == null ? 0 : keys.Count;
                 w.Write(count);
-                for (int i = 0; i < count; i++) w.Write(keys[i] ?? "");
+                for (int i = 0; i < count; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    w.Write(keys[i] ?? "");
+                    WireFrame.End(w, frame0);
+                }
                 return ms.ToArray();
             }
         }
@@ -7643,7 +8559,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BankSalesCommandRequest) return false;
@@ -7654,9 +8570,11 @@ namespace Factions.Wire
                     var readKeys = new List<string>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         string key = r.ReadString();
                         if (key.Length > MaxCommandTokenLength) return false;
                         readKeys.Add(key);
+                        r.Leave();
                     }
                     mode = readMode;
                     target = readTarget;
@@ -7686,7 +8604,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BankSalesCommandResult) return false;
@@ -7717,7 +8635,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.PlayerShelfRequest) return false;
@@ -7739,6 +8657,17 @@ namespace Factions.Wire
         public static byte[] WritePlayerShelfSnapshot(string factionTag, int cap, bool stockingOff,
             IList<WireShelfLine> lines, IList<WireShelfCensusRow> census)
         {
+            return WritePlayerShelfSnapshot(factionTag, cap, stockingOff, lines, census, 0, null);
+        }
+
+        /// <summary>Most days a sales ledger may carry; Core keeps 14.</summary>
+        public const int MaxSalesDaysPerMessage = 31;
+
+        /// <param name="today">The server's UTC day number, which <paramref name="sales"/> is
+        /// counted against, so the client never has to trust its own clock.</param>
+        public static byte[] WritePlayerShelfSnapshot(string factionTag, int cap, bool stockingOff,
+            IList<WireShelfLine> lines, IList<WireShelfCensusRow> census, int today, IList<WireSalesDay> sales)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
@@ -7752,6 +8681,7 @@ namespace Factions.Wire
                 w.Write(lineCount);
                 for (int i = 0; i < lineCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireShelfLine l = lines[i];
                     w.Write(l.Id ?? "");
                     w.Write(l.Paused);
@@ -7761,6 +8691,8 @@ namespace Factions.Wire
                     w.Write(l.Building);
                     w.Write(l.Role ?? "");
                     w.Write(l.BlockedReason ?? "");
+                    w.Write(l.UnitPrice);
+                    WireFrame.End(w, frame0);
                 }
 
                 int censusCount = census == null ? 0 : census.Count;
@@ -7768,10 +8700,29 @@ namespace Factions.Wire
                 w.Write(censusCount);
                 for (int i = 0; i < censusCount; i++)
                 {
+                    int frame1 = WireFrame.Begin(w);
                     WireShelfCensusRow c = census[i];
                     w.Write(c.PrefabId ?? "");
                     w.Write(c.OnSale);
                     w.Write(c.Unlined);
+                    w.Write(c.UnitPrice);
+                    WireFrame.End(w, frame1);
+                }
+
+                w.Write(today);
+                int salesCount = sales == null ? 0 : sales.Count;
+                if (salesCount > MaxSalesDaysPerMessage) salesCount = MaxSalesDaysPerMessage;
+                w.Write(salesCount);
+                for (int i = 0; i < salesCount; i++)
+                {
+                    int frame2 = WireFrame.Begin(w);
+                    WireSalesDay d = sales[i];
+                    w.Write(d.Day);
+                    w.Write(d.Hulls);
+                    w.Write(d.Goods);
+                    w.Write(d.GoodsBought);
+                    w.Write(d.Bank);
+                    WireFrame.End(w, frame2);
                 }
                 return ms.ToArray();
             }
@@ -7780,6 +8731,18 @@ namespace Factions.Wire
         public static bool TryReadPlayerShelfSnapshot(byte[] data, out string factionTag, out int cap,
             out bool stockingOff, out List<WireShelfLine> lines, out List<WireShelfCensusRow> census)
         {
+            int today;
+            List<WireSalesDay> sales;
+            return TryReadPlayerShelfSnapshot(data, out factionTag, out cap, out stockingOff, out lines,
+                out census, out today, out sales);
+        }
+
+        public static bool TryReadPlayerShelfSnapshot(byte[] data, out string factionTag, out int cap,
+            out bool stockingOff, out List<WireShelfLine> lines, out List<WireShelfCensusRow> census,
+            out int today, out List<WireSalesDay> sales)
+        {
+            today = 0;
+            sales = null;
             factionTag = null;
             cap = 0;
             stockingOff = false;
@@ -7788,7 +8751,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.PlayerShelfSnapshot) return false;
@@ -7801,6 +8764,8 @@ namespace Factions.Wire
                     if (lineCount < 0 || lineCount > MaxShelfLinesPerMessage) return false;
                     var readLines = new List<WireShelfLine>(lineCount);
                     for (int i = 0; i < lineCount; i++)
+                        {
+                        r.Enter();
                         readLines.Add(new WireShelfLine
                         {
                             Id = r.ReadString(),
@@ -7811,19 +8776,47 @@ namespace Factions.Wire
                             Building = r.ReadInt32(),
                             Role = r.ReadString(),
                             BlockedReason = r.ReadString(),
+                            UnitPrice = r.ReadInt64(),
                         });
+                        r.Leave();
+                    }
 
                     int censusCount = r.ReadInt32();
                     if (censusCount < 0 || censusCount > MaxShelfCensusRowsPerMessage) return false;
                     var readCensus = new List<WireShelfCensusRow>(censusCount);
                     for (int i = 0; i < censusCount; i++)
+                        {
+                        r.Enter();
                         readCensus.Add(new WireShelfCensusRow
                         {
                             PrefabId = r.ReadString(),
                             OnSale = r.ReadInt64(),
                             Unlined = r.ReadBoolean(),
+                            UnitPrice = r.ReadInt64(),
                         });
+                        r.Leave();
+                    }
 
+                    int readToday = r.ReadInt32();
+                    int salesCount = r.ReadInt32();
+                    if (salesCount < 0 || salesCount > MaxSalesDaysPerMessage) return false;
+                    var readSales = new List<WireSalesDay>(salesCount);
+                    for (int i = 0; i < salesCount; i++)
+                        {
+                        r.Enter();
+                        readSales.Add(new WireSalesDay
+                        {
+                            Day = r.ReadInt32(),
+                            Hulls = r.ReadInt64(),
+                            Goods = r.ReadInt64(),
+                            GoodsBought = r.ReadInt64(),
+                            Bank = r.ReadInt64(),
+                        });
+                        r.Leave();
+                    }
+
+                    today = readToday;
+                    sales = readSales;
                     factionTag = readTag;
                     cap = readCap;
                     stockingOff = readOff;
@@ -7863,7 +8856,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.PlayerShelfCommandRequest) return false;
@@ -7895,7 +8888,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.PlayerShelfCommandResult) return false;
@@ -7926,7 +8919,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.PlayerShelfCreateRequest) return false;
@@ -7960,7 +8953,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FleetDoctrineCommandRequest) return false;
@@ -7998,7 +8991,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DesignVersionQuery) return false;
@@ -8026,6 +9019,7 @@ namespace Factions.Wire
                 w.Write(info.ScopeAll);
                 w.Write(info.ScopeLabel ?? "");
                 w.Write(info.Reason ?? "");
+                w.Write(info.MaxBlocks);
                 return ms.ToArray();
             }
         }
@@ -8036,7 +9030,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DesignVersionInfo) return false;
@@ -8049,6 +9043,8 @@ namespace Factions.Wire
                     info.ScopeAll = r.ReadBoolean();
                     info.ScopeLabel = r.ReadString();
                     info.Reason = r.ReadString();
+                    info.MaxBlocks = r.ReadInt32();
+                    if (info.MaxBlocks < 0) { info = new WireDesignVersionInfo(); return false; }
                     return true;
                 }
             }
@@ -8074,7 +9070,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FleetDoctrineCommandResult) return false;
@@ -8101,9 +9097,15 @@ namespace Factions.Wire
                 int roleCount = roles == null ? 0 : roles.Count;
                 if (roleCount > MaxBuildRolesPerMessage) roleCount = MaxBuildRolesPerMessage;
                 w.Write(roleCount);
-                for (int i = 0; i < roleCount; i++) w.Write(roles[i] ?? "");
+                for (int i = 0; i < roleCount; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    w.Write(roles[i] ?? "");
+                    WireFrame.End(w, frame0);
+                }
                 WriteOptionList(w, scopeNodes);
                 WriteBuildPrefabList(w, prefabs);
+                WriteBuildPrefabBills(w, prefabs);
                 return ms.ToArray();
             }
         }
@@ -8117,7 +9119,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FleetDoctrineOptions) return false;
@@ -8125,12 +9127,18 @@ namespace Factions.Wire
                     int roleCount = r.ReadInt32();
                     if (roleCount < 0 || roleCount > MaxBuildRolesPerMessage) return false;
                     var readRoles = new List<string>(roleCount);
-                    for (int i = 0; i < roleCount; i++) readRoles.Add(r.ReadString());
+                    for (int i = 0; i < roleCount; i++)
+                    {
+                        r.Enter();
+                        readRoles.Add(r.ReadString());
+                        r.Leave();
+                    }
 
                     List<WireOrderOption> readNodes;
                     if (!TryReadOptionList(r, out readNodes)) return false;
                     List<WireBuildPrefab> readPrefabs;
                     if (!TryReadBuildPrefabList(r, out readPrefabs)) return false;
+                    if (ms.Position < ms.Length && !TryReadBuildPrefabBills(r, readPrefabs)) return false;
 
                     roles = readRoles;
                     scopeNodes = readNodes;
@@ -8169,7 +9177,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FleetDoctrineCreateRequest) return false;
@@ -8196,6 +9204,7 @@ namespace Factions.Wire
                 w.Write(presentCount);
                 for (int i = 0; i < presentCount; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireRockObject o = present[i];
                     w.Write(o.StorageName ?? "");
                     w.Write(o.EntityId);
@@ -8209,10 +9218,16 @@ namespace Factions.Wire
                     w.Write(o.DepositCountCoefficient);
                     w.Write(o.HasDepositSize);
                     w.Write(o.DepositSizeDenominator);
+                    WireFrame.End(w, frame0);
                 }
                 int removedCount = removed == null ? 0 : removed.Count;
                 w.Write(removedCount);
-                for (int i = 0; i < removedCount; i++) w.Write(removed[i] ?? "");
+                for (int i = 0; i < removedCount; i++)
+                {
+                    int frame1 = WireFrame.Begin(w);
+                    w.Write(removed[i] ?? "");
+                    WireFrame.End(w, frame1);
+                }
                 return ms.ToArray();
             }
         }
@@ -8228,7 +9243,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FeatureRockObjects) return false;
@@ -8240,6 +9255,7 @@ namespace Factions.Wire
                     var readPresent = new List<WireRockObject>(presentCount);
                     for (int i = 0; i < presentCount; i++)
                     {
+                        r.Enter();
                         var o = new WireRockObject();
                         o.StorageName = r.ReadString();
                         o.EntityId = r.ReadInt64();
@@ -8254,12 +9270,18 @@ namespace Factions.Wire
                         o.HasDepositSize = r.ReadBoolean();
                         o.DepositSizeDenominator = r.ReadDouble();
                         readPresent.Add(o);
+                        r.Leave();
                     }
 
                     int removedCount = r.ReadInt32();
                     if (removedCount < 0 || removedCount > MaxRockObjectsPerMessage) return false;
                     var readRemoved = new List<string>(removedCount);
-                    for (int i = 0; i < removedCount; i++) readRemoved.Add(r.ReadString());
+                    for (int i = 0; i < removedCount; i++)
+                    {
+                        r.Enter();
+                        readRemoved.Add(r.ReadString());
+                        r.Leave();
+                    }
 
                     present = readPresent;
                     removed = readRemoved;
@@ -8291,7 +9313,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.FeatureRockRequest) return false;
@@ -8315,9 +9337,11 @@ namespace Factions.Wire
                 w.Write(n);
                 for (int i = 0; i < n; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     w.Write(blocks[i].EntityId);
                     w.Write(blocks[i].Class);
                     w.Write(blocks[i].ByAdmin);
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -8329,7 +9353,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BlockPauseStatus) return false;
@@ -8337,7 +9361,11 @@ namespace Factions.Wire
                     if (n < 0 || n > MaxPausedBlocksPerMessage) return false;
                     var list = new List<WirePausedBlock>(n);
                     for (int i = 0; i < n; i++)
+                        {
+                        r.Enter();
                         list.Add(new WirePausedBlock { EntityId = r.ReadInt64(), Class = r.ReadByte(), ByAdmin = r.ReadBoolean() });
+                        r.Leave();
+                    }
                     blocks = list;
                     return true;
                 }
@@ -8360,6 +9388,7 @@ namespace Factions.Wire
                 w.Write(n);
                 for (int i = 0; i < n; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireStatusPanelItem item = items[i];
                     w.Write(item.Key ?? "");
                     w.Write(item.Tone);
@@ -8367,9 +9396,12 @@ namespace Factions.Wire
                     w.Write(lines);
                     for (int j = 0; j < lines; j++)
                     {
+                        int frame1 = WireFrame.Begin(w);
                         w.Write(item.Lines[j].Text ?? "");
                         w.Write(item.Lines[j].CountdownSeconds);
+                        WireFrame.End(w, frame1);
                     }
+                    WireFrame.End(w, frame0);
                 }
                 return ms.ToArray();
             }
@@ -8381,7 +9413,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.StatusPanel) return false;
@@ -8390,13 +9422,19 @@ namespace Factions.Wire
                     var list = new List<WireStatusPanelItem>(n);
                     for (int i = 0; i < n; i++)
                     {
+                        r.Enter();
                         var item = new WireStatusPanelItem { Key = r.ReadString(), Tone = r.ReadByte() };
                         int lines = r.ReadInt32();
                         if (lines < 0 || lines > MaxStatusPanelLines) return false;
                         item.Lines = new WireStatusPanelLine[lines];
                         for (int j = 0; j < lines; j++)
+                            {
+                            r.Enter();
                             item.Lines[j] = new WireStatusPanelLine { Text = r.ReadString(), CountdownSeconds = r.ReadSingle() };
+                            r.Leave();
+                        }
                         list.Add(item);
+                        r.Leave();
                     }
                     items = list;
                     return true;
@@ -8424,7 +9462,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DiplomacyRequest) return false;
@@ -8445,6 +9483,15 @@ namespace Factions.Wire
         public static byte[] WriteDiplomacySnapshot(string factionTag, bool isLeader, long giftCost, long treasury,
             long serverNowTicks, IList<WireDiplomacyRow> rows)
         {
+            return WriteDiplomacySnapshot(factionTag, isLeader, giftCost, treasury, serverNowTicks, rows,
+                default(WireDiplomacyTerms));
+        }
+
+        /// <summary>The snapshot with the thresholds and gift gain its rows are read against, written
+        /// after the rows.</summary>
+        public static byte[] WriteDiplomacySnapshot(string factionTag, bool isLeader, long giftCost, long treasury,
+            long serverNowTicks, IList<WireDiplomacyRow> rows, WireDiplomacyTerms terms)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
@@ -8460,6 +9507,7 @@ namespace Factions.Wire
                 w.Write(count);
                 for (int i = 0; i < count; i++)
                 {
+                    int frame0 = WireFrame.Begin(w);
                     WireDiplomacyRow d = rows[i];
                     w.Write(d.NpcTag ?? "");
                     w.Write(d.TheirView);
@@ -8477,7 +9525,13 @@ namespace Factions.Wire
                     w.Write(d.TheyOffered ?? "");
                     w.Write(d.TheyOfferedExpiresTicks);
                     w.Write(d.GiftReadyTicks);
+                    w.Write(d.TheirEarned);
+                    w.Write(d.LastHostileActTicks);
+                    WireFrame.End(w, frame0);
                 }
+                w.Write(terms.HostileThreshold);
+                w.Write(terms.AllyThreshold);
+                w.Write(terms.GiftViewGain);
                 return ms.ToArray();
             }
         }
@@ -8485,6 +9539,16 @@ namespace Factions.Wire
         public static bool TryReadDiplomacySnapshot(byte[] data, out string factionTag, out bool isLeader,
             out long giftCost, out long treasury, out long serverNowTicks, out List<WireDiplomacyRow> rows)
         {
+            WireDiplomacyTerms ignored;
+            return TryReadDiplomacySnapshot(data, out factionTag, out isLeader, out giftCost, out treasury,
+                out serverNowTicks, out rows, out ignored);
+        }
+
+        public static bool TryReadDiplomacySnapshot(byte[] data, out string factionTag, out bool isLeader,
+            out long giftCost, out long treasury, out long serverNowTicks, out List<WireDiplomacyRow> rows,
+            out WireDiplomacyTerms terms)
+        {
+            terms = default(WireDiplomacyTerms);
             factionTag = null;
             isLeader = false;
             giftCost = 0;
@@ -8494,7 +9558,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DiplomacySnapshot) return false;
@@ -8510,6 +9574,7 @@ namespace Factions.Wire
                     var list = new List<WireDiplomacyRow>(count);
                     for (int i = 0; i < count; i++)
                     {
+                        r.Enter();
                         var d = new WireDiplomacyRow();
                         d.NpcTag = r.ReadString();
                         d.TheirView = r.ReadDouble();
@@ -8527,9 +9592,19 @@ namespace Factions.Wire
                         d.TheyOffered = r.ReadString();
                         d.TheyOfferedExpiresTicks = r.ReadInt64();
                         d.GiftReadyTicks = r.ReadInt64();
+                        d.TheirEarned = r.ReadDouble();
+                        d.LastHostileActTicks = r.ReadInt64();
                         list.Add(d);
+                        r.Leave();
                     }
+                    var readTerms = new WireDiplomacyTerms
+                    {
+                        HostileThreshold = r.ReadDouble(),
+                        AllyThreshold = r.ReadDouble(),
+                        GiftViewGain = r.ReadDouble(),
+                    };
 
+                    terms = readTerms;
                     factionTag = readTag;
                     isLeader = readLeader;
                     giftCost = readCost;
@@ -8549,7 +9624,7 @@ namespace Factions.Wire
 
         /// <summary>A band byte this build does not know reads as neutral rather than failing the
         /// whole snapshot: a later server adding a band must not blank an older client's page.</summary>
-        private static WireStanceBand ReadBand(BinaryReader r)
+        private static WireStanceBand ReadBand(WireReader r)
         {
             byte b = r.ReadByte();
             return b <= (byte)WireStanceBand.Friendly ? (WireStanceBand)b : WireStanceBand.Neutral;
@@ -8576,7 +9651,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DiplomacyCommandRequest) return false;
@@ -8612,7 +9687,7 @@ namespace Factions.Wire
             try
             {
                 using (var ms = new MemoryStream(data))
-                using (var r = new BinaryReader(ms, Encoding.UTF8))
+                using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DiplomacyCommandResult) return false;
@@ -8633,12 +9708,13 @@ namespace Factions.Wire
             w.Write(ProtocolVersion);
         }
 
-        /// <summary>Reads and version-checks the header. A mismatched version fails here, so no
-        /// payload written by a different protocol is ever interpreted.</summary>
-        private static bool ReadHeader(BinaryReader r, out WireMessageKind kind)
+        /// <summary>Reads and version-checks the header. A version outside
+        /// <see cref="IsCompatibleProtocol(int)"/> fails here, so no payload a framed reader cannot
+        /// decode is ever interpreted.</summary>
+        private static bool ReadHeader(WireReader r, out WireMessageKind kind)
         {
             kind = (WireMessageKind)r.ReadUInt16();
-            return r.ReadInt32() == ProtocolVersion;
+            return IsCompatibleProtocol(r.ReadInt32());
         }
     }
 }

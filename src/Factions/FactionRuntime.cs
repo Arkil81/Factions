@@ -562,6 +562,13 @@ namespace Factions
             return _productionManager.SnapshotNodeProductionHistory(factionTag, nodeId);
         }
 
+        /// <summary>The capability banks at one node that ran no recipe on their last pass, and why.
+        /// Game thread.</summary>
+        public List<ProductionManager.BankIdleReading> IdleBanksFor(string factionTag, string nodeId)
+        {
+            return _productionManager.SnapshotNodeIdleBanks(factionTag, nodeId);
+        }
+
         /// <summary>Fired from <see cref="UpdateObservation"/> when any fleet's materialised grid is
         /// confirmed destroyed — Guard-via-PvEBounty's success signal. Argument is the destroyed
         /// fleet's <see cref="PendingFleetAction.FleetId"/> (not a contract ID — the torch-host
@@ -2544,10 +2551,11 @@ namespace Factions
                 if (string.Equals(conquer.Item3, conquer.Item2, StringComparison.OrdinalIgnoreCase)) continue;
 
                 FactionState newOwner = _states.FirstOrDefault(s => string.Equals(s.Tag, conquer.Item2, StringComparison.OrdinalIgnoreCase));
-                if (newOwner != null && _stationFounder.RenameConqueredStation(captured, newOwner))
+                string named = TransferStationTo(captured, newOwner, "STATION_CONQUERED");
+                if (named != null)
                 {
                     renamedCapture = true;
-                    buf.Add("STATION_RENAMED " + conquer.Item1 + " -> " + captured.DisplayName);
+                    buf.Add(named);
                 }
             }
             if (renamedCapture) FlushOrDefer("capture renames");
@@ -2557,7 +2565,7 @@ namespace Factions
         }
 
         /// <summary>Renames a founded station's node for its new owner via the same
-        /// <see cref="StationFounder.RenameConqueredStation"/> the Conquer path below uses.
+        /// <see cref="StationFounder.TransferStation"/> the Conquer path below uses.
         /// No-op for unfounded nodes (StableStationId == 0) or an unresolved owner. <paramref name="verb"/>
         /// is the log tag (e.g. "STATION_ABANDONED", "STATION_CLAIMED").</summary>
         /// <summary>Live-roster lookup by tag, or null if not registered.</summary>
@@ -2758,10 +2766,10 @@ namespace Factions
             string station = "none";
             if (found)
             {
-                if (_stationFounder.FoundStation(nodeId, owner, _world.Graph, false))
+                if (_stationFounder.FoundStation(nodeId, owner, _world.Graph))
                 {
                     station = "'" + node.DisplayName + "'";
-                    _log.Write("STATION_FOUNDED_BY_ADMIN " + owner.Tag + " " + nodeId + " style=standard");
+                    _log.Write("STATION_FOUNDED_BY_ADMIN " + owner.Tag + " " + nodeId + " style=" + StationStyle.ForFaction(owner));
                 }
                 else station = "founding failed";
             }
@@ -2802,17 +2810,19 @@ namespace Factions
         }
 
         /// <summary>Founds a real station for a Magnate-tier player faction on the node itself, in the
-        /// player-chosen style — the fourth verb of the player station-management surface (see
+        /// faction's own style — the fourth verb of the player station-management surface (see
         /// <see cref="Commands.PlayerStationCommands"/>) and what the station window's Found button
         /// asks for. Validation is delegated to <see cref="FoundStationValidator"/> so the chat verb,
         /// the client's own preview and this all refuse for the same reasons and quote the same
         /// price. Returns a chat-ready result message.
         ///
-        /// <para>Placement is identical to the NPC path; only the style override is new, and
-        /// <see cref="Enact"/> never sets it. The charge lands after the station does, because
+        /// <para>Placement and look are identical to the NPC path: the look follows the faction's
+        /// naming theme (<see cref="StationStyle.ForFaction"/>). <paramref name="keepName"/> keeps the
+        /// node's existing name instead of drawing one from the theme; null leaves it to the faction's
+        /// rename policy, where only Keep keeps it. The charge lands after the station does, because
         /// <see cref="StationFounder.FoundStation"/> is the step that can still fail on SE's side —
         /// spending first would take the money for a station that was never built.</para></summary>
-        public string FoundStationForPlayer(FactionState owner, string nodeId, bool isPirateStyle)
+        public string FoundStationForPlayer(FactionState owner, string nodeId, bool? keepName)
         {
             if (_world == null) return "Factions runtime not ready.";
             if (owner == null) return "Your faction is not registered with Factions yet.";
@@ -2830,14 +2840,17 @@ namespace Factions
                         + owner.Tag + "] has " + have + ".";
             }
 
-            if (!_stationFounder.FoundStation(nodeId, owner, _world.Graph, isPirateStyle))
+            bool keep = keepName ?? owner.RenamePolicy == StationRenamePolicy.Keep;
+            if (!_stationFounder.FoundStation(nodeId, owner, _world.Graph, keep))
                 return "Something went wrong founding " + nodeId + ". Try again shortly.";
 
             _world.Spend(owner.Tag, cost);
             Flush();
+            SpatialNode founded;
+            string name = _world.Graph.Nodes.TryGetValue(nodeId, out founded) ? founded.DisplayName : nodeId;
             _log.Write("STATION_FOUNDED_BY_PLAYER " + owner.Tag + " " + nodeId
-                + " style=" + (isPirateStyle ? "fortified" : "standard") + " cost=" + cost);
-            return nodeId + " is now a real station (" + cost
+                + " style=" + StationStyle.ForFaction(owner) + " name=\"" + name + "\" cost=" + cost);
+            return nodeId + " is now a real station, \"" + name + "\" (" + cost
                 + " credits spent). It'll appear once someone gets close.";
         }
 
@@ -2900,15 +2913,16 @@ namespace Factions
         /// <summary>Player-driven rename of the caller's own already-founded station — the write
         /// half of the chat-command station-management surface (see
         /// <see cref="Commands.PlayerStationCommands"/>). Unlike
-        /// <see cref="StationFounder.RenameConqueredStation"/> (auto-picks a catalogue name on
-        /// ownership transfer), this applies the player's own text verbatim via the same
+        /// <see cref="StationFounder.TransferStation"/> (auto-picks a catalogue name on
+        /// ownership transfer), this applies the player's own text, cleaned by <see cref="StationNaming.CleanName"/>, via the same
         /// <see cref="StationFounder.ApplyPersistedDisplayName"/> push used to reconcile a name
         /// after the offline migration. Returns a chat-ready result message.</summary>
         public string RenameStationForPlayer(FactionState owner, string nodeId, string newName)
         {
             if (_world == null) return "Factions runtime not ready.";
             if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (string.IsNullOrEmpty(newName)) return "Give the station a name.";
+            newName = StationNaming.CleanName(newName);
+            if (newName == null) return "Give the station a name.";
 
             SpatialNode node;
             if (string.IsNullOrEmpty(nodeId) || !_world.Graph.Nodes.TryGetValue(nodeId, out node))
@@ -2919,10 +2933,67 @@ namespace Factions
                 return nodeId + " has no founded station yet.";
 
             node.DisplayName = newName;
+            StationNaming.ClearSuggestion(node);
             _stationFounder.ApplyPersistedDisplayName(node);
             Flush();
             _log.Write("STATION_RENAMED_BY_PLAYER " + owner.Tag + " " + nodeId + " -> " + newName);
             return nodeId + " is now called \"" + newName + "\".";
+        }
+
+        /// <summary>Takes or leaves the name the faction's theme suggested when this station became
+        /// theirs (<see cref="SpatialNode.SuggestedName"/>). Either way the suggestion is gone after.</summary>
+        public string ResolveSuggestedNameForPlayer(FactionState owner, string nodeId, bool take)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            SpatialNode node;
+            if (string.IsNullOrEmpty(nodeId) || !_world.Graph.Nodes.TryGetValue(nodeId, out node))
+                return "No node '" + nodeId + "'.";
+            if (!string.Equals(node.OwnerFactionTag, owner.Tag, StringComparison.OrdinalIgnoreCase))
+                return nodeId + " isn't owned by your faction.";
+            string suggested = StationNaming.PendingSuggestion(node, owner.Tag);
+            if (suggested == null) return "There is no suggested name for " + nodeId + ".";
+            if (take) return RenameStationForPlayer(owner, nodeId, suggested);
+
+            StationNaming.ClearSuggestion(node);
+            Flush();
+            _log.Write("STATION_NAME_KEPT_BY_PLAYER " + owner.Tag + " " + nodeId + " name=\"" + node.DisplayName + "\"");
+            return nodeId + " keeps the name \"" + node.DisplayName + "\".";
+        }
+
+        /// <summary>Sets the faction's station-name theme, which also sets the look of the stations it
+        /// founds from now on. Stations already standing keep their names and looks.</summary>
+        public string SetNamingThemeForPlayer(FactionState owner, string theme)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            if (!StationNaming.IsTheme(theme))
+                return "Pick a theme: " + string.Join(", ", StationNaming.Themes) + ".";
+            owner.NamingTheme = StationNaming.NormaliseTheme(theme);
+            Flush();
+            string shown = StationNaming.ThemeOf(owner);
+            _log.Write("NAMING_THEME_SET " + owner.Tag + " theme=" + shown + " style=" + StationStyle.ForFaction(owner));
+            return "[" + owner.Tag + "] now names its stations from the " + shown + " theme and builds them in the "
+                   + (StationStyle.ForFaction(owner) == StationStyle.Pirate ? "pirate" : "standard") + " style.";
+        }
+
+        /// <summary>Sets what happens to a station's name when this faction acquires it.</summary>
+        public string SetRenamePolicyForPlayer(FactionState owner, StationRenamePolicy policy)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            owner.RenamePolicy = policy;
+            Flush();
+            _log.Write("RENAME_POLICY_SET " + owner.Tag + " policy=" + policy);
+            switch (policy)
+            {
+                case StationRenamePolicy.Always:
+                    return "Stations your faction takes are renamed from its theme.";
+                case StationRenamePolicy.Keep:
+                    return "Stations your faction takes keep their names.";
+                default:
+                    return "Stations your faction takes keep their names, and the theme's suggestion waits in the station window.";
+            }
         }
 
         /// <summary>Player-driven capability install on the caller's own already-founded station —
@@ -5082,8 +5153,14 @@ namespace Factions
         /// <summary>The nodes a standing order could name, for the client's create dialog: every
         /// node <paramref name="owner"/> holds, flagged with what it is eligible for. Eligibility is
         /// decided here, server-side, by the same rules the scan and <c>QueueBuild</c> apply — the
-        /// client has no graph and must not be left to guess.</summary>
-        public List<KeyValuePair<SpatialNode, int>> StandingOrderNodeOptions(FactionState owner)
+        /// client has no graph and must not be left to guess.
+        ///
+        /// <para>With <paramref name="catchmentOres"/>, each Mine hub's
+        /// <see cref="OperationsManager.MineCatchmentOres"/> is added to it by node id. The same
+        /// catchment walk decides the flag, so the two cannot disagree: a hub is flagged exactly
+        /// when its ore list is non-empty.</para></summary>
+        public List<KeyValuePair<SpatialNode, int>> StandingOrderNodeOptions(FactionState owner,
+            Dictionary<string, List<KeyValuePair<string, int>>> catchmentOres = null)
         {
             var result = new List<KeyValuePair<SpatialNode, int>>();
             if (_world == null || owner == null) return result;
@@ -5094,7 +5171,12 @@ namespace Factions
             foreach (SpatialNode node in owned)
             {
                 int flags = 0;
-                if (OperationsManager.HasMineCatchment(node, owned, _tuning, null, foreign)) flags |= 1;   // MineHub
+                List<KeyValuePair<string, int>> ores = OperationsManager.MineCatchmentOres(node, owned, _tuning, null, foreign);
+                if (ores.Count > 0)
+                {
+                    flags |= 1;                                                             // MineHub
+                    if (catchmentOres != null) catchmentOres[node.Id] = ores;
+                }
                 int shipyardLevel;
                 if (node.Capabilities.TryGetValue(NodeCapabilityKind.Shipyard, out shipyardLevel)
                     && shipyardLevel >= 1)
@@ -5170,7 +5252,7 @@ namespace Factions
             }
 
             return BuildOptionsCatalogue.AssembleAcrossYards(
-                _world, _tuning, DoctrineScopeNodeOptions(owner), candidates);
+                _world, _tuning, DoctrineScopeNodeOptions(owner), candidates, owner.Tag);
         }
 
         /// <summary>The Build dialog's hull pick-list for one owned shipyard: the same candidate set
@@ -5215,7 +5297,7 @@ namespace Factions
                 foreach (string id in names) candidates.Add(new KeyValuePair<string, string>(role, id));
             }
 
-            return BuildOptionsCatalogue.Assemble(_world, _tuning, node, candidates);
+            return BuildOptionsCatalogue.Assemble(_world, _tuning, node, candidates, owner.Tag);
         }
 
         /// <summary>Mine orders anchored at <paramref name="hubNodeId"/>, in rank order.</summary>
@@ -6313,10 +6395,34 @@ namespace Factions
         private void RenameStationForNewOwner(string nodeId, FactionState newOwner, string verb)
         {
             SpatialNode node;
-            if (nodeId == null || newOwner == null
-                || !_world.Graph.Nodes.TryGetValue(nodeId, out node) || node.StableStationId == 0) return;
-            if (_stationFounder.RenameConqueredStation(node, newOwner))
-                _log.Write("t" + _simTick + " " + verb + " " + nodeId + " -> " + node.DisplayName);
+            if (nodeId == null || newOwner == null || !_world.Graph.Nodes.TryGetValue(nodeId, out node)) return;
+            string named = TransferStationTo(node, newOwner, verb);
+            if (named != null) _log.Write("t" + _simTick + " " + named);
+        }
+
+        /// <summary>Moves a founded station to <paramref name="newOwner"/> and does to its name what
+        /// the owner's rename policy says (<see cref="StationNaming.Decide"/>). Returns the log line,
+        /// or null when the node has no founded station.
+        ///
+        /// <para>Under Ask nothing opens on the player's screen: the name stays, the theme's
+        /// suggestion waits on the node for the station window, and one online member is told in chat.
+        /// The acquisition may land mid-fight, and a dialog would take the flight controls.</para></summary>
+        private string TransferStationTo(SpatialNode node, FactionState newOwner, string verb)
+        {
+            if (node == null || newOwner == null || node.StableStationId == 0) return null;
+            StationNameAction action = StationNaming.Decide(newOwner);
+            string kept = node.DisplayName;
+            string themeName;
+            if (!_stationFounder.TransferStation(node, newOwner, action, out themeName)) return null;
+            if (action == StationNameAction.Apply) return verb + " " + node.Id + " -> " + node.DisplayName;
+
+            string suggested = StationNaming.PendingSuggestion(node, newOwner.Tag);
+            if (suggested != null)
+                WhisperFactionMember(newOwner.Tag, (StationNaming.HasOwnName(node) ? kept + " (" + node.Id + ")" : node.Id)
+                    + " is yours and kept its name. Your " + StationNaming.ThemeOf(newOwner) + " theme suggests \""
+                    + suggested + "\"; take it or leave it under Naming in the station window.");
+            return verb + " " + node.Id + " kept=\"" + kept + "\""
+                   + (suggested != null ? " suggested=\"" + suggested + "\"" : "");
         }
 
         /// <summary>Renames a founded station to the "derelict" theme after it becomes UNKN-owned
@@ -6995,10 +7101,11 @@ namespace Factions
                 if (!string.Equals(captured.OwnerFactionTag, conquer.Item2, StringComparison.OrdinalIgnoreCase)) continue;
                 if (string.Equals(conquer.Item3, conquer.Item2, StringComparison.OrdinalIgnoreCase)) continue;
                 FactionState newOwner = _states.FirstOrDefault(s => string.Equals(s.Tag, conquer.Item2, StringComparison.OrdinalIgnoreCase));
-                if (newOwner != null && _stationFounder.RenameConqueredStation(captured, newOwner))
+                string named = TransferStationTo(captured, newOwner, "STATION_CONQUERED");
+                if (named != null)
                 {
                     renamedOfflineCapture = true;
-                    buf.Add("STATION_RENAMED " + conquer.Item1 + " -> " + captured.DisplayName);
+                    buf.Add(named);
                 }
             }
             if (renamedOfflineCapture) FlushOrDefer("offline capture renames");
@@ -7725,7 +7832,7 @@ namespace Factions
         /// <summary>
         /// One-time operator backfill for stations left registered under their previous owner's
         /// MyFaction.m_stations dict by an ownership transfer that predates the 2026-08-17 fix to
-        /// <see cref="StationFounder.RenameConqueredStation"/> -- see
+        /// <see cref="StationFounder.TransferStation"/> -- see
         /// <see cref="StationFounder.FixStationOwnershipMismatches"/>. Pure SE-side registration
         /// fix: no Flush() needed, node.OwnerFactionTag (the persisted brain state) never changes.
         /// </summary>
