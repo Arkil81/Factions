@@ -160,6 +160,71 @@ namespace Factions.Core.Tests
             Assert.Equal("EXP", n.OwnerFactionTag);
         }
 
+        /// <summary>Holding is the default for a player: a node nobody set Hold on still gets the
+        /// grace, so a siege that strips it while the owner is offline does not abandon it.</summary>
+        [Fact]
+        public void APlayerNode_IsHeldByDefault_UnderSiege()
+        {
+            FactionTuning t = Tuning();
+            WorldModel w = World(t);
+            w.SetTreasury("NBS", 10_000);
+            SpatialNode n = Node(w, "N100", "NBS", 1.0);
+            var nbs = new FactionState { Tag = "NBS", RngSeed = 1, IsPlayerFaction = true };
+
+            Siege(w, n);
+            Decay(w, new List<FactionState> { nbs });
+
+            Assert.Equal("NBS", n.OwnerFactionTag);
+        }
+
+        /// <summary>A node the player turned off is lost when a siege strips it, and the loss names
+        /// the siege: the attacker, not decay.</summary>
+        [Fact]
+        public void APlayerNodeTurnedOff_IsLostToTheAttack_AndTheLossSaysSo()
+        {
+            FactionTuning t = Tuning();
+            WorldModel w = World(t);
+            w.SetTreasury("NBS", 10_000);
+            SpatialNode n = Node(w, "N100", "NBS", 1.0);
+            var nbs = new FactionState { Tag = "NBS", RngSeed = 1, IsPlayerFaction = true };
+            nbs.ReinforceOptOut.Add("N100");
+
+            Siege(w, n);
+            w.ClearPendingEvents();
+            Decay(w, new List<FactionState> { nbs });
+
+            Assert.Equal(NeutralFaction.Tag, n.OwnerFactionTag);
+            AbandonedNode lost = Assert.Single(w.AbandonedNodes);
+            Assert.True(lost.LostToAttack);
+            Assert.Equal("R", lost.AttackerTag);
+            FactionEvent e = Assert.Single(w.PendingEvents, x => x.Kind == FactionEventKind.NodeLost);
+            Assert.Equal("NBS", e.ActorTag);
+            Assert.Equal("R", e.OtherTag);
+            Assert.Equal(FactionEvent.NodeLostToAttack, e.Amount);
+        }
+
+        /// <summary>The control: hold that ran out with nobody attacking is still reported as decay.</summary>
+        [Fact]
+        public void APlayerNodeTurnedOff_ThatSimplyDecays_IsReportedAsDecay()
+        {
+            FactionTuning t = Tuning();
+            WorldModel w = World(t);
+            w.SetTreasury("NBS", 10_000);
+            SpatialNode n = Node(w, "N100", "NBS", 0.0001);
+            var nbs = new FactionState { Tag = "NBS", RngSeed = 1, IsPlayerFaction = true };
+            nbs.ReinforceOptOut.Add("N100");
+
+            Decay(w, new List<FactionState> { nbs });
+
+            Assert.Equal(NeutralFaction.Tag, n.OwnerFactionTag);
+            AbandonedNode lost = Assert.Single(w.AbandonedNodes);
+            Assert.False(lost.LostToAttack);
+            Assert.Null(lost.AttackerTag);
+            FactionEvent e = Assert.Single(w.PendingEvents, x => x.Kind == FactionEventKind.NodeLost);
+            Assert.Null(e.OtherTag);
+            Assert.Equal(0, e.Amount);
+        }
+
         [Fact]
         public void ZeroGrace_RestoresTheOldBehaviourExactly()
         {

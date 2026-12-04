@@ -3175,12 +3175,13 @@ namespace Factions
         /// demand or throughput signal to trigger it reactively — found live 2026-08-18 that the
         /// toggle alone did nothing until an unrelated reactive trigger happened to fire. Returns a
         /// chat-ready result message reporting the new state.</summary>
-        /// <summary>Player-driven write for <see cref="FactionState.ReinforceOptIn"/> — which of the
-        /// faction's nodes `FleetManager` keeps at hold while nobody is online, and in what order.
+        /// <summary>Player-driven write for whether `FleetManager` keeps one of the faction's nodes
+        /// at hold while nobody is online, and in what order. Every owned node is held unless the
+        /// player turns it off (<see cref="FactionState.ReinforceOptOut"/>).
         ///
-        /// <para><paramref name="rank"/> null toggles the node off the list. Nothing else can add to
-        /// it: an NPC's ranking is its brain's, and this one is durable precisely because a player's
-        /// is not recomputed from anything.</para></summary>
+        /// <para><paramref name="rank"/> null turns holding off for the node. A rank turns it back on
+        /// and sets its place in <see cref="FactionState.ReinforceOptIn"/>. Turning a node off keeps
+        /// its rank, so turning it back on restores it.</para></summary>
         public string SetReinforceOptInForPlayer(FactionState owner, string nodeId, int? rank)
         {
             if (_world == null) return "Factions runtime not ready.";
@@ -3195,13 +3196,14 @@ namespace Factions
 
             if (!rank.HasValue)
             {
-                if (!owner.ReinforceOptIn.Remove(nodeId))
+                if (!owner.ReinforceOptOut.Add(nodeId))
                     return nodeId + " was not being held.";
                 Flush();
                 _log.Write("REINFORCE_OPTIN_BY_PLAYER " + owner.Tag + " node=" + nodeId + " off");
-                return nodeId + " will no longer be reinforced. Its hold will decay from here.";
+                return nodeId + " will no longer be reinforced. Its hold will decay from here, and the node is lost when it reaches 0.";
             }
 
+            owner.ReinforceOptOut.Remove(nodeId);
             owner.ReinforceOptIn[nodeId] = rank.Value;
             Flush();
             _log.Write("REINFORCE_OPTIN_BY_PLAYER " + owner.Tag + " node=" + nodeId + " rank=" + rank.Value);
@@ -3273,29 +3275,33 @@ namespace Factions
             return sb.ToString();
         }
 
-        /// <summary>What the faction is currently holding, highest rank first — the read half of
-        /// <see cref="SetReinforceOptInForPlayer"/>. Reports a node it no longer owns rather than
-        /// hiding it: the entry is kept on purpose so retaking the node resumes upkeep.</summary>
+        /// <summary>The faction's nodes and whether each is held, highest rank first, then the ones
+        /// turned off — the read half of <see cref="SetReinforceOptInForPlayer"/>.</summary>
         public string DescribeReinforceOptIn(FactionState owner)
         {
             if (_world == null) return "Factions runtime not ready.";
             if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (owner.ReinforceOptIn.Count == 0)
-                return "[" + owner.Tag + "] is holding nothing. !factions station hold <nodeId> [rank] to start.";
 
-            var rows = new List<KeyValuePair<string, int>>(owner.ReinforceOptIn);
-            rows.Sort((a, b) => b.Value.CompareTo(a.Value));
-            var sb = new StringBuilder();
-            sb.AppendLine("[" + owner.Tag + "] holding " + rows.Count + " node(s), " + _tuning.ReinforceCost + " per top-up:");
-            foreach (KeyValuePair<string, int> kv in rows)
+            var held = new List<SpatialNode>();
+            var off = new List<SpatialNode>();
+            foreach (SpatialNode n in _world.Graph.OwnedBy(owner.Tag))
+                (owner.PlayerHolds(n.Id) ? held : off).Add(n);
+            if (held.Count == 0 && off.Count == 0)
+                return "[" + owner.Tag + "] owns no nodes.";
+
+            held.Sort((a, b) =>
             {
-                SpatialNode n;
-                bool known = _world.Graph.Nodes.TryGetValue(kv.Key, out n);
-                string state = !known ? "unknown node"
-                             : n.OwnerFactionTag != owner.Tag ? "NOT YOURS — upkeep paused, resumes if you retake it"
-                             : "hold " + n.HoldStrength.ToString("0.00");
-                sb.AppendLine("  rank " + kv.Value + "  " + kv.Key + "  (" + state + ")");
-            }
+                int byRank = owner.PlayerHoldRank(b.Id).CompareTo(owner.PlayerHoldRank(a.Id));
+                return byRank != 0 ? byRank : string.CompareOrdinal(a.Id, b.Id);
+            });
+            off.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+
+            var sb = new StringBuilder();
+            sb.AppendLine("[" + owner.Tag + "] holding " + held.Count + " node(s), " + _tuning.ReinforceCost + " per top-up:");
+            foreach (SpatialNode n in held)
+                sb.AppendLine("  rank " + owner.PlayerHoldRank(n.Id) + "  " + n.Id + "  (hold " + n.HoldStrength.ToString("0.00") + ")");
+            foreach (SpatialNode n in off)
+                sb.AppendLine("  OFF     " + n.Id + "  (hold " + n.HoldStrength.ToString("0.00") + ", lost at 0)");
             return sb.ToString();
         }
 
@@ -6443,9 +6449,13 @@ namespace Factions
             for (int i = 0; i < abandoned.Count; i++)
             {
                 AbandonedNode lost = abandoned[i];
-                _log.Write("t" + _simTick + " TERRITORY_DECAYED " + lost.PriorOwnerTag + " " + lost.NodeId);
+                if (lost.LostToAttack)
+                    _log.Write("t" + _simTick + " TERRITORY_LOST_TO_ATTACK " + lost.PriorOwnerTag + " " + lost.NodeId
+                               + " by=" + (lost.AttackerTag ?? "player"));
+                else
+                    _log.Write("t" + _simTick + " TERRITORY_DECAYED " + lost.PriorOwnerTag + " " + lost.NodeId);
                 if (_eventWriter != null)
-                    _eventWriter.WriteTerritoryLoss(lost.PriorOwnerTag, lost.NodeId, "decay");
+                    _eventWriter.WriteTerritoryLoss(lost.PriorOwnerTag, lost.NodeId, lost.LostToAttack ? "attack" : "decay");
                 RenameAbandonedStation(lost.NodeId);
             }
             _world.ClearAbandonedNodes();

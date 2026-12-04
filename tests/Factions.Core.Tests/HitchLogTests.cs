@@ -80,5 +80,27 @@ namespace Factions.Core.Tests
             Assert.Contains("| entity MyCubeGrid 12 of 30 | parallel wait", row);
             Assert.Contains("| scripts 40, top PB Radar 35 |", row);
         }
+
+        [Fact]
+        public void TheFactionsSectionFollowsThePluginWhenOneRan()
+        {
+            var log = new HitchLog(2, Names);
+            HitchLog.Entry e = Frame(520);
+            e.Cause = "Factions"; e.PluginsMs = 501; e.TopPluginMs = 501;
+            e.FactionsSection = "agent.materialise.stations"; e.FactionsSectionMs = 487.4;
+            log.Add(e);
+            string row = log.Format(0, 0, 100).Split('\n')[1];
+            Assert.Contains("| plugin FactionsPlugin 501 of 501 | factions agent.materialise.stations 487 | entity", row);
+        }
+
+        [Fact]
+        public void NoFactionsSectionWritesNothing()
+        {
+            var log = new HitchLog(2, Names);
+            log.Add(Frame(200));
+            string row = log.Format(0, 0, 100).Split('\n')[1];
+            Assert.DoesNotContain("| factions ", row);
+            Assert.Contains("| plugin FactionsPlugin 3 of 4 | entity", row);
+        }
     }
 }

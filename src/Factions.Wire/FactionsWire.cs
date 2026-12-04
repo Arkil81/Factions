@@ -2194,9 +2194,9 @@ namespace Factions.Wire
         /// when the node has no founded station to install into.</summary>
         public WireNodeCapabilityOption[] Develop;
 
-        /// <summary>True when the owner has asked for this node's hold to be maintained while they
-        /// are away — <c>FactionState.ReinforceOptIn</c>. False for an NPC-owned node and for one
-        /// nobody has opted in.</summary>
+        /// <summary>True when this node's hold is maintained while the owner is away: every node a
+        /// player faction owns, unless it turned holding off (<c>FactionState.PlayerHolds</c>).
+        /// False for an NPC-owned node.</summary>
         public bool HoldOptIn;
         /// <summary>Rank this node is served at against the faction's other held nodes; higher
         /// first. Meaningless when <see cref="HoldOptIn"/> is false.</summary>

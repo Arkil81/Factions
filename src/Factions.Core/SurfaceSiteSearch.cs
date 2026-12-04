@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Factions.Core
 {
@@ -146,6 +147,57 @@ namespace Factions.Core
         public static double MaxMoveM(double reachM)
         {
             return Rings * Math.Max(Math.Max(reachM, 1.0), MinStepM);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="SurfaceSiteSearch.Choose"/> spread over as many calls as its terrain samples need.
+    ///
+    /// <para>A steep node costs up to 441 samples, and each is a voxel query: on production Main one
+    /// search held the game thread 2,166 ms with 62 gen-0 collections (2026-12-04 16:39:41Z). Each call
+    /// re-runs the whole search over the samples already taken, which costs microseconds, and takes new
+    /// ones only while <c>mayTakeAnother</c> allows. The search is deterministic in its sample points,
+    /// so every call asks for the same points in the same order and a finished run reads only
+    /// remembered samples: its choice is exactly <see cref="SurfaceSiteSearch.Choose"/>'s.</para>
+    /// </summary>
+    public sealed class IncrementalSiteSearch
+    {
+        private struct Point : IEquatable<Point>
+        {
+            public double East, North;
+            public bool Equals(Point o) { return East.Equals(o.East) && North.Equals(o.North); }
+            public override bool Equals(object o) { return o is Point && Equals((Point)o); }
+            public override int GetHashCode() { return East.GetHashCode() * 397 ^ North.GetHashCode(); }
+        }
+
+        private readonly Dictionary<Point, double> _samples = new Dictionary<Point, double>();
+
+        /// <summary>Terrain samples taken so far, across every call.</summary>
+        public int Samples { get { return _samples.Count; } }
+
+        /// <summary>Calls that ran out of allowance before the search finished.</summary>
+        public int Calls { get; private set; }
+
+        /// <summary>True with <paramref name="choice"/> once every sample the search needs is held.
+        /// <paramref name="mayTakeAnother"/> is asked before each new sample; once it says no, this
+        /// call takes no more.</summary>
+        public bool TryChoose(Func<double, double, double> altitudeAt, double reachM, Func<bool> mayTakeAnother,
+                              out SurfaceSiteChoice choice)
+        {
+            bool stopped = false;
+            Func<double, double, double> remembered = (east, north) =>
+            {
+                var p = new Point { East = east, North = north };
+                double v;
+                if (_samples.TryGetValue(p, out v)) return v;
+                if (stopped || (mayTakeAnother != null && !mayTakeAnother())) { stopped = true; return double.NaN; }
+                v = altitudeAt(east, north);
+                _samples[p] = v;
+                return v;
+            };
+            choice = SurfaceSiteSearch.Choose(remembered, reachM);
+            Calls++;
+            return !stopped;
         }
     }
 

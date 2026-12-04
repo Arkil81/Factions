@@ -244,9 +244,8 @@ namespace Factions
 
             // Hold upkeep. Offered on any owned node, founded or not: hold decays on a bare claim
             // too, and losing one costs the same territory.
-            int rank;
-            detail.HoldOptIn = owner.ReinforceOptIn.TryGetValue(node.Id, out rank);
-            detail.HoldRank = detail.HoldOptIn ? rank : 0;
+            detail.HoldOptIn = owner.PlayerHolds(node.Id);
+            detail.HoldRank = detail.HoldOptIn ? owner.PlayerHoldRank(node.Id) : 0;
             FactionTuning t = _runtime.World.Tuning;
             detail.HoldCost = t.ReinforceCost;
             detail.HoldBudgetIncomeFraction = owner.ReinforceIncomeFraction(t);
@@ -924,9 +923,9 @@ namespace Factions
                     // A toggle, so the server decides the new state from what it already holds
                     // rather than trusting a client that may be showing a stale snapshot.
                     return _runtime.SetReinforceOptInForPlayer(
-                        owner, nodeId, owner.ReinforceOptIn.ContainsKey(nodeId) ? (int?)null : 0);
+                        owner, nodeId, owner.PlayerHolds(nodeId) ? (int?)null : owner.PlayerHoldRank(nodeId));
                 case WireNodeCommand.HoldRank:
-                    if (!owner.ReinforceOptIn.ContainsKey(nodeId))
+                    if (!owner.PlayerHolds(nodeId))
                         return "Hold this node before ranking it.";
                     return _runtime.SetReinforceOptInForPlayer(owner, nodeId, value);
                 case WireNodeCommand.HoldBudget:

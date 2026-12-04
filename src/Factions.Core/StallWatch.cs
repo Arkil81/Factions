@@ -1,3 +1,4 @@
+using System;
 using System.Globalization;
 using System.Threading;
 
@@ -39,6 +40,10 @@ namespace Factions.Core
         private long _endSeq = -1;
         private long _endTicks;
 
+        // Game thread only: the longest single section span since the last TakeFrameTop.
+        private string _frameTopSection;
+        private long _frameTopTicks;
+
         // Written by the watchdog, read by the game thread.
         private long _flaggedSeq = -1;
 
@@ -67,6 +72,13 @@ namespace Factions.Core
         public void Enter(string section, long now)
         {
             long s = _seq;
+            string left = _section;
+            long span = now - _sectionStart;
+            if (span > _frameTopTicks && !string.Equals(left, Outside, StringComparison.Ordinal))
+            {
+                _frameTopTicks = span;
+                _frameTopSection = left;
+            }
             if (Volatile.Read(ref _flaggedSeq) == s)
             {
                 _endTicks = now;
@@ -75,6 +87,17 @@ namespace Factions.Core
             Volatile.Write(ref _sectionStart, now);
             Volatile.Write(ref _section, section);
             Volatile.Write(ref _seq, s + 1);
+        }
+
+        /// <summary>Game thread: the Factions section that held the game thread longest in one span
+        /// since the previous call, and for how long; null and 0 when none ran. Resets. A section is
+        /// counted once it is left, so call this after the update's closing <see cref="Outside"/>.</summary>
+        public void TakeFrameTop(out string section, out double ms)
+        {
+            section = _frameTopSection;
+            ms = section == null ? 0.0 : Ms(_frameTopTicks);
+            _frameTopSection = null;
+            _frameTopTicks = 0;
         }
 
         public void Arm()

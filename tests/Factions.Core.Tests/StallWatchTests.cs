@@ -117,5 +117,40 @@ namespace Factions.Core.Tests
                 new StallEvent(StallEventKind.End, "agent.relay", 26749, 250, 0, true).Format());
             Assert.Equal("", StallEvent.None.Format());
         }
+
+        [Fact]
+        public void The_frame_top_is_the_longest_section_span_and_resets()
+        {
+            var w = new StallWatch(2000, 10000, 1000);
+            w.Enter("base", 0);
+            w.Enter("agent.relay", 3);
+            w.Enter("agent.materialise", 5);
+            w.Enter("agent.reaper", 455);
+            w.Enter(StallWatch.Outside, 460);
+
+            string section; double ms;
+            w.TakeFrameTop(out section, out ms);
+            Assert.Equal("agent.materialise", section);
+            Assert.Equal(450.0, ms, 6);
+
+            w.TakeFrameTop(out section, out ms);
+            Assert.Null(section);
+            Assert.Equal(0.0, ms);
+        }
+
+        [Fact]
+        public void Time_outside_the_update_is_never_the_frame_top()
+        {
+            var w = new StallWatch(2000, 10000, 1000);
+            w.Enter("base", 0);
+            w.Enter(StallWatch.Outside, 2);
+            w.Enter("base", 900);   // 898 ms of SE between two updates
+            w.Enter(StallWatch.Outside, 901);
+
+            string section; double ms;
+            w.TakeFrameTop(out section, out ms);
+            Assert.Equal("base", section);
+            Assert.Equal(2.0, ms, 6);
+        }
     }
 }

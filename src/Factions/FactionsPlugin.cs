@@ -2910,19 +2910,28 @@ namespace Factions
             }
         }
 
-        /// <summary>Agent: a node snapshot from the authority, on the game thread.</summary>
+        /// <summary>Agent: snapshots from the authority are decoded and built off the game thread;
+        /// <see cref="ApplyReadySnapshot"/> swaps the newest in.</summary>
+        private readonly NexusSnapshotPipeline _snapshotPipeline = new NexusSnapshotPipeline();
+
+        /// <summary>Agent: a node snapshot from the authority, on the game thread. Only queued here.</summary>
         private void OnNodeSnapshot(byte[] payload)
         {
             if (_agentHands == null) return;
-            NexusNodeSnapshot snapshot;
-            if (!NexusNodeSnapshot.TryDecode(payload, out snapshot))
-            {
-                Log.Warn("NEXUS_SNAPSHOT_UNREADABLE bytes=" + (payload == null ? 0 : payload.Length));
-                return;
-            }
+            _snapshotPipeline.Offer(payload, _agentHands.IndexCellKm);
+        }
+
+        /// <summary>Agent, per frame: applies the newest snapshot whose preparation has finished.</summary>
+        private void ApplyReadySnapshot()
+        {
+            if (_agentHands == null) return;
+            int unreadableBytes;
+            PreparedNodeSnapshot prepared = _snapshotPipeline.TakeReady(out unreadableBytes);
+            if (unreadableBytes > 0) Log.Warn("NEXUS_SNAPSHOT_UNREADABLE bytes=" + unreadableBytes);
+            if (prepared == null) return;
             bool first = !_agentHands.HasSnapshot;
-            if (_agentHands.ApplySnapshot(snapshot, DateTime.UtcNow) && first)
-                Log.Info("NEXUS_SNAPSHOT state=first nodes=" + _agentHands.NodeCount + " bytes=" + payload.Length);
+            if (_agentHands.ApplyPrepared(prepared, DateTime.UtcNow) && first)
+                Log.Info("NEXUS_SNAPSHOT state=first nodes=" + _agentHands.NodeCount + " bytes=" + prepared.Bytes);
             if (_agentContracts != null) _agentContracts.RefreshTags();
             // From the first snapshot on, the station claims exist, so the cell generator can be kept
             // off Factions stations. Before it, vanilla places them as it always has here.
@@ -3490,6 +3499,8 @@ namespace Factions
             if (_uplinkManager == null || _nexusRelay == null) return;
             StallWatchdog.Enter("agent.relay");
             _nexusRelay.Drain(_uplinkManager.OnRelayInbound, 256);
+            StallWatchdog.Enter("agent.snapshotApply");
+            ApplyReadySnapshot();
             _relayTick++;
             StallWatchdog.Enter("agent.chatCapturesKits");
             if (_chatCommands != null && _relayTick % AgentPruneTicks == 0) _chatCommands.Tick(DateTime.UtcNow);
@@ -3620,6 +3631,7 @@ namespace Factions
         {
             if (_nexusRole != NexusRole.Authority || _uplinkManager == null || _nexusRelay == null) return;
             _nexusRelay.Drain(_uplinkManager.OnRelayInbound, 256);
+            StallWatchdog.Enter("relay");   // the drain left a per-kind section open
             if ((_relayTick + 1) % SnapshotTicks == 0)
             {
                 try { SendSnapshots(); }

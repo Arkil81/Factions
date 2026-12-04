@@ -291,6 +291,26 @@ namespace Factions
         {
             if (snapshot == null || snapshot.Sequence <= _sequence) return false;
             SpatialGraph graph = snapshot.ToGraph();
+            return ApplyBuilt(snapshot, graph, NodeProximityIndex.Build(graph, IndexCellKm), snapshot.ToFactions(), nowUtc);
+        }
+
+        /// <summary>The proximity index's cell size; a prepared snapshot is built with it.</summary>
+        public double IndexCellKm
+        {
+            get { return Math.Max(50.0, _tuning.SensorNodePassiveRangeKm * Signature.Max); }
+        }
+
+        /// <summary>Swaps in a snapshot built off the game thread (<see cref="PreparedNodeSnapshot"/>):
+        /// only what touches the game runs here.</summary>
+        public bool ApplyPrepared(PreparedNodeSnapshot prepared, DateTime nowUtc)
+        {
+            if (prepared == null || prepared.Snapshot == null || prepared.Snapshot.Sequence <= _sequence) return false;
+            return ApplyBuilt(prepared.Snapshot, prepared.Graph, prepared.Index, prepared.Factions, nowUtc);
+        }
+
+        private bool ApplyBuilt(NexusNodeSnapshot snapshot, SpatialGraph graph, NodeProximityIndex index,
+                                List<FactionState> factions, DateTime nowUtc)
+        {
             // A field placed here and not yet acknowledged must not be tried again on the strength
             // of a snapshot that predates the report.
             var acked = new List<string>();
@@ -304,14 +324,14 @@ namespace Factions
             foreach (string id in acked) _unackedFields.Remove(id);
 
             _graph = graph;
-            _index = NodeProximityIndex.Build(graph, Math.Max(50.0, _tuning.SensorNodePassiveRangeKm * Signature.Max));
+            _index = index;
             _sequence = snapshot.Sequence;
             _snapshotUtc = nowUtc;
 
             Captures = snapshot.Captures;
             _economy.Munitions = snapshot.Munitions;
             _economy.Loot = snapshot.Loot;
-            _factions = snapshot.ToFactions();
+            _factions = factions;
             _factionByTag.Clear();
             foreach (FactionState f in _factions) _factionByTag[f.Tag] = f;
             _factionRows.Clear();
@@ -341,6 +361,7 @@ namespace Factions
             _near.Clear();
             _keep.Clear();
             bool anyone = playerPositionsKm != null && playerPositionsKm.Count > 0;
+            StallWatchdog.Enter("agent.materialise.query");
             if (anyone)
             {
                 _index.QueryWithinAny(_graph, playerPositionsKm, _tuning.ObservationRadiusKm, _near, _seen);
@@ -348,15 +369,22 @@ namespace Factions
                                       _tuning.ObservationRadiusKm + FactionRuntime.DespawnHysteresisKm, _keep, _seen);
             }
             // Every frame, players or not: departures and the despawn grace run here too.
+            StallWatchdog.Enter("agent.materialise.claims");
             _stations.RefreshClaimsIfDue(_graph, _factions, DateTime.UtcNow);
+            StallWatchdog.Enter("agent.materialise.stations");
             _stations.UpdateObservation(_graph, _near, _keep, Math.Max(0, _tuning.StationDespawnGraceSeconds));
+            StallWatchdog.Enter("agent.materialise.economy");
             _economy.Tick(DateTime.UtcNow);
+            StallWatchdog.Enter("agent.materialise.siege");
             _siege.Register();
             _siege.ApplyZones();
+            StallWatchdog.Enter("agent.materialise.fleets");
             if (_fleets != null) _fleets.Tick(DateTime.UtcNow);
             if (anyone)
             {
+                StallWatchdog.Enter("agent.materialise.asteroids");
                 if (_near.Count > 0) _asteroids.UpdateObservation(_graph, _near, _tuning);
+                StallWatchdog.Enter("agent.materialise.featureRock");
                 if (_featureRockReady) _featureRock.UpdateObservation(playerPositionsKm, _graph, _tuning);
             }
             _near.Clear();

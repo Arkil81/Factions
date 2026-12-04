@@ -33,6 +33,13 @@ namespace Factions
             Watch.Enter(section, Stopwatch.GetTimestamp());
         }
 
+        /// <summary>Game thread: the longest Factions section since the last call (see
+        /// <see cref="StallWatch.TakeFrameTop"/>); resets.</summary>
+        internal static void TakeFrameTop(out string section, out double ms)
+        {
+            Watch.TakeFrameTop(out section, out ms);
+        }
+
         internal static void Start()
         {
             if (_thread != null) return;

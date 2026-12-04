@@ -367,6 +367,7 @@ namespace Factions
             switch (_role)
             {
                 case NexusRole.Authority:
+                    StallWatchdog.Enter(AuthorityRelaySection(kind));
                     if (kind == RelayKind.ClientMessage)
                     {
                         if (DebugTraffic) Write("RELAY_IN steam=" + steamId + " home=" + home + " bytes=" + payload.Length);
@@ -420,6 +421,7 @@ namespace Factions
 
                 case NexusRole.Agent:
                     if (home != _authorityServerId) return;
+                    StallWatchdog.Enter(AgentRelaySection(kind));
                     if (kind == RelayKind.NodeSnapshot)
                     {
                         Action<byte[]> sink = SnapshotReceived;
@@ -468,6 +470,41 @@ namespace Factions
 
                 default:
                     return;
+            }
+        }
+
+        /// <summary>The stall-watch section a relayed frame is handled in on an agent, so a slow frame
+        /// names its kind. Literals only: <see cref="StallWatchdog.Enter"/> must not allocate.</summary>
+        private static string AgentRelaySection(RelayKind kind)
+        {
+            switch (kind)
+            {
+                case RelayKind.NodeSnapshot:  return "agent.relay.snapshot";
+                case RelayKind.StationReply:  return "agent.relay.stationReply";
+                case RelayKind.ChatReply:     return "agent.relay.chatReply";
+                case RelayKind.CaptureResult: return "agent.relay.captureResult";
+                case RelayKind.WingResult:    return "agent.relay.wingResult";
+                case RelayKind.HullAnswer:    return "agent.relay.hullAnswer";
+                case RelayKind.KitAnswer:     return "agent.relay.kitAnswer";
+                case RelayKind.ServerMessage: return "agent.relay.serverMessage";
+                default:                      return "agent.relay.other";
+            }
+        }
+
+        /// <summary>The same for the authority, whose drain runs in the <c>relay</c> section.</summary>
+        private static string AuthorityRelaySection(RelayKind kind)
+        {
+            switch (kind)
+            {
+                case RelayKind.ClientMessage:   return "relay.clientMessage";
+                case RelayKind.PlayerPositions: return "relay.positions";
+                case RelayKind.AgentReport:     return "relay.agentReport";
+                case RelayKind.ChatCommand:     return "relay.chatCommand";
+                case RelayKind.CaptureUpload:   return "relay.captureUpload";
+                case RelayKind.WingCall:        return "relay.wingCall";
+                case RelayKind.HullAsk:         return "relay.hullAsk";
+                case RelayKind.KitAsk:          return "relay.kitAsk";
+                default:                        return "relay.other";
             }
         }
 

@@ -1355,6 +1355,7 @@ namespace Factions.Core
         public List<string> ReservationOptIn { get; set; } // NodeCapabilityKind names a player faction opted into ProductionManager investment/reservation for (omitted when empty)
         public Dictionary<string, int> InstallPriority { get; set; } // NodeCapabilityKind name -> capability-install claim rank vs ship builds (omitted when empty)
         public Dictionary<string, int> ReinforceOptIn { get; set; } // node id -> hold-maintenance rank, player-set (omitted when empty)
+        public List<string> ReinforceOptOut { get; set; } // node ids a player faction does not keep at hold (omitted when empty); every other owned node is held
         public double? ReinforceIncomeFractionOverride { get; set; } // null = use world tuning
         public long? ReinforceBudgetFloorOverride { get; set; }      // null = use world tuning
         public double? ReinforceWealthFractionOverride { get; set; } // null = use world tuning
@@ -2396,6 +2397,13 @@ namespace Factions.Core
                 if (reinforceOptIn.Count == 0) reinforceOptIn = null;
             }
 
+            List<string> reinforceOptOut = null;
+            if (s.ReinforceOptOut.Count > 0)
+            {
+                reinforceOptOut = new List<string>(s.ReinforceOptOut);
+                reinforceOptOut.Sort(StringComparer.Ordinal);
+            }
+
             // Written in rank order, not list order, so a brain file read by a human shows the same
             // sequence the managers evaluate. LastScanLogSignature is deliberately absent: it is a
             // log-dedup cursor, and persisting it would silence the first scan after every restart.
@@ -2926,6 +2934,7 @@ namespace Factions.Core
                 ReservationOptIn = reservationOptIn,
                 InstallPriority = installPriority,
                 ReinforceOptIn = reinforceOptIn,
+                ReinforceOptOut = reinforceOptOut,
                 ReinforceIncomeFractionOverride = s.ReinforceIncomeFractionOverride,
                 ReinforceBudgetFloorOverride = s.ReinforceBudgetFloorOverride,
                 ReinforceWealthFractionOverride = s.ReinforceWealthFractionOverride,
@@ -3553,6 +3562,9 @@ namespace Factions.Core
             if (d.ReinforceOptIn != null)
                 foreach (var kv in d.ReinforceOptIn)
                     if (!string.IsNullOrEmpty(kv.Key)) s.ReinforceOptIn[kv.Key] = kv.Value;
+            if (d.ReinforceOptOut != null)
+                foreach (string id in d.ReinforceOptOut)
+                    if (!string.IsNullOrEmpty(id)) s.ReinforceOptOut.Add(id);
 
             // Nullable by design: absent means "use the world's tuning", and a doc written before
             // these existed loads as exactly that.

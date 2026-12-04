@@ -85,6 +85,18 @@ internal sealed class EventsWorld
         public string CounterpartyTag => ViewerIsActor ? OtherTag : ActorTag;
     }
 
+    /// <summary>Mirror of the server's <c>Factions.Core.FactionEvent.NodeLostToAttack</c>: the
+    /// <see cref="FactionEventRow.Amount"/> of a <see cref="EventKind.NodeLost"/> whose hold an attack
+    /// took to nothing. Values must match.</summary>
+    internal const long NodeLostToAttackAmount = 1;
+
+    /// <summary>True for a <see cref="EventKind.NodeLost"/> an attack caused, as opposed to hold
+    /// that decayed with nobody keeping it up.</summary>
+    internal static bool LostToAttack(FactionEventRow e)
+    {
+        return e.Kind == EventKind.NodeLost && e.Amount == NodeLostToAttackAmount;
+    }
+
     /// <summary>Mirror of the server's <c>Factions.Core.FactionEventKind</c>. Kept as its own copy
     /// so the client project stays free of a reference to Core, exactly as the map mirrors
     /// <c>NodeKind</c>. Values must match; never renumber.</summary>

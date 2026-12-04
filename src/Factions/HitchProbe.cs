@@ -81,6 +81,8 @@ namespace Factions
             public string TopComponent;
             public double PluginsMs, TopPluginMs;
             public string TopPlugin;
+            public string FactionsSection;
+            public double FactionsSectionMs;
             public double EntityMs, TopEntityMs;
             public string TopEntity;
             public long TopEntityGrid;
@@ -176,6 +178,8 @@ namespace Factions
             _parallelWallTicks = 0;
             _scriptTicks = _topScriptTicks = _topScriptBlock = 0;
             _gc0 = GC.CollectionCount(0); _gc1 = GC.CollectionCount(1); _gc2 = GC.CollectionCount(2);
+            string staleSection; double staleMs;
+            StallWatchdog.TakeFrameTop(out staleSection, out staleMs);
         }
 
         private static void FrameSuffix(Sandbox.Engine.Platform.Game __instance)
@@ -185,6 +189,8 @@ namespace Factions
             try
             {
                 long frame = __instance != null ? __instance.FrameTimeTicks : 0;
+                string factionsSection; double factionsSectionMs;
+                StallWatchdog.TakeFrameTop(out factionsSection, out factionsSectionMs);
                 if (frame < ThresholdTicks) return;
                 if (_pending.Count >= MaxPendingPerWindow) { _droppedThisWindow++; return; }
                 var h = new Hitch
@@ -196,6 +202,7 @@ namespace Factions
                     TopComponent = _topComponent != null ? _topComponent.Name : "",
                     PluginsMs = Ms(_pluginTicks), TopPluginMs = Ms(_topPluginTicks),
                     TopPlugin = _topPlugin != null ? _topPlugin.Name : "",
+                    FactionsSection = factionsSection ?? "", FactionsSectionMs = factionsSectionMs,
                     EntityMs = Ms(_entityTicks), TopEntityMs = Ms(_topEntityTicks),
                     TopEntity = _topEntity != null ? _topEntity.Name : "", TopEntityGrid = _topEntityGrid,
                     ParallelWallMs = Ms(_parallelWallTicks),

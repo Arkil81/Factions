@@ -31,6 +31,10 @@ namespace Factions.Core
             public double PluginsMs;
             public string TopPlugin;
             public double TopPluginMs;
+            /// <summary>The Factions update section that held the frame longest in one span
+            /// (<see cref="StallWatch.TakeFrameTop"/>); empty when Factions ran none.</summary>
+            public string FactionsSection;
+            public double FactionsSectionMs;
             public double EntityMs;
             public string TopEntity;
             public string TopEntityGrid;
@@ -107,7 +111,10 @@ namespace Factions.Core
                   .Append(" | component ").Append(Name(e.TopComponent)).Append(' ').Append(F0(e.TopComponentMs))
                   .Append(" of ").Append(F0(e.ComponentsMs))
                   .Append(" | plugin ").Append(Name(e.TopPlugin)).Append(' ').Append(F0(e.TopPluginMs))
-                  .Append(" of ").Append(F0(e.PluginsMs))
+                  .Append(" of ").Append(F0(e.PluginsMs));
+                if (!string.IsNullOrEmpty(e.FactionsSection) && e.FactionsSectionMs >= 0.5)
+                    sb.Append(" | factions ").Append(e.FactionsSection).Append(' ').Append(F0(e.FactionsSectionMs));
+                sb
                   .Append(" | entity ").Append(Name(e.TopEntity)).Append(' ').Append(F0(e.TopEntityMs))
                   .Append(" of ").Append(F0(e.EntityMs));
                 if (!string.IsNullOrEmpty(e.TopEntityGrid)) sb.Append(" on ").Append(e.TopEntityGrid);

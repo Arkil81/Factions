@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using HarmonyLib;                       // AccessTools
@@ -1087,6 +1088,7 @@ namespace Factions
                 // re-persists and logs: a station waiting its turn would otherwise redo all of it every
                 // frame it waits. Past this point every path reaches the spawn.
                 double pacedWait;
+                if (!SurfaceSiteReady(node, station)) return;
                 if (!SpawnPacing.Pacer.TryBegin(SpawnPacing.StationKey(nodeId), DateTime.UtcNow, out pacedWait)) return;
 
                 Vector3D stPos      = station.Position;
@@ -1162,14 +1164,7 @@ namespace Factions
                         // bounding box (grid-local Y = the axis that maps to world "up" on spawn) and
                         // solve for the vertical offset that leaves only StationEmbedFraction of its
                         // height buried, whatever the prefab's actual shape.
-                        double liftAlongUp = 0.0;
-                        if (prefabBox.HasValue)
-                        {
-                            double belowOriginM = Math.Max(0.0, -(double)prefabBox.Value.Min.Y);
-                            double totalHeightM = Math.Max(0.0, (double)(prefabBox.Value.Max.Y - prefabBox.Value.Min.Y));
-                            double desiredEmbedM = Math.Max(StationEmbedFloorM, totalHeightM * StationEmbedFraction);
-                            liftAlongUp = belowOriginM - desiredEmbedM;
-                        }
+                        double liftAlongUp = LiftAlongUp(prefabBox);
                         stPos = surfPoint + (Vector3D)stUp * liftAlongUp;
 
                         // Persist the correction onto the station's own stored transform, not just
@@ -1927,6 +1922,122 @@ namespace Factions
             return (de, dn) => (planet.GetClosestSurfacePointGlobal(surfPoint + e * de + n * dn) - centre).Length();
         }
 
+        /// <summary>Game-thread time one frame may spend sampling terrain for a station's site
+        /// search (<see cref="SurfaceSiteReady"/>). One sample is always allowed, so a search always
+        /// advances.</summary>
+        internal const double SiteSearchFrameBudgetMs = 4.0;
+
+        /// <summary>Searches in progress, by node. Dropped when they finish or their key changes.</summary>
+        private readonly Dictionary<string, PendingSiteSearch> _siteSearches = new Dictionary<string, PendingSiteSearch>();
+
+        private int _siteSearchFrame = -1;
+
+        private sealed class PendingSiteSearch
+        {
+            public Vector3D Recorded;
+            public string Prefab;
+            public readonly IncrementalSiteSearch Search = new IncrementalSiteSearch();
+            public long StartedTicks;
+        }
+
+        /// <summary>How far the grid origin sits above the snapped terrain point so that only
+        /// <see cref="StationEmbedFraction"/> of the prefab's height (at least
+        /// <see cref="StationEmbedFloorM"/>) is buried; 0 when the prefab cannot be measured.</summary>
+        private static double LiftAlongUp(BoundingBox? prefabBox)
+        {
+            if (!prefabBox.HasValue) return 0.0;
+            double belowOriginM = Math.Max(0.0, -(double)prefabBox.Value.Min.Y);
+            double totalHeightM = Math.Max(0.0, (double)(prefabBox.Value.Max.Y - prefabBox.Value.Min.Y));
+            double desiredEmbedM = Math.Max(StationEmbedFloorM, totalHeightM * StationEmbedFraction);
+            return belowOriginM - desiredEmbedM;
+        }
+
+        /// <summary>
+        /// True once a surface station's site is known, so the spawn below finds it in
+        /// <see cref="_surfaceSites"/>. The first time a steep node is placed in a session, its search
+        /// runs here over as many frames as it needs, at most <see cref="SiteSearchFrameBudgetMs"/> of
+        /// sampling a frame and one node a frame, before the spawn asks the pacer for its turn.
+        ///
+        /// <para>The key is computed as the spawn path computes it: the node's own position when the
+        /// station has drifted, the snapped terrain point, the prefab's lift. If the two ever
+        /// disagree, the spawn path's <see cref="SurfaceSiteFor"/> misses the cache and searches in one
+        /// frame, as it did before this existed.</para>
+        /// </summary>
+        private bool SurfaceSiteReady(SpatialNode node, IMyFactionStation station)
+        {
+            // A station queued behind the pacer comes back here every frame: answer a settled one
+            // from its inputs alone.
+            KeyValuePair<Vector3D, string> ready;
+            if (_siteReady.TryGetValue(node.Id, out ready)
+                && Vector3D.DistanceSquared(ready.Key, station.Position) < 1.0
+                && string.Equals(ready.Value, station.PrefabName, StringComparison.Ordinal))
+                return true;
+            if (!SurfaceSiteKnown(node, station)) return false;
+            _siteReady[node.Id] = new KeyValuePair<Vector3D, string>(station.Position, station.PrefabName);
+            return true;
+        }
+
+        /// <summary>Stations whose site <see cref="SurfaceSiteReady"/> has settled, by node: the
+        /// station position and prefab it was settled for.</summary>
+        private readonly Dictionary<string, KeyValuePair<Vector3D, string>> _siteReady =
+            new Dictionary<string, KeyValuePair<Vector3D, string>>();
+
+        private bool SurfaceSiteKnown(SpatialNode node, IMyFactionStation station)
+        {
+            Vector3D pos = station.Position;
+            if (StationPlacement.HasDriftedFromNode(node, pos.X, pos.Y, pos.Z)) pos = StationTarget(node);
+            MyPlanet planet = MyGamePruningStructure.GetClosestPlanet(pos);
+            if (planet == null) return true;
+            Vector3D surf = planet.GetClosestSurfacePointGlobal(pos);
+            if ((pos - surf).Length() >= SurfaceSnapRangeM) return true;
+
+            MyObjectBuilder_CubeGrid[] customGrids =
+                CustomStationGrids != null && !string.IsNullOrEmpty(node.StationPrefabId)
+                    ? CustomStationGrids(node.StationPrefabId)
+                    : null;
+            string prefabName = station.PrefabName;
+            BoundingBox? prefabBox = MeasurePrefabBox(customGrids, prefabName);
+            double lift = LiftAlongUp(prefabBox);
+            Vector3D recorded = surf + (Vector3D)(Vector3)planet.GetSurfacePlacementMatrix(surf).Up * lift;
+
+            SurfaceSite cached;
+            if (_surfaceSites.TryGetValue(node.Id, out cached)
+                && string.Equals(cached.Prefab, prefabName, StringComparison.Ordinal)
+                && Vector3D.DistanceSquared(cached.Recorded, recorded) < 1.0)
+                return true;
+
+            int frame = MySession.Static != null ? MySession.Static.GameplayFrameCounter : 0;
+            PendingSiteSearch pending;
+            if (!_siteSearches.TryGetValue(node.Id, out pending)
+                || !string.Equals(pending.Prefab, prefabName, StringComparison.Ordinal)
+                || Vector3D.DistanceSquared(pending.Recorded, recorded) >= 1.0)
+            {
+                pending = new PendingSiteSearch { Recorded = recorded, Prefab = prefabName, StartedTicks = Stopwatch.GetTimestamp() };
+                _siteSearches[node.Id] = pending;
+            }
+            if (frame == _siteSearchFrame) return false;
+            _siteSearchFrame = frame;
+
+            Vector3D east, north;
+            Func<double, double, double> altitude = AltitudeSampler(planet, surf, out east, out north);
+            long t0 = Stopwatch.GetTimestamp();
+            long budget = (long)(SiteSearchFrameBudgetMs * Stopwatch.Frequency / 1000.0);
+            int taken = 0;
+            SurfaceSiteChoice choice;
+            if (!pending.Search.TryChoose(altitude, FootprintReachM(prefabBox),
+                                          () => taken++ == 0 || Stopwatch.GetTimestamp() - t0 < budget, out choice))
+                return false;
+
+            _siteSearches.Remove(node.Id);
+            StoreSurfaceSite(node.Id, planet, recorded, surf, prefabName, choice, lift, east, north);
+            if (DebugTraces.SpawnCost)
+                FactionsPlugin.Log.Info("STATION_SITE_SEARCHED node=" + node.Id + " samples=" + pending.Search.Samples
+                    + " frames=" + pending.Search.Calls + " wallMs="
+                    + ((Stopwatch.GetTimestamp() - pending.StartedTicks) * 1000.0 / Stopwatch.Frequency).ToString("F0", CultureInfo.InvariantCulture)
+                    + " moved=" + choice.Moved);
+            return true;
+        }
+
         /// <summary>Where this spawn of a surface station stands: the snapped site itself, or the
         /// nearest level-enough one (<see cref="SurfaceSiteSearch"/>). Measured once per node per
         /// session and reused while the record and the design are unchanged.</summary>
@@ -1942,7 +2053,13 @@ namespace Factions
             Vector3D east, north;
             Func<double, double, double> altitude = AltitudeSampler(planet, surfPoint, out east, out north);
             SurfaceSiteChoice choice = SurfaceSiteSearch.Choose(altitude, FootprintReachM(prefabBox));
+            return StoreSurfaceSite(nodeId, planet, recorded, surfPoint, prefabName, choice, liftAlongUp, east, north);
+        }
 
+        private SurfaceSite StoreSurfaceSite(string nodeId, MyPlanet planet, Vector3D recorded, Vector3D surfPoint,
+                                             string prefabName, SurfaceSiteChoice choice, double liftAlongUp,
+                                             Vector3D east, Vector3D north)
+        {
             var site = new SurfaceSite { Recorded = recorded, Prefab = prefabName, Choice = choice, Position = recorded };
             if (choice.Moved)
             {
@@ -2024,6 +2141,7 @@ namespace Factions
                 if (apply && standing)
                 {
                     _surfaceSites.Remove(node.Id);
+                    _siteReady.Remove(node.Id);
                     ForceRespawn(graph, node.OwnerFactionTag, node.Id);
                     result.Respawned++;
                     line += " -> respawned";

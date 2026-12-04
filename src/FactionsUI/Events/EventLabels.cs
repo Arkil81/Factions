@@ -28,6 +28,7 @@ internal static class EventLabels
             case EventsWorld.EventKind.NodeConquered:
                 return e.ViewerIsActor ? "Station captured" : "! Station lost to attack";
             case EventsWorld.EventKind.NodeLost:
+                if (EventsWorld.LostToAttack(e)) return e.ViewerIsActor ? "! Station lost to attack" : "Enemy station broken";
                 return "! Station abandoned";
             case EventsWorld.EventKind.ConvoyLooted:
                 return e.ViewerIsActor ? "Convoy looted" : "! Convoy plundered";

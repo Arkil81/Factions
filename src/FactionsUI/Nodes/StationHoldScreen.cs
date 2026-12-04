@@ -241,7 +241,7 @@ internal sealed class StationHoldScreen : FactionsWindow
         sb.AppendLine();
         sb.AppendLine(detail.HoldOptIn
             ? "HELD. Factions tops this node up while you are away, priority " + detail.HoldRank + "."
-            : "Not held. Its hold decays and the node is eventually lost to whoever claims it.");
+            : "Not held: holding is turned off for this node. Its hold decays, and at 0% the node is lost to whoever claims it.");
         sb.AppendLine("Each top-up costs " + UiText.Credits(detail.HoldCost) + " from the faction treasury.");
         sb.AppendLine();
         sb.AppendLine("Faction budget per window - what upkeep may spend:");

@@ -1377,6 +1377,7 @@ namespace Factions
                     Utc = h.Utc, FrameMs = h.FrameMs, Cause = TailCause(h), SectionMs = h.SectionMs,
                     ComponentsMs = h.ComponentsMs, TopComponent = h.TopComponent, TopComponentMs = h.TopComponentMs,
                     PluginsMs = h.PluginsMs, TopPlugin = h.TopPlugin, TopPluginMs = h.TopPluginMs,
+                    FactionsSection = h.FactionsSection, FactionsSectionMs = h.FactionsSectionMs,
                     EntityMs = h.EntityMs, TopEntity = h.TopEntity, TopEntityMs = h.TopEntityMs,
                     TopEntityGrid = h.TopEntityGrid == 0 ? "" : GridName(h.TopEntityGrid),
                     ParallelWallMs = h.ParallelWallMs, ScriptMs = h.ScriptMs, TopScriptMs = h.TopScriptMs,
@@ -1387,6 +1388,7 @@ namespace Factions
                     .Tag("topComponent", Safe(h.TopComponent))
                     .Tag("topPlugin", Safe(h.TopPlugin))
                     .Tag("topEntity", Safe(h.TopEntity))
+                    .Tag("factionsSection", Safe(h.FactionsSection))
                     .Field("frameMs", Math.Round(h.FrameMs, 2));
                 for (int i = 0; i < h.SectionMs.Length; i++)
                     p.Field(HitchProbe.SectionNames[i] + "Ms", Math.Round(h.SectionMs[i], 2));
@@ -1395,6 +1397,7 @@ namespace Factions
                  .Field("topComponentMs", Math.Round(h.TopComponentMs, 2))
                  .Field("pluginsMs", Math.Round(h.PluginsMs, 2))
                  .Field("topPluginMs", Math.Round(h.TopPluginMs, 2))
+                 .Field("factionsSectionMs", Math.Round(h.FactionsSectionMs, 2))
                  .Field("entityMs", Math.Round(h.EntityMs, 2))
                  .Field("topEntityMs", Math.Round(h.TopEntityMs, 2))
                  .Field("topEntityGrid", grid ?? "")

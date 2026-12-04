@@ -22,7 +22,10 @@ namespace Factions.Core
         RaidRepelled = 2,
         /// <summary>A node changed hands by force.</summary>
         NodeConquered = 3,
-        /// <summary>A node was lost without a fight — hold decayed to nothing.</summary>
+        /// <summary>A node's hold reached nothing and it went to <c>UNKN</c>. Either nobody kept it
+        /// up, or an attack ground it down: <see cref="FactionEvent.Amount"/> is
+        /// <see cref="FactionEvent.NodeLostToAttack"/> for the second, and
+        /// <see cref="FactionEvent.OtherTag"/> names the attacker when it was a faction.</summary>
         NodeLost = 4,
         /// <summary>A convoy in transit was intercepted and its cargo taken.</summary>
         ConvoyLooted = 5,
@@ -99,6 +102,11 @@ namespace Factions.Core
     /// </summary>
     public struct FactionEvent
     {
+        /// <summary><see cref="Amount"/> of a <see cref="FactionEventKind.NodeLost"/> whose hold an
+        /// attack took to nothing: the node's contest window was still open when it was lost.
+        /// 0 means the hold decayed with nobody attacking. The client mirrors this value.</summary>
+        public const long NodeLostToAttack = 1;
+
         public DateTime Utc;
         public FactionEventKind Kind;
 

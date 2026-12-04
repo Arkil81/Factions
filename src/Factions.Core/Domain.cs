@@ -2424,8 +2424,9 @@ namespace Factions.Core
         /// factions alike (see <see cref="InstallRankFor"/>).</summary>
         public readonly Dictionary<NodeCapabilityKind, int> InstallPriority = new Dictionary<NodeCapabilityKind, int>();
 
-        /// <summary>Nodes this faction has asked to have kept at hold, and the rank they are served
-        /// in — node id → rank, higher first, on the same scale as <see cref="InstallPriority"/>.
+        /// <summary>The rank a player faction's held nodes are served in — node id → rank, higher
+        /// first, on the same scale as <see cref="InstallPriority"/>. A held node with no entry
+        /// ranks 0. Whether a node is held at all is <see cref="PlayerHolds"/>, not membership here.
         ///
         /// <para><b>Player-set and persisted, unlike <see cref="ReinforcePriority"/>.</b> That list
         /// is derived: an NPC's brain rebuilds it every <c>Think()</c>, so it correctly survives
@@ -2437,6 +2438,28 @@ namespace Factions.Core
         /// <para>Empty for an NPC faction and never read for one — the brain's ranking already
         /// covers the whole estate, and a second source would silently compete with it.</para></summary>
         public readonly Dictionary<string, int> ReinforceOptIn = new Dictionary<string, int>();
+
+        /// <summary>Nodes a player faction has told not to be kept at hold. Every other node it owns
+        /// is held: holding is the default, because an owner cannot be expected to remember to
+        /// switch it on, and a node that is not held is lost the first time its hold reaches 0.
+        ///
+        /// <para>Player-set and persisted for the same reason as <see cref="ReinforceOptIn"/>.
+        /// Empty for an NPC faction and never read for one.</para></summary>
+        public readonly HashSet<string> ReinforceOptOut = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>Whether this player faction keeps <paramref name="nodeId"/> at hold: every node
+        /// it has not opted out of. Says nothing about ownership.</summary>
+        public bool PlayerHolds(string nodeId)
+        {
+            return !string.IsNullOrEmpty(nodeId) && !ReinforceOptOut.Contains(nodeId);
+        }
+
+        /// <summary>The rank a held node is served in: its <see cref="ReinforceOptIn"/> entry, or 0.</summary>
+        public int PlayerHoldRank(string nodeId)
+        {
+            int rank;
+            return nodeId != null && ReinforceOptIn.TryGetValue(nodeId, out rank) ? rank : 0;
+        }
 
         /// <summary>Per-faction overrides for the three reinforce spend knobs; null means "use the
         /// world's tuning". Set by a player deciding how much of their own money upkeep may take.
@@ -7792,12 +7815,20 @@ namespace Factions.Core
     }
 
     /// <summary>A node handed to <see cref="NeutralFaction"/> by <c>WorldModel.DecayInfluence</c>
-    /// (hold decayed to 0 with no explicit Withdraw). Core records these so the host can log the
+    /// (hold reached 0 with no explicit Withdraw). Core records these so the host can log the
     /// territory loss and rename the derelict station — the loss itself is otherwise silent.</summary>
     public struct AbandonedNode
     {
         public string NodeId;
         public string PriorOwnerTag;
+
+        /// <summary>The node's contest window was still open: an attack took the hold to 0, not
+        /// neglect.</summary>
+        public bool LostToAttack;
+
+        /// <summary>The faction whose attack last landed, when <see cref="LostToAttack"/>. Null
+        /// for a player's raid, which carries no faction tag.</summary>
+        public string AttackerTag;
     }
 
     /// <summary>One fleet of hulls flown off a node its faction just abandoned — or one group left

@@ -703,6 +703,14 @@ internal sealed class EventsPage
                     ? "We took " + place.Replace("at ", "") + " from " + other + "."
                     : other + " took " + place.Replace("at ", "") + " from us.";
             case EventsWorld.EventKind.NodeLost:
+                if (EventsWorld.LostToAttack(e))
+                {
+                    string attacker = string.IsNullOrEmpty(e.OtherTag) ? "A player raid" : e.OtherTag;
+                    return e.ViewerIsActor
+                        ? attacker + " broke our hold " + place + " by attacking it. The station is derelict now, "
+                          + "and anyone can claim it once the attack is over."
+                        : "Our attacks broke " + e.ActorTag + "'s hold " + place + ". The station is derelict now.";
+                }
                 return "Hold decayed to nothing " + place + ". Nobody attacked it; it was simply "
                        + "not maintained.";
             case EventsWorld.EventKind.ConvoyLooted:

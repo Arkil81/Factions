@@ -226,6 +226,15 @@ namespace Factions.Core.Tests
 
                 var empty = new FactionState { Tag = "NPC" };
                 Assert.Null(FactionStore.ToBrainDoc(empty, graph.OwnedBy("NPC"), FactionStore.DefaultLogCap).ReinforceOptIn);
+                Assert.Null(FactionStore.ToBrainDoc(empty, graph.OwnedBy("NPC"), FactionStore.DefaultLogCap).ReinforceOptOut);
+
+                // The opt-out round-trips too: a node the player turned off stays off after a restart.
+                var off = new FactionState { Tag = "OFF", IsPlayerFaction = true };
+                off.ReinforceOptOut.Add("N130");
+                store.SaveBrain(FactionStore.ToBrainDoc(off, graph.OwnedBy("OFF"), FactionStore.DefaultLogCap));
+                FactionState off2 = FactionStore.ApplyBrainDoc(store.LoadBrain("OFF"), new SpatialGraph());
+                Assert.False(off2.PlayerHolds("N130"));
+                Assert.True(off2.PlayerHolds("N131"));
 
                 // The budget overrides round-trip as NULLABLES: absent has to load as "use the
                 // world's tuning", not as a zero, because zero income + zero floor means uncapped.

@@ -4862,8 +4862,15 @@ namespace Factions.Core
                     }
                     else
                     {
-                        _abandonedNodes.Add(new AbandonedNode { NodeId = n.Id, PriorOwnerTag = n.OwnerFactionTag });
-                        RecordEvent(FactionEventKind.NodeLost, n.OwnerFactionTag, null, n.Id);
+                        bool lostToAttack = UtcNow < n.ContestedUntilUtc;
+                        string attacker = lostToAttack ? n.ContestedByTag : null;
+                        _abandonedNodes.Add(new AbandonedNode
+                        {
+                            NodeId = n.Id, PriorOwnerTag = n.OwnerFactionTag,
+                            LostToAttack = lostToAttack, AttackerTag = attacker,
+                        });
+                        RecordEvent(FactionEventKind.NodeLost, n.OwnerFactionTag, attacker, n.Id,
+                                    lostToAttack ? FactionEvent.NodeLostToAttack : 0);
                         AbandonNode(n, StateOf(states, n.OwnerFactionTag));
                     }
                 }
@@ -4891,12 +4898,12 @@ namespace Factions.Core
             return (UtcNow - n.HoldZeroSinceUtc).TotalSeconds < Tuning.HoldZeroGraceSeconds;
         }
 
-        // A player faction's ranked list is projected from its opt-in by the manager each tick,
-        // so the opt-in itself is read here: a decay pass before the first projection would
-        // otherwise see an empty list and abandon ground the player told us to hold.
+        // A player faction's ranked list is projected by the manager each tick, so the player's
+        // own setting is read here: a decay pass before the first projection would otherwise see
+        // an empty list and abandon ground the player holds.
         private static bool OwnerHolds(FactionState owner, SpatialNode n)
         {
-            if (owner.IsPlayerFaction) return owner.ReinforceOptIn.ContainsKey(n.Id);
+            if (owner.IsPlayerFaction) return owner.PlayerHolds(n.Id);
             if (!FactionLifecycle.IsAutonomyDisabled(owner) && Economy.MintsNothing(n)) return false;
             for (int i = 0; i < owner.ReinforcePriority.Count; i++)
                 if (string.Equals(owner.ReinforcePriority[i].NodeId, n.Id, StringComparison.Ordinal)) return true;

@@ -248,16 +248,36 @@ namespace Factions.Core.Tests
             Assert.True(w.Graph.Nodes["N130"].HoldStrength > 0.3);
         }
 
-        // The negative control, and the reason the opt-in exists: a player faction is not simply
-        // handed NPC upkeep across its whole estate. Ground it did not ask to hold, it does not hold.
+        // Holding is the default: a player who never touched Hold still has the node kept up while
+        // they are away. Players cannot be expected to remember to switch it on.
         [Fact]
-        public void PlayerFaction_DoesNotHoldANodeItDidNotOptIn()
+        public void PlayerFaction_HoldsANodeByDefault()
         {
             WorldModel w = MakeWorld();
             w.SetTreasury("EXP", 1_000_000);
             FactionTuning t = FastFleetTuning();
             AddNode(w, "N130", "EXP", new Vec3(0, 0, 0), hold: 0.3, value: 0.7);
-            FactionState st = PlayerFaction();          // no opt-in
+            ReinforceMissionSupport.Depot(w, "EXP");
+            FactionState st = PlayerFaction();          // never set anything
+
+            var log = new List<string>();
+            new FleetManager().Tick(new[] { st }, w, t, log);
+
+            Assert.Contains("REINFORCE_DISPATCH cost=", string.Join("\n", log));
+        }
+
+        // The negative control: a node the player turned off is not held.
+        [Fact]
+        public void PlayerFaction_DoesNotHoldANodeItTurnedOff()
+        {
+            WorldModel w = MakeWorld();
+            w.SetTreasury("EXP", 1_000_000);
+            FactionTuning t = FastFleetTuning();
+            AddNode(w, "N130", "EXP", new Vec3(0, 0, 0), hold: 0.3, value: 0.7);
+            ReinforceMissionSupport.Depot(w, "EXP");
+            FactionState st = PlayerFaction();
+            st.ReinforceOptIn["N130"] = 5;              // a rank does not override the opt-out
+            st.ReinforceOptOut.Add("N130");
 
             var log = new List<string>();
             new FleetManager().Tick(new[] { st }, w, t, log);
@@ -371,6 +391,46 @@ namespace Factions.Core.Tests
             var backLog = new List<string>();
             new FleetManager().Tick(new[] { st }, w, t, backLog);
             Assert.Contains("REINFORCE_DISPATCH cost=", string.Join("\n", backLog));
+        }
+
+        // Turning a node off outlives losing and retaking it, the same as a rank does.
+        [Fact]
+        public void PlayerFaction_OptOutSurvivesLosingAndRetakingTheNode()
+        {
+            WorldModel w = MakeWorld();
+            w.SetTreasury("EXP", 1_000_000);
+            FactionTuning t = FastFleetTuning();
+            SpatialNode n = AddNode(w, "N130", "EXP", new Vec3(0, 0, 0), hold: 0.3, value: 0.7);
+            ReinforceMissionSupport.Depot(w, "EXP");
+            FactionState st = PlayerFaction();
+            st.ReinforceOptOut.Add("N130");
+
+            n.OwnerFactionTag = "SPRT";
+            new FleetManager().Tick(new[] { st }, w, t, new List<string>());
+            n.OwnerFactionTag = "EXP";
+            var backLog = new List<string>();
+            new FleetManager().Tick(new[] { st }, w, t, backLog);
+
+            Assert.DoesNotContain("REINFORCE_DISPATCH cost=", string.Join("\n", backLog));
+        }
+
+        // Ties at the default rank are served in node-id order, not graph order.
+        [Fact]
+        public void PlayerFaction_ProjectionRanksThenOrdersByNodeId()
+        {
+            WorldModel w = MakeWorld();
+            AddNode(w, "N300", "EXP", new Vec3(0, 0, 0), hold: 0.3, value: 0.7);
+            AddNode(w, "N100", "EXP", new Vec3(10, 0, 0), hold: 0.3, value: 0.7);
+            AddNode(w, "N200", "EXP", new Vec3(20, 0, 0), hold: 0.3, value: 0.7);
+            AddNode(w, "N400", "EXP", new Vec3(30, 0, 0), hold: 0.3, value: 0.7);
+            AddNode(w, "N500", "SPRT", new Vec3(40, 0, 0), hold: 0.3, value: 0.7);
+            FactionState st = PlayerFaction();
+            st.ReinforceOptIn["N300"] = 4;
+            st.ReinforceOptOut.Add("N400");
+
+            FactionLifecycle.ProjectPlayerReinforcePriority(st, w);
+
+            Assert.Equal(new[] { "N300", "N100", "N200" }, st.ReinforcePriority.Select(e => e.NodeId).ToArray());
         }
 
         // ---- FAC-264 slice 2: a faction can set how much of its own money upkeep may take ----

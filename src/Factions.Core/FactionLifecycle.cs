@@ -160,14 +160,14 @@ namespace Factions.Core
         }
 
         /// <summary>Rebuilds <paramref name="s"/>'s derived <see cref="FactionState.ReinforcePriority"/>
-        /// from its persisted <see cref="FactionState.ReinforceOptIn"/>, dropping entries for nodes it
-        /// no longer owns.
+        /// from the nodes it owns: every one it has not opted out of
+        /// (<see cref="FactionState.PlayerHolds"/>), ranked by <see cref="FactionState.PlayerHoldRank"/>,
+        /// ties by node id so the order does not depend on graph enumeration.
         ///
         /// <para>The player-faction counterpart to <c>FactionBrain.ComputeReinforcePriority</c>, and
         /// deliberately the same contract: the manager reads one ranked list and does not care which
-        /// side filled it. An opted-in node the faction has since lost is skipped rather than
-        /// removed — losing a node to a raid and taking it back should not also cost the player the
-        /// instruction to hold it.</para>
+        /// side filled it. An opt-out for a node the faction has since lost stays on file, so taking
+        /// the node back does not undo the instruction.</para>
         ///
         /// <para>No-op for an NPC: its brain owns that list, and a second writer would compete with
         /// it silently.</para></summary>
@@ -175,16 +175,17 @@ namespace Factions.Core
         {
             if (s == null || world == null || !s.IsPlayerFaction) return;
             s.ReinforcePriority.Clear();
-            if (s.ReinforceOptIn.Count == 0) return;
 
-            foreach (KeyValuePair<string, int> kv in s.ReinforceOptIn)
+            foreach (SpatialNode n in world.Graph.OwnedBy(s.Tag))
             {
-                SpatialNode n;
-                if (!world.Graph.Nodes.TryGetValue(kv.Key, out n)) continue;
-                if (n.OwnerFactionTag != s.Tag) continue;
-                s.ReinforcePriority.Add(new ReinforcePriorityEntry { NodeId = kv.Key, Score = kv.Value });
+                if (!s.PlayerHolds(n.Id)) continue;
+                s.ReinforcePriority.Add(new ReinforcePriorityEntry { NodeId = n.Id, Score = s.PlayerHoldRank(n.Id) });
             }
-            s.ReinforcePriority.Sort((a, b) => b.Score.CompareTo(a.Score));
+            s.ReinforcePriority.Sort((a, b) =>
+            {
+                int byScore = b.Score.CompareTo(a.Score);
+                return byScore != 0 ? byScore : string.CompareOrdinal(a.NodeId, b.NodeId);
+            });
         }
 
         /// <summary>Fills <see cref="CampaignObjective.Candidates"/> for every <b>player-issued</b>
