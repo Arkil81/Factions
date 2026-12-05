@@ -99,6 +99,7 @@ namespace Factions.Core.Tests
             string all = string.Join("\n", lines);
             Assert.Contains("[M] opens the map", all);
             Assert.Contains("hold [Alt]", all);
+            Assert.Contains("signal mode", all);
             Assert.Contains("Assets tab", all);
             Assert.Contains("Events tab", all);
             Assert.Contains("Plugins > Factions UI", all);

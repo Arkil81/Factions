@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using Factions.Wire;
 using FactionsUI.Atc;
+using Sandbox.Game;
+using Sandbox.Game.GUI.HudViewers;
 using Sandbox.Graphics;
 using Sandbox.Game.Screens.Helpers;
 using Sandbox.Game.World;
@@ -63,6 +66,8 @@ public class ScannerComponent : MySessionComponentBase
     protected override void UnloadData()
     {
         _contacts.Clear();
+        VanillaMarkerOverride.Begin();
+        VanillaMarkerOverride.Publish();
         _toldUnseated = false;
         Instance = null;
     }
@@ -165,19 +170,35 @@ public class ScannerComponent : MySessionComponentBase
     private const string PhraseSeparator = " \u00B7 ";
 
     /// <summary>
-    /// The server's label with its leading "Station" or "Fleet" dropped: the icon already says which
-    /// of the two a marker is, so the word repeats it. Whatever follows it -- "(free)", a tactic
-    /// phrase -- is kept. Done here rather than in <c>PlayerScanner</c> because the GPS fallback for
-    /// an unlinked player shows that same label as a marker name, and an empty one there is no name.
+    /// The server's label with its leading class word dropped ("Station", "Outpost", "Ore field",
+    /// "Rare ore field", "Ice field", "Fleet"): the icon already says what the marker is, so the word
+    /// repeats it (FAC-599). Whatever follows it -- "(free)", a tactic phrase -- is kept. Done here
+    /// rather than in <c>PlayerScanner</c> because the GPS fallback for an unlinked player shows that
+    /// same label as a marker name, and an empty one there is no name.
     /// </summary>
     private static string WithoutClassWord(byte kind, string label)
     {
-        string word = kind == 0 ? "Station" : kind == 7 ? "Fleet" : null;
+        string word = ClassWord(kind);
         if (word == null || !label.StartsWith(word, StringComparison.Ordinal)) return label;
         string rest = label.Substring(word.Length);
         if (rest.StartsWith(PhraseSeparator, StringComparison.Ordinal))
             rest = rest.Substring(PhraseSeparator.Length);
         return rest.TrimStart();
+    }
+
+    /// <summary>The word <c>PlayerScanner.Classify</c> and <c>TacticHint</c> start a label with.</summary>
+    private static string ClassWord(byte kind)
+    {
+        switch (kind)
+        {
+            case 0: return "Station";
+            case 1: return "Outpost";
+            case 2: return "Ore field";
+            case 3: return "Rare ore field";
+            case 4: return "Ice field";
+            case 7: return "Fleet";
+            default: return null;
+        }
     }
 
     private static string KindName(byte kind)
@@ -206,17 +227,40 @@ public class ScannerComponent : MySessionComponentBase
     /// </summary>
     public void DrawMarkers()
     {
+        // Every contact drawn this frame goes into the set SE's own marker gathering is checked
+        // against next frame, so vanilla drops its marker for the same object (FAC-601). Published
+        // even when nothing draws, which is what hands the HUD back to vanilla.
+        HudOverride covered = VanillaMarkerOverride.Begin();
+        try { DrawAll(covered); }
+        finally { VanillaMarkerOverride.Publish(); }
+    }
+
+    /// <summary>One held contact as this frame sees it, before the relevance filter.</summary>
+    private struct Frame
+    {
+        public string Key;
+        public Contact Contact;
+        public Vector3D World;
+        public double Distance;
+        public float Fade;
+    }
+
+    private readonly List<Frame> _frame = new List<Frame>();
+    private readonly List<HudCandidate> _candidates = new List<HudCandidate>();
+    private bool[] _show = new bool[64];
+
+    /// <summary>
+    /// Which contacts draw is <see cref="HudRelevance"/>'s, under the mode SE's own signal-mode key
+    /// selects (<see cref="CurrentMode"/>). On screen, a drawn contact is a marker. Off screen it
+    /// counts toward one of eight edge arrows (FAC-598). Everything held but not drawn is one number
+    /// on the status line (FAC-599).
+    /// </summary>
+    private void DrawAll(HudOverride covered)
+    {
         if (_contacts.Count == 0) return;
-        if (!Config.Current.Enabled) return;
 
         UplinkComponent uplink = UplinkComponent.Instance;
         if (uplink == null || !uplink.HasFeature(WireFeatures.Scanner)) return;
-
-        // Names are detail, and SE's gesture for detail is holding Alt; without it a marker draws
-        // only its class remainder (a grid: its owner's tag) and distance. The GPS list is read only while Alt is held.
-        List<string> gpsTexts = MyInput.Static != null && MyInput.Static.IsAnyAltKeyPressed()
-            ? HudGpsTexts()
-            : null;
 
         MatrixD view;
         MatrixD projection;
@@ -224,7 +268,9 @@ public class ScannerComponent : MySessionComponentBase
         if (!Projection.TryGetCamera(out view, out projection, out cameraPos)) return;
 
         double now = NowSeconds();
-        double maxRangeM = _largeRangeKm * 1000.0;
+        HudMode mode = CurrentMode();
+        bool alt = MyInput.Static != null && MyInput.Static.IsAnyAltKeyPressed();
+        RefreshPins(now);
 
         // One square icon size in MyGuiManager's normalized space. Deriving it from a pixel square
         // is what keeps the icon square on any aspect ratio, and keeps it in the SAME space the
@@ -233,111 +279,299 @@ public class ScannerComponent : MySessionComponentBase
         Vector2 iconSize = MyGuiManager.GetNormalizedSizeFromScreenSize(new Vector2(iconPixels, iconPixels));
 
         bool diagnose = Config.Current.DebugLogging && now >= _nextDiagnosticAt;
-        var drawn = new Dictionary<byte, int>();
-        var skippedFade = new Dictionary<byte, int>();
-        var skippedAlpha = new Dictionary<byte, int>();
 
+        // Pass 1: every held contact, whatever the mode, so fades still expire while the HUD is off.
+        _frame.Clear();
+        _candidates.Clear();
         List<string> expired = null;
+        double farthest = 0.0;
         foreach (KeyValuePair<string, Contact> pair in _contacts)
         {
             Contact c = pair.Value;
-
             float fade = c.FadeAlpha(now, FadeInSeconds, FadeOutSeconds);
             if (fade <= 0f)
             {
                 if (expired == null) expired = new List<string>();
                 expired.Add(pair.Key);
-                if (diagnose) Bump(skippedFade, c.Kind);
                 continue;
             }
-
             Vector3D world = c.WorldPosition();
             double distance = Vector3D.Distance(cameraPos, world);
-            float alpha = fade * RangeAlpha(distance, maxRangeM);
-            if (alpha <= 0.01f)
+            farthest = Math.Max(farthest, distance);
+            bool speaking;
+            _frame.Add(new Frame { Key = pair.Key, Contact = c, World = world, Distance = distance, Fade = fade });
+            _candidates.Add(new HudCandidate
             {
-                if (diagnose) Bump(skippedAlpha, c.Kind);
-                continue;
-            }
+                Kind = c.Kind,
+                Relation = c.Relation,
+                DistanceM = distance,
+                Pinned = HudOverride.IsPlace(c.Kind) && IsPinned(world),
+                Speaking = pair.Key.StartsWith(NodeKeyPrefix, StringComparison.Ordinal)
+                           && AtcComponent.TrySpeaking(pair.Key.Substring(NodeKeyPrefix.Length), out speaking),
+            });
+        }
+        if (expired != null)
+            foreach (string key in expired) _contacts.Remove(key);
 
-            if (diagnose) Bump(drawn, c.Kind);
+        if (_show.Length < _frame.Count) _show = new bool[Math.Max(_frame.Count, _show.Length * 2)];
+        int hidden = HudRelevance.Select(_candidates, mode, Config.Current.ScannerBudget, _show);
+
+        // Falloff over what the sensor actually holds rather than the one-antenna reference, so the
+        // range extra antennas buy still grades from near to far instead of drawing at the floor.
+        double rangeM = Math.Max(_largeRangeKm * 1000.0, farthest);
+        Vector3D ownVelocity = OwnVelocity();
+        ClearSectors();
+
+        int drawn = 0;
+        for (int i = 0; i < _frame.Count; i++)
+        {
+            if (!_show[i]) continue;
+            Frame f = _frame[i];
+            Contact c = f.Contact;
+            float alpha = f.Fade * RangeAlpha(f.Distance, rangeM);
+            if (alpha <= 0.01f) continue;
+            drawn++;
+            covered.Add(f.World.X, f.World.Y, f.World.Z, c.EntityId, c.Kind, c.Relation);
+            c.UpdateClosing(f.World, cameraPos, ownVelocity);
+
             Vector2 normalized;
             bool behind;
-            if (Projection.Project(world, ref view, ref projection, out normalized, out behind)
-                && !behind && !IsOffScreen(normalized))
+            bool projected = Projection.Project(f.World, ref view, ref projection, out normalized, out behind);
+            if (projected && !behind && !IsOffScreen(normalized))
             {
                 _placed.Add(new Placed
                 {
-                    Key = pair.Key, Contact = c, World = world, Distance = distance, Alpha = alpha,
+                    Key = f.Key, Contact = c, World = f.World, Distance = f.Distance, Alpha = alpha,
                     Normalized = normalized,
                 });
                 continue;
             }
-            DrawContact(pair.Key, c, world, distance, alpha, ref view, ref projection, iconSize, now, gpsTexts);
+            if (projected) AddToSector(normalized, behind, c, f.Distance, alpha);
         }
-        DrawPlaced(cameraPos, ref view, ref projection, iconSize, now, gpsTexts);
+        DrawPlaced(cameraPos, ref view, ref projection, iconSize, now, alt);
+        DrawSectors(iconSize, now);
+        DrawStatusLine(mode, hidden, _frame.Count);
 
         if (diagnose)
         {
             _nextDiagnosticAt = now + 10.0;
-            Plugin.Log("SCANNER_DRAW held=" + _contacts.Count
-                       + " drawn=" + Histogram(drawn)
-                       + " fadedOut=" + Histogram(skippedFade)
-                       + " tooFaint=" + Histogram(skippedAlpha));
+            Plugin.Log("SCANNER_DRAW mode=" + mode + " held=" + _frame.Count + " drawn=" + drawn + " hidden=" + hidden
+                       + " vanillaDropped=grids:" + Interlocked.Read(ref VanillaMarkerOverride.SuppressedGrids)
+                       + ",proxies:" + Interlocked.Read(ref VanillaMarkerOverride.SuppressedProxies)
+                       + ",gps:" + Interlocked.Read(ref VanillaMarkerOverride.SuppressedGps));
         }
-
-        if (expired != null)
-            foreach (string key in expired) _contacts.Remove(key);
     }
 
-    private void DrawContact(
-        string key, Contact c, Vector3D world, double distance, float alpha,
-        ref MatrixD view, ref MatrixD projection, Vector2 iconSize, double now, List<string> gpsTexts)
+    /// <summary>The scanner's mode: SE's own signal mode (the H key cycles it) unless the scanner is
+    /// switched off in settings (FAC-603). SE's FullDisplay is All; its Off is Off; Default and
+    /// NoNames are Threat.</summary>
+    internal static HudMode CurrentMode()
     {
-        Vector2 normalized;
-        bool behind;
-        if (!Projection.Project(world, ref view, ref projection, out normalized, out behind)) return;
+        if (!Config.Current.Enabled) return HudMode.Off;
+        return HudRelevance.FromSignalMode((int)MyHudMarkerRender.SignalDisplayMode);
+    }
 
-        Color colour = Palette.RelationColour(c.Relation);
-        colour.A = (byte)(alpha * 255f);
-
-        bool offScreen = behind || IsOffScreen(normalized);
-
-        float rotation = 0f;
-        if (offScreen)
+    /// <summary>The seated ship's velocity, or zero on foot.</summary>
+    private static Vector3D OwnVelocity()
+    {
+        try
         {
-            Vector2 dir = normalized - new Vector2(0.5f, 0.5f);
-            // Behind the camera the projection mirrors, so the raw direction points the wrong way.
-            if (behind) dir = -dir;
-            if (dir.LengthSquared() < 1e-8f) dir = new Vector2(1f, 0f);
-            dir.Normalize();
+            var entity = MySession.Static?.ControlledEntity?.Entity;
+            var physics = entity?.GetTopMostParent()?.Physics;
+            return physics != null ? (Vector3D)physics.LinearVelocity : Vector3D.Zero;
+        }
+        catch { return Vector3D.Zero; }
+    }
 
+    // ---- Pins: a plain GPS at a place keeps it on the HUD (FAC-600) ----------------------------
+
+    private readonly List<Vector3D> _pins = new List<Vector3D>();
+    private double _pinsReadAt;
+    private const double PinRefreshSeconds = 1.0;
+
+    /// <summary>Positions of the player's plain on-HUD GPSes, re-read once a second. Contract and
+    /// objective GPSes do not pin: they keep their own marker (FAC-601), so pinning would draw the
+    /// place twice.</summary>
+    private void RefreshPins(double now)
+    {
+        if (now < _pinsReadAt) return;
+        _pinsReadAt = now + PinRefreshSeconds;
+        _pins.Clear();
+        if (MySession.Static == null || MySession.Static.Gpss == null) return;
+        long identityId = MySession.Static.LocalPlayerId;
+        if (identityId == 0L) return;
+        _gpsList.Clear();
+        MySession.Static.Gpss.GetGpsList(identityId, _gpsList);
+        foreach (IMyGps gps in _gpsList)
+        {
+            if (gps == null || !gps.ShowOnHud) continue;
+            if (!Patches.VanillaMarkerRelation.MayOverrideGps(gps as MyGps)) continue;
+            _pins.Add(gps.Coords);
+        }
+    }
+
+    private bool IsPinned(Vector3D world)
+    {
+        double tolerance2 = HudOverride.PlaceToleranceM * HudOverride.PlaceToleranceM;
+        for (int i = 0; i < _pins.Count; i++)
+            if (Vector3D.DistanceSquared(_pins[i], world) <= tolerance2) return true;
+        return false;
+    }
+
+    // ---- Edge arrows: off-screen contacts by direction (FAC-598) -------------------------------
+
+    private struct Sector
+    {
+        public int Count;
+        public byte Relation;
+        public double Nearest;
+        public float Alpha;
+        public bool Closing;
+    }
+
+    private readonly Sector[] _sectors = new Sector[HudRelevance.Sectors];
+
+    private void ClearSectors()
+    {
+        for (int s = 0; s < _sectors.Length; s++) _sectors[s] = default(Sector);
+    }
+
+    private void AddToSector(Vector2 normalized, bool behind, Contact c, double distance, float alpha)
+    {
+        Vector2 dir = normalized - new Vector2(0.5f, 0.5f);
+        // Behind the camera the projection mirrors, so the raw direction points the wrong way.
+        if (behind) dir = -dir;
+        if (dir.LengthSquared() < 1e-8f) dir = new Vector2(0f, 1f);
+        int s = HudRelevance.Sector(dir.X, dir.Y);
+        Sector sector = _sectors[s];
+        if (sector.Count == 0 || Severity(c.Relation) > Severity(sector.Relation)) sector.Relation = c.Relation;
+        sector.Nearest = sector.Count == 0 ? distance : Math.Min(sector.Nearest, distance);
+        sector.Alpha = Math.Max(sector.Alpha, alpha);
+        sector.Closing |= c.Closing;
+        sector.Count++;
+        _sectors[s] = sector;
+    }
+
+    /// <summary>Which relation an arrow takes when its sector holds several: the most dangerous.</summary>
+    private static int Severity(byte relation)
+    {
+        switch (relation)
+        {
+            case 3: return 4;   // Enemy
+            case 0: return 3;   // Unknown
+            case 2: return 2;   // Neutral
+            case 4: return 1;   // Friendly
+            default: return 0;  // Own
+        }
+    }
+
+    /// <summary>One arrow per sector that holds anything, at the inset box in the sector's direction,
+    /// tinted by its most dangerous contact, with a count when there is more than one and the
+    /// nearest distance. A sector holding a closing contact pulses.</summary>
+    private void DrawSectors(Vector2 iconSize, double now)
+    {
+        float pulse = (float)(0.5 + 0.5 * Math.Sin(now * ClosingPulseHz * 2.0 * Math.PI));
+        for (int s = 0; s < _sectors.Length; s++)
+        {
+            Sector sector = _sectors[s];
+            if (sector.Count == 0) continue;
+            double dx, dy;
+            HudRelevance.SectorDirection(s, out dx, out dy);
+            var dir = new Vector2((float)dx, (float)dy);
             // Clamp into the margin box rather than onto a circle: a circle in normalized space is
             // an ellipse on a wide screen, which bunches indicators at the left and right edges.
             float scale = Math.Min(
                 (0.5f - EdgeMargin) / Math.Max(Math.Abs(dir.X), 1e-6f),
                 (0.5f - EdgeMargin) / Math.Max(Math.Abs(dir.Y), 1e-6f));
-            normalized = new Vector2(0.5f, 0.5f) + dir * scale;
-            rotation = (float)Math.Atan2(dir.Y, dir.X);
+            Vector2 at = new Vector2(0.5f, 0.5f) + dir * scale;
+            float alpha = sector.Closing ? sector.Alpha * (0.55f + 0.45f * pulse) : sector.Alpha;
+            Color colour = Palette.RelationColour(sector.Relation);
+            colour.A = (byte)(alpha * 255f);
+            MyGuiManager.DrawSpriteBatch(OffScreenTexture, at, iconSize * SectorArrowScale, colour,
+                MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
+                useFullClientArea: true, waitTillLoaded: false, maskTexture: null,
+                rotation: (float)Math.Atan2(dir.Y, dir.X), rotSpeed: 0f, ignoreBounds: true);
+
+            string text = sector.Count > 1
+                ? sector.Count + "  " + FormatDistance(sector.Nearest)
+                : FormatDistance(sector.Nearest);
+            // Toward the screen centre from the arrow, so the text never runs off the edge.
+            Vector2 textAt = at - dir * iconSize.Y * 1.4f;
+            MyGuiManager.DrawString("Blue", text, textAt, LabelScale, new Color(colour, alpha),
+                MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
+                useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
         }
+    }
+
+    // ---- Status line: the mode, and what it is not showing (FAC-599, FAC-603) -------------------
+
+    private static readonly Vector2 StatusAnchor = new Vector2(0.220f, 0.940f);
+    private const float StatusScale = 0.6f;
+    private string _signalKey;
+    private double _signalKeyReadAt;
+
+    private void DrawStatusLine(HudMode mode, int hidden, int held)
+    {
+        if (mode == HudMode.Off || held == 0) return;
+        string text = mode == HudMode.All
+            ? "Scanner: all contacts"
+            : hidden > 0 ? "Scanner: threats only" + PhraseSeparator + hidden + " not shown" : "Scanner: threats only";
+        string key = SignalKeyName();
+        if (key.Length > 0) text += PhraseSeparator + key + " changes";
+        MyGuiManager.DrawString("Blue", text, StatusAnchor, StatusScale, Palette.HudDetail,
+            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_BOTTOM,
+            useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+    }
+
+    /// <summary>The key bound to SE's signal-mode toggle, or empty; re-read every few seconds so a
+    /// rebind shows without a restart.</summary>
+    private string SignalKeyName()
+    {
+        double now = NowSeconds();
+        if (_signalKey != null && now < _signalKeyReadAt) return _signalKey;
+        _signalKeyReadAt = now + 5.0;
+        try
+        {
+            MyControl control = MyInput.Static?.GetGameControl(MyControlsSpace.TOGGLE_SIGNALS);
+            string name = control?.GetControlButtonName(MyGuiInputDeviceEnum.Keyboard);
+            _signalKey = string.IsNullOrWhiteSpace(name) ? "" : name.Trim();
+        }
+        catch { _signalKey = ""; }
+        return _signalKey;
+    }
+
+    // ---- On-screen markers ---------------------------------------------------------------------
+
+    private const float SectorArrowScale = 1.25f;
+    private const double ClosingPulseHz = 2.0;
+    private const float ClosingCueScale = 0.6f;
+
+    /// <summary>How far from screen centre, in normalized units, a marker gets its detail without
+    /// Alt: SE's own name-fade radius (<c>MyHudMarkerRender</c>, gone by 0.15).</summary>
+    private const float FocusRadius = 0.15f;
+
+    private void DrawContact(Placed p, Vector2 iconSize, double now, bool detail, List<string> gpsTexts)
+    {
+        Contact c = p.Contact;
+        Vector2 normalized = p.Normalized;
+        float alpha = p.Alpha;
+        Color colour = Palette.RelationColour(c.Relation);
+        colour.A = (byte)(alpha * 255f);
 
         // Icon and label are both placed in MyGuiManager's normalized space, from the same anchor
         // and with the same useFullClientArea. Positioning the icon in raw screen pixels while the
         // label went through DrawString's normalized space put them in two different coordinate
         // systems, so they drifted apart by an amount that varied with screen position.
-        string texture = offScreen ? OffScreenTexture : ContactTexture(c);
-        MyGuiManager.DrawSpriteBatch(texture, normalized, iconSize, colour,
+        MyGuiManager.DrawSpriteBatch(ContactTexture(c), normalized, iconSize, colour,
             MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
             useFullClientArea: true, waitTillLoaded: false, maskTexture: null,
-            rotation: rotation, rotSpeed: 0f, ignoreBounds: true);
+            rotation: 0f, rotSpeed: 0f, ignoreBounds: true);
 
-        // Off-screen contacts get neither marks nor a label: the indicator says only "that way",
-        // and a stack of either along the screen edge is unreadable at any realistic contact count.
-        if (offScreen) return;
+        if (c.Closing) DrawClosingCue(normalized, iconSize, colour, now);
 
         bool hostileLine;
-        if (key.StartsWith(NodeKeyPrefix, StringComparison.Ordinal)
-            && AtcComponent.TrySpeaking(key.Substring(NodeKeyPrefix.Length), out hostileLine))
+        if (p.Key.StartsWith(NodeKeyPrefix, StringComparison.Ordinal)
+            && AtcComponent.TrySpeaking(p.Key.Substring(NodeKeyPrefix.Length), out hostileLine))
             DrawSpeakerRing(normalized, iconSize, alpha, hostileLine, now);
 
         // Strength, between the marker and its label. The map puts the marks directly above the
@@ -348,12 +582,10 @@ public class ScannerComponent : MySessionComponentBase
         // text. Sizing and spacing come from FleetIcons so the two surfaces cannot drift apart.
         int markCount = DrawEchelon(c, normalized, iconSize, colour);
 
-        if (string.IsNullOrEmpty(c.Label)) return;
-
-        string text = LabelText(c, gpsTexts);
+        string text = LabelText(c, detail, gpsTexts);
         var labelColour = new Color(colour, alpha);
         MyGuiManager.DrawString("Blue",
-            text.Length > 0 ? text + "  " + FormatDistance(distance) : FormatDistance(distance),
+            text.Length > 0 ? text + "  " + FormatDistance(p.Distance) : FormatDistance(p.Distance),
             new Vector2(normalized.X,
                         normalized.Y - iconSize.Y * FleetIcons.EchelonBandFraction(markCount) - LabelGap),
             LabelScale, labelColour,
@@ -361,20 +593,36 @@ public class ScannerComponent : MySessionComponentBase
             useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
     }
 
-    /// <summary>A marker's text before its distance. A grid's label is a sentence (owner, class,
-    /// blocks, armament); without Alt the marker keeps only the owner's tag, as a fleet keeps only
-    /// its phrase. With Alt the name goes in front.</summary>
-    private static string LabelText(Contact c, List<string> gpsTexts)
+    /// <summary>A hostile or unidentified contact closing on the player (FAC-604): a pulsing alert
+    /// mark at the icon's upper right.</summary>
+    private static void DrawClosingCue(Vector2 centre, Vector2 iconSize, Color colour, double now)
+    {
+        float crest = (float)(0.5 + 0.5 * Math.Sin(now * ClosingPulseHz * 2.0 * Math.PI));
+        Color pulse = colour;
+        pulse.A = (byte)(colour.A * (0.45f + 0.55f * crest));
+        Vector2 size = iconSize * ClosingCueScale;
+        MyGuiManager.DrawSpriteBatch(ClosingTexture, centre + new Vector2(iconSize.X * 0.75f, -iconSize.Y * 0.75f), size, pulse,
+            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
+            useFullClientArea: true, waitTillLoaded: false, maskTexture: null,
+            rotation: 0f, rotSpeed: 0f, ignoreBounds: true);
+    }
+
+    /// <summary>A marker's text before its distance. Without detail a marker keeps only what the
+    /// icon cannot say: a grid its owner's tag, a fleet its phrase, a place "(free)". With detail
+    /// (the marker under the crosshair, FAC-602) the name goes in front, and the owner's tag and a
+    /// grid's whole sentence are added.</summary>
+    private static string LabelText(Contact c, bool detail, List<string> gpsTexts)
     {
         if (string.IsNullOrEmpty(c.Label)) return "";
-        string text = c.Kind == FactionsWire.ContactKindGrid && gpsTexts == null
+        string text = c.Kind == FactionsWire.ContactKindGrid && !detail
             ? ScannerNames.GridOwnerTag(c.Label)
             : WithoutClassWord(c.Kind, c.Label);
+        if (!detail) return text;
         if (gpsTexts != null && ShowName(c.DisplayName, gpsTexts))
             text = text.Length > 0 ? c.DisplayName + PhraseSeparator + text : c.DisplayName;
-        // With Alt, whose it is in words as well as in colour (FAC-575, audit HUD-8). A grid's label
-        // already names its owner; the server sends no tag for one, nor below the identity tier.
-        if (gpsTexts != null && !string.IsNullOrEmpty(c.OwnerTag))
+        // Whose it is in words as well as in colour (FAC-575, audit HUD-8). A grid's label already
+        // names its owner; the server sends no tag for one, nor below the identity tier.
+        if (!string.IsNullOrEmpty(c.OwnerTag))
             text = text.Length > 0 ? text + " [" + c.OwnerTag + "]" : "[" + c.OwnerTag + "]";
         return text;
     }
@@ -398,6 +646,8 @@ public class ScannerComponent : MySessionComponentBase
 
     private readonly List<Placed> _placed = new List<Placed>();
     private readonly List<Placed> _bundle = new List<Placed>();
+    private double[] _xyz = new double[3 * 64];
+    private bool[] _clusters = new bool[64];
 
     /// <summary>Contacts within SE's cluster angle of each other draw as one bundle.</summary>
     private const float BundleIconScale = 0.75f;      // SE draws a group's icons at 0.75
@@ -407,17 +657,19 @@ public class ScannerComponent : MySessionComponentBase
     /// <summary>
     /// Draws this frame's on-screen contacts, bundling the ones close together the way SE's HUD
     /// bundles its own markers (<see cref="HudClusters"/>): a single contact draws as before; a
-    /// bundle draws as up to four small icons in a square, with its count and its nearest
-    /// distance. Holding Alt opens a bundle into a list, one row per contact with the text and
-    /// distance that contact would show on its own. SE opens a group when the crosshair is on it;
-    /// here Alt does, the gesture that already means "more detail" on this HUD.
+    /// bundle draws as up to four small icons in a square, with its count and its nearest distance.
+    ///
+    /// <para>Detail goes to one marker only, the one nearest the crosshair (FAC-602): within
+    /// <see cref="FocusRadius"/> of the centre it shows its name, owner and sentence, as SE shows a
+    /// name it is looking at. Holding Alt takes the nearest marker at any distance from the centre,
+    /// and opens it into a list if it is a bundle, one row per contact.</para>
     ///
     /// <para>Hostile contacts sort first, then nearer ones, so a bundle's seed and its first icons
     /// are the ones that matter most. A station whose traffic control is speaking is never
     /// bundled: its ring is drawn on its own icon.</para>
     /// </summary>
     private void DrawPlaced(Vector3D cameraPos, ref MatrixD view, ref MatrixD projection, Vector2 iconSize,
-                            double now, List<string> gpsTexts)
+                            double now, bool alt)
     {
         if (_placed.Count == 0) return;
         _placed.Sort((a, b) =>
@@ -427,51 +679,71 @@ public class ScannerComponent : MySessionComponentBase
             return a.Distance.CompareTo(b.Distance);
         });
         int n = _placed.Count;
-        var xyz = new double[3 * n];
-        var clusters = new bool[n];
+        if (_clusters.Length < n)
+        {
+            _clusters = new bool[Math.Max(n, _clusters.Length * 2)];
+            _xyz = new double[3 * _clusters.Length];
+        }
         for (int i = 0; i < n; i++)
         {
             Placed p = _placed[i];
-            xyz[3 * i] = p.World.X; xyz[3 * i + 1] = p.World.Y; xyz[3 * i + 2] = p.World.Z;
+            _xyz[3 * i] = p.World.X; _xyz[3 * i + 1] = p.World.Y; _xyz[3 * i + 2] = p.World.Z;
             bool speaking;
-            clusters[i] = !(p.Key.StartsWith(NodeKeyPrefix, StringComparison.Ordinal)
-                            && AtcComponent.TrySpeaking(p.Key.Substring(NodeKeyPrefix.Length), out speaking));
+            _clusters[i] = !(p.Key.StartsWith(NodeKeyPrefix, StringComparison.Ordinal)
+                             && AtcComponent.TrySpeaking(p.Key.Substring(NodeKeyPrefix.Length), out speaking));
         }
-        int[] seedOf = HudClusters.Seeds(xyz, clusters, cameraPos.X, cameraPos.Y, cameraPos.Z,
+        int[] seedOf = HudClusters.Seeds(_xyz, _clusters, n, cameraPos.X, cameraPos.Y, cameraPos.Z,
                                          HudClusters.ClusterAngleDeg);
+
+        // The focused group: its anchor nearest the screen centre, within the radius unless Alt.
+        int focus = -1;
+        float focusDistance = alt ? float.MaxValue : FocusRadius;
+        for (int i = 0; i < n; i++)
+        {
+            if (seedOf[i] != i) continue;
+            Vector2 anchor = Vector2.Zero;
+            int members = 0;
+            for (int j = i; j < n; j++)
+                if (seedOf[j] == i) { anchor += _placed[j].Normalized; members++; }
+            anchor /= members;
+            float d = (anchor - new Vector2(0.5f, 0.5f)).Length();
+            if (d <= focusDistance) { focus = i; focusDistance = d; }
+        }
+        List<string> gpsTexts = focus >= 0 ? HudGpsTexts() : null;
+
         for (int i = 0; i < n; i++)
         {
             if (seedOf[i] != i) continue;
             _bundle.Clear();
             for (int j = i; j < n; j++) if (seedOf[j] == i) _bundle.Add(_placed[j]);
-            if (_bundle.Count == 1)
-            {
-                Placed p = _bundle[0];
-                DrawContact(p.Key, p.Contact, p.World, p.Distance, p.Alpha, ref view, ref projection,
-                            iconSize, now, gpsTexts);
-            }
-            else DrawBundle(_bundle, iconSize, gpsTexts);
+            bool focused = i == focus;
+            if (_bundle.Count == 1) DrawContact(_bundle[0], iconSize, now, focused, gpsTexts);
+            else DrawBundle(_bundle, iconSize, now, focused && alt ? gpsTexts : null);
         }
         _placed.Clear();
         _bundle.Clear();
     }
 
-    private void DrawBundle(List<Placed> members, Vector2 iconSize, List<string> gpsTexts)
+    /// <summary>A bundle: up to four small icons and its count, or with <paramref name="listTexts"/>
+    /// (the focused bundle under Alt) a list, one row per contact.</summary>
+    private void DrawBundle(List<Placed> members, Vector2 iconSize, double now, List<string> listTexts)
     {
         Vector2 anchor = Vector2.Zero;
         float alpha = 0f;
         double nearest = double.MaxValue;
+        bool closing = false;
         for (int i = 0; i < members.Count; i++)
         {
             anchor += members[i].Normalized;
             alpha = Math.Max(alpha, members[i].Alpha);
             nearest = Math.Min(nearest, members[i].Distance);
+            closing |= members[i].Contact.Closing;
         }
         anchor /= members.Count;
         Vector2 mini = iconSize * BundleIconScale;
         Color lead = Palette.RelationColour(members[0].Contact.Relation);
 
-        if (gpsTexts == null)
+        if (listTexts == null)
         {
             int icons = Math.Min(BundleGlyphIcons, members.Count);
             for (int k = 0; k < icons; k++)
@@ -479,6 +751,12 @@ public class ScannerComponent : MySessionComponentBase
                 // Two by two, filled left to right and top to bottom; three leaves the corner empty.
                 var offset = new Vector2((k % 2 == 0 ? -0.5f : 0.5f) * mini.X, (k < 2 ? -0.5f : 0.5f) * mini.Y);
                 DrawMini(members[k], anchor + offset, mini);
+            }
+            if (closing)
+            {
+                Color cue = lead;
+                cue.A = (byte)(alpha * 255f);
+                DrawClosingCue(anchor, iconSize, cue, now);
             }
             MyGuiManager.DrawString("Blue",
                 members.Count + " contacts  " + FormatDistance(nearest),
@@ -489,7 +767,7 @@ public class ScannerComponent : MySessionComponentBase
             return;
         }
 
-        // Alt: a list, one row per contact, below and to the right of the bundle's point.
+        // A list, one row per contact, below and to the right of the bundle's point.
         float row = Math.Max(mini.Y, MyGuiManager.MeasureString("Blue", "Xg", LabelScale).Y) * 1.1f;
         int rows = members.Count > BundleListRows ? BundleListRows - 1 : members.Count;
         float y = anchor.Y;
@@ -497,7 +775,7 @@ public class ScannerComponent : MySessionComponentBase
         {
             Placed m = members[k];
             DrawMini(m, new Vector2(anchor.X, y), mini);
-            string text = LabelText(m.Contact, gpsTexts);
+            string text = LabelText(m.Contact, true, listTexts);
             MyGuiManager.DrawString("Blue",
                 text.Length > 0 ? text + "  " + FormatDistance(m.Distance) : FormatDistance(m.Distance),
                 new Vector2(anchor.X + mini.X, y),
@@ -525,8 +803,9 @@ public class ScannerComponent : MySessionComponentBase
     }
 
     /// <summary>The text SE's HUD writes beside each of the local player's GPSes that is shown on
-    /// the HUD. Refilled per frame, and only while Alt is held; the list is the player's own and
-    /// a few dozen entries at most.</summary>
+    /// the HUD. Read only when a marker is focused; the list is the player's own and a few dozen
+    /// entries at most. A GPS whose marker a contact replaces is left out: SE is not drawing its
+    /// name, so it cannot stand in for the contact's.</summary>
     private List<string> HudGpsTexts()
     {
         _gpsTexts.Clear();
@@ -536,10 +815,13 @@ public class ScannerComponent : MySessionComponentBase
 
         _gpsList.Clear();
         MySession.Static.Gpss.GetGpsList(identityId, _gpsList);
+        HudOverride covered = VanillaMarkerOverride.Live();
         foreach (IMyGps gps in _gpsList)
         {
             if (gps == null || !gps.ShowOnHud) continue;
             var full = gps as MyGps;
+            if (covered != null && Patches.VanillaMarkerRelation.MayOverrideGps(full)
+                && covered.CoversPoint(gps.Coords.X, gps.Coords.Y, gps.Coords.Z, null)) continue;
             _gpsTexts.Add(ScannerNames.HudText(gps.Name, full != null ? full.DisplayName : null));
         }
         return _gpsTexts;
@@ -554,7 +836,6 @@ public class ScannerComponent : MySessionComponentBase
             if (ScannerNames.GpsShowsName(gpsTexts[i], name)) return false;
         return true;
     }
-
     /// <summary>
     /// How many hulls the convoy is, as marks above its marker, in the marker's own colour.
     /// Returns how many were drawn, which is what the label needs in order to clear them.
@@ -590,24 +871,6 @@ public class ScannerComponent : MySessionComponentBase
                 rotation: 0f, rotSpeed: 0f, ignoreBounds: true);
         }
         return mark.Count;
-    }
-
-    private static void Bump(Dictionary<byte, int> into, byte kind)
-    {
-        int n;
-        into.TryGetValue(kind, out n);
-        into[kind] = n + 1;
-    }
-
-    private static string Histogram(Dictionary<byte, int> counts)
-    {
-        var sb = new System.Text.StringBuilder();
-        foreach (KeyValuePair<byte, int> pair in counts)
-        {
-            if (sb.Length > 0) sb.Append(',');
-            sb.Append(KindName(pair.Key)).Append('=').Append(pair.Value);
-        }
-        return sb.Length > 0 ? sb.ToString() : "(none)";
     }
 
     /// <summary>Full strength up close, <see cref="MinRangeAlpha"/> at the edge of the sphere.</summary>
@@ -672,6 +935,9 @@ public class ScannerComponent : MySessionComponentBase
     /// Stock SE, so it cannot fail for the same reason the art did.</summary>
     private const string FleetFallbackTexture = "Textures\\HUD\\marker_alert.dds";
 
+    /// <summary>The closing cue (FAC-604): SE's alert mark, small, beside the contact's own icon.</summary>
+    private const string ClosingTexture = "Textures\\HUD\\marker_alert.dds";
+
     /// <summary>
     /// The marker for one contact. A node is named by its <c>ScannerContactKind</c>; a convoy is
     /// named by its <b>mission</b>, out of the same <see cref="FleetIcons"/> table the map marker
@@ -735,6 +1001,14 @@ public class ScannerComponent : MySessionComponentBase
         /// <summary>Non-zero once the server says the contact left the sphere; it keeps drawing
         /// until the fade-out completes.</summary>
         public double LostAt;
+
+        /// <summary>A hostile or unidentified ship or grid whose range to the player is falling
+        /// (FAC-604). Hysteresis between <see cref="ClosingOnMps"/> and <see cref="ClosingOffMps"/>
+        /// keeps the cue from flickering on a contact that holds its range.</summary>
+        public bool Closing;
+
+        private const double ClosingOnMps = 15.0;
+        private const double ClosingOffMps = 5.0;
 
         private bool _moving;
         /// <summary>Whether the destination was offered. Without it the contact coasts on its
@@ -809,6 +1083,29 @@ public class ScannerComponent : MySessionComponentBase
                 NowSeconds() - _sampledAtSeconds,
                 out x, out y, out z);
             return new Vector3D(x, y, z);
+        }
+
+        /// <summary>Re-evaluates <see cref="Closing"/> from the contact's velocity (the streamed grid's
+        /// own when there is one, else the server's last sample) against the player's.</summary>
+        public void UpdateClosing(Vector3D world, Vector3D own, Vector3D ownVelocity)
+        {
+            if (HudOverride.IsPlace(Kind) || (Relation != 3 && Relation != (byte)WireRelation.Unknown))
+            {
+                Closing = false;
+                return;
+            }
+            Vector3D velocity = _moving ? _velocityMPerSec : Vector3D.Zero;
+            if (EntityId != 0)
+            {
+                IMyEntity entity;
+                if (MyAPIGateway.Entities.TryGetEntityById(EntityId, out entity) && entity?.Physics != null)
+                    velocity = entity.Physics.LinearVelocity;
+            }
+            Vector3D toward = world - own;
+            double range = toward.Length();
+            if (range < 1.0) { Closing = false; return; }
+            double rate = -Vector3D.Dot(velocity - ownVelocity, toward / range);
+            Closing = Closing ? rate > ClosingOffMps : rate > ClosingOnMps;
         }
 
         public float FadeAlpha(double now, double fadeIn, double fadeOut)

@@ -28,7 +28,7 @@ internal static class FirstContactText
         else
             lines.Add("Factions UI linked.");
         if (scanner)
-            lines.Add("In a ship's seat, hold [Alt] for scanner contact details.");
+            lines.Add("In a ship's seat the scanner shows threats; SE's signal mode on Full display shows every contact. Look at one, or hold [Alt], for details.");
         if (assets && events)
             lines.Add("Terminal (K): Assets tab for your faction, Events tab for what happened.");
         else if (assets)

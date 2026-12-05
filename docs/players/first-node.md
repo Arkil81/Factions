@@ -62,7 +62,8 @@ NPC factions claim abandoned sites next to their own territory, so you are compe
    |---|---|---|
    | ![Grey rock](../images/nodes/field-unclaimed.png) | ![Filled grey hexagon](../images/nodes/stage-settlement-unclaimed.png) | ![Grey hexagon outline](../images/nodes/stage-settlement-unidentified.png) |
 
-   On the HUD, the scanner shows it in grey too, such as ![Grey ore outline](../images/nodes/hud-ore-unclaimed.png).
+   On the HUD, the scanner shows it in grey too, such as ![Grey ore outline](../images/nodes/hud-ore-unclaimed.png),
+   when SE's signal mode (**H**) is on Full display, or when you have a GPS on it.
    Without the client plugin it appears as a GPS marker ending in `(free)`, such as `Ore field (free)`,
    while you are seated at a ship's controls. More on markers: [Reading the map](reading-the-map.md).
 

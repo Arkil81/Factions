@@ -34,7 +34,13 @@ namespace Factions.Wire
         /// </summary>
         public static int[] Seeds(double[] xyz, bool[] clusters, double cx, double cy, double cz, double angleDeg)
         {
-            int n = xyz.Length / 3;
+            return Seeds(xyz, clusters, xyz.Length / 3, cx, cy, cz, angleDeg);
+        }
+
+        /// <summary><see cref="Seeds(double[], bool[], double, double, double, double)"/> over the first
+        /// <paramref name="n"/> points of buffers that may be longer, so a caller can reuse them.</summary>
+        public static int[] Seeds(double[] xyz, bool[] clusters, int n, double cx, double cy, double cz, double angleDeg)
+        {
             var seedOf = new int[n];
             for (int i = 0; i < n; i++) seedOf[i] = -1;
             for (int i = 0; i < n; i++)

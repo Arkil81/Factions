@@ -19,6 +19,7 @@ public class Config : INotifyPropertyChanged
     #region Options
 
     private bool enabled = true;
+    private int scannerBudget = Factions.Wire.HudRelevance.DefaultBudget;
     private bool welcomeNotice = true;
     private bool debugLogging = false;
     private bool rockContactPhysics = false;
@@ -65,11 +66,18 @@ public class Config : INotifyPropertyChanged
     [Separator("Scanner")]
 
     /// <summary>Named <c>Enabled</c> for the saved file's sake; the label says what it enables.</summary>
-    [Checkbox(label: "Scanner contacts", description: "Show Factions scanner contacts on the HUD while you sit at a ship's controls. Hold Alt for names and detail.")]
+    [Checkbox(label: "Scanner contacts", description: "Show Factions scanner contacts on the HUD while you sit at a ship's controls. SE's signal mode key (H) also switches them: default shows threats and where you are going, Full display shows every contact, Off shows none. Look at a marker, or hold Alt, for its name and detail.")]
     public bool Enabled
     {
         get => enabled;
         set => SetField(ref enabled, value);
+    }
+
+    [Slider(4f, 40f, 1f, SliderAttribute.SliderType.Integer, label: "Markers in threats-only mode", description: "The most scanner markers drawn at once when SE's signal mode (H) is on its default. Hostile ships come first, then close unknown grids, a station that is talking to you, places you have a GPS on, and the nearest station. The rest are counted on the status line; switch the signal mode to Full display to see every contact.")]
+    public int ScannerBudget
+    {
+        get => scannerBudget;
+        set => SetField(ref scannerBudget, value);
     }
 
     [Separator("Map")]

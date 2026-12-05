@@ -14,18 +14,41 @@ rare ore fields, ice fields, refineries, fuel depots, fleets and fights in progr
 other grids: other players' ships and bases, NPC grids and unowned wrecks. Your own faction's grids
 are shown too; the ship you are flying is not.
 
-**With the client plugin**, contacts are drawn directly on your HUD:
+**With the client plugin**, contacts are drawn directly on your HUD. The HUD is for flying, so by
+default it shows only what you need right now, and the map shows the rest. SE's signal mode key
+(**H**) switches it:
+
+- **Default** (and *No names*): hostile ships and grids at any range, unidentified grids within
+  10 km, a station that is talking to you, places you have a GPS on, the nearest station within
+  20 km, and hostile stations within 25 km. At most 12 markers at once, the most urgent first (you can
+  change the number in the plugin settings). A line at the bottom left says how many more contacts
+  the scanner holds.
+- **Full display**: every contact the scanner holds.
+- **Off**: no scanner markers.
+
+Contacts behind you or off the screen are shown as arrows at the edge of the screen, one for each
+direction, with how many contacts are that way and the nearest distance. An arrow takes the colour
+of the most dangerous contact in its direction.
+
+What the markers show:
 
 - Blue contacts belong to your own faction, green to friendly factions, white to neutral factions
   and red to enemies. Grey contacts are unclaimed or not yet identified.
-- Hold **Alt** to show contact names.
+- Look at a marker to see its name, owner and detail. Hold **Alt** to see them for the marker
+  nearest the middle of the screen; on a group of markers, **Alt** opens it into a list.
+- A hostile or unidentified ship that is getting closer to you has a pulsing **!** beside its
+  marker. An edge arrow pulses when one is that way.
+- If you have a GPS where the scanner shows a contact, or a station's antenna shows its own marker,
+  only the scanner's marker is drawn. Your GPS is still in your GPS list and on the map, and its
+  marker comes back when the scanner stops showing the contact. GPS markers for contracts are
+  always shown.
 - Contacts you are not detecting right now, but saw earlier, are drawn dimmed.
 - Fleets show how many ships they have, and what they are doing, such as *Raid: (place)*, once you
   are close enough to make them out. See *How much you learn* and *Reading a fleet marker* below.
 - A station that is talking to you on the radio is marked with a pulsing ring, which is red if it
   is warning you off.
 - A grid reads *Grid* at first. Closer in, it shows its size (*Large grid, 340 blocks*), then its
-  owner, its name (hold **Alt**) and whether its owner is offline, then whether it is armed. A grid
+  owner, its name (look at it, or hold **Alt**) and whether its owner is offline, then whether it is armed. A grid
   that broadcasts with an antenna or beacon shows its owner straight away. *Owner offline* means
   attacking it is an offline raid: see [Fleets and combat](fleets-and-combat.md#attacking-other-players).
 - The map shows the same grids.

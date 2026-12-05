@@ -12,7 +12,8 @@ Factions UI is the client plugin that shows you what Factions is doing. To insta
 | Key | What it does |
 |---|---|
 | **M** | Opens the Factions map. On the map: **L** legend, **H** you, **F** fit all, **N** next station, **J** next fight, **Enter** open node. |
-| **Alt** (hold) | Shows the names of scanner contacts on your HUD. |
+| **Alt** (hold) | Shows the name and detail of the scanner contact nearest the middle of the screen, and opens a group of contacts into a list. |
+| **H** (SE's signal mode) | Also switches the scanner: default shows threats and where you are going, Full display shows every contact, Off shows none. |
 | Market key (unset) | Opens the market window. |
 | Expand key (unset) | Shows or hides the readout for creating a node where you are. |
 | Expand commit key (unset) | Creates a node where you are, after asking you to confirm. |
@@ -36,6 +37,7 @@ its settings. In game, **Ctrl+Alt+/** opens Pulsar's plugin settings.
 | Link | (status line) | | Whether the plugin is linked to the server you are on, and the server's Factions version. |
 | Link | Welcome notice | On | Lists the plugin's keys on screen when you join a Factions server. |
 | Scanner | Scanner contacts | On | Draws scanner contacts on your HUD. |
+| Scanner | Markers in threats-only mode | 12 | The most scanner markers drawn at once in the default signal mode. |
 | Map | Open the map | M | The key that opens the map. |
 | Map | Map legend | On | The legend on the map's right edge. **L** toggles it on the map. |
 | Map | Station labels | On | Names on the map. |
