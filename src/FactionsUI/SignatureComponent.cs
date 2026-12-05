@@ -85,13 +85,12 @@ public class SignatureComponent : MySessionComponentBase
         double signature = Reading.Current(Clock.Elapsed.TotalSeconds, SeatedGridId());
         if (signature <= 0) return;
 
-        MyGuiManager.DrawString("Blue",
-            // The word says what the number means (FAC-570, HUD-10); the map legend says the rest.
+        // The word says what the number means (FAC-570, HUD-10); the map legend says the rest.
+        HudText.Draw(
             "SIG " + signature.ToString("0.00", CultureInfo.InvariantCulture) + " "
             + Map.MapLegend.SignatureWord(signature),
             HudCorner.Line(0, Scale), Scale, Colour(signature),
-            HudCorner.Align,
-            useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+            HudCorner.Align);
     }
 
     /// <summary>Quiet reads calm, loud reads urgent. Banded rather than a gradient so the colour is a

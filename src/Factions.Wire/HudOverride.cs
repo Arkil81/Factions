@@ -98,6 +98,20 @@ namespace Factions.Wire
             return false;
         }
 
+        /// <summary>The held contact nearest a position, for diagnostics: false when the set is empty.</summary>
+        public bool Nearest(double x, double y, double z, out double distanceM, out byte kind, out bool own, out long entityId)
+        {
+            distanceM = double.MaxValue; kind = 0; own = false; entityId = 0;
+            for (int i = 0; i < _entries.Count; i++)
+            {
+                Entry e = _entries[i];
+                double dx = e.X - x, dy = e.Y - y, dz = e.Z - z;
+                double d = System.Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (d < distanceM) { distanceM = d; kind = e.Kind; own = e.Own; entityId = e.EntityId; }
+            }
+            return _entries.Count > 0;
+        }
+
         private static bool Within(Entry e, double x, double y, double z, double tolerance)
         {
             double dx = e.X - x, dy = e.Y - y, dz = e.Z - z;

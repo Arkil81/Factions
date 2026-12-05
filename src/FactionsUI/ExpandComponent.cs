@@ -282,9 +282,8 @@ public class ExpandComponent : MySessionComponentBase
         if (!IsOpen) return;
         Color colour;
         string text = ReadoutLine(out colour);
-        MyGuiManager.DrawString("Blue", text, Anchor, Scale, colour,
-            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_TOP,
-            useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+        HudText.Draw(text, Anchor, Scale, colour,
+            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_TOP);
     }
 
     /// <summary>The readout's one line and its colour. Shared by the HUD and the map, which hides the

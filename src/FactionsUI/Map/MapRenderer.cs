@@ -613,9 +613,8 @@ internal sealed class MapRenderer
 
     private static void DrawText(string text, Vector2 position, Color colour)
     {
-        MyGuiManager.DrawString("Blue", text, position, LabelScale, colour,
-            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM,
-            useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+        HudText.Draw(text, position, LabelScale, colour,
+            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM);
     }
 
     /// <summary>

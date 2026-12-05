@@ -78,6 +78,21 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void Nearest_NamesTheClosestContact()
+        {
+            var o = new HudOverride();
+            double d; byte kind; bool own; long id;
+            Assert.False(o.Nearest(0, 0, 0, out d, out kind, out own, out id));
+            o.Add(5000, 0, 0, 0, Station, Neutral);
+            o.Add(0, 300, 0, 9, Grid, Own);
+            Assert.True(o.Nearest(0, 0, 0, out d, out kind, out own, out id));
+            Assert.Equal(300, d, 3);
+            Assert.Equal(Grid, kind);
+            Assert.True(own);
+            Assert.Equal(9, id);
+        }
+
+        [Fact]
         public void Empty_CoversNothing()
         {
             var o = new HudOverride();

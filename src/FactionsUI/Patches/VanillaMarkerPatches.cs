@@ -46,7 +46,12 @@ internal static class VanillaEntityMarkerPatch
         if (live == null) return true;
         Vector3D p = entity.PositionComp.GetPosition();
         if (!live.CoversGrid(block.CubeGrid.EntityId, p.X, p.Y, p.Z, block.CubeGrid.IsStatic, VanillaMarkerRelation.OwnedByViewer(relationship)))
+        {
+            if (VanillaMarkerOverride.Sampling)
+                VanillaMarkerOverride.RecordMiss((block.CubeGrid.IsStatic ? "staticGrid " : "grid ") + relationship,
+                    p.X, p.Y, p.Z, VanillaMarkerRelation.CameraDistance(p), live);
             return true;
+        }
         Interlocked.Increment(ref VanillaMarkerOverride.SuppressedGrids);
         return false;
     }
@@ -82,7 +87,12 @@ internal static class VanillaProxyMarkerPatch
         HudOverride live = VanillaMarkerOverride.Live();
         if (live == null) return true;
         if (!live.CoversPoint(worldPosition.X, worldPosition.Y, worldPosition.Z, VanillaMarkerRelation.OwnedByViewer(relationship)))
+        {
+            if (VanillaMarkerOverride.Sampling)
+                VanillaMarkerOverride.RecordMiss("proxy " + relationship, worldPosition.X, worldPosition.Y, worldPosition.Z,
+                    VanillaMarkerRelation.CameraDistance(worldPosition), live);
             return true;
+        }
         Interlocked.Increment(ref VanillaMarkerOverride.SuppressedProxies);
         return false;
     }
@@ -122,7 +132,12 @@ internal static class VanillaGpsMarkerPatch
         HudOverride live = VanillaMarkerOverride.Live();
         if (live == null) return true;
         Vector3D p = gps.Coords;
-        if (!live.CoversPoint(p.X, p.Y, p.Z, null)) return true;
+        if (!live.CoversPoint(p.X, p.Y, p.Z, null))
+        {
+            if (VanillaMarkerOverride.Sampling)
+                VanillaMarkerOverride.RecordMiss("gps", p.X, p.Y, p.Z, VanillaMarkerRelation.CameraDistance(p), live);
+            return true;
+        }
         Interlocked.Increment(ref VanillaMarkerOverride.SuppressedGps);
         return false;
     }
@@ -136,6 +151,13 @@ internal static class VanillaMarkerRelation
     {
         return relationship == MyRelationsBetweenPlayerAndBlock.Owner
             || relationship == MyRelationsBetweenPlayerAndBlock.FactionShare;
+    }
+
+    /// <summary>Distance from the camera, for diagnostics; zero without a camera.</summary>
+    public static double CameraDistance(Vector3D p)
+    {
+        var camera = Sandbox.Game.World.MySector.MainCamera;
+        return camera != null ? Vector3D.Distance(camera.Position, p) : 0.0;
     }
 
     /// <summary>A plain GPS. Contract, objective and always-visible GPSes are kept.</summary>

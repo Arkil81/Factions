@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using Factions.Wire;
 
@@ -31,6 +33,48 @@ internal static class VanillaMarkerOverride
 
     /// <summary>SE markers dropped since load, by kind. Reported by the scanner's debug line.</summary>
     internal static long SuppressedGrids, SuppressedProxies, SuppressedGps;
+
+    // ---- Diagnostics: SE markers the set did not cover, sampled while scanner diagnostics are on ----
+
+    private const int MissSampleCap = 12;
+    private static readonly object MissLock = new object();
+    private static readonly List<string> MissSamples = new List<string>();
+    private static int _missCount;
+
+    /// <summary>Set by the scanner while "Log scanner diagnostics" is on; the prefixes record misses
+    /// only then, so the cost when it is off is one field read.</summary>
+    internal static volatile bool Sampling;
+
+    /// <summary>Records one SE marker that was kept although a set was live: what it was, how far from
+    /// the camera, and the nearest held contact. Called from SE's marker gathering, which may run on
+    /// a task thread.</summary>
+    internal static void RecordMiss(string what, double x, double y, double z, double cameraM, HudOverride live)
+    {
+        if (!Sampling) return;
+        lock (MissLock)
+        {
+            _missCount++;
+            if (MissSamples.Count >= MissSampleCap) return;
+            double d; byte kind; bool own; long id;
+            string nearest = live.Nearest(x, y, z, out d, out kind, out own, out id)
+                ? "kind" + kind + (own ? "/own" : "") + (id != 0 ? "/id" : "") + "@" + (d / 1000.0).ToString("0.0#", CultureInfo.InvariantCulture) + "km"
+                : "none";
+            MissSamples.Add(what + " cam=" + (cameraM / 1000.0).ToString("0.0#", CultureInfo.InvariantCulture) + "km nearest=" + nearest);
+        }
+    }
+
+    /// <summary>The misses since the last call, as one log fragment, or null when there were none.</summary>
+    internal static string TakeMisses()
+    {
+        lock (MissLock)
+        {
+            if (_missCount == 0) return null;
+            string line = "kept=" + _missCount + " sample=[" + string.Join("; ", MissSamples) + "]";
+            _missCount = 0;
+            MissSamples.Clear();
+            return line;
+        }
+    }
 
     /// <summary>Start this frame's set. Only the draw postfix calls this.</summary>
     public static HudOverride Begin()

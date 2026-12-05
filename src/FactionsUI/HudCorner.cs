@@ -1,4 +1,3 @@
-using Sandbox.Graphics;
 using VRage.Utils;
 using VRageMath;
 
@@ -21,7 +20,6 @@ internal static class HudCorner
     /// <paramref name="scale"/> below the previous.</summary>
     public static Vector2 Line(int row, float scale)
     {
-        float height = MyGuiManager.MeasureString("Blue", "Xg", scale).Y;
-        return new Vector2(Right, Top + row * height);
+        return new Vector2(Right, Top + row * HudText.LineHeight(scale));
     }
 }

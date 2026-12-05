@@ -100,11 +100,10 @@ public class StatusPanelComponent : MySessionComponentBase
                 bool heading = j == 0;
                 float scale = heading ? HeadingScale : LineScale;
                 string text = Render(lines[j], age);
-                MyGuiManager.DrawString("Blue", text, new Vector2(Anchor.X, y), scale,
+                HudText.Draw(text, new Vector2(Anchor.X, y), scale,
                     heading ? tone : DetailColour,
-                    MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-                    useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
-                y += MyGuiManager.MeasureString("Blue", text, scale).Y + LineGap;
+                    MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
+                y += HudText.Size(text, scale).Y + LineGap;
             }
             y += ItemGap;
         }

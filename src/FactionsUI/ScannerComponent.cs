@@ -279,6 +279,7 @@ public class ScannerComponent : MySessionComponentBase
         Vector2 iconSize = MyGuiManager.GetNormalizedSizeFromScreenSize(new Vector2(iconPixels, iconPixels));
 
         bool diagnose = Config.Current.DebugLogging && now >= _nextDiagnosticAt;
+        VanillaMarkerOverride.Sampling = Config.Current.DebugLogging;
 
         // Pass 1: every held contact, whatever the mode, so fades still expire while the HUD is off.
         _frame.Clear();
@@ -361,6 +362,8 @@ public class ScannerComponent : MySessionComponentBase
                        + " vanillaDropped=grids:" + Interlocked.Read(ref VanillaMarkerOverride.SuppressedGrids)
                        + ",proxies:" + Interlocked.Read(ref VanillaMarkerOverride.SuppressedProxies)
                        + ",gps:" + Interlocked.Read(ref VanillaMarkerOverride.SuppressedGps));
+            string misses = VanillaMarkerOverride.TakeMisses();
+            if (misses != null) Plugin.Log("SCANNER_VANILLA_KEPT " + misses);
         }
     }
 
@@ -499,9 +502,8 @@ public class ScannerComponent : MySessionComponentBase
                 : FormatDistance(sector.Nearest);
             // Toward the screen centre from the arrow, so the text never runs off the edge.
             Vector2 textAt = at - dir * iconSize.Y * 1.4f;
-            MyGuiManager.DrawString("Blue", text, textAt, LabelScale, new Color(colour, alpha),
-                MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
-                useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+            HudText.Draw(text, textAt, LabelScale, new Color(colour, alpha),
+                MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER);
         }
     }
 
@@ -520,9 +522,8 @@ public class ScannerComponent : MySessionComponentBase
         string key = SignalKeyName();
         if (key.Length > 0) text += PhraseSeparator + key + " changes";
         // Under SIG in the top-right corner (HudCorner); the line stays put when SIG has no reading.
-        MyGuiManager.DrawString("Blue", text, HudCorner.Line(1, SignatureComponent.TextScale), StatusScale, Palette.HudDetail,
-            HudCorner.Align,
-            useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+        HudText.Draw(text, HudCorner.Line(1, SignatureComponent.TextScale), StatusScale, Palette.HudDetail,
+            HudCorner.Align);
     }
 
     /// <summary>The key bound to SE's signal-mode toggle, or empty; re-read every few seconds so a
@@ -586,13 +587,11 @@ public class ScannerComponent : MySessionComponentBase
 
         string text = LabelText(c, detail, gpsTexts);
         var labelColour = new Color(colour, alpha);
-        MyGuiManager.DrawString("Blue",
-            text.Length > 0 ? text + "  " + FormatDistance(p.Distance) : FormatDistance(p.Distance),
+        HudText.Draw(text.Length > 0 ? text + "  " + FormatDistance(p.Distance) : FormatDistance(p.Distance),
             new Vector2(normalized.X,
                         normalized.Y - iconSize.Y * FleetIcons.EchelonBandFraction(markCount) - LabelGap),
             LabelScale, labelColour,
-            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM,
-            useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM);
     }
 
     /// <summary>A hostile or unidentified contact closing on the player (FAC-604): a pulsing alert
@@ -760,17 +759,15 @@ public class ScannerComponent : MySessionComponentBase
                 cue.A = (byte)(alpha * 255f);
                 DrawClosingCue(anchor, iconSize, cue, now);
             }
-            MyGuiManager.DrawString("Blue",
-                members.Count + " contacts  " + FormatDistance(nearest),
+            HudText.Draw(members.Count + " contacts  " + FormatDistance(nearest),
                 new Vector2(anchor.X, anchor.Y - mini.Y - LabelGap),
                 LabelScale, new Color(lead, alpha),
-                MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM,
-                useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+                MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM);
             return;
         }
 
         // A list, one row per contact, below and to the right of the bundle's point.
-        float row = Math.Max(mini.Y, MyGuiManager.MeasureString("Blue", "Xg", LabelScale).Y) * 1.1f;
+        float row = Math.Max(mini.Y, HudText.LineHeight(LabelScale)) * 1.1f;
         int rows = members.Count > BundleListRows ? BundleListRows - 1 : members.Count;
         float y = anchor.Y;
         for (int k = 0; k < rows; k++)
@@ -778,20 +775,17 @@ public class ScannerComponent : MySessionComponentBase
             Placed m = members[k];
             DrawMini(m, new Vector2(anchor.X, y), mini);
             string text = LabelText(m.Contact, true, listTexts);
-            MyGuiManager.DrawString("Blue",
-                text.Length > 0 ? text + "  " + FormatDistance(m.Distance) : FormatDistance(m.Distance),
+            HudText.Draw(text.Length > 0 ? text + "  " + FormatDistance(m.Distance) : FormatDistance(m.Distance),
                 new Vector2(anchor.X + mini.X, y),
                 LabelScale, new Color(Palette.RelationColour(m.Contact.Relation), m.Alpha),
-                MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER,
-                useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+                MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
             y += row;
         }
         if (rows < members.Count)
-            MyGuiManager.DrawString("Blue", "+" + (members.Count - rows) + " more",
+            HudText.Draw("+" + (members.Count - rows) + " more",
                 new Vector2(anchor.X + mini.X, y),
                 LabelScale, new Color(lead, alpha),
-                MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER,
-                useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
+                MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_CENTER);
     }
 
     private static void DrawMini(Placed m, Vector2 at, Vector2 size)
