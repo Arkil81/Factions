@@ -5,7 +5,7 @@ using Factions.Wire;
 namespace FactionsUI;
 
 /// <summary>
-/// The set of scanner contacts the HUD showed last frame, published for the prefixes in
+/// The set of scanner contacts the HUD held last frame, drawn or filtered out, published for the prefixes in
 /// <see cref="Patches.VanillaEntityMarkerPatch"/>, <see cref="Patches.VanillaProxyMarkerPatch"/> and
 /// <see cref="Patches.VanillaGpsMarkerPatch"/>. Those prefixes drop SE's own marker for anything a
 /// contact already stands for, so one object draws one marker: the Factions one (FAC-601).

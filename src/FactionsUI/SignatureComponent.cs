@@ -38,15 +38,9 @@ public class SignatureComponent : MySessionComponentBase
 
     private const float Scale = 0.65f;
 
-    /// <summary>Bottom-left of the client area, clear of the vanilla toolbar and the scanner's own
-    /// contact labels, which are drawn around their contacts rather than at a fixed anchor.
-    ///
-    /// <para>Normalised to the client area, so the horizontal offset is a fraction rather than a
-    /// pixel count: 0.104 is ~200 px at 1920 wide and scales with the display instead of drifting on
-    /// one. Moved right twice on operator feedback, 2026-08-28 — 0.012 to 0.116 to 0.220, ~400 px in
-    /// total, because the original sat under other HUD furniture. Two hand-tuned nudges to a
-    /// hardcoded constant are the argument for FAC-142, not a settled position.</para></summary>
-    private static readonly Vector2 Anchor = new Vector2(0.220f, 0.965f);
+    /// <summary>The SIG line's text scale, so the line below it in <see cref="HudCorner"/> clears it.</summary>
+    internal const float TextScale = Scale;
+
 
     public override void LoadData()
     {
@@ -95,8 +89,8 @@ public class SignatureComponent : MySessionComponentBase
             // The word says what the number means (FAC-570, HUD-10); the map legend says the rest.
             "SIG " + signature.ToString("0.00", CultureInfo.InvariantCulture) + " "
             + Map.MapLegend.SignatureWord(signature),
-            Anchor, Scale, Colour(signature),
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_BOTTOM,
+            HudCorner.Line(0, Scale), Scale, Colour(signature),
+            HudCorner.Align,
             useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
     }
 

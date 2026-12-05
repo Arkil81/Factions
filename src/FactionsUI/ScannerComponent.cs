@@ -227,9 +227,9 @@ public class ScannerComponent : MySessionComponentBase
     /// </summary>
     public void DrawMarkers()
     {
-        // Every contact drawn this frame goes into the set SE's own marker gathering is checked
+        // Every contact held this frame goes into the set SE's own marker gathering is checked
         // against next frame, so vanilla drops its marker for the same object (FAC-601). Published
-        // even when nothing draws, which is what hands the HUD back to vanilla.
+        // even when empty, which is what hands the HUD back to vanilla when the scanner is off.
         HudOverride covered = VanillaMarkerOverride.Begin();
         try { DrawAll(covered); }
         finally { VanillaMarkerOverride.Publish(); }
@@ -325,13 +325,15 @@ public class ScannerComponent : MySessionComponentBase
         int drawn = 0;
         for (int i = 0; i < _frame.Count; i++)
         {
-            if (!_show[i]) continue;
             Frame f = _frame[i];
             Contact c = f.Contact;
+            // Every held contact covers SE's marker for the same object, drawn or not: a contact the
+            // filter hides is one the HUD has decided against, and SE's copy would bring it back.
+            if (mode != HudMode.Off) covered.Add(f.World.X, f.World.Y, f.World.Z, c.EntityId, c.Kind, c.Relation);
+            if (!_show[i]) continue;
             float alpha = f.Fade * RangeAlpha(f.Distance, rangeM);
             if (alpha <= 0.01f) continue;
             drawn++;
-            covered.Add(f.World.X, f.World.Y, f.World.Z, c.EntityId, c.Kind, c.Relation);
             c.UpdateClosing(f.World, cameraPos, ownVelocity);
 
             Vector2 normalized;
@@ -389,9 +391,9 @@ public class ScannerComponent : MySessionComponentBase
     private double _pinsReadAt;
     private const double PinRefreshSeconds = 1.0;
 
-    /// <summary>Positions of the player's plain on-HUD GPSes, re-read once a second. Contract and
-    /// objective GPSes do not pin: they keep their own marker (FAC-601), so pinning would draw the
-    /// place twice.</summary>
+    /// <summary>Positions of the player's plain on-HUD GPSes, re-read once a second. Contract,
+    /// objective and always-visible GPSes do not pin: they keep their own marker (FAC-601), so
+    /// pinning would draw the place twice.</summary>
     private void RefreshPins(double now)
     {
         if (now < _pinsReadAt) return;
@@ -505,7 +507,6 @@ public class ScannerComponent : MySessionComponentBase
 
     // ---- Status line: the mode, and what it is not showing (FAC-599, FAC-603) -------------------
 
-    private static readonly Vector2 StatusAnchor = new Vector2(0.220f, 0.940f);
     private const float StatusScale = 0.6f;
     private string _signalKey;
     private double _signalKeyReadAt;
@@ -518,8 +519,9 @@ public class ScannerComponent : MySessionComponentBase
             : hidden > 0 ? "Scanner: threats only" + PhraseSeparator + hidden + " not shown" : "Scanner: threats only";
         string key = SignalKeyName();
         if (key.Length > 0) text += PhraseSeparator + key + " changes";
-        MyGuiManager.DrawString("Blue", text, StatusAnchor, StatusScale, Palette.HudDetail,
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_BOTTOM,
+        // Under SIG in the top-right corner (HudCorner); the line stays put when SIG has no reading.
+        MyGuiManager.DrawString("Blue", text, HudCorner.Line(1, SignatureComponent.TextScale), StatusScale, Palette.HudDetail,
+            HudCorner.Align,
             useFullClientArea: true, maxTextWidth: float.PositiveInfinity, ignoreBounds: true);
     }
 

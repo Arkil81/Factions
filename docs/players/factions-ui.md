@@ -61,7 +61,7 @@ at zero, the written convoy and traffic messages come back.
 ## On your HUD
 
 - **Scanner contacts**, coloured by owner. See [Finding your way](finding-your-way.md).
-- **SIG**, bottom left, while you sit at a ship's controls: your ship's signature, which decides how far
+- **SIG**, top right, while you sit at a ship's controls: your ship's signature, which decides how far
   away others notice you.
 - **The site readout**, top centre, while the Expand key or the map's **Expand here** has it switched on.
 - **The status panel**, right edge, during a siege or occupation.

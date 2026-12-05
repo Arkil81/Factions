@@ -89,10 +89,11 @@ internal static class VanillaProxyMarkerPatch
 }
 
 /// <summary>
-/// Drops a GPS's HUD marker while a scanner contact stands at its position (FAC-601). Only the HUD
-/// marker: the GPS stays in the player's list and on the map, and its marker returns as soon as the
-/// contact stops drawing. Contract and objective GPSes are never dropped, because they say why the
-/// place matters and no contact carries that.
+/// Drops a GPS's HUD marker while the scanner holds a contact at its position (FAC-601). Only the
+/// HUD marker: the GPS stays in the player's list and on the map, and its marker returns when the
+/// contact leaves the scanner or the scanner is switched off. Never dropped: contract and objective
+/// GPSes, which say why the place matters and no contact carries that, and a GPS the player set to
+/// always show.
 /// </summary>
 [HarmonyPatch]
 internal static class VanillaGpsMarkerPatch
@@ -137,9 +138,9 @@ internal static class VanillaMarkerRelation
             || relationship == MyRelationsBetweenPlayerAndBlock.FactionShare;
     }
 
-    /// <summary>A plain GPS. Contract and objective GPSes are kept.</summary>
+    /// <summary>A plain GPS. Contract, objective and always-visible GPSes are kept.</summary>
     public static bool MayOverrideGps(MyGps gps)
     {
-        return gps != null && gps.ContractId == 0L && !gps.IsObjective;
+        return gps != null && gps.ContractId == 0L && !gps.IsObjective && !gps.AlwaysVisible;
     }
 }

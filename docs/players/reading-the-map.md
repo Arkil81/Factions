@@ -105,7 +105,7 @@ map then draws dots above the marker, and remembers them after you leave.
 The scanner draws places on your HUD with simpler markers, coloured the same way: blue yours, green
 friendly, white neutral, red enemy, grey unclaimed or unidentified. Hold **Alt** to see their names.
 
-**SIG** at the bottom of the HUD is how far away you can be detected, with a word for it: *quiet*
+**SIG** at the top right of the HUD is how far away you can be detected, with a word for it: *quiet*
 below 0.5, *normal* up to 1.5, *loud* up to 4, and *lit up* above that. 1.0 is a typical ship.
 Thrust, antennas, weapons and jump drives raise it.
 

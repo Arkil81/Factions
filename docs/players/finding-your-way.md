@@ -21,7 +21,7 @@ default it shows only what you need right now, and the map shows the rest. SE's 
 - **Default** (and *No names*): hostile ships and grids at any range, unidentified grids within
   10 km, a station that is talking to you, places you have a GPS on, the nearest station within
   20 km, and hostile stations within 25 km. At most 12 markers at once, the most urgent first (you can
-  change the number in the plugin settings). A line at the bottom left says how many more contacts
+  change the number in the plugin settings). A line at the top right, under SIG, says how many more contacts
   the scanner holds.
 - **Full display**: every contact the scanner holds.
 - **Off**: no scanner markers.
@@ -38,10 +38,11 @@ What the markers show:
   nearest the middle of the screen; on a group of markers, **Alt** opens it into a list.
 - A hostile or unidentified ship that is getting closer to you has a pulsing **!** beside its
   marker. An edge arrow pulses when one is that way.
-- If you have a GPS where the scanner shows a contact, or a station's antenna shows its own marker,
-  only the scanner's marker is drawn. Your GPS is still in your GPS list and on the map, and its
-  marker comes back when the scanner stops showing the contact. GPS markers for contracts are
-  always shown.
+- Where the scanner has a contact, SE's own marker for it (a station's antenna, or a GPS of yours) is
+  not drawn, even if the scanner is not showing that contact right now: switch the signal mode to
+  Full display to see it. Your GPS is still in your GPS list and on the map, and its marker comes
+  back when the contact leaves the scanner or you turn the scanner off. GPS markers for contracts,
+  and GPSes you set to always show, are always drawn.
 - Contacts you are not detecting right now, but saw earlier, are drawn dimmed.
 - Fleets show how many ships they have, and what they are doing, such as *Raid: (place)*, once you
   are close enough to make them out. See *How much you learn* and *Reading a fleet marker* below.
