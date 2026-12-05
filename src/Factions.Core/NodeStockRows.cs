@@ -59,5 +59,37 @@ namespace Factions.Core
             if (cap >= 0 && rows.Count > cap) rows.RemoveRange(cap, rows.Count - cap);
             return rows;
         }
+
+        /// <summary>
+        /// <see cref="Merge(IDictionary{string, long}, IDictionary{string, long}, int)"/>, plus a zero row
+        /// for every key in <paramref name="wanted"/> the node holds none of: an item a Stock order keeps
+        /// here gets a row whether or not any is held, because that row is where the window shows the
+        /// want and where the player changes it.
+        ///
+        /// <para>The zero rows come last, by key, and are never the ones cut: the holdings give way to
+        /// them when the list is at <paramref name="cap"/>.</para>
+        /// </summary>
+        public static List<StockHolding> Merge(
+            IDictionary<string, long> routable, IDictionary<string, long> reserved, IEnumerable<string> wanted, int cap)
+        {
+            List<StockHolding> rows = Merge(routable, reserved, -1);
+            if (wanted == null) return Trim(rows, cap);
+            var held = new HashSet<string>(StringComparer.Ordinal);
+            foreach (StockHolding h in rows) held.Add(h.Key);
+            var unheld = new List<string>();
+            foreach (string key in wanted)
+                if (!string.IsNullOrEmpty(key) && held.Add(key)) unheld.Add(key);
+            unheld.Sort(StringComparer.Ordinal);
+            if (cap >= 0 && unheld.Count > cap) unheld.RemoveRange(cap, unheld.Count - cap);
+            rows = Trim(rows, cap < 0 ? -1 : cap - unheld.Count);
+            foreach (string key in unheld) rows.Add(new StockHolding { Key = key });
+            return rows;
+        }
+
+        private static List<StockHolding> Trim(List<StockHolding> rows, int cap)
+        {
+            if (cap >= 0 && rows.Count > cap) rows.RemoveRange(cap, rows.Count - cap);
+            return rows;
+        }
     }
 }

@@ -2158,6 +2158,11 @@ namespace Factions.Core
         /// of <c>OperationsCycleCommitGuard</c>'s fingerprint: it changes on every scan whose outcome
         /// shifts, which would perpetually invalidate staged cycles.</summary>
         public string LastScanLogSignature;
+
+        /// <summary>Set on a Mine roster's derived order (<see cref="RosterMine"/>): a deposit that yields
+        /// none of <see cref="OreWeights"/> is mined for its natural mix rather than skipped. Not
+        /// persisted.</summary>
+        public bool NaturalMixWhereUnwanted;
     }
 
     /// <summary>One line of a faction's fleet doctrine: "own <see cref="TargetCount"/> of
@@ -3076,6 +3081,15 @@ namespace Factions.Core
             StandingOrdersRevision++;
         }
 
+        /// <summary>Sets a Stock order's <see cref="StandingOrder.TargetQuantity"/> and marks the list
+        /// changed.</summary>
+        public void SetStockOrderTarget(StandingOrder order, long quantity)
+        {
+            if (order == null) return;
+            order.TargetQuantity = quantity;
+            StandingOrdersRevision++;
+        }
+
         /// <summary>Pauses or resumes <paramref name="order"/> and marks the list changed.</summary>
         public void SetStandingOrderPaused(StandingOrder order, bool paused)
         {
@@ -3596,6 +3610,7 @@ namespace Factions.Core
         /// inside <see cref="NestResponseWindowHours"/> that no longer stands there (operator 2026-12-05).</summary>
         public double NestResponseEscalation = 0.5;   // a NEW field, so no TuneVersion bump
         public double NestResponseWindowHours = 24.0; // how long a response counts toward escalation (a NEW field)
+        public double RosterMineOtherStationWeight = 0.25;  // share of the faction's other stations' ore gaps in a Mine roster's ore mix (a NEW field)
         public double RosterMinePeriodSeconds = 60.0;  // ceiling on how often a Mine roster's derived standing order rescans (a NEW field)
         public int NestResponseCap = 64;  // per-faction FactionState.NestResponses size -- a bound on a persisted collection (a NEW field)
         /// <summary>A player attacking a node is measured as the summed DPS of the armed player ships the

@@ -7,32 +7,21 @@ using VRage.Game.Components;
 namespace FactionsUI.Nodes;
 
 /// <summary>
-/// Owns the station Orders window's data: subscribes to the viewing player's own faction standing
-/// orders (Mine and Stock), holds the decoded rows and pick-lists, and sends the window's actions.
+/// The viewing player's own faction Stock orders and the item list a Stock order may name: what the
+/// station window's Want more... reads to find the order it edits, and what it sends.
 ///
-/// <para>The list it subscribes to is <b>faction-wide</b>, not per station: a Mine order is anchored
-/// at a hub, but the list is one list and the server sends all of it. The window filters to the
-/// station it was opened on. A per-station subscription would cost a snapshot each and would tell
-/// the server something it does not need to know.</para>
-///
-/// <para>It has its own subscription rather than reading the node window's, for the reason
-/// <see cref="StationRefitComponent"/> records: <see cref="NodeDetailComponent"/> holds this
-/// client's single server-side node watch, and taking it would freeze the window this dialog was
-/// opened from on whatever it last showed.</para>
-///
-/// <para>This was <c>Orders.StandingOrdersComponent</c>, the server half of a faction-wide
-/// standing-order window. That window is retired (docs/fleet-doctrine-plan.md, decision 4): fleet
-/// composition is the Fleet window's, and what is left here — recurring mining around a hub — is
-/// about one station and lives on that station's window.</para>
+/// <para>The list it subscribes to is <b>faction-wide</b>, not per station; the dialog filters to the
+/// station it was opened on. Its own subscription rather than the node window's, because
+/// <see cref="NodeDetailComponent"/> holds this client's single server-side node watch.</para>
 /// </summary>
 [MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
-public class StationMineComponent : MySessionComponentBase
+public class StockOrdersComponent : MySessionComponentBase
 {
     /// <summary>How long a command's reply stays on screen. The snapshot behind it is the
     /// authoritative answer; the line only says what the button did.</summary>
     internal const double CommandMessageSeconds = 12.0;
 
-    internal static StationMineComponent Instance { get; private set; }
+    internal static StockOrdersComponent Instance { get; private set; }
 
     /// <summary>Whether this client has asked the server to stream the list. Set optimistically at
     /// send time: a subscribe has no reply, and the alternative is re-sending every frame.</summary>
@@ -46,16 +35,14 @@ public class StationMineComponent : MySessionComponentBase
     /// beside the orders at this station and a player can tell a full list from a short one.</summary>
     internal int Cap { get; private set; }
 
-    /// <summary>Every Mine order the faction holds, at every hub. The window shows the ones anchored
-    /// at the station it was opened on.</summary>
+    /// <summary>Every standing order the faction holds, at every station.</summary>
     internal List<WireStandingOrder> Orders { get; private set; } = new List<WireStandingOrder>();
 
     /// <summary>Nodes this faction could anchor an order at, flagged by what each is eligible for
     /// (<see cref="WireNodeOptionFlags"/>). Resolved server-side; the client has no graph.</summary>
     internal List<WireOrderOption> NodeOptions { get; private set; } = new List<WireOrderOption>();
 
-    /// <summary>True once the pick-list has arrived. The create dialog uses it to say whether this
-    /// station can anchor a mine order at all.</summary>
+    /// <summary>True once the node pick-list has arrived.</summary>
     internal bool HasOptions { get; private set; }
 
     /// <summary>Every item a Stock order may name, sorted by category then name, each with who could
@@ -106,18 +93,20 @@ public class StationMineComponent : MySessionComponentBase
         }
     }
 
-    /// <summary>Whether <paramref name="nodeId"/> can anchor a Mine order at all, by the server's
-    /// own eligibility flag. False while the pick-list has not arrived — the window says which of
-    /// the two it is rather than showing a dead button.</summary>
-    internal bool IsMineHub(string nodeId)
+    /// <summary>The faction's Stock order for <paramref name="itemKey"/> at <paramref name="nodeId"/>,
+    /// or its every-station order for the item when <paramref name="everyStation"/>; the
+    /// highest-priority one when there are several. Null when none.</summary>
+    internal WireStandingOrder? FindStock(string nodeId, string itemKey, bool everyStation)
     {
-        if (string.IsNullOrEmpty(nodeId)) return false;
-        for (int i = 0; i < NodeOptions.Count; i++)
+        WireStandingOrder? best = null;
+        foreach (WireStandingOrder o in Orders)
         {
-            if (!string.Equals(NodeOptions[i].Id, nodeId, StringComparison.Ordinal)) continue;
-            return (NodeOptions[i].Flags & (int)WireNodeOptionFlags.MineHub) != 0;
+            if (o.Kind != 1 || !string.Equals(o.ItemKey, itemKey, StringComparison.Ordinal)) continue;
+            if (o.AllStations != everyStation) continue;
+            if (!everyStation && !string.Equals(o.HubNodeId, nodeId, StringComparison.Ordinal)) continue;
+            if (best == null || o.Priority > best.Value.Priority) best = o;
         }
-        return false;
+        return best;
     }
 
     /// <summary>
@@ -146,7 +135,7 @@ public class StationMineComponent : MySessionComponentBase
         }
         catch (Exception ex)
         {
-            Plugin.Log("mine orders subscribe (" + stream + ") failed: " + ex);
+            Plugin.Log("stock orders subscribe (" + stream + ") failed: " + ex);
             // Leave Streaming alone: the send did not happen, so the next call must retry.
         }
     }
@@ -173,38 +162,7 @@ public class StationMineComponent : MySessionComponentBase
         }
         catch (Exception ex)
         {
-            Plugin.Log("mine order command (" + command + ") failed: " + ex);
-            LastCommandMessage = "Could not reach the server.";
-            LastCommandUtc = DateTime.UtcNow;
-            Revision++;
-        }
-    }
-
-    /// <summary>Sends a create request. Every field is re-validated server-side through the same
-    /// entry point the chat verb uses — the pick-list this dialog was built from is a convenience,
-    /// not an authorisation.</summary>
-    internal void SendCreate(string hubNodeId, double periodSeconds, string oreWeights)
-    {
-        if (!Available) return;
-        // Refused here, with the server's own sentence, when the server has said this player may
-        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
-        if (Viewer.CommandBlocked is string blocked)
-        {
-            LastCommandMessage = blocked;
-            LastCommandUtc = DateTime.UtcNow;
-            Revision++;
-            return;
-        }
-        try
-        {
-            MyAPIGateway.Multiplayer.SendMessageToServer(
-                FactionsWire.ChannelId,
-                FactionsWire.WriteStandingOrderCreateRequest(
-                    (byte)0, hubNodeId, periodSeconds, oreWeights), true);
-        }
-        catch (Exception ex)
-        {
-            Plugin.Log("mine order create failed: " + ex);
+            Plugin.Log("stock order command (" + command + ") failed: " + ex);
             LastCommandMessage = "Could not reach the server.";
             LastCommandUtc = DateTime.UtcNow;
             Revision++;
@@ -212,8 +170,8 @@ public class StationMineComponent : MySessionComponentBase
     }
 
     /// <summary>Sends a Stock-order create: keep <paramref name="quantity"/> of
-    /// <paramref name="itemKey"/> at <paramref name="nodeId"/>. Validated server-side like a Mine
-    /// create.</summary>
+    /// <paramref name="itemKey"/> at <paramref name="nodeId"/> ("all" for every station). Every field is
+    /// re-validated server-side through the entry point the chat verb uses.</summary>
     internal void SendCreateStock(string nodeId, string itemKey, long quantity)
     {
         if (!Available) return;

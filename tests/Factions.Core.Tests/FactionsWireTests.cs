@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text;
 using Factions.Core;
 using Factions.Wire;
 using Xunit;
@@ -1210,6 +1211,93 @@ namespace Factions.Core.Tests
 
             Assert.Equal(2, read.Capabilities.Length);
             Assert.Equal("Refinery", read.Capabilities[1].Cap);
+        }
+
+        /// <summary>The Stock tab's Wanted, its scope and Short ride appended to each stock row, a
+        /// zero-quantity row included, and the rows after them still read.</summary>
+        [Fact]
+        public void NodeDetail_StockWantFields_RoundTrip()
+        {
+            WireNodeDetail sent = OwnedDetail();
+            sent.Stock[0].Wanted = 5000;
+            sent.Stock[0].WantedScope = (byte)WireWantedScope.Station;
+            sent.Stock[1].Wanted = 600;
+            sent.Stock[1].WantedScope = (byte)WireWantedScope.EveryStation;
+            sent.Stock[1].Short = 187;
+            sent.Stock = new[]
+            {
+                sent.Stock[0], sent.Stock[1],
+                new WireNodeStockItem { Key = "Metal:Iron", Wanted = 2000, WantedScope = (byte)WireWantedScope.Station, Short = 1999 },
+            };
+
+            WireNodeDetail read;
+            Assert.True(FactionsWire.TryReadNodeDetailSnapshot(FactionsWire.WriteNodeDetailSnapshot(sent), out read));
+
+            Assert.Equal(3, read.Stock.Length);
+            Assert.Equal(5000L, read.Stock[0].Wanted);
+            Assert.Equal((byte)WireWantedScope.Station, read.Stock[0].WantedScope);
+            Assert.Equal(0L, read.Stock[0].Short);
+            Assert.Equal(600L, read.Stock[1].Wanted);
+            Assert.Equal((byte)WireWantedScope.EveryStation, read.Stock[1].WantedScope);
+            Assert.Equal(187L, read.Stock[1].Short);
+            Assert.Equal((byte)WireStockKeptFor.Owed, read.Stock[1].KeptFor);
+            Assert.Equal("Metal:Iron", read.Stock[2].Key);
+            Assert.Equal(0L, read.Stock[2].Quantity);
+            Assert.Equal(2000L, read.Stock[2].Wanted);
+            Assert.Equal(1999L, read.Stock[2].Short);
+            Assert.Equal("Raid:001", read.Builds[0].Id);
+        }
+
+        /// <summary>A server from before the three fields sends each stock row 17 bytes shorter. The
+        /// frame ends there, so they read as no order and no shortfall, and nothing after them moves.
+        /// The old rows are made by cutting the new fields out of each row frame.</summary>
+        [Fact]
+        public void NodeDetail_StockRowFromAnOlderServer_ReadsNoWant()
+        {
+            WireNodeDetail sent = OwnedDetail();
+            // An older server, not a newer one: the newer-peer run's simulated tail would sit after the
+            // fields this cuts.
+            byte[] newer = WireFrame.SimulatedNewerFields;
+            byte[] data;
+            WireFrame.SimulatedNewerFields = null;
+            try { data = FactionsWire.WriteNodeDetailSnapshot(sent); }
+            finally { WireFrame.SimulatedNewerFields = newer; }
+            for (int i = sent.Stock.Length - 1; i >= 0; i--)
+                data = CutStockRowTail(data, sent.Stock[i].Key, 8 + 1 + 8);
+
+            WireNodeDetail read;
+            Assert.True(FactionsWire.TryReadNodeDetailSnapshot(data, out read));
+
+            Assert.Equal(2, read.Stock.Length);
+            Assert.Equal(413L, read.Stock[1].Quantity);
+            Assert.Equal((byte)WireStockKeptFor.Owed, read.Stock[1].KeptFor);
+            Assert.Equal(0L, read.Stock[1].Wanted);
+            Assert.Equal((byte)WireWantedScope.None, read.Stock[1].WantedScope);
+            Assert.Equal(0L, read.Stock[1].Short);
+            Assert.Equal(9000L, read.Stock[0].ForSale);
+            Assert.Equal("Raid:001", read.Builds[0].Id);
+        }
+
+        /// <summary>Removes the last <paramref name="cut"/> bytes of the stock row frame for
+        /// <paramref name="key"/> and shrinks its one-byte length to match.</summary>
+        private static byte[] CutStockRowTail(byte[] data, string key, int cut)
+        {
+            byte[] keyBytes = Encoding.UTF8.GetBytes(key);
+            for (int at = 1; at + keyBytes.Length < data.Length; at++)
+            {
+                if (data[at] != keyBytes.Length) continue;
+                bool match = true;
+                for (int k = 0; k < keyBytes.Length && match; k++) match = data[at + 1 + k] == keyBytes[k];
+                if (!match) continue;
+                int frameStart = at - 1;
+                int body = data[frameStart];
+                if (body != 1 + keyBytes.Length + 8 * 4 + 1 + cut) continue;
+                var result = new List<byte>(data);
+                result.RemoveRange(frameStart + 1 + body - cut, cut);
+                result[frameStart] = (byte)(body - cut);
+                return result.ToArray();
+            }
+            throw new InvalidOperationException("stock row " + key + " not found");
         }
 
         /// <summary>The ore mix is below the ownership seam: an unowned snapshot never carries it, and
@@ -4598,6 +4686,21 @@ namespace Factions.Core.Tests
             Assert.Equal("Iron:50, Nickel:50", oreWeights);
             Assert.Equal("", itemKey);
             Assert.Equal(0L, quantity);
+        }
+
+        /// <summary>Want more... on an existing Stock order sends its new kept quantity as a Target command.</summary>
+        [Fact]
+        public void StandingOrderCommandRequest_CarriesATarget()
+        {
+            byte[] data = FactionsWire.WriteStandingOrderCommandRequest("SO-007", WireStandingOrderCommand.Target, 750);
+
+            string orderId;
+            WireStandingOrderCommand command;
+            int value;
+            Assert.True(FactionsWire.TryReadStandingOrderCommandRequest(data, out orderId, out command, out value));
+            Assert.Equal("SO-007", orderId);
+            Assert.Equal(WireStandingOrderCommand.Target, command);
+            Assert.Equal(750, value);
         }
 
         [Fact]

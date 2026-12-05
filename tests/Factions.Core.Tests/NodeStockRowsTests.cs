@@ -64,5 +64,46 @@ namespace Factions.Core.Tests
             List<StockHolding> rows = NodeStockRows.Merge(routable, null, 1024);
             Assert.Equal(new[] { "Ore:Cobalt", "Ore:Gold", "Ore:Iron" }, rows.ConvertAll(r => r.Key).ToArray());
         }
+
+        /// <summary>An item a Stock order keeps here gets a row even with none held, after the holdings,
+        /// by key; a wanted key that is held is not listed twice.</summary>
+        [Fact]
+        public void A_wanted_key_held_nowhere_gets_a_zero_row_after_the_holdings()
+        {
+            var routable = new Dictionary<string, long> { { "Comp:SteelPlate", 500 }, { "Ore:Iron", 90 } };
+            List<StockHolding> rows = NodeStockRows.Merge(routable, null,
+                new[] { "Ore:Iron", "Metal:Nickel", "Comp:Motor" }, FactionsWire.MaxStockItemsPerNode);
+
+            Assert.Equal(4, rows.Count);
+            Assert.Equal("Comp:SteelPlate", rows[0].Key);
+            Assert.Equal("Ore:Iron", rows[1].Key);
+            Assert.Equal(90L, rows[1].Quantity);
+            Assert.Equal("Comp:Motor", rows[2].Key);
+            Assert.Equal(0L, rows[2].Quantity);
+            Assert.Equal(0L, rows[2].Reserved);
+            Assert.Equal("Metal:Nickel", rows[3].Key);
+        }
+
+        /// <summary>At the bound, the smallest holdings give way: the row the player sets a want on is
+        /// never the one cut.</summary>
+        [Fact]
+        public void At_the_bound_holdings_give_way_to_wanted_rows()
+        {
+            var routable = Holdings(FactionsWire.MaxStockItemsPerNode, 100000);
+            List<StockHolding> rows = NodeStockRows.Merge(routable, null, new[] { "Comp:Wanted" },
+                FactionsWire.MaxStockItemsPerNode);
+
+            Assert.Equal(FactionsWire.MaxStockItemsPerNode, rows.Count);
+            Assert.Equal("Comp:Wanted", rows[rows.Count - 1].Key);
+            Assert.Equal("Comp:Item000", rows[0].Key);
+        }
+
+        [Fact]
+        public void With_nothing_wanted_the_rows_are_the_holdings()
+        {
+            var routable = Holdings(3, 10);
+            Assert.Equal(3, NodeStockRows.Merge(routable, null, new string[0], 40).Count);
+            Assert.Equal(3, NodeStockRows.Merge(routable, null, null, 40).Count);
+        }
     }
 }

@@ -16,13 +16,13 @@ using VRage.Game.ModAPI;
 namespace FactionsUI.Patches;
 
 /// <summary>
-/// The Withdraw and Deposit tabs on a store block standing on a station your faction owns.
+/// The Stock tab on a store block standing on a station your faction owns.
 ///
-/// <para>Each tab is a launcher, not a second copy of the transfer controls. SE's store screen is an
+/// <para>The tab is a launcher, not a second copy of the stock controls. SE's store screen is an
 /// MVVM screen whose tabs are code-generated from XAML, and a binding onto anything of ours has no
 /// generated counterpart to bind through — so the tab holds one imperatively-driven button, and the
-/// controls behind it are a conventional <see cref="StationTransferScreen"/> that the node window
-/// opens too. One piece of transfer UI, two ways in.</para>
+/// controls behind it are the station window's Stock tab (<see cref="NodeDetailScreen"/>), where the
+/// stock is read, asked for, taken and put. One stock window, two ways in.</para>
 ///
 /// <para><b>Whether the tabs appear at all is the server's answer, never this client's.</b> The
 /// store block knows the grid it is on; the server is asked what node that station is and whether
@@ -40,8 +40,7 @@ internal static class StoreNodeTransferPatch
     /// transfer lands wherever the store block's own inventory dropdown is pointing.</summary>
     internal static MyStoreBlockViewModel ViewModel;
 
-    private static TabItem _withdrawTab;
-    private static TabItem _depositTab;
+    private static TabItem _stockTab;
     private static bool _tabsShown;
 
     /// <summary>What the server is asked about. The station id when SE knows one for this grid, and
@@ -69,8 +68,7 @@ internal static class StoreNodeTransferPatch
     {
         private static void Postfix(UIRoot __result)
         {
-            _withdrawTab = null;
-            _depositTab = null;
+            _stockTab = null;
             _tabsShown = false;
             if (__result == null || _disabled) return;
 
@@ -81,17 +79,13 @@ internal static class StoreNodeTransferPatch
                 var items = tabs.ItemsSource as ObservableCollection<object>;
                 if (items == null) return;
 
-                _withdrawTab = BuildTab("Withdraw goods",
-                    "Take this station's own stock out into your ship.");
-                _depositTab = BuildTab("Deposit goods",
-                    "Put goods into this station's own stock. No money changes hands.");
-                items.Add(_withdrawTab);
-                items.Add(_depositTab);
+                _stockTab = BuildTab("Stock",
+                    "This station's own stock: take goods out into your ship, put goods in, and ask for more.");
+                items.Add(_stockTab);
             }
             catch (Exception ex)
             {
-                _withdrawTab = null;
-                _depositTab = null;
+                _stockTab = null;
                 _disabled = true;
                 Plugin.Log("station stock tabs not added, store screen left as vanilla built it: " + ex);
             }
@@ -127,11 +121,10 @@ internal static class StoreNodeTransferPatch
                     return;
                 }
 
-                // Stand aside while another surface owns the component's single question — a
-                // transfer window the node window opened, on a node that is not this station. Both
-                // asking every frame would clear and re-send sixty times a second, and reading the
-                // other one's answer would put these tabs on a store block that is not ours.
-                if (StationTransferScreen.Instance == null || component.IsQueryFor(_stationId, ""))
+                // Stand aside while the station window's Stock tab owns the component's single
+                // question. Both asking every frame would clear and re-send sixty times a second, and
+                // reading the other one's answer would put this tab on a store block that is not ours.
+                if (!NodeDetailScreen.AsksNodeStock || component.IsQueryFor(_stationId, ""))
                     component.Query(_stationId, "", force: false);
 
                 ShowTabs(component.HasSnapshot && component.MayTransfer
@@ -161,8 +154,7 @@ internal static class StoreNodeTransferPatch
             if (!(__instance is MyStoreBlockViewModel)) return;
             _closed = __instance;
             ViewModel = null;
-            _withdrawTab = null;
-            _depositTab = null;
+            _stockTab = null;
             _tabsShown = false;
             _stationId = 0;
         }
@@ -200,7 +192,7 @@ internal static class StoreNodeTransferPatch
             Width = 320f,
             Height = 44f,
             HorizontalAlignment = HorizontalAlignment.Center,
-            Content = "Open Transfer",
+            Content = "Open Stock",
             Command = new RelayCommand(OnOpenClicked),
         };
         panel.Children.Add(button);
@@ -213,7 +205,10 @@ internal static class StoreNodeTransferPatch
     {
         try
         {
-            if (_stationId != 0) StationTransferScreen.OpenForStation(_stationId);
+            // The server named the node when it answered for this station; the tab is shown only then.
+            NodeStockComponent component = NodeStockComponent.Instance;
+            if (component != null && component.IsQueryFor(_stationId, "") && !string.IsNullOrEmpty(component.NodeId))
+                NodeDetailScreen.OpenStock(component.NodeId);
         }
         catch (Exception ex)
         {
@@ -226,8 +221,7 @@ internal static class StoreNodeTransferPatch
         if (_tabsShown == visible) return;
         _tabsShown = visible;
         Visibility state = visible ? Visibility.Visible : Visibility.Collapsed;
-        if (_withdrawTab != null) _withdrawTab.Visibility = state;
-        if (_depositTab != null) _depositTab.Visibility = state;
+        if (_stockTab != null) _stockTab.Visibility = state;
     }
 
     private static TabControl FindTabControl(UIRoot view)

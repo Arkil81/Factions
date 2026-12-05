@@ -245,7 +245,7 @@ namespace Factions.Core.Tests
             OperationsManager mgr = Manager();
 
             MineDispatchOutcome outcome;
-            Assert.Equal(PlayerMineResult.Ok, mgr.TriggerPlayerMine(world, world.Tuning, st, "Ore1", "Hub", null,
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, world.Tuning, st, "Ore1", "Hub", null,
                 new List<string>(), out outcome));
             Assert.Equal(MineDispatchOutcome.Dispatched, outcome);
 
@@ -345,7 +345,7 @@ namespace Factions.Core.Tests
             OperationsManager mgr = Manager();
 
             MineDispatchOutcome outcome;
-            Assert.Equal(PlayerMineResult.Ok, mgr.TriggerPlayerMine(world, world.Tuning, st, "Ore1", "Hub", null,
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, world.Tuning, st, "Ore1", "Hub", null,
                 new List<string>(), out outcome));
 
             PendingFleetAction mine = Assert.Single(MineFleets(st));
@@ -366,7 +366,7 @@ namespace Factions.Core.Tests
             OperationsManager mgr = Manager();
 
             MineDispatchOutcome outcome;
-            Assert.Equal(PlayerMineResult.Ok, mgr.TriggerPlayerMine(world, world.Tuning, st, "Ore1", "Hub", null,
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, world.Tuning, st, "Ore1", "Hub", null,
                 new List<string>(), out outcome));
 
             PendingFleetAction mine = Assert.Single(MineFleets(st));

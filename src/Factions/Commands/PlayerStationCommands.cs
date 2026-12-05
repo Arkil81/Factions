@@ -780,65 +780,18 @@ namespace Factions.Commands
             Context.Respond(FactionsPlugin.Instance.Runtime.QueueRefitForPlayer(owner, nodeId, prefabId, force));
         }
 
-        [Command("factions station mine", "Trigger a one-shot Mine dispatch: !factions station mine <sourceNodeId> [destNodeId] [oreWeights]")]
+        [Command("factions station mine", "Retired: mining is set up with a Mine roster (!factions roster)")]
         [Permission(MyPromoteLevel.None)]
         public void Mine(string sourceNodeId = null, string arg2 = null, string arg3 = null)
         {
-            FactionState owner;
-            string error;
-            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
-
-            if (string.IsNullOrEmpty(sourceNodeId))
-            {
-                Context.Respond("Usage: !factions station mine <sourceNodeId> [destNodeId] [oreWeights]");
-                return;
-            }
-
-            // An ore-weight spec always contains ':' (e.g. "Iron:50,Nickel:50") -- a nodeId never
-            // does -- so arg2 disambiguates the same way QueueBuild's own positional args already do,
-            // letting both "mine <source> <weights>" and "mine <source> <dest> <weights>" parse.
-            string destNodeId, oreWeights;
-            if (arg3 != null) { destNodeId = arg2; oreWeights = arg3; }
-            else if (arg2 != null && arg2.IndexOf(':') >= 0) { destNodeId = null; oreWeights = arg2; }
-            else { destNodeId = arg2; oreWeights = null; }
-
-            if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
-            Context.Respond(FactionsPlugin.Instance.Runtime.TriggerMineForPlayer(owner, sourceNodeId, destNodeId, oreWeights));
+            Context.Respond(Factions.Wire.UiText.MineOrdersRetired);
         }
 
-        [Command("factions station mine auto", "List, or enable/disable, a standing auto-mine order at a hub: !factions station mine auto [hubNodeId] [periodSeconds|off] [oreWeights]")]
+        [Command("factions station mine auto", "Retired: mining is set up with a Mine roster (!factions roster)")]
         [Permission(MyPromoteLevel.None)]
         public void MineAuto(string hubNodeId = null, string periodOrOff = null, string oreWeights = null)
         {
-            FactionState owner;
-            string error;
-            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
-
-            if (string.IsNullOrEmpty(hubNodeId))
-            {
-                Context.Respond(FactionsPlugin.Instance.Runtime.ListMineAutoForPlayer(owner));
-                return;
-            }
-
-            if (string.IsNullOrEmpty(periodOrOff))
-            {
-                Context.Respond("Usage: !factions station mine auto <hubNodeId> <periodSeconds|off> [oreWeights]");
-                return;
-            }
-
-            double periodSeconds;
-            if (string.Equals(periodOrOff, "off", StringComparison.OrdinalIgnoreCase))
-            {
-                periodSeconds = 0;
-            }
-            else if (!double.TryParse(periodOrOff, out periodSeconds) || periodSeconds <= 0)
-            {
-                Context.Respond("Usage: !factions station mine auto <hubNodeId> <periodSeconds|off> [oreWeights] — periodSeconds must be a positive number.");
-                return;
-            }
-
-            if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
-            Context.Respond(FactionsPlugin.Instance.Runtime.ToggleMineAutoForPlayer(owner, hubNodeId, periodSeconds, oreWeights));
+            Context.Respond(Factions.Wire.UiText.MineOrdersRetired);
         }
 
         // ---- standing orders (FAC-008) --------------------------------------------------------
@@ -875,12 +828,11 @@ namespace Factions.Commands
         {
             var sb = new StringBuilder();
             sb.AppendLine("!factions station orders                                    list standing orders, highest rank first");
-            sb.AppendLine("!factions station orders mine <hubNodeId> <period> [ores]   add a recurring mine order at a hub");
             sb.AppendLine("!factions station orders stock <nodeId|all> <item> <quantity>   keep that many of an item at a node, or at every station");
             sb.AppendLine("!factions station orders remove <orderId>                   delete an order");
-            sb.AppendLine("!factions station orders priority <orderId> <n>             rank it (higher wins a contested deposit; a stock order at 1+ is supplied before ship builds)");
+            sb.AppendLine("!factions station orders priority <orderId> <n>             rank it (a stock order at 1+ is supplied before ship builds)");
             sb.AppendLine("!factions station orders pause|resume <orderId>             stop/restart evaluating it, keeping its id and rank");
-            sb.AppendLine("Several mine orders may share one hub — that is what rank decides between.");
+            sb.AppendLine("Mining is set up with a Mine roster: !factions roster help.");
             sb.AppendLine("A stock order asks for the item until the node holds the quantity, and the node keeps");
             sb.AppendLine("that much back from hauls and sales. Items: Ore:Iron, Ingot:Iron, Comp:SteelPlate, NATO_25x184mm.");
             sb.AppendLine("Ranked 1 or more, a stock order's item and the materials to make it are kept from ship");
@@ -890,24 +842,11 @@ namespace Factions.Commands
             return sb.ToString();
         }
 
-        [Command("factions station orders mine", "Add a recurring mine order at a hub: !factions station orders mine <hubNodeId> <periodSeconds> [oreWeights]")]
+        [Command("factions station orders mine", "Retired: mining is set up with a Mine roster (!factions roster)")]
         [Permission(MyPromoteLevel.None)]
         public void OrdersMine(string hubNodeId = null, string periodSeconds = null, string oreWeights = null)
         {
-            FactionState owner;
-            string error;
-            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
-
-            double period;
-            if (string.IsNullOrEmpty(hubNodeId) || string.IsNullOrEmpty(periodSeconds)
-                || !double.TryParse(periodSeconds, out period) || period <= 0)
-            {
-                Context.Respond("Usage: !factions station orders mine <hubNodeId> <periodSeconds> [oreWeights] — periodSeconds must be a positive number.");
-                return;
-            }
-
-            if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
-            Context.Respond(FactionsPlugin.Instance.Runtime.AddStandingMineOrderForPlayer(owner, hubNodeId, period, oreWeights));
+            Context.Respond(Factions.Wire.UiText.MineOrdersRetired);
         }
 
         [Command("factions station orders stock", "Keep an item in stock at a node, or at every station: !factions station orders stock <nodeId|all> <item> <quantity>")]

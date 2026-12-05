@@ -222,7 +222,7 @@ namespace Factions
             detail.Capabilities = DescribeCapabilities(node);
             StationStoreManager store = _store != null ? _store() : null;
             detail.HasStore = store != null && store.HasPlayerStore(node);
-            detail.Stock = DescribeStock(node, detail.HasStore ? store.OffersFor(node) : null);
+            detail.Stock = DescribeStock(owner, node, detail.HasStore ? store.OffersFor(node) : null);
             DescribeWorkers(node, ref detail);
             BuildSupply.EstateView estate = BuildSupply.EstateView.For(_runtime.World, owner, node);
             detail.Builds = DescribeBuilds(node, estate, _runtime.World.Tuning);
@@ -478,23 +478,52 @@ namespace Factions
         /// why the rest is kept (<see cref="StockAvailability"/>).</para>
         /// </summary>
         /// <param name="offers">The store's offer rows by key; null when the station has no store.</param>
-        private WireNodeStockItem[] DescribeStock(SpatialNode node, Dictionary<string, StationListing> offers)
+        private WireNodeStockItem[] DescribeStock(FactionState owner, SpatialNode node, Dictionary<string, StationListing> offers)
         {
-            if (node.Inventory.Count == 0 && node.ReservedInventory.Count == 0) return null;
+            WorldModel world = _runtime.World;
+            Dictionary<string, KeyValuePair<long, bool>> wanted = StockOrders.WantedAt(owner, world.Graph, node.Id);
+            if (node.Inventory.Count == 0 && node.ReservedInventory.Count == 0 && wanted.Count == 0) return null;
 
+            // An item an order keeps here that the station holds none of still gets a row (Quantity 0).
             List<StockHolding> holdings = NodeStockRows.Merge(
-                node.Inventory, node.ReservedInventory, FactionsWire.MaxStockItemsPerNode);
-            if (holdings.Count == 0) return null;
+                node.Inventory, node.ReservedInventory, wanted.Keys, FactionsWire.MaxStockItemsPerNode);
 
             var rows = new List<WireNodeStockItem>(holdings.Count);
             foreach (StockHolding h in holdings)
                 rows.Add(new WireNodeStockItem { Key = h.Key, Quantity = h.Quantity, Reserved = h.Reserved });
 
+            Dictionary<string, long> asked = LargestItemAsks(owner, node);
+            MetalYieldTable metals = _runtime.EnsureMetalYields();
+            for (int i = 0; i < rows.Count; i++)
+            {
+                WireNodeStockItem row = rows[i];
+                KeyValuePair<long, bool> want;
+                if (wanted.TryGetValue(row.Key, out want))
+                {
+                    row.Wanted = want.Key;
+                    row.WantedScope = (byte)(want.Value ? WireWantedScope.Station : WireWantedScope.EveryStation);
+                }
+                if (MetalYieldTable.IsMetalKey(row.Key))
+                {
+                    // A metal names no item: what counts toward it is the ingot and every ore that
+                    // refines to it, in metal-equivalent units.
+                    double held = metals != null ? metals.HeldEquivalent(node, MetalYieldTable.IngotOf(row.Key), node.Inventory) : 0;
+                    row.Quantity = (long)Math.Floor(held);
+                    row.Short = Math.Max(0, row.Wanted - row.Quantity);
+                }
+                else
+                {
+                    long ask;
+                    if (asked.TryGetValue(row.Key, out ask)) row.Short = Math.Max(0, ask - row.Quantity);
+                }
+                rows[i] = row;
+            }
+
             PriceOracle oracle = _runtime.TargetOracle;
             for (int i = 0; i < rows.Count; i++)
             {
                 WireNodeStockItem row = rows[i];
-                if (row.Quantity <= 0) continue;
+                if (row.Quantity <= 0 || MetalYieldTable.IsMetalKey(row.Key)) continue;
                 StationListing offer = default(StationListing);
                 bool listed = offers != null && offers.TryGetValue(row.Key, out offer);
                 if (listed) row.ForSale = Math.Min(row.Quantity, DockSupply.OfferUnits(row.Key, offer.Quantity));
@@ -507,6 +536,21 @@ namespace Factions
                 rows[i] = row;
             }
             return rows.ToArray();
+        }
+
+        /// <summary>The owner's largest <c>Item:</c> ask at <paramref name="node"/> per item key. Rows are
+        /// gross, so the largest describes the shelf; several rows for one item are not summed.</summary>
+        private Dictionary<string, long> LargestItemAsks(FactionState owner, SpatialNode node)
+        {
+            var asks = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (DemandEntry d in _runtime.World.Demand.SnapshotNodeDemands(owner.Tag, node.Id))
+            {
+                if (d.Quantity <= 0 || d.Kind == null || !d.Kind.StartsWith(DemandRegister.ItemPrefix, StringComparison.Ordinal)) continue;
+                string key = d.Kind.Substring(DemandRegister.ItemPrefix.Length);
+                long prior;
+                if (!asks.TryGetValue(key, out prior) || d.Quantity > prior) asks[key] = d.Quantity;
+            }
+            return asks;
         }
 
         /// <summary>Every queue entry as one row, in the yard's own claim order

@@ -220,10 +220,10 @@ public class NodeStockComponent : MySessionComponentBase
     /// <summary>
     /// Whether what is held here answers this caller's question rather than another surface's.
     ///
-    /// <para>Two surfaces can be up at once — a store block in front of a transfer window opened
-    /// from the node window — and there is one set of state. A caller that finds the answer is not
+    /// <para>Two surfaces can be up at once — a store block in front of the station window's Stock
+    /// tab, open on another node — and there is one set of state. A caller that finds the answer is not
     /// its own must show nothing at all: a snapshot saying "yours" about a node somewhere else,
-    /// read as though it were about this station, would put the transfer tabs on an NPC store
+    /// read as though it were about this station, would put the Stock tab on an NPC store
     /// block, which is precisely the failure this feature has to be unable to produce.</para>
     /// </summary>
     internal bool IsQueryFor(long stationId, string nodeId)

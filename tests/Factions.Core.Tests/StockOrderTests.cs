@@ -193,6 +193,49 @@ namespace Factions.Core.Tests
             Assert.Equal(30L, targets[("Other", "Missile200mm")]);
         }
 
+        /// <summary>What the station window's Wanted column reads: the target the orders act on here,
+        /// and whether this station's own order sets it.</summary>
+        [Fact]
+        public void WantedAt_NamesTheTargetHere_AndWhetherAStationOrderSetsIt()
+        {
+            WorldModel world = World();
+            Node(world, "Home", new Vec3(0, 0, 0));
+            Node(world, "Outpost", new Vec3(10, 0, 0));
+            var st = new FactionState { Tag = "P" };
+            AddAllStationsOrder(st, Mag, 200);
+            AddStockOrder(st, "Home", Mag, 2000);
+            AddStockOrder(st, "Home", "Missile200mm", 30, paused: true);
+            AddStockOrder(st, "Outpost", "Metal:Iron", 5000);
+
+            Dictionary<string, KeyValuePair<long, bool>> home = StockOrders.WantedAt(st, world.Graph, "Home");
+            Dictionary<string, KeyValuePair<long, bool>> outpost = StockOrders.WantedAt(st, world.Graph, "Outpost");
+
+            Assert.Equal(new KeyValuePair<long, bool>(2000, true), home[Mag]);
+            Assert.False(home.ContainsKey("Missile200mm"));     // paused: neither asks nor holds
+            Assert.False(home.ContainsKey("Metal:Iron"));       // another station's order
+            Assert.Equal(new KeyValuePair<long, bool>(200, false), outpost[Mag]);
+            Assert.Equal(new KeyValuePair<long, bool>(5000, true), outpost["Metal:Iron"]);
+            Assert.Empty(StockOrders.WantedAt(st, world.Graph, "Nowhere"));
+        }
+
+        /// <summary>Want more... on an existing order changes its kept quantity in place, and the next
+        /// target read follows it.</summary>
+        [Fact]
+        public void SetStockOrderTarget_ChangesTheTargetAndMarksTheListChanged()
+        {
+            WorldModel world = World();
+            Node(world, "Home", new Vec3(0, 0, 0));
+            var st = new FactionState { Tag = "P" };
+            StandingOrder order = AddStockOrder(st, "Home", Mag, 100);
+            int revision = st.StandingOrdersRevision;
+
+            st.SetStockOrderTarget(order, 750);
+
+            Assert.Equal(750L, order.TargetQuantity);
+            Assert.True(st.StandingOrdersRevision > revision);
+            Assert.Equal(750L, StockOrders.Targets(st, world.Graph)[("Home", Mag)]);
+        }
+
         /// <summary>A paused station order overrides nothing: it neither asks nor holds, so the
         /// station falls back to the faction default.</summary>
         [Fact]

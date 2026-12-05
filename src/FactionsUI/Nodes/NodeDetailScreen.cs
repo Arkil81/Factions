@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 using Factions.Wire;
 using FactionsUI.Demand;
+using FactionsUI.Fleet;
 using FactionsUI.Map;
 using Sandbox;
 using Sandbox.Graphics.GUI;
@@ -30,6 +32,14 @@ namespace FactionsUI.Nodes;
 /// carried every build, its components and every queue action, so a summary table here only
 /// duplicated it at the cost of half the window.</para>
 ///
+/// <para><b>Stock is the one place a station's inventory is read and changed.</b> Each row is an
+/// item held here, or one the faction's Stock orders keep here: what is held, what the orders want,
+/// how far short the station is, what is kept back and why, and what is for sale. Under the table,
+/// the selected row's open demand; Want more... sets how many to keep; and Take and Put move goods
+/// between the station and the player's ship or suit, within
+/// <see cref="NodeStockComponent.TransferRangeKm"/>. This replaced a separate Orders window and a
+/// separate Transfer window, which showed the same stock three times.</para>
+///
 /// <para><b>Stock says what is for sale.</b> A station holding plenty of hydrogen that its refuel
 /// then refuses read as a bug: the stock list said "12,000 kL" and nothing said the station meant to
 /// keep all of it. Each row now carries the store's own offer — the one refuel and rearm draw on —
@@ -50,7 +60,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
     // The last of each is an empty spacer (EdgeGap): the column before it is right-aligned with
     // no margin, and SE glyphs draw a few pixels past their advance, so without it the scrollbar,
     // drawn after the rows, covers the last letter of the header and the last digit of every amount.
-    private const int StockColumns = 7;
+    private const int StockColumns = 8;
+    private const int StockRowsVisible = 8;
+    private static readonly Vector2 StripButtonSize = new Vector2(0.1f, 0.034f);
     private const int ShipColumns = 4;
     private const int HistoryColumns = 6;
     private const int DemandColumns = 7;
@@ -123,6 +135,28 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private MyGuiControlTable _ships;
     private MyGuiControlTable _stock;
     private MyGuiControlLabel _stockNote;
+    /// <summary>The selected row's open demand at this station.</summary>
+    private MyGuiControlLabel _drill;
+    /// <summary>Where Take puts goods and Put takes them from, or why neither is offered.</summary>
+    private MyGuiControlLabel _transferTarget;
+    private MyGuiControlButton _wantMore;
+    private MyGuiControlTextbox _amount;
+    private MyGuiControlButton _take;
+    private MyGuiControlButton _takeAll;
+    private MyGuiControlButton _put;
+    private MyGuiControlButton _putAll;
+    /// <summary>Inventory key of the selected stock row, so a rebuild or a re-sort keeps it.</summary>
+    private string _selectedStockKey;
+    /// <summary>True while this window owns <see cref="NodeStockComponent"/>'s single question: the
+    /// Stock tab of an owned node is up and the player is within range.</summary>
+    private bool _transferLive;
+    private int _drawnTransferRevision = -1;
+    /// <summary>The containers Take and Put act on, resolved with the stock rows they were counted
+    /// against; null while transfers are not offered.</summary>
+    private TransferTarget _resolved;
+    private Dictionary<string, long> _held = new Dictionary<string, long>(StringComparer.Ordinal);
+    /// <summary>What the transfer in flight is doing, shown while it is busy.</summary>
+    private string _pending;
     private MyGuiControlTable _history;
     private MyGuiControlLabel _historyNote;
     private MyGuiControlTable _demand;
@@ -149,14 +183,13 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private readonly List<MyGuiControlBase> _demandControls = new List<MyGuiControlBase>();
 
     private MyGuiControlButton _shipyard;
-    private MyGuiControlButton _mine;
+    private MyGuiControlButton _mineHere;
     private MyGuiControlButton _develop;
     private MyGuiControlButton _refit;
     private MyGuiControlButton _trade;
     /// <summary>On the heading row, beside the name it changes: the action bar's eight slots are
     /// full, and a name is the heading's subject.</summary>
     private MyGuiControlButton _naming;
-    private MyGuiControlButton _transfer;
     private MyGuiControlButton _hold;
     private MyGuiControlButton _recruit;
 
@@ -362,23 +395,60 @@ internal sealed class NodeDetailScreen : FactionsWindow
             Size = new Vector2(Right - Left, 0f),
             Name = "NodeDetailStock",
             ColumnsCount = StockColumns,
-            VisibleRowsCount = TableRowsVisible,
+            VisibleRowsCount = StockRowsVisible,
         });
-        _stock.SetCustomColumnWidths(new float[StockColumns] { 0.34f, 0.11f, 0.11f, 0.11f, 0.18f, 0.13f, EdgeGap });
-        _stock.SetColumnName(0, new StringBuilder("Item"));
-        _stock.SetColumnName(1, new StringBuilder("Held"));
-        _stock.SetColumnName(2, new StringBuilder("For sale"));
-        _stock.SetColumnName(3, new StringBuilder("Kept"));
-        _stock.SetColumnName(4, new StringBuilder("Kept for"));
-        _stock.SetColumnName(5, new StringBuilder("For install"));
-        RightAlign(_stock, 1);
-        RightAlign(_stock, 2);
-        RightAlign(_stock, 3);
-        RightAlign(_stock, 5);
+        _stock.SetCustomColumnWidths(new float[StockColumns] { 0.29f, 0.10f, 0.12f, 0.09f, 0.18f, 0.10f, 0.10f, EdgeGap });
+        _stock.SetColumnName(StockItem, new StringBuilder("Item"));
+        _stock.SetColumnName(StockHave, new StringBuilder("Have"));
+        _stock.SetColumnName(StockWanted, new StringBuilder("Wanted"));
+        _stock.SetColumnName(StockShort, new StringBuilder("Short"));
+        _stock.SetColumnName(StockKept, new StringBuilder("Kept"));
+        _stock.SetColumnName(StockForSale, new StringBuilder("For sale"));
+        _stock.SetColumnName(StockToHand, new StringBuilder("To hand"));
+        for (int c = StockHave; c <= StockToHand; c++) if (c != StockKept) RightAlign(_stock, c);
+        for (int c = 0; c < StockColumns - 1; c++) _stock.SetColumnComparison(c, CompareCells);
+        _stock.ItemSelected += OnStockSelected;
 
+        // Everything under the table is placed off its real height: RefreshInternals has set it.
+        float stockBottom = _stock.Position.Y + _stock.Size.Y;
         _stockNote = Add(_stockControls, new MyGuiControlLabel(
-            new Vector2(Left, _stock.Position.Y + _stock.Size.Y + 0.006f), null,
-            "", Muted.ToVector4(), 0.62f, "White", MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP));
+            new Vector2(Left, stockBottom + 0.006f), null,
+            "", Muted.ToVector4(), 0.62f, "White", MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            isAutoEllipsisEnabled: true, maxWidth: Right - Left));
+        _drill = Add(_stockControls, new MyGuiControlLabel(
+            new Vector2(Left, stockBottom + 0.030f), null,
+            "", null, 0.65f, "Blue", MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            isAutoEllipsisEnabled: true, maxWidth: Right - Left));
+
+        float strip = stockBottom + 0.058f;
+        float x = Left;
+        _wantMore = Add(_stockControls, StripButton(x, strip, new Vector2(0.15f, StripButtonSize.Y), "Want more...",
+            WantTip, OnWantMoreClicked));
+        x += 0.15f + 0.03f;
+        Add(_stockControls, new MyGuiControlLabel(
+            new Vector2(x, strip + 0.008f), null, "Amount", KeyColor, 0.7f, "White",
+            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP));
+        x += 0.075f;
+        _amount = Add(_stockControls, new MyGuiControlTextbox(defaultText: "")
+        {
+            Position = new Vector2(x, strip),
+            OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            Size = new Vector2(0.1f, StripButtonSize.Y),
+            Name = "NodeDetailTransferAmount",
+        });
+        x += 0.1f + 0.012f;
+        _take = Add(_stockControls, StripButton(x, strip, StripButtonSize, "Take", TakeTip, b => SendTransfer(false, false)));
+        x += StripButtonSize.X + 0.008f;
+        _takeAll = Add(_stockControls, StripButton(x, strip, StripButtonSize, "Take all", TakeAllTip, b => SendTransfer(false, true)));
+        x += StripButtonSize.X + 0.012f;
+        _put = Add(_stockControls, StripButton(x, strip, StripButtonSize, "Put", PutTip, b => SendTransfer(true, false)));
+        x += StripButtonSize.X + 0.008f;
+        _putAll = Add(_stockControls, StripButton(x, strip, StripButtonSize, "Put all", PutAllTip, b => SendTransfer(true, true)));
+
+        _transferTarget = Add(_stockControls, new MyGuiControlLabel(
+            new Vector2(Left, strip + StripButtonSize.Y + 0.008f), null,
+            "", Muted.ToVector4(), 0.62f, "White", MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            isAutoEllipsisEnabled: true, maxWidth: Right - Left));
 
         // ---- History: full width, the dashboard's production history columns ----
         _history = Add(_historyControls, new MyGuiControlTable
@@ -461,9 +531,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
         // nothing is queued.
         _shipyard = AddActionButton(Slot(0, gap), ActionBarTop, "Shipyard...", ShipyardTip,
             b => StationBuildsScreen.Open(_nodeId));
-        // Mine orders are anchored at a hub and worked from it, so the station IS the subject of the
-        // list (docs/fleet-doctrine-plan.md, decision 4).
-        _mine = AddActionButton(Slot(1, gap), ActionBarTop, "Orders...", OrdersTip, OnMineClicked);
+        // Mining is a Mine roster worked from a home station, so the station is where it is set up.
+        _mineHere = AddActionButton(Slot(1, gap), ActionBarTop, "Mine here...", MineHereTip,
+            b => RosterEditScreen.OpenMineHere(_nodeId));
         // On a claim that has no station yet the same button offers the step before it -- founding
         // one -- rather than sitting greyed out beside the only thing the player can actually do.
         _develop = AddActionButton(Slot(2, gap), ActionBarTop, "Develop...", DevelopTip, OnDevelopClicked);
@@ -473,12 +543,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
         // notice a station is short of something.
         _trade = AddActionButton(Slot(0, gap), row2, "Trade...", TradeTip,
             b => StationTradeScreen.Open(_nodeId));
-        // The only way in at a claim with no station: there is no store block to hang a tab off.
-        _transfer = AddActionButton(Slot(1, gap), row2, "Transfer...", TransferTip,
-            b => StationTransferScreen.OpenForNode(_nodeId));
-        _hold = AddActionButton(Slot(2, gap), row2, "Hold...", HoldTip,
+        _hold = AddActionButton(Slot(1, gap), row2, "Hold...", HoldTip,
             b => StationHoldScreen.Open(_nodeId));
-        _recruit = AddActionButton(Slot(3, gap), row2, "Recruit...", RecruitTip,
+        _recruit = AddActionButton(Slot(2, gap), row2, "Recruit...", RecruitTip,
             b => StationRecruitScreen.Open(_nodeId));
 
         Controls.Add(rules);
@@ -511,9 +578,25 @@ internal sealed class NodeDetailScreen : FactionsWindow
         "Let Factions buy what your stations are short of and sell what they have spare, and "
         + "set what that may spend.";
 
-    private const string TransferTip =
-        "Take goods out of this node's own stock, or put goods into it. You have to be within "
-        + "5 km of the node.";
+    private const string WantTip =
+        "How many of the selected item this station keeps: it asks for the shortfall and holds the "
+        + "stock back from hauls and sales. With no row selected, pick any item, an ore or a metal "
+        + "the station holds none of included.";
+
+    private const string TakeTip =
+        "Move the amount of the selected item from this station into your ship or suit. The server "
+        + "moves what fits and says how much that was.";
+
+    private const string TakeAllTip =
+        "Move everything of the selected item this station will release into your ship or suit. "
+        + "Stock a build or an install has claimed stays.";
+
+    private const string PutTip =
+        "Move the amount of the selected item from your ship or suit into this station. No money "
+        + "changes hands: it is already your faction's.";
+
+    private const string PutAllTip =
+        "Move everything of the selected item your ship or suit holds into this station.";
 
     private const string HoldTip =
         "Keep this node's hold up while you are away, and set what upkeep may spend.";
@@ -526,9 +609,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
         "Recruit workers into this station's Habitat. Workers are recruited on Tellus. They do "
         + "not yet change what the station produces.";
 
-    private const string OrdersTip =
-        "Standing orders at this station: mine orders (which ore to mine around here) and stock "
-        + "orders (how much of an item to keep here).";
+    private const string MineHereTip =
+        "Mine from this station: edit its Mine roster, or make one. Its drills mine what your "
+        + "faction is short of.";
 
     private static float Slot(int column, float gap)
     {
@@ -543,8 +626,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
         return control;
     }
 
-    /// <summary>A tab is a button, as the mine/stock pair in <see cref="StationMineScreen"/>: the
-    /// shown one is disabled, which is also what marks it.</summary>
+    /// <summary>A tab is a button: the shown one is disabled, which is also what marks it.</summary>
     private MyGuiControlButton AddTabButton(int slot, string text, string tooltip, Tab tab)
     {
         var button = new MyGuiControlButton(
@@ -657,6 +739,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
             component.Watch(_nodeId);
             // The viewer's standing as well: a promotion or a faction change re-gates the buttons.
             if (_drawnRevision != component.Revision || _drawnViewer != Viewer.Revision) Rebuild(component);
+            UpdateTransfer(component);
             // Every frame, not only on a new snapshot: a reply has to leave the line when it expires,
             // and the age has to count.
             WriteStatus(component);
@@ -729,6 +812,8 @@ internal sealed class NodeDetailScreen : FactionsWindow
         _drawnDemand = null;
         _drawnEnded = null;
         if (_stockNote != null) _stockNote.Text = "";
+        if (_drill != null) _drill.Text = "";
+        if (_transferTarget != null) _transferTarget.Text = "";
         if (_endedCaption != null) _endedCaption.Text = "";
         if (_demandNote != null) _demandNote.Text = "";
         if (_historyNote != null) _historyNote.Text = "";
@@ -746,7 +831,8 @@ internal sealed class NodeDetailScreen : FactionsWindow
 
     private MyGuiControlButton[] Buttons()
     {
-        return new[] { _shipyard, _mine, _develop, _refit, _trade, _transfer, _hold, _recruit, _naming };
+        return new[] { _shipyard, _mineHere, _develop, _refit, _trade, _hold, _recruit, _naming,
+                       _wantMore, _take, _takeAll, _put, _putAll };
     }
 
     private static string HeadingFor(WireNodeDetail detail)
@@ -1288,8 +1374,71 @@ internal sealed class NodeDetailScreen : FactionsWindow
 
     // ---- Stock --------------------------------------------------------------------------------
 
-    /// <summary>Rebuilt only when a shown value changed, keeping the scroll, as
-    /// <see cref="WriteShips"/>.</summary>
+    private const int StockItem = 0, StockHave = 1, StockWanted = 2, StockShort = 3, StockKept = 4,
+                      StockForSale = 5, StockToHand = 6;
+
+    /// <summary>The window that owns <see cref="NodeStockComponent"/>'s question right now, if any. The
+    /// store block's tabs stand aside while it does.</summary>
+    internal static bool AsksNodeStock
+    {
+        get
+        {
+            NodeDetailScreen window = Instance;
+            return window != null && window._transferLive;
+        }
+    }
+
+    /// <summary>Opens the window on <paramref name="nodeId"/> at its Stock tab: the store block's way in.</summary>
+    internal static void OpenStock(string nodeId)
+    {
+        _lastTab = Tab.Stock;
+        NodeDetailScreen existing = Instance;
+        if (existing != null && string.Equals(existing._nodeId, nodeId, StringComparison.Ordinal))
+        {
+            existing.ShowTab(Tab.Stock, true);
+            existing._drawnRevision = -1;
+            return;
+        }
+        Open(nodeId);
+    }
+
+    /// <summary>Numbers sort as numbers: each cell carries its value as a double, the Item cell its name.</summary>
+    private static int CompareCells(MyGuiControlTable.Cell a, MyGuiControlTable.Cell b)
+    {
+        object x = a != null ? a.UserData : null;
+        object y = b != null ? b.UserData : null;
+        if (x is double && y is double) return ((double)x).CompareTo((double)y);
+        return string.Compare(x as string ?? "", y as string ?? "", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private MyGuiControlButton StripButton(float x, float y, Vector2 size, string text, string tooltip,
+                                           Action<MyGuiControlButton> onClick)
+    {
+        return new MyGuiControlButton(
+            position: new Vector2(x, y),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: size,
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: tooltip,
+            text: new StringBuilder(text),
+            textScale: 0.65f,
+            onButtonClick: onClick)
+        {
+            Enabled = false,
+        };
+    }
+
+    private static bool IsMetal(string key)
+    {
+        return key != null && key.StartsWith("Metal:", StringComparison.Ordinal);
+    }
+
+    /// <summary>Rebuilt only when a shown value changed, keeping the scroll, the player's sort and the
+    /// selection.
+    ///
+    /// <para>Rows are the server's — every item held here and every item a Stock order keeps here —
+    /// and, while Take and Put are offered, whatever the player's ship or suit holds that the station
+    /// does not: a station short of something holds none of it, and Put has to have a row to act on.</para></summary>
     private void WriteStock(WireNodeDetail detail)
     {
         if (!detail.Owned)
@@ -1297,50 +1446,349 @@ internal sealed class NodeDetailScreen : FactionsWindow
             _stock.Clear();
             _drawnStock = null;
             _stockNote.Text = "Stock and ships are only shown for your own faction's stations.";
+            _drill.Text = "";
             return;
         }
 
+        var rows = new List<StockRow>();
+        var listed = new HashSet<string>(StringComparer.Ordinal);
         WireNodeStockItem[] stock = detail.Stock ?? new WireNodeStockItem[0];
-        _stockNote.Text = stock.Length == 0
-            ? "Nothing held here."
-            : detail.HasStore
-                ? "For sale is what this station's store, refuel and rearm will sell you now."
-                : "This station has no store, so nothing here is for sale.";
-
-        var signature = new StringBuilder(detail.HasStore ? "S" : "-");
-        for (int i = 0; i < stock.Length; i++)
-            signature.Append(stock[i].Key).Append('\u001f').Append(stock[i].Quantity).Append('\u001f')
-                     .Append(stock[i].ForSale).Append('\u001f').Append(stock[i].KeptFor).Append('\u001f')
-                     .Append(stock[i].Target).Append('\u001f').Append(stock[i].Reserved).Append('\u001e');
-        if (!TableRows.Changed(ref _drawnStock, signature.ToString())) return;
-
-        TableRows.PreservingScroll(_stock, () => AddStockRows(detail, stock));
-    }
-
-    private void AddStockRows(WireNodeDetail detail, WireNodeStockItem[] stock)
-    {
-        _stock.Clear();
+        Dictionary<string, long> available = TransferAvailable();
         for (int i = 0; i < stock.Length; i++)
         {
             WireNodeStockItem item = stock[i];
-            long kept = Math.Max(0, item.Quantity - item.ForSale);
-            bool noneOffered = detail.HasStore && item.Quantity > 0 && item.ForSale == 0;
-            var why = (WireStockKeptFor)item.KeptFor;
+            if (string.IsNullOrEmpty(item.Key)) continue;
+            listed.Add(item.Key);
+            rows.Add(new StockRow(item, Lookup(available, item.Key), _resolved != null ? Lookup(_held, item.Key) : 0));
+        }
+        if (_resolved != null)
+            foreach (KeyValuePair<string, long> held in _held)
+                if (held.Value > 0 && !listed.Contains(held.Key))
+                    rows.Add(new StockRow(new WireNodeStockItem { Key = held.Key }, Lookup(available, held.Key), held.Value));
 
-            var row = new MyGuiControlTable.Row(item);
-            row.AddCell(new MyGuiControlTable.Cell(ItemNames.Describe(item.Key), null,
-                "Held: " + Exact(item.Key, item.Quantity)
-                + (item.Target > 0 ? "\nKept back for this station's own needs: up to " + Exact(item.Key, item.Target) + "." : "")));
-            row.AddCell(new MyGuiControlTable.Cell(Amount(item.Key, item.Quantity)));
+        _stockNote.Text = rows.Count == 0
+            ? "Nothing held here, and no Stock order keeps anything here. Want more... asks for an item."
+            : detail.HasStore
+                ? "For sale is what this station's store, refuel and rearm will sell you now. Click a header to sort."
+                : "This station has no store, so nothing here is for sale. Click a header to sort.";
+
+        var signature = new StringBuilder(detail.HasStore ? "S" : "-").Append(_resolved != null ? 'T' : '-');
+        foreach (StockRow r in rows)
+        {
+            WireNodeStockItem it = r.Item;
+            signature.Append(it.Key).Append('\u001f').Append(it.Quantity).Append('\u001f')
+                     .Append(it.ForSale).Append('\u001f').Append(it.KeptFor).Append('\u001f')
+                     .Append(it.Target).Append('\u001f').Append(it.Reserved).Append('\u001f')
+                     .Append(it.Wanted).Append('\u001f').Append(it.WantedScope).Append('\u001f')
+                     .Append(it.Short).Append('\u001f').Append(r.Available).Append('\u001f')
+                     .Append(r.ToHand).Append('\u001e');
+        }
+        if (TableRows.Changed(ref _drawnStock, signature.ToString()))
+        {
+            TableRows.PreservingScroll(_stock, () =>
+            {
+                AddStockRows(detail, rows);
+                // Clear and Add do not re-sort; this keeps the column the player clicked.
+                _stock.Sort(false);
+                RestoreStockSelection();
+            });
+        }
+        WriteDrill(detail);
+    }
+
+    private static long Lookup(Dictionary<string, long> map, string key)
+    {
+        long value;
+        return map != null && map.TryGetValue(key, out value) ? value : 0;
+    }
+
+    /// <summary>What the server will release per item, from the transfer listing; null while transfers
+    /// are not offered.</summary>
+    private Dictionary<string, long> TransferAvailable()
+    {
+        if (_resolved == null) return null;
+        NodeStockComponent component = NodeStockComponent.Instance;
+        if (component == null || component.Rows == null) return null;
+        var result = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (WireNodeTransferRow row in component.Rows)
+            if (!string.IsNullOrEmpty(row.Key)) result[row.Key] = row.Available;
+        return result;
+    }
+
+    private void AddStockRows(WireNodeDetail detail, List<StockRow> rows)
+    {
+        _stock.Clear();
+        foreach (StockRow r in rows)
+        {
+            WireNodeStockItem item = r.Item;
+            bool metal = IsMetal(item.Key);
+            long kept = Math.Max(0, item.Quantity - item.ForSale);
+            bool noneOffered = detail.HasStore && !metal && item.Quantity > 0 && item.ForSale == 0;
+            var why = (WireStockKeptFor)item.KeptFor;
+            bool everyStation = item.WantedScope == (byte)WireWantedScope.EveryStation;
+            string name = ItemNames.Describe(item.Key);
+            string reserved = item.Reserved > 0
+                ? "\nAlso moved aside for a capability install: " + Exact(item.Key, item.Reserved) + ". Not part of Have, and never sold."
+                : "";
+
+            var row = new MyGuiControlTable.Row(r);
+            row.AddCell(new MyGuiControlTable.Cell(name, name,
+                metal ? name + ": a metal in any form. Have counts the ingot and every ore here that refines to it, in ingot units."
+                      : name + (item.Target > 0 ? "\nKept back for this station's own needs: up to " + Exact(item.Key, item.Target) + "." : "")));
+            row.AddCell(new MyGuiControlTable.Cell(Amount(item.Key, item.Quantity), (double)item.Quantity,
+                "Held: " + Exact(item.Key, item.Quantity) + reserved));
             row.AddCell(new MyGuiControlTable.Cell(
-                detail.HasStore ? Amount(item.Key, item.ForSale) : "-", null, null,
+                item.Wanted > 0 ? Amount(item.Key, item.Wanted) + (everyStation ? " all" : "") : "",
+                (double)item.Wanted,
+                item.Wanted <= 0 ? null
+                    : everyStation
+                        ? "Your order for every station keeps " + Exact(item.Key, item.Wanted) + " here. Want more... changes it, or sets this station apart."
+                        : "This station's order keeps " + Exact(item.Key, item.Wanted) + " here.",
+                everyStation ? Muted : (Color?)null));
+            row.AddCell(new MyGuiControlTable.Cell(item.Short > 0 ? Amount(item.Key, item.Short) : "", (double)item.Short,
+                item.Short > 0 ? "Asked for beyond what is held: " + Exact(item.Key, item.Short) + ". The rows under the table say who is asking." : null,
+                item.Short > 0 ? Warn : (Color?)null));
+            string keptText = KeptForLabel(why);
+            if (kept > 0 && why != WireStockKeptFor.None) keptText = Amount(item.Key, kept) + " " + keptText;
+            string keptTip = KeptForTooltip(why, item);
+            if (reserved.Length > 0) keptTip = (keptTip ?? "").TrimEnd() + reserved;
+            row.AddCell(new MyGuiControlTable.Cell(keptText, (double)(why != WireStockKeptFor.None ? kept : 0), keptTip));
+            row.AddCell(new MyGuiControlTable.Cell(
+                detail.HasStore && !metal ? Amount(item.Key, item.ForSale) : "-", (double)(metal ? -1 : item.ForSale), null,
                 noneOffered ? Warn : (Color?)null));
-            row.AddCell(new MyGuiControlTable.Cell(kept > 0 && why != WireStockKeptFor.None ? Amount(item.Key, kept) : ""));
-            row.AddCell(new MyGuiControlTable.Cell(KeptForLabel(why), null, KeptForTooltip(why, item)));
-            row.AddCell(new MyGuiControlTable.Cell(item.Reserved > 0 ? Amount(item.Key, item.Reserved) : "", null,
-                item.Reserved > 0 ? "Moved aside for a capability install. Not part of Held, and never sold." : null));
+            row.AddCell(new MyGuiControlTable.Cell(
+                _resolved == null ? "" : r.ToHand > 0 ? Amount(item.Key, r.ToHand) : "-", (double)r.ToHand,
+                r.ToHand > 0 ? "In your ship or suit: " + Exact(item.Key, r.ToHand) : null));
             row.AddCell(new MyGuiControlTable.Cell(""));
             _stock.Add(row);
+        }
+    }
+
+    private void RestoreStockSelection()
+    {
+        if (string.IsNullOrEmpty(_selectedStockKey)) return;
+        for (int i = 0; i < _stock.RowsCount; i++)
+        {
+            var data = _stock.GetRow(i).UserData as StockRow;
+            if (data == null || !string.Equals(data.Item.Key, _selectedStockKey, StringComparison.Ordinal)) continue;
+            _stock.SelectedRowIndex = i;
+            return;
+        }
+        _selectedStockKey = null;
+    }
+
+    private StockRow SelectedStock
+    {
+        get
+        {
+            MyGuiControlTable.Row row = _stock != null ? _stock.SelectedRow : null;
+            return row != null ? row.UserData as StockRow : null;
+        }
+    }
+
+    private void OnStockSelected(MyGuiControlTable table, MyGuiControlTable.EventArgs args)
+    {
+        StockRow data = SelectedStock;
+        _selectedStockKey = data != null ? data.Item.Key : null;
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        if (component != null && component.HasSnapshot && component.Detail.Exists)
+        {
+            WriteDrill(component.Detail);
+            RefreshStockActions(component.Detail);
+        }
+    }
+
+    /// <summary>The selected row's open demand here, one clause per row of the Demand tab that names
+    /// it: how much, for what, and how fast it is used.</summary>
+    private void WriteDrill(WireNodeDetail detail)
+    {
+        if (_drill == null) return;
+        string key = _selectedStockKey;
+        if (string.IsNullOrEmpty(key) || !detail.Owned)
+        {
+            _drill.Text = detail.Owned ? "Select a row to see who is asking for it." : "";
+            _drill.SetToolTip((string)null);
+            return;
+        }
+        string name = ItemNames.Describe(key);
+        if (IsMetal(key))
+        {
+            _drill.Text = name + ": the order is met by the ingot or any ore that refines to it; the station asks for whichever it can get.";
+            _drill.SetToolTip((string)null);
+            return;
+        }
+        var parts = new List<string>();
+        foreach (WireNodeDemand d in detail.Demand ?? new WireNodeDemand[0])
+        {
+            if (!string.Equals(DemandText.ItemKey(d.Kind), key, StringComparison.Ordinal)) continue;
+            string part = (d.Quantity > 0 ? Amount(key, d.Quantity) : "some") + " for "
+                          + DemandText.ClassLabel((WireDemandClass)d.Class, d.Kind);
+            string rate = DemandText.Rate(d);
+            if (rate.Length > 0) part += ", using " + rate + "/h";
+            if (d.FirstPostedUtcTicks > 0) part += ", open " + Ago(d.FirstPostedUtcTicks);
+            parts.Add(part);
+        }
+        string text = parts.Count == 0
+            ? name + ": nothing here is asking for it."
+            : name + " asked for here: " + string.Join("; ", parts) + ".";
+        _drill.Text = text;
+        _drill.SetToolTip(parts.Count > 1 ? name + " asked for here:\n" + string.Join("\n", parts) : null);
+    }
+
+    // ---- Stock actions ------------------------------------------------------------------------
+
+    /// <summary>Takes <see cref="NodeStockComponent"/>'s question while the Stock tab of an owned node
+    /// is up and the player is within range, and re-counts what is to hand whenever it answers.</summary>
+    private void UpdateTransfer(NodeDetailComponent component)
+    {
+        NodeStockComponent stock = NodeStockComponent.Instance;
+        bool live = false;
+        if (stock != null && NodeStockComponent.Available && component.HasSnapshot)
+        {
+            WireNodeDetail d = component.Detail;
+            live = d.Exists && d.Owned && _lastTab == Tab.Stock
+                   && NodeStockComponent.InRangeOf(d.XKm, d.YKm, d.ZKm);
+        }
+        _transferLive = live;
+        if (live) stock.Query(0, _nodeId, force: false);
+
+        int revision = live ? stock.Revision : int.MinValue;
+        if (revision != _drawnTransferRevision)
+        {
+            _drawnTransferRevision = revision;
+            _resolved = live && stock.HasSnapshot && stock.MayTransfer && stock.IsQueryFor(0, _nodeId)
+                ? TransferTarget.Resolve() : null;
+            _held = _resolved != null ? _resolved.Held() : new Dictionary<string, long>(StringComparer.Ordinal);
+            if (component.HasSnapshot && component.Detail.Exists) WriteStock(component.Detail);
+        }
+        if (component.HasSnapshot && component.Detail.Exists) RefreshStockActions(component.Detail);
+    }
+
+    /// <summary>Every frame: cheap, and the busy state, the selection and the range all move it.</summary>
+    private void RefreshStockActions(WireNodeDetail detail)
+    {
+        if (_wantMore == null) return;
+        bool linked = UplinkComponent.Instance != null && UplinkComponent.Instance.Linked;
+        string foreign = detail.Owned ? null : NotOwnedReason();
+        DisabledReason.Apply(_wantMore, detail.Owned && StockOrdersComponent.Available, WantTip,
+            foreign ?? StatusText.NotOffered(linked, "stock orders"));
+        if (_wantMore.Enabled) Viewer.GateCommand(_wantMore);
+
+        StockRow selected = SelectedStock;
+        NodeStockComponent stock = NodeStockComponent.Instance;
+        string whyNot = TransferBlocked(detail, stock, selected, linked);
+        bool busy = stock != null && stock.IsBusy;
+        bool canTake = whyNot == null && !busy && selected.Available > 0 && _resolved.CanWithdraw;
+        bool canPut = whyNot == null && !busy && selected.ToHand > 0 && _resolved.CanDeposit;
+        string takeWhy = whyNot ?? (busy ? "A transfer is under way." : selected.Available <= 0
+            ? "The station will not release any of this right now." : "Nothing to take it into: fly a ship here or select an inventory.");
+        string putWhy = whyNot ?? (busy ? "A transfer is under way." : selected.ToHand <= 0
+            ? "Your ship or suit holds none of this." : "Nothing to put it from.");
+        DisabledReason.Apply(_take, canTake, TakeTip, takeWhy);
+        DisabledReason.Apply(_takeAll, canTake, TakeAllTip, takeWhy);
+        DisabledReason.Apply(_put, canPut, PutTip, putWhy);
+        DisabledReason.Apply(_putAll, canPut, PutAllTip, putWhy);
+
+        if (_transferTarget != null) _transferTarget.Text = TargetLine(detail, stock);
+    }
+
+    /// <summary>Why neither Take nor Put can act on the selected row, or null when the row decides.</summary>
+    private string TransferBlocked(WireNodeDetail detail, NodeStockComponent stock, StockRow selected, bool linked)
+    {
+        if (!detail.Owned) return NotOwnedReason();
+        if (!NodeStockComponent.Available) return StatusText.NotOffered(linked, "node stock transfers");
+        if (!_transferLive) return OutOfRange;
+        if (stock == null || !stock.HasSnapshot || !stock.IsQueryFor(0, _nodeId)) return "Waiting for the server...";
+        if (!stock.MayTransfer) return string.IsNullOrEmpty(stock.Message) ? "Nothing here is yours to move." : stock.Message;
+        if (selected == null) return "Select a row first.";
+        if (IsMetal(selected.Item.Key)) return "A metal is not an item: select the ingot or an ore.";
+        if (_resolved == null) return "Waiting for the server...";
+        return null;
+    }
+
+    private static string OutOfRange
+    {
+        get
+        {
+            return "You have to be within " + NodeStockComponent.TransferRangeKm.ToString("0", CultureInfo.InvariantCulture)
+                   + " km of the station to take or put goods.";
+        }
+    }
+
+    /// <summary>Where Take and Put act, and where that is chosen: this window reads it and cannot change it.</summary>
+    private string TargetLine(WireNodeDetail detail, NodeStockComponent stock)
+    {
+        if (!detail.Owned) return "";
+        if (!_transferLive) return "Take and Put: " + OutOfRange.Substring(0, 1).ToLowerInvariant() + OutOfRange.Substring(1);
+        if (_resolved == null) return stock != null && stock.HasSnapshot && !stock.MayTransfer && !string.IsNullOrEmpty(stock.Message)
+            ? "Take and Put: " + stock.Message : "";
+        bool none = string.IsNullOrEmpty(_resolved.Label);
+        string where = none ? "none - fly a ship here or select an inventory" : _resolved.Label;
+        return "Take and Put act on: " + where + (string.IsNullOrEmpty(_resolved.Hint) ? "" : "   (" + _resolved.Hint + ")");
+    }
+
+    /// <summary>Sends one transfer and reports what could not even be attempted. The amount is clamped
+    /// to what this side can see as a courtesy; the server clamps it again and says what moved.</summary>
+    private void SendTransfer(bool deposit, bool all)
+    {
+        NodeStockComponent component = NodeStockComponent.Instance;
+        StockRow selected = SelectedStock;
+        if (component == null || selected == null || _resolved == null) return;
+
+        long ceiling = deposit ? selected.ToHand : selected.Available;
+        long amount = ceiling;
+        if (!all)
+        {
+            if (!long.TryParse((_amount.Text ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out amount)
+                || amount <= 0)
+            {
+                _line.Flash("Type how many to move first, or use " + (deposit ? "Put all." : "Take all."), DateTime.UtcNow);
+                return;
+            }
+            if (amount > ceiling) amount = ceiling;
+        }
+        if (amount <= 0) return;
+
+        List<long> targets = deposit ? _resolved.DepositFrom : _resolved.WithdrawInto;
+        if (!component.BeginTransfer(deposit, selected.Item.Key, amount, new List<long>(targets)))
+        {
+            _line.Flash("Could not send that.", DateTime.UtcNow);
+            return;
+        }
+        _line.ClearFlash();
+        _pending = (deposit ? "Putting " : "Taking ") + Exact(selected.Item.Key, amount) + " "
+                   + ItemNames.Describe(selected.Item.Key) + "...";
+    }
+
+    private void OnWantMoreClicked(MyGuiControlButton button)
+    {
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        string name = component != null && component.Detail.Exists ? component.Detail.DisplayName : null;
+        StockRow selected = SelectedStock;
+        if (selected == null)
+        {
+            StockWantScreen.Open(_nodeId, name, null, 0, false);
+            return;
+        }
+        WireNodeStockItem item = selected.Item;
+        StockWantScreen.Open(_nodeId, name, item.Key, item.Wanted,
+            item.WantedScope == (byte)WireWantedScope.EveryStation);
+    }
+
+    /// <summary>One stock row, carried on the table row so a click reads the numbers it was drawn from.</summary>
+    private sealed class StockRow
+    {
+        internal readonly WireNodeStockItem Item;
+        /// <summary>What the station will release now, from the transfer listing.</summary>
+        internal readonly long Available;
+        /// <summary>What the player's ship or suit holds.</summary>
+        internal readonly long ToHand;
+
+        internal StockRow(WireNodeStockItem item, long available, long toHand)
+        {
+            Item = item;
+            Available = available;
+            ToHand = toHand;
         }
     }
 
@@ -1466,23 +1914,10 @@ internal sealed class NodeDetailScreen : FactionsWindow
             DisabledReason.Apply(_refit, detail.Owned && detail.HasStation && StationRefitComponent.Available,
                 RefitTip,
                 foreign ?? (!detail.HasStation ? NoStationReason : StatusText.NotOffered(linked, "station refits")));
-        // Ownership and the feature bit, and deliberately NOT whether anything is mineable within
-        // reach: that is the server's own eligibility flag, it arrives with the order pick-list, and
-        // a button disabled on a list that has not arrived yet is indistinguishable from a dead one.
-        if (_mine != null)
-            DisabledReason.Apply(_mine, detail.Owned && StationMineComponent.Available, OrdersTip,
-                foreign ?? StatusText.NotOffered(linked, "standing orders"));
-        // Range as well as ownership: this is the one action on this window that is about where the
-        // player is standing rather than about what their faction owns, and the server refuses it
-        // from anywhere else.
-        if (_transfer != null)
-        {
-            bool inRange = NodeStockComponent.InRangeOf(detail.XKm, detail.YKm, detail.ZKm);
-            DisabledReason.Apply(_transfer, detail.Owned && NodeStockComponent.Available && inRange, TransferTip,
-                foreign ?? (!NodeStockComponent.Available ? StatusText.NotOffered(linked, "node stock transfers")
-                    : "You have to be within " + NodeStockComponent.TransferRangeKm.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
-                      + " km of the node to move its stock."));
-        }
+        if (_mineHere != null)
+            DisabledReason.Apply(_mineHere, detail.Owned && detail.HasStation && RostersComponent.Available, MineHereTip,
+                foreign ?? (!detail.HasStation ? NoStationReason : StatusText.NotOffered(linked, "rosters")));
+        RefreshStockActions(detail);
     }
 
     private const string NoStationReason = "There is no station on this claim yet. Found one first.";
@@ -1510,7 +1945,27 @@ internal sealed class NodeDetailScreen : FactionsWindow
         if (_status == null) return;
         DateTime now = DateTime.UtcNow;
         int age = (int)Math.Max(0, (now - component.LastSnapshotUtc).TotalSeconds);
-        string text = _line.Pick(now, component.LastCommandMessage, component.LastCommandUtc,
+        NodeStockComponent stock = NodeStockComponent.Instance;
+        if (stock != null && stock.IsBusy && !string.IsNullOrEmpty(_pending))
+        {
+            _statusWriter.Write(_status, _pending, Right - Left, component.Replies);
+            return;
+        }
+        // The newest reply of the three this window sends through: its own, Want more's and Take/Put's.
+        string reply = component.LastCommandMessage;
+        DateTime replyUtc = component.LastCommandUtc;
+        StockOrdersComponent orders = StockOrdersComponent.Instance;
+        if (orders != null && orders.LastCommandUtc > replyUtc)
+        {
+            reply = orders.LastCommandMessage;
+            replyUtc = orders.LastCommandUtc;
+        }
+        if (stock != null && stock.LastResultUtc > replyUtc)
+        {
+            reply = stock.LastResultMessage;
+            replyUtc = stock.LastResultUtc;
+        }
+        string text = _line.Pick(now, reply, replyUtc,
             NodeDetailComponent.CommandMessageSeconds, _blocked,
             _idleSummary + "   -   updated " + UiText.Ago(age));
         _statusWriter.Write(_status, text, Right - Left, component.Replies);
@@ -1602,14 +2057,6 @@ internal sealed class NodeDetailScreen : FactionsWindow
         else StationFoundScreen.Open(_nodeId);
     }
 
-    /// <summary>The display name goes with the id so the Mine window can head itself without a
-    /// second lookup: it has no node snapshot of its own, only the faction-wide order list.</summary>
-    private void OnMineClicked(MyGuiControlButton button)
-    {
-        NodeDetailComponent component = NodeDetailComponent.Instance;
-        string name = component != null && component.Detail.Exists ? component.Detail.DisplayName : null;
-        StationMineScreen.Open(_nodeId, name);
-    }
 
     // ---- Formatting ---------------------------------------------------------------------------
 

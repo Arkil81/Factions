@@ -210,6 +210,7 @@ namespace Factions.Wire
                 // which is what SE's store settles, while every other row is per unit.
                 case "gas": return sub + " (gas, kL)";
                 case "seed": return sub + " (seed)";
+                case "metal": return sub + " (metal, any form)";
                 default: return sub;
             }
         }
@@ -347,6 +348,16 @@ namespace Factions.Wire
         }
         // ---- Replies a GUI command reaches -------------------------------------------------------
 
+        /// <summary>The reply to every way a player used to set up mining by order: the Mine standing
+        /// order verbs, the one-shot mine verb and the old client's new-mine-order dialog. It carries
+        /// the whole instruction, because an older client reaches it through a dialog that no longer
+        /// leads anywhere.</summary>
+        public const string MineOrdersRetired =
+            "Mining is set up with a Mine roster now. In the Fleet window press Rosters..., then New roster...: "
+            + "pick a drill design and the task \"Mine from here\" at a station. By chat: "
+            + "!factions roster add mine <design>:1 home=<station>. A Mine roster mines what your stations are short "
+            + "of; to ask for an ore, keep a Stock order for it at the station.";
+
         /// <summary>Chat verbs a reply may quote, longest first, and the window a GUI player uses for
         /// the same thing. Matched on the words after <c>!factions</c>.</summary>
         private static readonly string[][] ChatVerbWindows =
@@ -354,8 +365,8 @@ namespace Factions.Wire
             new[] { "station queue prefabs", "the Shipyard window's New build... list" },
             new[] { "station queue resume", "Resume in the Shipyard window" },
             new[] { "station queue", "the Shipyard window" },
-            new[] { "station orders", "the Orders window" },
-            new[] { "station mine", "the Orders window" },
+            new[] { "station orders", "Want more... on the station window's Stock tab" },
+            new[] { "station mine", "the Rosters window" },
             new[] { "station refit apply", "Apply in the Refit station window" },
             new[] { "station refit", "the Refit station window" },
             new[] { "station prefabs", "the Refit station window's design list" },

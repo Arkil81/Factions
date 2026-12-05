@@ -778,6 +778,9 @@ namespace Factions
                 // A migration rewrites persisted player intent (today: a retired Build standing order
                 // becoming a doctrine line). Loud once, on the load that did it.
                 foreach (string migration in migrations) _log.Write(migration);
+                var mineMigrations = new List<string>();
+                StandingMineMigration.Convert(st, _world.Graph, _world.PrefabCatalogue, MineDesignOptions(st), mineMigrations);
+                foreach (string migration in mineMigrations) _log.Write(migration);
                 int bankKept = FactionLifecycle.ExpandLegacyBankSellOptOut(st, BankBuyableKeys());
                 if (bankKept > 0)
                     _log.Write("BANK_KEEP_MIGRATED " + st.Tag + " kept=" + bankKept);
@@ -3959,172 +3962,6 @@ namespace Factions
             return role + " prefabs: " + string.Join(", ", names);
         }
 
-        /// <summary>Player-facing one-shot Mine dispatch for `!factions station mine &lt;sourceNodeId&gt;
-        /// [destNodeId] [oreWeights]` — see <see cref="Commands.PlayerStationCommands"/>.
-        /// <paramref name="destNodeId"/> optional: omit to auto-resolve via live demand, falling back
-        /// to a local top-up at <paramref name="sourceNodeId"/> itself when nothing is currently
-        /// short. <paramref name="oreWeightsSpec"/> optional (e.g. <c>"Iron:50,Nickel:50"</c>): omit
-        /// for the node's natural full mix — parsed at this host boundary via
-        /// <see cref="OreWeightSpec.TryParse"/> so Core's own API stays typed, never string-based.
-        /// Routes through <see cref="OperationsManager.TriggerPlayerMine"/> so this is never
-        /// cheaper/easier than the automatic demand-driven Mine path — only the "does a live demand
-        /// entry exist" precondition is bypassed. Reports <see cref="MineDispatchOutcome"/> honestly:
-        /// a validation pass (<see cref="PlayerMineResult.Ok"/>) used to always print the same
-        /// "dispatch triggered" line even when no route-feasible drill ship existed anywhere and the
-        /// whole thing silently fell back to a <c>Ship:Mine</c> demand (e.g. an atmosphere-only miner
-        /// aimed at an Orbit/DeepSpace destination) — surfaced live 2026-08-18 as a false-positive
-        /// success message with no error and no log trace the player could see.</summary>
-        public string TriggerMineForPlayer(FactionState owner, string sourceNodeId, string destNodeId, string oreWeightsSpec)
-        {
-            if (_world == null) return "Factions runtime not ready.";
-            if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (string.IsNullOrEmpty(sourceNodeId))
-                return "Usage: !factions station mine <sourceNodeId> [destNodeId] [oreWeights]";
-
-            Dictionary<string, double> requestedWeights;
-            string parseError;
-            if (!OreWeightSpec.TryParse(oreWeightsSpec, out requestedWeights, out parseError))
-                return "Bad ore weights: " + parseError;
-
-            MineDispatchOutcome dispatchOutcome;
-            _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
-            PlayerMineResult result = _opsManager.TriggerPlayerMine(_world, _tuning, owner, sourceNodeId, destNodeId,
-                requestedWeights, _managerLog, out dispatchOutcome, _states);
-            SpatialNode sourceNode;
-            _world.Graph.Nodes.TryGetValue(sourceNodeId, out sourceNode);
-            switch (result)
-            {
-                case PlayerMineResult.SourceNotFound:     return "No node '" + sourceNodeId + "'.";
-                case PlayerMineResult.SourceNotOwned:
-                    return sourceNodeId + (sourceNode != null && sourceNode.OwnerFactionTag != null
-                        ? " belongs to [" + sourceNode.OwnerFactionTag + "], and mining other factions' deposits is switched off."
-                        : " isn't owned by any faction. Claim it first.");
-                case PlayerMineResult.SourceClosed:
-                    return sourceNodeId + " belongs to [" + (sourceNode != null ? sourceNode.OwnerFactionTag : "?")
-                        + "], which won't let your faction mine it: one of you is hostile to the other or has an embargo.";
-                case PlayerMineResult.SourceNotMineable:  return sourceNodeId + " isn't a mineable node (Ore/RareOre/Ice field).";
-                case PlayerMineResult.InvalidOreWeights:  return sourceNodeId + " doesn't yield any of the requested ores.";
-                case PlayerMineResult.DestNotFound:       return "No node '" + destNodeId + "'.";
-                case PlayerMineResult.DestNotOwned:       return destNodeId + " isn't owned by your faction.";
-                case PlayerMineResult.OnCooldown:         return sourceNodeId + " was mined too recently — still on cooldown.";
-            }
-
-            Flush();
-            if (dispatchOutcome == MineDispatchOutcome.NoShipRouteInfeasible)
-                return "A drill ship exists in the network but can't survive the route to " + sourceNodeId
-                    + " — queued a Ship:Mine build demand for a route-capable hull instead.";
-            if (dispatchOutcome != MineDispatchOutcome.Dispatched)
-                return "No route-capable drill ship available at " + sourceNodeId
-                    + " (or any other owned node) for that destination — queued a Ship:Mine build demand instead.";
-            return "Mine dispatch triggered at " + sourceNodeId
-                + (string.IsNullOrEmpty(destNodeId) ? " (destination auto-selected)." : " -> " + destNodeId + ".")
-                + ForeignFeeNote(owner, sourceNode);
-        }
-
-        /// <summary>" Extraction fee: N% of the ore's value, paid to [TAG]." for another faction's
-        /// deposit at its owner's current price; empty for one's own.</summary>
-        private string ForeignFeeNote(FactionState miner, SpatialNode source)
-        {
-            if (miner == null || !ForeignMining.IsForeign(source, miner.Tag)) return "";
-            FactionState depositOwner = ForeignMining.StateOf(_states, source.OwnerFactionTag);
-            double rate = ForeignMining.FeeRate(depositOwner, miner.Tag, _tuning);
-            return " Extraction fee: " + (rate * 100).ToString("0", CultureInfo.InvariantCulture)
-                + "% of the ore's value, paid to [" + source.OwnerFactionTag + "] when the ore is loaded.";
-        }
-
-        /// <summary>Back-compatible entry point for `!factions station mine auto &lt;hubNodeId&gt;
-        /// &lt;periodSeconds|off&gt; [oreWeights]` — see <see cref="Commands.PlayerStationCommands"/>.
-        /// The verb predates <see cref="FactionState.StandingOrders"/>, when a hub could hold exactly
-        /// one order; it now operates on the Mine orders anchored at that hub:
-        /// <list type="bullet">
-        /// <item>none at the hub — creates one, exactly as before;</item>
-        /// <item>exactly one — updates it in place, exactly as before (so re-issuing the verb still
-        /// adjusts rather than accumulating duplicates);</item>
-        /// <item>several — refuses and points at `!factions station orders`, because "the" order at
-        /// that hub is no longer a thing this verb can name. Silently picking one would edit an order
-        /// the player did not mean.</item>
-        /// </list>
-        /// <c>off</c> removes every Mine order at the hub and says how many.
-        /// <paramref name="oreWeightsSpec"/> optional (e.g. <c>"Iron:50,Nickel:50"</c>): omit for each
-        /// catchment node's own natural full mix — parsed once here (not per-candidate) and stored on
-        /// the order itself. No positivity floor beyond "must be &gt; 0": the real lower bound on a
-        /// useful rescan is dynamic (see <see cref="OperationsManager.ScanStandingMineOrder"/>), not a
-        /// constant this layer could clamp to.</summary>
-        public string ToggleMineAutoForPlayer(FactionState owner, string hubNodeId, double periodSeconds, string oreWeightsSpec)
-        {
-            if (_world == null) return "Factions runtime not ready.";
-            if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (string.IsNullOrEmpty(hubNodeId))
-                return "Usage: !factions station mine auto <hubNodeId> <periodSeconds|off> [oreWeights]";
-
-            List<StandingOrder> atHub = MineOrdersAtHub(owner, hubNodeId);
-
-            if (periodSeconds <= 0)
-            {
-                if (atHub.Count == 0) return "No standing auto-mine order at " + hubNodeId + ".";
-                foreach (StandingOrder o in atHub) owner.RemoveStandingOrder(o);
-                Flush();
-                _log.Write("STATION_MINE_AUTO_TOGGLED_BY_PLAYER " + owner.Tag + " " + hubNodeId
-                           + " enabled=false removed=" + atHub.Count);
-                return atHub.Count == 1
-                    ? "Auto-mine order at " + hubNodeId + " cancelled."
-                    : "Cancelled " + atHub.Count + " auto-mine orders at " + hubNodeId + ".";
-            }
-
-            if (atHub.Count > 1)
-                return hubNodeId + " has " + atHub.Count + " standing mine orders — this verb can't tell which you mean. "
-                    + "Use !factions station orders to list them, then `orders remove <id>` or `orders mine` to add another.";
-
-            SpatialNode hub;
-            string hubError;
-            if (!TryResolveOwnedNode(owner, hubNodeId, out hub, out hubError)) return hubError;
-
-            Dictionary<string, double> requestedWeights;
-            string parseError;
-            if (!OreWeightSpec.TryParse(oreWeightsSpec, out requestedWeights, out parseError))
-                return "Bad ore weights: " + parseError;
-            if (requestedWeights != null && requestedWeights.Count == 0) requestedWeights = null;
-
-            if (atHub.Count == 1)
-            {
-                StandingOrder existing = atHub[0];
-                existing.PeriodSeconds = periodSeconds;
-                existing.OreWeights = requestedWeights;
-                existing.NextScanUtc = _world.UtcNow;
-                owner.StandingOrdersRevision++;   // a player edit, so an open window must see it
-                Flush();
-                _log.Write("STATION_MINE_AUTO_TOGGLED_BY_PLAYER " + owner.Tag + " " + hubNodeId
-                           + " enabled=true period=" + periodSeconds.ToString("0") + " order=" + existing.Id);
-                return "Auto-mine order " + existing.Id + " at " + hubNodeId + " updated — rescanning at least every "
-                    + periodSeconds.ToString("0") + "s (sooner as catchment nodes come off cooldown).";
-            }
-
-            string capError;
-            if (!TryReserveStandingOrderSlot(owner, out capError)) return capError;
-            StandingOrder order = NewMineOrder(owner, hubNodeId, periodSeconds, requestedWeights);
-            Flush();
-            _log.Write("STATION_MINE_AUTO_TOGGLED_BY_PLAYER " + owner.Tag + " " + hubNodeId
-                       + " enabled=true period=" + periodSeconds.ToString("0") + " order=" + order.Id);
-            return "Auto-mine order " + order.Id + " set at " + hubNodeId + " — rescanning at least every "
-                + periodSeconds.ToString("0") + "s (sooner as catchment nodes come off cooldown).";
-        }
-
-        /// <summary>Player-facing list for `!factions station mine auto` (no args) — the Mine half of
-        /// <see cref="ListStandingOrdersForPlayer"/>, kept because the verb predates the unified list.</summary>
-        public string ListMineAutoForPlayer(FactionState owner)
-        {
-            if (_world == null) return "Factions runtime not ready.";
-            if (owner == null) return "Your faction is not registered with Factions yet.";
-
-            List<StandingOrder> orders = owner.StandingOrdersByRank(StandingOrderKind.Mine);
-            if (orders.Count == 0) return "[" + owner.Tag + "] has no standing auto-mine orders.";
-
-            var sb = new StringBuilder();
-            foreach (StandingOrder o in orders) sb.AppendLine(DescribeStandingOrder(owner.Tag, o));
-            sb.Append("All standing orders: !factions station orders   |   fleet composition: !factions fleet");
-            return sb.ToString();
-        }
-
         // ---- standing orders (FAC-008) --------------------------------------------------------
         //
         // One list, one set of verbs. Every mutator below follows the same shape the other
@@ -4149,37 +3986,6 @@ namespace Factions
               .Append(Environment.NewLine)
               .Append("What your fleet is made of is a separate list: !factions fleet");
             return sb.ToString();
-        }
-
-        /// <summary>Adds a standing Mine order for `!factions station orders mine &lt;hubNodeId&gt;
-        /// &lt;periodSeconds&gt; [oreWeights]`. Unlike <see cref="ToggleMineAutoForPlayer"/> this
-        /// always ADDS — several orders on one hub, differing in ore weights and rank, is the case the
-        /// old one-order-per-hub dictionary could not express and the reason this verb exists.</summary>
-        public string AddStandingMineOrderForPlayer(FactionState owner, string hubNodeId, double periodSeconds, string oreWeightsSpec)
-        {
-            if (_world == null) return "Factions runtime not ready.";
-            if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (string.IsNullOrEmpty(hubNodeId) || periodSeconds <= 0)
-                return "Usage: !factions station orders mine <hubNodeId> <periodSeconds> [oreWeights]";
-
-            SpatialNode hub;
-            string hubError;
-            if (!TryResolveOwnedNode(owner, hubNodeId, out hub, out hubError)) return hubError;
-
-            Dictionary<string, double> requestedWeights;
-            string parseError;
-            if (!OreWeightSpec.TryParse(oreWeightsSpec, out requestedWeights, out parseError))
-                return "Bad ore weights: " + parseError;
-            if (requestedWeights != null && requestedWeights.Count == 0) requestedWeights = null;
-
-            string capError;
-            if (!TryReserveStandingOrderSlot(owner, out capError)) return capError;
-
-            StandingOrder order = NewMineOrder(owner, hubNodeId, periodSeconds, requestedWeights);
-            Flush();
-            _log.Write("STANDING_ORDER_ADDED_BY_PLAYER " + owner.Tag + " " + order.Id + " kind=Mine hub=" + hubNodeId
-                       + " period=" + periodSeconds.ToString("0"));
-            return "Standing order " + order.Id + " added: " + DescribeStandingOrder(owner.Tag, order);
         }
 
         /// <summary>Resolves what a player typed as an item to the inventory key node stock is kept
@@ -5096,6 +4902,26 @@ namespace Factions
             return "Standing order " + order.Id + " ranked " + rank + " (was " + previous + "): " + DescribeStandingOrder(owner.Tag, order);
         }
 
+        /// <summary>Sets how many of its item a Stock order keeps, from the station window's Want more...
+        /// A quantity of 0 removes the order, the way the dialog says it does.</summary>
+        public string SetStockOrderTargetForPlayer(FactionState owner, string orderId, long quantity)
+        {
+            StandingOrder order;
+            string error;
+            if (!TryResolveStandingOrder(owner, orderId, out order, out error)) return error;
+            if (order.Kind != StandingOrderKind.Stock) return "Standing order " + order.Id + " is not a stock order.";
+            if (quantity < 0) return "Wanted takes a whole number, 0 or more.";
+            if (quantity == 0) return RemoveStandingOrderForPlayer(owner, orderId);
+
+            long previous = order.TargetQuantity;
+            owner.SetStockOrderTarget(order, quantity);
+            PublishStockOrders(owner);
+            Flush();
+            _log.Write("STANDING_ORDER_TARGET_BY_PLAYER " + owner.Tag + " " + order.Id
+                       + " from=" + previous + " to=" + quantity);
+            return "Standing order " + order.Id + " now keeps " + quantity + ": " + DescribeStandingOrder(owner.Tag, order);
+        }
+
         /// <summary>Pauses or resumes a standing order for `!factions station orders
         /// pause|resume &lt;orderId&gt;`. The order keeps its id and rank and stops being evaluated —
         /// distinct from removing it, the same way pausing a shipyard is distinct from cancelling its
@@ -5145,13 +4971,7 @@ namespace Factions
                     return ListStandingOrdersForPlayer(owner);
 
                 case "mine":
-                {
-                    double period;
-                    if (t.Length < 6 || !double.TryParse(t[5], System.Globalization.NumberStyles.Float,
-                            System.Globalization.CultureInfo.InvariantCulture, out period) || period <= 0)
-                        return "Usage: factions orders <tag> mine <hubNodeId> <periodSeconds> [oreWeights]";
-                    return AddStandingMineOrderForPlayer(owner, t[4], period, t.Length > 6 ? t[6] : null);
-                }
+                    return Factions.Wire.UiText.MineOrdersRetired;
 
                 case "stock":
                 {
@@ -5250,6 +5070,19 @@ namespace Factions
             return result;
         }
 
+        /// <summary>The Mine-role designs <paramref name="owner"/> may build: the catalogue's Mine hulls
+        /// past the ownership filter, each with a build recipe. What a converted Mine standing order
+        /// falls back to when its hub has no drill parked (<see cref="StandingMineMigration"/>).</summary>
+        private List<string> MineDesignOptions(FactionState owner)
+        {
+            var result = new List<string>();
+            if (_world == null || owner == null || _world.PrefabCatalogue == null) return result;
+            foreach (string id in PrefabOwnershipFilter.Apply(
+                         _world.PrefabCatalogue.GetNamesForRole("Mine", "All"), _world.PrefabCatalogue, owner.Tag))
+                if (ShipyardManager.HasBuildRecipe(_world.Recipes, id)) result.Add(id);
+            return result;
+        }
+
         /// <summary>The hull pick-list for the Fleet window's new-line dialog: every hull a doctrine
         /// line could name, described by <see cref="BuildOptionsCatalogue"/> exactly as the Build
         /// dialog's is.
@@ -5340,32 +5173,6 @@ namespace Factions
             }
 
             return BuildOptionsCatalogue.Assemble(_world, _tuning, node, candidates, owner.Tag);
-        }
-
-        /// <summary>Mine orders anchored at <paramref name="hubNodeId"/>, in rank order.</summary>
-        private static List<StandingOrder> MineOrdersAtHub(FactionState owner, string hubNodeId)
-        {
-            var result = new List<StandingOrder>();
-            foreach (StandingOrder o in owner.StandingOrdersByRank(StandingOrderKind.Mine))
-                if (string.Equals(o.HubNodeId, hubNodeId, StringComparison.OrdinalIgnoreCase)) result.Add(o);
-            return result;
-        }
-
-        private StandingOrder NewMineOrder(FactionState owner, string hubNodeId, double periodSeconds,
-            Dictionary<string, double> oreWeights)
-        {
-            var order = new StandingOrder
-            {
-                Id = owner.MintStandingOrderId(),
-                Kind = StandingOrderKind.Mine,
-                CreatedUtc = _world.UtcNow,
-                HubNodeId = hubNodeId,
-                PeriodSeconds = periodSeconds,
-                OreWeights = oreWeights,
-                NextScanUtc = _world.UtcNow,
-            };
-            owner.AddStandingOrder(order);
-            return order;
         }
 
         /// <summary>Enforces <see cref="FactionTuning.StandingOrderCap"/> at the only place orders are

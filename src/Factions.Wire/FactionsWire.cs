@@ -859,6 +859,8 @@ namespace Factions.Wire
         Priority = 1,
         Pause = 2,
         Resume = 3,
+        /// <summary>A Stock order's kept quantity becomes the value; 0 removes the order.</summary>
+        Target = 4,
     }
 
     /// <summary>One row of the standing-order list: a Mine order (<see cref="Kind"/> 0) or a Stock
@@ -1819,6 +1821,27 @@ namespace Factions.Wire
         public long Target;
         /// <summary>A <see cref="WireStockKeptFor"/>: why <c>Quantity - ForSale</c> is withheld.</summary>
         public byte KeptFor;
+        /// <summary>What the faction's Stock orders keep here, in inventory units (a metal key's in
+        /// metal-equivalent units); 0 when no order names it here. Appended: an older server sends
+        /// none and this reads 0.</summary>
+        public long Wanted;
+        /// <summary>A <see cref="WireWantedScope"/>: which order sets <see cref="Wanted"/>.</summary>
+        public byte WantedScope;
+        /// <summary>Units the station is asking for beyond what it holds: its largest demand for the
+        /// item less <see cref="Quantity"/>, or for a metal key the order's gap; 0 when it asks for
+        /// nothing.</summary>
+        public long Short;
+    }
+
+    /// <summary>Which Stock order sets a stock row's <see cref="WireNodeStockItem.Wanted"/>.</summary>
+    public enum WireWantedScope : byte
+    {
+        /// <summary>No order names the item here.</summary>
+        None = 0,
+        /// <summary>An order for this station.</summary>
+        Station = 1,
+        /// <summary>The faction's order for every station; no station order overrides it here.</summary>
+        EveryStation = 2,
     }
 
     /// <summary>Why a station withholds part of its stock from sale. Mirrors
@@ -4523,6 +4546,9 @@ namespace Factions.Wire
                     w.Write(detail.Stock[i].ForSale);
                     w.Write(detail.Stock[i].Target);
                     w.Write(detail.Stock[i].KeptFor);
+                    w.Write(detail.Stock[i].Wanted);
+                    w.Write(detail.Stock[i].WantedScope);
+                    w.Write(detail.Stock[i].Short);
                     WireFrame.End(w, frame2);
                 }
 
@@ -4863,6 +4889,9 @@ namespace Factions.Wire
                         stock[i].ForSale = r.ReadInt64();
                         stock[i].Target = r.ReadInt64();
                         stock[i].KeptFor = r.ReadByte();
+                        stock[i].Wanted = r.ReadInt64();
+                        stock[i].WantedScope = r.ReadByte();
+                        stock[i].Short = r.ReadInt64();
                         r.Leave();
                     }
                     read.Stock = stock;

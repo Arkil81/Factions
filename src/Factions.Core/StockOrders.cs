@@ -78,6 +78,30 @@ namespace Factions.Core
             return metal;
         }
 
+        /// <summary>What <paramref name="state"/>'s Stock orders keep at <paramref name="nodeId"/>, by item
+        /// key, metal keys included: the targets the orders act on (<see cref="Collect"/>'s rule, an
+        /// all-stations order applying where no station order names the item), with whether a station
+        /// order sets it. Empty when nothing is kept there. What the station window's Wanted column
+        /// shows.</summary>
+        public static Dictionary<string, KeyValuePair<long, bool>> WantedAt(FactionState state, SpatialGraph graph,
+            string nodeId)
+        {
+            var result = new Dictionary<string, KeyValuePair<long, bool>>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(nodeId)) return result;
+            Dictionary<(string NodeId, string ItemKey), int> ranks;
+            Dictionary<(string NodeId, string ItemKey), long> all = Collect(state, graph, false, out ranks);
+            if (all == null) return result;
+            var byStation = new HashSet<string>(StringComparer.Ordinal);
+            foreach (StandingOrder o in state.StandingOrders)
+                if (o.Kind == StandingOrderKind.Stock && !o.Paused && !o.AllStations && o.TargetQuantity > 0
+                    && string.Equals(o.NodeId, nodeId, StringComparison.Ordinal) && o.ItemKey != null)
+                    byStation.Add(o.ItemKey);
+            foreach (KeyValuePair<(string NodeId, string ItemKey), long> t in all)
+                if (string.Equals(t.Key.NodeId, nodeId, StringComparison.Ordinal))
+                    result[t.Key.ItemKey] = new KeyValuePair<long, bool>(t.Value, byStation.Contains(t.Key.ItemKey));
+            return result;
+        }
+
         // A metal key names no inventory item, so every per-item consumer (the keeps, the demand
         // rows, the rank claims) sees the concrete items a metal order resolves to instead.
         private static Dictionary<(string NodeId, string ItemKey), long> WithoutMetal(

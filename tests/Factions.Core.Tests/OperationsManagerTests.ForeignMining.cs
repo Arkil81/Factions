@@ -39,7 +39,7 @@ namespace Factions.Core.Tests
             List<string> log, out MineDispatchOutcome outcome)
         {
             return new OperationsManager(itemVolumes: MineTestVolumes)
-                .TriggerPlayerMine(world, world.Tuning, miner, "Deposit", "Base", null, log, out outcome, roster);
+                .FireMineTrip(world, world.Tuning, miner, "Deposit", "Base", null, log, out outcome, roster);
         }
 
         /// <summary>Resolves the single Mine fleet until its dwell has settled at the deposit.</summary>
@@ -76,7 +76,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_ForeignDeposit_FliesInFromAnOwnNode_AndLeavesTheOwnersHullAlone()
+        public void FireMineTrip_ForeignDeposit_FliesInFromAnOwnNode_AndLeavesTheOwnersHullAlone()
         {
             WorldModel world; FactionState miner, owner;
             List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
@@ -94,7 +94,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_ForeignDeposit_RefusedWhenTheOwnerIsHostileOrEmbargoes()
+        public void FireMineTrip_ForeignDeposit_RefusedWhenTheOwnerIsHostileOrEmbargoes()
         {
             WorldModel world; FactionState miner, owner;
             List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
@@ -115,7 +115,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_ForeignDeposit_RefusedWhileSwitchedOff()
+        public void FireMineTrip_ForeignDeposit_RefusedWhileSwitchedOff()
         {
             WorldModel world; FactionState miner, owner;
             List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
@@ -248,7 +248,7 @@ namespace Factions.Core.Tests
             var log = new List<string>();
             MineDispatchOutcome outcome;
             new OperationsManager(itemVolumes: MineTestVolumes)
-                .TriggerPlayerMine(world, world.Tuning, st, "OreField1", "Dest", null, log, out outcome, roster);
+                .FireMineTrip(world, world.Tuning, st, "OreField1", "Dest", null, log, out outcome, roster);
 
             ResolveThroughDwell(world, roster, st, log);
 

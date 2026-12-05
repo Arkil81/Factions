@@ -109,7 +109,7 @@ namespace Factions.Core.Tests
 
             MineDispatchOutcome outcome;
             var oneShotLog = new List<string>();
-            PlayerMineResult oneShot = mgr.TriggerPlayerMine(world, world.Tuning, st, "D4", "HubA", null, oneShotLog, out outcome);
+            PlayerMineResult oneShot = mgr.FireMineTrip(world, world.Tuning, st, "D4", "HubA", null, oneShotLog, out outcome);
             transcript.Add("oneshot " + oneShot + " " + outcome);
             transcript.AddRange(oneShotLog.Where(l => l.Contains("MINE")).Select(StripLogId));
 

@@ -14,8 +14,8 @@ namespace Factions
     /// operate on a row it is already showing. A linked client subscribes when the window opens and unsubscribes
     /// when it closes, so a player who never opens it costs nothing.
     ///
-    /// <para>The client surface is the station window's <c>Orders...</c> button, which shows the Mine
-    /// and Stock orders anchored at the node it was opened from. The list itself is still faction-wide and this manager still sends all of it:
+    /// <para>The client surface is the station window's Stock tab, whose Want more... finds the Stock
+    /// order it edits in this list. The list itself is still faction-wide and this manager still sends all of it:
     /// filtering by hub is a property of the window, not of the intent, and a second subscription
     /// per station would cost a snapshot each.</para>
     ///
@@ -415,6 +415,8 @@ namespace Factions
                     return _runtime.SetStandingOrderPausedForPlayer(owner, orderId, true);
                 case WireStandingOrderCommand.Resume:
                     return _runtime.SetStandingOrderPausedForPlayer(owner, orderId, false);
+                case WireStandingOrderCommand.Target:
+                    return _runtime.SetStockOrderTargetForPlayer(owner, orderId, value);
                 default:
                     return null;
             }
@@ -465,8 +467,7 @@ namespace Factions
             string refusal = PlayerAuthority.SpendRefusal(identityId, owner.Tag);
             if (refusal != null) return refusal;
 
-            if (kind == (byte)StandingOrderKind.Mine)
-                return _runtime.AddStandingMineOrderForPlayer(owner, nodeId, periodSeconds, oreWeights);
+            if (kind == (byte)StandingOrderKind.Mine) return UiText.MineOrdersRetired;
             if (kind == (byte)StandingOrderKind.Stock)
                 return _runtime.AddStandingStockOrderForPlayer(owner, nodeId, itemKey, quantity);
 

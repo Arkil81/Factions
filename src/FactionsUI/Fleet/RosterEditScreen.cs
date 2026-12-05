@@ -34,8 +34,15 @@ internal sealed class RosterEditScreen : FactionsWindow
 
     internal static RosterEditScreen Instance { get; private set; }
 
-    /// <summary>The roster being edited, or null for a new one.</summary>
-    private readonly string _rosterId;
+    /// <summary>The roster being edited, or null for a new one. Set once, by <see cref="Load"/>, when
+    /// the editor was opened from a station's Mine here... and that station already has a Mine roster.</summary>
+    private string _rosterId;
+    /// <summary>Opened from a station's Mine here...: a new roster mines from this station.</summary>
+    private readonly string _mineHome;
+    /// <summary>Whether the fields have been filled from a snapshot. Opened from a station window, the
+    /// editor can be up before the roster list has arrived.</summary>
+    private bool _loaded;
+    private MyGuiControlLabel _caption;
 
     private MyGuiControlTextbox _name;
     private MyGuiControlTextbox _squadrons;
@@ -62,20 +69,34 @@ internal sealed class RosterEditScreen : FactionsWindow
     private int _sentSerial = -1;
     private string _message;
 
-    private RosterEditScreen(string rosterId)
+    private RosterEditScreen(string rosterId, string mineHome)
         : base(WindowSize)
     {
         _rosterId = rosterId;
+        _mineHome = mineHome;
         RecreateControls(constructor: true);
         Load();
     }
 
     internal static void Open(string rosterId)
     {
+        Open(rosterId, null);
+    }
+
+    /// <summary>A station window's Mine here...: edits the Mine roster homed at
+    /// <paramref name="nodeId"/>, or starts a new one that mines from it.</summary>
+    internal static void OpenMineHere(string nodeId)
+    {
+        if (string.IsNullOrEmpty(nodeId)) return;
+        Open(null, nodeId);
+    }
+
+    private static void Open(string rosterId, string mineHome)
+    {
         try
         {
             if (Instance != null) return;
-            MyGuiSandbox.AddScreen(new RosterEditScreen(rosterId));
+            MyGuiSandbox.AddScreen(new RosterEditScreen(rosterId, mineHome));
         }
         catch (Exception ex)
         {
@@ -92,11 +113,15 @@ internal sealed class RosterEditScreen : FactionsWindow
     {
         base.LoadContent();
         Instance = this;
+        RostersComponent.Instance?.SetStreaming(true);
     }
 
     public override void OnRemoved()
     {
         if (Instance == this) Instance = null;
+        // The Rosters window re-subscribes every frame it is up; opened from a station window there is
+        // no other subscriber.
+        if (RostersScreen.Instance == null) RostersComponent.Instance?.SetStreaming(false);
         base.OnRemoved();
     }
 
@@ -105,7 +130,7 @@ internal sealed class RosterEditScreen : FactionsWindow
     public override void RecreateControls(bool constructor)
     {
         base.RecreateControls(constructor);
-        AddCaption(_rosterId == null ? "New roster" : "Edit roster");
+        _caption = AddCaption(_rosterId == null ? "New roster" : "Edit roster");
 
         Vector2 topLeft = -WindowSize * 0.5f;
         float left = topLeft.X + LeftMargin;
@@ -250,8 +275,21 @@ internal sealed class RosterEditScreen : FactionsWindow
     {
         RostersComponent component = RostersComponent.Instance;
         if (component == null || !component.HasSnapshot || !component.Snapshot.Ok) return;
+        _loaded = true;
         WireRosters s = component.Snapshot;
         _stationList = s.Stations ?? new WireRosterStation[0];
+
+        if (_rosterId == null && _mineHome != null)
+        {
+            foreach (WireRoster r in s.Rosters)
+                if (string.Equals(r.Duty, "Mine", StringComparison.Ordinal)
+                    && string.Equals(r.HomeNodeId, _mineHome, StringComparison.Ordinal)) { _rosterId = r.Id; break; }
+            if (_rosterId != null)
+            {
+                if (_caption != null) _caption.Text = "Edit roster";
+                if (_save != null) _save.Text = "Save";
+            }
+        }
 
         WireRoster? found = _rosterId == null ? null : RostersScreen.FindRoster(s, _rosterId);
         string stationId;
@@ -264,6 +302,13 @@ internal sealed class RosterEditScreen : FactionsWindow
             foreach (WireRosterSlot slot in r.Slots) _slots.Add(new KeyValuePair<string, int>(slot.PrefabId, slot.Count));
             taskIndex = RosterTasks.IndexOf(r.Duty);
             RostersScreen.StationText(r, out stationId);
+        }
+        else if (_mineHome != null)
+        {
+            _squadrons.Text = "1";
+            _name.Text = "Miners";
+            taskIndex = RosterTasks.IndexOf("Mine");
+            stationId = _mineHome;
         }
         else
         {
@@ -323,6 +368,8 @@ internal sealed class RosterEditScreen : FactionsWindow
         RostersComponent component = RostersComponent.Instance;
         if (component != null)
         {
+            component.SetStreaming(true);
+            if (!_loaded) Load();
             if (_drawnRevision != component.Revision)
             {
                 _drawnRevision = component.Revision;

@@ -65,7 +65,7 @@ namespace Factions.Core
     /// consent at the source and payment at the stop added. See docs/trade-haul-shaped.md.</para>
     /// </summary>
     /// <summary>Result of a player-triggered Mine dispatch (see
-    /// <see cref="OperationsManager.TriggerPlayerMine"/>/<see cref="OperationsManager.TryFireMine"/>) —
+    /// <see cref="OperationsManager.FireMineTrip"/>/<see cref="OperationsManager.TryFireMine"/>) —
     /// mirrors the <see cref="PlayerQueueResult"/> pattern so the host chat command maps to text
     /// without string-sniffing.</summary>
     public enum PlayerMineResult
@@ -3844,7 +3844,7 @@ namespace Factions.Core
         /// re-log each time. Unstaged manager state -- a guard-discarded staged cycle can consume one
         /// transition (one suppressed re-log), never affect a dispatch.</summary>
         /// <summary>Every faction, as the last <see cref="Tick"/>, <see cref="TryAdvance"/> or
-        /// <see cref="TriggerPlayerMine"/> was handed it: whose deposits a Mine trip may work, and at
+        /// <see cref="FireMineTrip"/> was handed it: whose deposits a Mine trip may work, and at
         /// what fee (<see cref="ForeignMining"/>). Null until the first of them runs, which leaves
         /// every foreign deposit closed.</summary>
         private IList<FactionState> _roster;
@@ -4275,7 +4275,7 @@ namespace Factions.Core
         // orders (ScanExtractionOrder, docs/mining-plan.md), and the one-shot `station mine` command.
         // Both kinds of order walk their hub's catchment with the same WalkMineCatchment.
 
-        /// <summary>Used only by the one-shot manual trigger (<see cref="TriggerPlayerMine"/>) when the
+        /// <summary>Used only by the one-shot manual trigger (<see cref="FireMineTrip"/>) when the
         /// player omits an explicit destination: sums live shortfall across the whole
         /// <paramref name="targetWeights"/> set per destination, and the biggest combined shortfall
         /// wins. In-flight-Haul de-duplication is deliberately skipped rather than rebuilding
@@ -4414,20 +4414,15 @@ namespace Factions.Core
             return NetworkOwnsSuitable(ctx, state, ownedNodes, kind, world.PrefabCatalogue);
         }
 
-        /// <summary>One-shot entry point for the `!factions station mine` chat command (see
-        /// <see cref="Commands.PlayerStationCommands"/> in the host) -- <paramref name="destNodeId"/>
-        /// optional, pass null/empty to auto-resolve via <see cref="ResolveMineDestination"/>.
-        /// <paramref name="requestedWeights"/> optional, pass null/empty for the node's natural full
-        /// mix. Builds a fresh <see cref="LiveOperationsExecutionContext"/> (a trivial passthrough
-        /// constructor -- the live host's real per-tick driver is the staged <c>TryAdvance</c> cycle
-        /// guarded by <see cref="OperationsCycleCommitGuard"/>, which safely discards/restarts an
-        /// in-flight cycle if this mutates state underneath it, so no separate staging is needed
-        /// here). <paramref name="dispatchOutcome"/> is only meaningful when the return value is
-        /// <see cref="PlayerMineResult.Ok"/> -- see <see cref="MineDispatchOutcome"/>'s doc comment;
-        /// lets the host tell the player apart "a real ship is now working this" from "no
-        /// route-feasible drill ship existed, queued a Ship:Mine demand instead" (both silently
-        /// returned the exact same generic success message before this distinction existed).</summary>
-        public PlayerMineResult TriggerPlayerMine(WorldModel world, FactionTuning tuning, FactionState state,
+        /// <summary>One Mine trip from <paramref name="sourceNodeId"/> to <paramref name="destNodeId"/>, outside
+        /// any order: <see cref="TryFireMine"/> under a fresh <see cref="LiveOperationsExecutionContext"/>,
+        /// with its fallbacks published. No player or host path calls it; it is how the tests reach the
+        /// trip itself (cooldown, route feasibility, the ship-demand fallback, foreign deposits) without a
+        /// catchment walk in front of it. <paramref name="destNodeId"/> null resolves through
+        /// <see cref="ResolveMineDestination"/>; <paramref name="requestedWeights"/> null mines the natural
+        /// mix. <paramref name="dispatchOutcome"/> means something only when the result is
+        /// <see cref="PlayerMineResult.Ok"/>.</summary>
+        public PlayerMineResult FireMineTrip(WorldModel world, FactionTuning tuning, FactionState state,
             string sourceNodeId, string destNodeId, Dictionary<string, double> requestedWeights, List<string> log,
             out MineDispatchOutcome dispatchOutcome, IList<FactionState> roster = null)
         {
@@ -4840,6 +4835,7 @@ namespace Factions.Core
                 OrderId = order.Id,
                 HubNodeId = hubNodeId,
                 Weights = order.OreWeights,
+                NaturalMixWhereUnwanted = order.NaturalMixWhereUnwanted,
                 OpenSlots = catchment.Count - inFlight,
             };
             int openAtStart = walk.OpenSlots;
@@ -4850,6 +4846,7 @@ namespace Factions.Core
             string signature = "order=" + order.Id
                 + " hub=" + hubNodeId
                 + " rank=" + order.Priority
+                + (order.NaturalMixWhereUnwanted ? " ores=" + RosterMine.MixText(order.OreWeights) : "")
                 + " catchment=" + catchment.Count
                 + " inflight=" + inFlight
                 + " open=" + openAtStart
@@ -4871,6 +4868,9 @@ namespace Factions.Core
             public string HubNodeId;
             /// <summary>Composition requested of each deposit; null for its natural mix.</summary>
             public Dictionary<string, double> Weights;
+            /// <summary>A deposit that yields none of <see cref="Weights"/> is mined for its natural mix
+            /// instead of being refused (<see cref="StandingOrder.NaturalMixWhereUnwanted"/>).</summary>
+            public bool NaturalMixWhereUnwanted;
             /// <summary>Trips (and staged demands) this order may still spend; decremented on every
             /// <see cref="PlayerMineResult.Ok"/>. <see cref="int.MaxValue"/>: no slot cap.</summary>
             public int OpenSlots = int.MaxValue;
@@ -4970,7 +4970,11 @@ namespace Factions.Core
                 // The walk doesn't distinguish dispatch tiers -- a player order's adaptive rescan and an
                 // extraction order's next pass both retry a deposit that found no hull.
                 MineDispatchOutcome outcome;
-                PlayerMineResult result = TryFireMine(st, candidate.Id, walk.HubNodeId, walk.Weights, ownedNodes,
+                Dictionary<string, double> weights = walk.Weights;
+                if (walk.NaturalMixWhereUnwanted && weights != null
+                    && MineTargeting.ComputeTargetWeights(candidate, tuning, weights, world.Registry).Count == 0)
+                    weights = null;
+                PlayerMineResult result = TryFireMine(st, candidate.Id, walk.HubNodeId, weights, ownedNodes,
                     ctx, world, tuning, context, out outcome, walk.AllowBootstrap, walk.OrderTag, hullNodes);
                 // An Ok spends this order's own slot whether or not anything flew -- a staged
                 // Ship:Mine demand is this order's attempt on that deposit, and retrying it in the

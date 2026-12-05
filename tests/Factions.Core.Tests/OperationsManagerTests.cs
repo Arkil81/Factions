@@ -2952,7 +2952,7 @@ namespace Factions.Core.Tests
             var log = new List<string>();
             MineDispatchOutcome outcome;
             PlayerMineResult result = new OperationsManager(itemVolumes: MineTestVolumes)
-                .TriggerPlayerMine(world, tuning, st, "OreField1", "Need", null, log, out outcome);
+                .FireMineTrip(world, tuning, st, "OreField1", "Need", null, log, out outcome);
 
             // The order was accepted and reached the dispatch -- otherwise "nothing was minted"
             // would just mean the command was rejected up front.
@@ -2989,7 +2989,7 @@ namespace Factions.Core.Tests
         // ---- player-triggered Mine dispatch tests (one-shot) ---------------------------------
 
         [Fact]
-        public void TriggerPlayerMine_Dispatches_WhenSourceAndDestOwnedAndOffCooldown()
+        public void FireMineTrip_Dispatches_WhenSourceAndDestOwnedAndOffCooldown()
         {
             // No demand posted anywhere -- proves the manual trigger works independent of the
             // reactive-demand precondition the automatic path requires.
@@ -3002,7 +3002,7 @@ namespace Factions.Core.Tests
             var log = new List<string>();
             MineDispatchOutcome outcome;
             PlayerMineResult result = new OperationsManager()
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out outcome);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out outcome);
 
             Assert.Equal(PlayerMineResult.Ok, result);
             Assert.Equal(MineDispatchOutcome.Dispatched, outcome); // a real ship really is dwelling -- not the silent-fallback case
@@ -3013,68 +3013,68 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_RejectsSourceNotFound()
+        public void FireMineTrip_RejectsSourceNotFound()
         {
             var world = MakeWorld();
             var st = MakeState();
             AddNode(world, "Dest");
 
-            var result = new OperationsManager().TriggerPlayerMine(world, TestSupport.Tuning(), st, "Nope", "Dest", null, new List<string>(), out _);
+            var result = new OperationsManager().FireMineTrip(world, TestSupport.Tuning(), st, "Nope", "Dest", null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.SourceNotFound, result);
         }
 
         [Fact]
-        public void TriggerPlayerMine_RejectsSourceNotOwned()
+        public void FireMineTrip_RejectsSourceNotOwned()
         {
             var world = MakeWorld();
             var st = MakeState();
             AddOreFieldNode(world, "OreField1", new Vec3(0, 0, 0), tag: "OTHER");
 
-            var result = new OperationsManager().TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", null, null, new List<string>(), out _);
+            var result = new OperationsManager().FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", null, null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.SourceNotOwned, result);
         }
 
         [Fact]
-        public void TriggerPlayerMine_RejectsSourceNotMineable()
+        public void FireMineTrip_RejectsSourceNotMineable()
         {
             var world = MakeWorld();
             var st = MakeState();
             AddNode(world, "PlainNode"); // not an OreField/RareOreField/IceField
 
-            var result = new OperationsManager().TriggerPlayerMine(world, TestSupport.Tuning(), st, "PlainNode", null, null, new List<string>(), out _);
+            var result = new OperationsManager().FireMineTrip(world, TestSupport.Tuning(), st, "PlainNode", null, null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.SourceNotMineable, result);
         }
 
         [Fact]
-        public void TriggerPlayerMine_RejectsDestNotFound()
+        public void FireMineTrip_RejectsDestNotFound()
         {
             var world = MakeWorld();
             var st = MakeState();
             AddOreFieldNode(world, "OreField1", new Vec3(0, 0, 0));
 
-            var result = new OperationsManager().TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", "Nope", null, new List<string>(), out _);
+            var result = new OperationsManager().FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Nope", null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.DestNotFound, result);
         }
 
         [Fact]
-        public void TriggerPlayerMine_RejectsDestNotOwned()
+        public void FireMineTrip_RejectsDestNotOwned()
         {
             var world = MakeWorld();
             var st = MakeState();
             AddOreFieldNode(world, "OreField1", new Vec3(0, 0, 0));
             AddNode(world, "OtherDest", tag: "OTHER");
 
-            var result = new OperationsManager().TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", "OtherDest", null, new List<string>(), out _);
+            var result = new OperationsManager().FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "OtherDest", null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.DestNotOwned, result);
         }
 
         [Fact]
-        public void TriggerPlayerMine_RejectsOnCooldown()
+        public void FireMineTrip_RejectsOnCooldown()
         {
             var world = MakeWorld();
             var st = MakeState();
@@ -3084,7 +3084,7 @@ namespace Factions.Core.Tests
             var log = new List<string>();
             var mgr = new OperationsManager();
 
-            Assert.Equal(PlayerMineResult.Ok, mgr.TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out _));
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out _));
 
             // Cooldown is only set at dwell resolution -- advance past it and resolve before the
             // deposit is actually gated.
@@ -3092,11 +3092,11 @@ namespace Factions.Core.Tests
             world.UtcNow = mine.EstimatedArrivalUtc.AddSeconds(1);
             PendingFleetResolver.ResolveArrivals(new List<FactionState> { st }, world, TestSupport.Tuning(), new SeededRandom(1), log);
 
-            Assert.Equal(PlayerMineResult.OnCooldown, mgr.TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out _));
+            Assert.Equal(PlayerMineResult.OnCooldown, mgr.FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out _));
         }
 
         [Fact]
-        public void TriggerPlayerMine_OmittedDest_ResolvesToHighestShortfallNode_WhenDemandExists()
+        public void FireMineTrip_OmittedDest_ResolvesToHighestShortfallNode_WhenDemandExists()
         {
             var world = MakeWorld();
             var st = MakeState();
@@ -3108,7 +3108,7 @@ namespace Factions.Core.Tests
             PostItemDemand(world, "F", "Ore:Iron", "SmallNeed", 5);
 
             var result = new OperationsManager()
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", null, null, new List<string>(), out _);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", null, null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.Ok, result);
             PendingFleetAction mine = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
@@ -3116,7 +3116,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_OmittedDest_FallsBackToSource_WhenNoDemandExists()
+        public void FireMineTrip_OmittedDest_FallsBackToSource_WhenNoDemandExists()
         {
             var world = MakeWorld();
             var st = MakeState();
@@ -3124,7 +3124,7 @@ namespace Factions.Core.Tests
             StockMineShip(ore);
 
             var result = new OperationsManager()
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", null, null, new List<string>(), out _);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", null, null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.Ok, result);
             PendingFleetAction mine = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
@@ -3133,7 +3133,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_FallsBackToShipDemand_WhenNoDrillShipAnywhere()
+        public void FireMineTrip_FallsBackToShipDemand_WhenNoDrillShipAnywhere()
         {
             var world = MakeWorld();
             var st = MakeState();
@@ -3142,7 +3142,7 @@ namespace Factions.Core.Tests
 
             MineDispatchOutcome outcome;
             var result = new OperationsManager()
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, new List<string>(), out outcome);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, new List<string>(), out outcome);
 
             // Matches the automatic path's own convention: the trigger still succeeds (validation
             // passed, dispatch was genuinely attempted) even with no drill ship anywhere -- the gap
@@ -3279,7 +3279,7 @@ namespace Factions.Core.Tests
 
             MineDispatchOutcome outcome;
             var result = new OperationsManager(itemVolumes: MineTestVolumes)
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "Deposit", "Need", null, new List<string>(), out outcome);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "Deposit", "Need", null, new List<string>(), out outcome);
 
             Assert.Equal(PlayerMineResult.Ok, result);
             Assert.Equal(MineDispatchOutcome.NoShipRouteInfeasible, outcome);
@@ -3407,7 +3407,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_RouteInfeasible_ReturnsNoShipRouteInfeasible()
+        public void FireMineTrip_RouteInfeasible_ReturnsNoShipRouteInfeasible()
         {
             var world = MakeWorld();
             MakeMinerRouteInfeasible(world);
@@ -3419,7 +3419,7 @@ namespace Factions.Core.Tests
 
             MineDispatchOutcome outcome;
             var result = new OperationsManager(itemVolumes: MineTestVolumes)
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "Deposit", "Need", null, new List<string>(), out outcome);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "Deposit", "Need", null, new List<string>(), out outcome);
 
             Assert.Equal(PlayerMineResult.Ok, result);
             Assert.Equal(MineDispatchOutcome.NoShipRouteInfeasible, outcome);
@@ -3427,7 +3427,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TriggerPlayerMine_SameNodeSourceAndDest_LocalTopUp()
+        public void FireMineTrip_SameNodeSourceAndDest_LocalTopUp()
         {
             var world = MakeWorld();
             var st = MakeState();
@@ -3435,7 +3435,7 @@ namespace Factions.Core.Tests
             StockMineShip(self);
 
             var result = new OperationsManager()
-                .TriggerPlayerMine(world, TestSupport.Tuning(), st, "Self", "Self", null, new List<string>(), out _);
+                .FireMineTrip(world, TestSupport.Tuning(), st, "Self", "Self", null, new List<string>(), out _);
 
             Assert.Equal(PlayerMineResult.Ok, result);
             PendingFleetAction mine = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
@@ -3476,7 +3476,7 @@ namespace Factions.Core.Tests
 
             var mgr = new OperationsManager();
             var log = new List<string>();
-            Assert.Equal(PlayerMineResult.Ok, mgr.TriggerPlayerMine(world, TestSupport.Tuning(), st, "Ore1", "Hub", null, log, out _));
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, TestSupport.Tuning(), st, "Ore1", "Hub", null, log, out _));
 
             // Resolve Ore1's dwell so its own MineCooldownUntilUtc is actually set before the scan
             // runs -- cooldown is written at resolution, not dispatch. The fleet stays in flight
