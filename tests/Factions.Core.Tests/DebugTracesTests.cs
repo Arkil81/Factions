@@ -48,6 +48,7 @@ namespace Factions.Core.Tests
             Assert.False(DebugTraces.Extraction); // one line per (hub, ore) per plan
             Assert.False(DebugTraces.Tactics);
             Assert.False(DebugTraces.Landing);    // a raycast and a voxel read per gear event
+            Assert.False(DebugTraces.NetQueue);   // reflection over every client once a second
         }
 
         [Theory]
@@ -74,6 +75,7 @@ namespace Factions.Core.Tests
         [InlineData("tactics")]
         [InlineData("landing")]
         [InlineData("trespass")]
+        [InlineData("netq")]
         public void EveryTraceIsReachableByName_AndReportsWhatItDid(string name)
         {
             DebugTraces.ResetToDefaults();
@@ -108,12 +110,12 @@ namespace Factions.Core.Tests
             // LogDebugToggleState enumerates this; a trace missing from it is on with no way to know.
             var names = new List<string>();
             foreach (var kv in DebugTraces.All()) names.Add(kv.Key);
-            Assert.Equal(33, names.Count);
+            Assert.Equal(34, names.Count);
             foreach (string n in new[] { "produced", "itemxfer", "upkeep", "itemdemand", "shipevents",
                                          "investment", "bankdenials", "braindecisions", "slots",
                                          "diplomacy", "grids", "fuel", "buildrate", "sensing",
                                          "contracts", "econtick", "governor", "munitions", "consent",
-                                         "storebar", "extraction", "tactics", "restore", "admission", "physics", "alloc", "landing", "trespass", "asminput", "relation", "seats", "intel" })
+                                         "storebar", "extraction", "tactics", "restore", "admission", "physics", "alloc", "landing", "trespass", "asminput", "relation", "seats", "intel", "netq" })
                 Assert.Contains(n, names);
         }
     }

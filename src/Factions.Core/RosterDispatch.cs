@@ -142,6 +142,73 @@ namespace Factions.Core
             }
         }
 
+        /// <summary>Makes <paramref name="r"/>'s parked hulls drawable from ordinary stock for one
+        /// marshal: their share of each node's <see cref="SpatialNode.RosterHeld"/> is lifted and returned,
+        /// keyed by node then design. Hand the result to <see cref="Settle"/> when the marshal is done,
+        /// whatever it decided.</summary>
+        public static Dictionary<string, Dictionary<string, int>> Release(FactionState st, WorldModel world, FleetRoster r)
+        {
+            var released = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+            if (st == null || world == null || r == null) return released;
+            foreach (Hull h in st.Hulls)
+            {
+                if (h.State != HullState.Parked || !string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) continue;
+                SpatialNode node;
+                if (h.Where == null || !world.Graph.Nodes.TryGetValue(h.Where, out node)) continue;
+                int held;
+                node.RosterHeld.TryGetValue(h.PrefabId, out held);
+                if (held <= 0) continue;
+                AdjustHeld(node, h.PrefabId, -1);
+                Dictionary<string, int> byPrefab;
+                if (!released.TryGetValue(node.Id, out byPrefab))
+                    released[node.Id] = byPrefab = new Dictionary<string, int>(StringComparer.Ordinal);
+                int n;
+                byPrefab.TryGetValue(h.PrefabId, out n);
+                byPrefab[h.PrefabId] = n + 1;
+            }
+            return released;
+        }
+
+        /// <summary>Ends a <see cref="Release"/>. <paramref name="drawn"/> counts, by node then design,
+        /// the hulls the marshal actually sent. The roster's hulls are taken first: that many of its
+        /// parked hulls leave the parked bucket (as a <see cref="Draw"/> does) and the rest go back under
+        /// its reservation. Returns the number of roster hulls sent per node.</summary>
+        public static Dictionary<string, int> Settle(FactionState st, WorldModel world, FleetRoster r,
+            Dictionary<string, Dictionary<string, int>> released, Dictionary<string, Dictionary<string, int>> drawn)
+        {
+            var sent = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (st == null || world == null || r == null || released == null) return sent;
+            foreach (KeyValuePair<string, Dictionary<string, int>> at in released)
+            {
+                SpatialNode node;
+                if (!world.Graph.Nodes.TryGetValue(at.Key, out node)) continue;
+                Dictionary<string, int> drawnHere = null;
+                if (drawn != null) drawn.TryGetValue(at.Key, out drawnHere);
+                foreach (KeyValuePair<string, int> kv in at.Value)
+                {
+                    int took = 0;
+                    if (drawnHere != null) drawnHere.TryGetValue(kv.Key, out took);
+                    int fromRoster = Math.Min(kv.Value, Math.Max(0, took));
+                    if (kv.Value - fromRoster > 0) AdjustHeld(node, kv.Key, kv.Value - fromRoster);
+                    if (fromRoster <= 0) continue;
+                    int marked = 0;
+                    foreach (Hull h in st.Hulls)
+                    {
+                        if (marked >= fromRoster) break;
+                        if (h.State != HullState.Parked || h.Where != node.Id || h.PrefabId != kv.Key
+                            || !string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) continue;
+                        h.State = HullState.Away;
+                        h.Where = "";
+                        marked++;
+                    }
+                    int prior;
+                    sent.TryGetValue(node.Id, out prior);
+                    sent[node.Id] = prior + marked;
+                }
+            }
+            return sent;
+        }
+
         private static void AdjustHeld(SpatialNode node, string prefabId, int delta)
         {
             int n;

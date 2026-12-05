@@ -3,7 +3,7 @@
   "//2": "Edit tuning.json (Instance/Factions/) for live server overrides; this file ships with the plugin.",
   "//3": "New parameters belong here ONLY. They propagate to tuning.json on the next Flush.",
   "// TuneVersion: bump this counter whenever any default parameter value below is changed, causing live tuning.json to be auto-migrated on next restart": null,
-  "TuneVersion": 59,
+  "TuneVersion": 60,
   "// --- Treasury & action costs ---": null,
   "ComfortTreasury": 1000000,
   "ComfortLedger": 10000000,

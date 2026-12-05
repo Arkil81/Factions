@@ -388,6 +388,34 @@ namespace Factions.Core
         }
     }
 
+    public sealed class NestResponseDoc
+    {
+        public string NodeId { get; set; }
+        public DateTime Utc { get; set; }
+        public List<string> FleetIds { get; set; }
+
+        internal static List<NestResponseDoc> From(List<NestResponseRecord> records)
+        {
+            if (records == null || records.Count == 0) return null;
+            var docs = new List<NestResponseDoc>(records.Count);
+            foreach (NestResponseRecord r in records)
+                docs.Add(new NestResponseDoc { NodeId = r.NodeId, Utc = r.Utc, FleetIds = new List<string>(r.FleetIds) });
+            return docs;
+        }
+
+        internal static void Into(List<NestResponseDoc> docs, List<NestResponseRecord> records)
+        {
+            if (docs == null) return;
+            foreach (NestResponseDoc d in docs)
+            {
+                if (d == null || string.IsNullOrEmpty(d.NodeId)) continue;
+                var r = new NestResponseRecord { NodeId = d.NodeId, Utc = DateTime.SpecifyKind(d.Utc, DateTimeKind.Utc) };
+                if (d.FleetIds != null) r.FleetIds.AddRange(d.FleetIds);
+                records.Add(r);
+            }
+        }
+    }
+
     public sealed class RosterSlotDoc
     {
         public string PrefabId { get; set; }
@@ -1492,6 +1520,8 @@ namespace Factions.Core
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int RosterSeq { get; set; }                         // never-reused id counter behind a player's FleetRoster.Id
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<NestResponseDoc> NestResponses { get; set; }   // sized defence responses (escalation), omitted when empty
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<ShelfLineDoc> Shelf { get; set; }              // what this faction keeps on sale (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<SalesDayDoc> Sales { get; set; }               // store and bank proceeds per UTC day, last 14 days (omitted when empty)
@@ -1861,6 +1891,12 @@ namespace Factions.Core
             target.SiteRaidCooldownMinutes = defaults.SiteRaidCooldownMinutes;
             target.SiteRaidGraceMinutes = defaults.SiteRaidGraceMinutes;
             target.SiteRaidOwnerGapMinutes = defaults.SiteRaidOwnerGapMinutes;
+            // Every live server persisted Factorum's raid-only rosters when the key arrived; the Guard
+            // roster (the nest's response force, operator 2026-12-05) reaches it only through here.
+            List<FleetRoster> factorum;
+            if (defaults.PersonalityRosters != null && target.PersonalityRosters != null
+                && defaults.PersonalityRosters.TryGetValue("factorum", out factorum))
+                target.PersonalityRosters["factorum"] = factorum;
         }
 
         /// <summary>Strips the Ingot free-mint channel from a persisted tuning: the yield-table rows
@@ -3066,6 +3102,7 @@ namespace Factions.Core
                 NextHullSerial = s.NextHullSerial > 1 ? s.NextHullSerial : 0,
                 Rosters = RosterDoc.From(s.Rosters),
                 RosterSeq = s.RosterSeq,
+                NestResponses = NestResponseDoc.From(s.NestResponses),
                 Shelf = shelf,
                 Sales = sales,
                 ShelfSeq = s.ShelfSeq,
@@ -3590,6 +3627,7 @@ namespace Factions.Core
                 if (h.Serial >= s.NextHullSerial) s.NextHullSerial = h.Serial + 1;
             RosterDoc.Into(d.Rosters, s.Rosters);
             s.RosterSeq = d.RosterSeq;
+            NestResponseDoc.Into(d.NestResponses, s.NestResponses);
             if (d.FleetDoctrine != null)
                 foreach (DoctrineLineDoc l in d.FleetDoctrine)
                 {

@@ -396,7 +396,8 @@ namespace Factions.Core
                 CommitExtractionPlan(st, extractionPlan, ctx.UtcNow, tuning, ctx.AddLog);
                 List<StandingExtractionOrder> extractionOrders = DispatchableExtractionOrders(extractionPlan);
 
-                if (allDemands.Count == 0 && st.StandingOrders.Count == 0 && extractionOrders.Count == 0)
+                if (allDemands.Count == 0 && st.StandingOrders.Count == 0 && extractionOrders.Count == 0
+                    && !RosterMine.HasAny(st, tuning))
                 { PublishUnservedDemands(st, null); return; }
 
                 _lastTelemetry.Factions++;
@@ -616,7 +617,7 @@ namespace Factions.Core
                 // overlap must not both dispatch against the same deposit before either dwell
                 // resolves (MineCooldownUntilUtc is written at dwell resolution, not at dispatch, so
                 // the cooldown cannot serialize them within a tick). See StandingMineScanPass.
-                foreach (StandingOrder order in st.StandingOrdersByRank(StandingOrderKind.Mine))
+                foreach (StandingOrder order in RosterMine.MineOrdersByRank(st, world, tuning))
                 {
                     if (order.Paused || world.UtcNow < order.NextScanUtc) continue;
                     ScanStandingMineOrder(st, order, minePass, ownedNodes, ctx, world, tuning, context);

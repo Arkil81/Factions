@@ -2687,6 +2687,10 @@ namespace Factions.Core
         /// <see cref="IsPlayerFaction"/> true -- an NPC faction's recurring intent is what
         /// <c>FactionBrain</c> is for.</para></summary>
         public readonly List<StandingOrder> StandingOrders = new List<StandingOrder>();
+        /// <summary>The standing Mine orders derived from Mine rosters (<see cref="RosterMine"/>), by roster
+        /// id. Not persisted: rebuilt from the rosters on each operations pass, kept only so a scan
+        /// cursor survives between passes.</summary>
+        public readonly Dictionary<string, StandingOrder> RosterMineOrders = new Dictionary<string, StandingOrder>(StringComparer.Ordinal);
 
         /// <summary>This faction's fleet doctrine: the ranked list of <see cref="DoctrineLine"/>s
         /// saying what the fleet is made of. Empty is the default and means "behave exactly as
@@ -2745,6 +2749,11 @@ namespace Factions.Core
         public readonly List<FleetRoster> Rosters = new List<FleetRoster>();
         /// <summary>Mints <see cref="FleetRoster.Id"/>s for <see cref="Rosters"/> (R-001, R-002, …). Persisted.</summary>
         public int RosterSeq;
+        /// <summary>The defence responses this faction sent while sized by <see cref="NestResponse"/>,
+        /// newest last; what escalation counts. Persisted, omitted when empty; pruned to
+        /// <see cref="FactionTuning.NestResponseWindowHours"/> and capped at
+        /// <see cref="FactionTuning.NestResponseCap"/>.</summary>
+        public readonly List<NestResponseRecord> NestResponses = new List<NestResponseRecord>();
 
         /// <summary>Adds <paramref name="line"/> and marks the doctrine changed.</summary>
         public void AddDoctrineLine(DoctrineLine line)
@@ -3544,7 +3553,8 @@ namespace Factions.Core
         /// of squadrons is capped. <c>Squadrons: 0</c> switches a roster off.
         ///
         /// <para>Factorum per operator 2026-12-04: one warship, three gunships and twenty drones per
-        /// raid squadron, two squadrons.</para>
+        /// raid squadron, two squadrons; and one Guard squadron of the same mix (2026-12-05), the nest's
+        /// response force.</para>
         ///
         /// <para>A JSON override merges per personality key: naming <c>factorum</c> replaces its
         /// rosters, and omitting it keeps this default.</para></summary>
@@ -3564,9 +3574,33 @@ namespace Factions.Core
                                 new FleetRosterSlot { PrefabId = "DS_Factorum_RailDrone", Count = 20, Concurrent = 2 },
                             },
                         },
+                        new FleetRoster
+                        {
+                            Id = "guard", Duty = "Guard", Squadrons = 1,
+                            Slots = new List<FleetRosterSlot>
+                            {
+                                new FleetRosterSlot { PrefabId = "GE_FactorumWarshipD",   Count = 1 },
+                                new FleetRosterSlot { PrefabId = "FactorumEliteGunship",  Count = 3 },
+                                new FleetRosterSlot { PrefabId = "DS_Factorum_RailDrone", Count = 20, Concurrent = 2 },
+                            },
+                        },
                     }
                 },
             };
+
+        /// <summary>A planner-run NPC (<see cref="FleetPlanner.RunsCombat"/>) answers a measured attacker
+        /// with this many times the attacker's DPS, counting whatever already guards the node, and no more:
+        /// the rest of its fleet stays home (operator 2026-12-04, "credible but not overwhelming").</summary>
+        public double NestResponseRatio = 1.5;   // a NEW field, so no TuneVersion bump
+        /// <summary>Added to <see cref="NestResponseRatio"/> for each earlier response at the same node
+        /// inside <see cref="NestResponseWindowHours"/> that no longer stands there (operator 2026-12-05).</summary>
+        public double NestResponseEscalation = 0.5;   // a NEW field, so no TuneVersion bump
+        public double NestResponseWindowHours = 24.0; // how long a response counts toward escalation (a NEW field)
+        public double RosterMinePeriodSeconds = 60.0;  // ceiling on how often a Mine roster's derived standing order rescans (a NEW field)
+        public int NestResponseCap = 64;  // per-faction FactionState.NestResponses size -- a bound on a persisted collection (a NEW field)
+        /// <summary>A player attacking a node is measured as the summed DPS of the armed player ships the
+        /// owner senses within this radius of it. 0 leaves a player attacker unmeasured.</summary>
+        public double PlayerAttackSenseRadiusKm = 15.0;   // SE's view distance; a NEW field, so no TuneVersion bump
 
         public int PlayerRosterCap = 512;  // per-faction FactionState.Rosters list size -- a bound on a player-authored persisted collection sized for tens of squadrons per player (operator 2026-12-04: no clamp on squadrons); Squadrons itself is uncapped (a NEW field, so no TuneVersion bump)
         public int FleetDoctrineCap = 32;  // per-faction FactionState.FleetDoctrine list size -- same reasoning as StandingOrderCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)

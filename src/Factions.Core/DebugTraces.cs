@@ -191,6 +191,13 @@ namespace Factions.Core
         /// computed every pass and read by nothing else yet (FAC-526).</summary>
         public static bool Intel;
 
+        /// <summary>NET_QUEUE / NET_BACKLOG_START / NET_BACKLOG_END / NET_AFTER_STALL — each connected
+        /// player's outgoing backlog, sampled once a second: Steam's bytes and packets queued for send,
+        /// and SE's replication state for that client (unacknowledged state packets, the ack-window
+        /// freeze, dirty state groups, replicables still streaming or pending, blocked events). See
+        /// <see cref="NetBacklogTracker"/>. Off by default.</summary>
+        public static bool NetQueue;
+
         /// <summary>Toggle name → (read, write). One table so the command, the startup state line and
         /// the tests cannot drift from each other.</summary>
         private static readonly Dictionary<string, string> Descriptions =
@@ -228,6 +235,7 @@ namespace Factions.Core
                 { "relation",       "RELATION_RESOLVE — each viewer's answer for an owner faction when it changes, with the deciding step and the SE table entry; SCANNER_RELATION — each scanner send that changed a contact's relation or reset the client, with the reason and the shifts by owner; RELATION_ROWS — player-faction rows in SE's relation table, checked every 60 s, on change (Torch log)" },
                 { "intel",          "INTEL_GRADES — each scanning player's contacts by intelligence tier (contact, class, identity, armament, full) and how many squawk, when the census changes (Torch log)" },
                 { "seats",          "CREW_SEAT_YIELD — each bot that stood up from a seat, cryo chamber or bed because a player with access reached for it: the block, whether a deck spot was found, and the player (Torch log)" },
+                { "netq",           "NET_QUEUE — each player's outgoing backlog every 10 s: Steam bytes/packets queued, unacknowledged state packets, ack-window freeze, dirty state groups, grids streaming, blocked events; NET_BACKLOG_START/END — each backlog episode with its peak and the frame stall before it; NET_AFTER_STALL — every player once a second for 30 s after a frame of 500 ms or more (Torch log)" },
                 { "fuel",           "FUEL_OBSERVED / FSD_OBSERVED — modelled vs observed burn on a materialised manoeuvre and on a player grid in supercruise — and FUEL_DRAWN, one line per leg the abstract fleet flies (very high volume; 'factions fuel' is the aggregate)" },
             };
 
@@ -273,6 +281,7 @@ namespace Factions.Core
                 case "relation":       Relation = !Relation;                     nowOn = Relation; break;
                 case "seats":          CrewSeats = !CrewSeats;                   nowOn = CrewSeats; break;
                 case "intel":          Intel = !Intel;                           nowOn = Intel; break;
+                case "netq":           NetQueue = !NetQueue;                     nowOn = NetQueue; break;
                 default: return false;
             }
             Descriptions.TryGetValue(name, out description);
@@ -315,6 +324,7 @@ namespace Factions.Core
             yield return new KeyValuePair<string, bool>("relation",       Relation);
             yield return new KeyValuePair<string, bool>("seats",          CrewSeats);
             yield return new KeyValuePair<string, bool>("intel",          Intel);
+            yield return new KeyValuePair<string, bool>("netq",           NetQueue);
         }
 
         /// <summary>Restores the shipped defaults. Tests flip these statics, and a leak into a
@@ -332,6 +342,7 @@ namespace Factions.Core
             Admission = false; SpawnCost = false; Alloc = false;
             Landing = false; Trespass = false; AssemblerInput = false;
             Relation = false; CrewSeats = false; Intel = false;
+            NetQueue = false;
         }
     }
 }

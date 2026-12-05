@@ -90,14 +90,14 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TheFactorumDefault_IsTwoSquadronsOfOneWarshipThreeGunshipsTwentyDrones()
+        public void TheFactorumDefault_IsTwoRaidSquadronsAndOneGuardSquadron_OfOneWarshipThreeGunshipsTwentyDrones()
         {
             var tuning = new FactionTuning();
             List<DoctrineLine> lines = FleetPlanner.Plan(FleetPlanner.RostersFor(tuning, "Factorum"), null);
 
             Assert.Equal(new[] { "GE_FactorumWarshipD", "FactorumEliteGunship", "DS_Factorum_RailDrone" },
                          lines.ConvertAll(l => l.PrefabId).ToArray());
-            Assert.Equal(new[] { 2, 6, 40 }, lines.ConvertAll(l => l.TargetCount).ToArray());
+            Assert.Equal(new[] { 3, 9, 60 }, lines.ConvertAll(l => l.TargetCount).ToArray());
         }
 
         [Fact]
@@ -125,7 +125,7 @@ namespace Factions.Core.Tests
             FleetPlanner.Refresh(st, tuning, first);
             FleetPlanner.Refresh(st, tuning, second);
 
-            Assert.Contains(first, l => l == "F FLEET_PLAN rosters=raid:2 hulls=GE_FactorumWarshipD:2,FactorumEliteGunship:6,DS_Factorum_RailDrone:40");
+            Assert.Contains(first, l => l == "F FLEET_PLAN rosters=raid:2,guard:1 hulls=GE_FactorumWarshipD:3,FactorumEliteGunship:9,DS_Factorum_RailDrone:60");
             Assert.Empty(second);
         }
 

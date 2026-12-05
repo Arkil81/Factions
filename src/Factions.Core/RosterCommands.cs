@@ -15,8 +15,11 @@ namespace Factions.Core
             "roster list | hulls [roster=<id>|free] [design=<text>] | add <duty> <design>:<n>[,<design>:<n>...] [opts]"
             + " | set <rosterId> [opts] | remove <rosterId> | assign <rosterId> <hullId>[,...] | unassign <hullId>[,...]"
             + " | auto <hullId>[,...] | name <hullId> <label>."
-            + " Duties: Raid, Defend, Patrol, Standby. opts: squadrons=<n> home=<nodeId> target=<nodeId> name=<label>"
+            + " Duties: Raid, Defend, Patrol, Standby, Guard, Mine. opts: squadrons=<n> home=<nodeId> target=<nodeId> name=<label>"
             + " priority=<n> slots=<design>:<n>[,...] (home=- or target=- clears).";
+
+        private const string OptionNames =
+            "Options: squadrons=, priority=, duty=, name=, slots=, home=, target= (home=- or target=- clears).";
 
         /// <summary>The outcome of one verb.</summary>
         public sealed class Result
@@ -337,7 +340,7 @@ namespace Factions.Core
                 string key, value;
                 if (!SplitOption(tokens[i], out key, out value))
                 {
-                    error = "'" + tokens[i] + "' is not an option. " + Usage;
+                    error = "'" + tokens[i] + "' is not an option. " + OptionNames;
                     return false;
                 }
                 int n;
@@ -359,6 +362,11 @@ namespace Factions.Core
                         r.Duty = duty;
                         break;
                     case "name":
+                        // A name may hold spaces: the words after name= that are not options belong to it.
+                        string ignoredKey, ignoredValue;
+                        while (i + 1 < tokens.Count && !SplitOption(tokens[i + 1], out ignoredKey, out ignoredValue))
+                            value = value + " " + tokens[++i].Trim();
+                        value = value.Trim();
                         r.Name = value.Length == 0 ? null : (value.Length > 32 ? value.Substring(0, 32) : value);
                         break;
                     case "slots":
@@ -383,7 +391,7 @@ namespace Factions.Core
                         r.TargetNodeId = target.Id;
                         break;
                     default:
-                        error = "Unknown option '" + key + "='. " + Usage;
+                        error = "Unknown option '" + key + "='. " + OptionNames;
                         return false;
                 }
             }

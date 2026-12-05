@@ -316,6 +316,53 @@ namespace Factions.Core
             return squadron;
         }
 
+        /// <summary>Draws a defence sized to <paramref name="targetDps"/> from <paramref name="node"/>'s
+        /// drawable pool and consumes it (<see cref="NestResponse"/>). Each pick is the strongest hull
+        /// that still fits under the remaining gap; when none does, the weakest hull that closes it, and
+        /// the draw stops. So a weak attacker meets drones and a strong one meets the warship, and
+        /// neither meets everything. Ties go to the lower prefab id.</summary>
+        public static List<string> AssembleSized(SpatialNode node, IPrefabCatalogue catalogue,
+            Func<string, bool> eligible, ShipPool.RouteEnvironment? route, int maxHulls, double targetDps)
+        {
+            var squadron = new List<string>();
+            if (node == null || catalogue == null || eligible == null || targetDps <= 0) return squadron;
+            var remaining = new Dictionary<string, int>();
+            foreach (var kv in node.ShipStock)
+            {
+                int available = ShipPool.Drawable(node, kv.Key);
+                if (available > 0) remaining[kv.Key] = available;
+            }
+            Func<string, bool> fit = id => eligible(id) && TotalDps(catalogue, id) > 0
+                                           && ShipPool.IsRouteFeasible(catalogue, id, route);
+            if (maxHulls < 1) maxHulls = 1;
+
+            double dps = 0;
+            while (squadron.Count < maxHulls && dps < targetDps)
+            {
+                double gap = targetDps - dps;
+                string under = null, over = null;
+                double underDps = 0, overDps = double.MaxValue;
+                foreach (var kv in remaining)
+                {
+                    if (kv.Value <= 0 || !fit(kv.Key)) continue;
+                    double d = TotalDps(catalogue, kv.Key);
+                    if (d <= gap)
+                    {
+                        if (under == null || d > underDps || (d == underDps && string.CompareOrdinal(kv.Key, under) < 0))
+                        { under = kv.Key; underDps = d; }
+                    }
+                    else if (over == null || d < overDps || (d == overDps && string.CompareOrdinal(kv.Key, over) < 0))
+                    { over = kv.Key; overDps = d; }
+                }
+                string pick = under ?? over;
+                if (pick == null) break;
+                Take(node, remaining, squadron, pick);
+                dps += TotalDps(catalogue, pick);
+                if (under == null) break;
+            }
+            return squadron;
+        }
+
         /// <summary>The bands a squadron brings to a duel: every member's own bands, side by side,
         /// so each range bracket sees the hulls that reach it. Empty for an empty squadron.</summary>
         public static List<WeaponBand> WeaponBandsOf(IPrefabCatalogue catalogue, IReadOnlyList<string> squadron)

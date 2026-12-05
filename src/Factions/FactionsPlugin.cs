@@ -6029,6 +6029,8 @@ namespace Factions
                 if (_serverPerf != null)
                     _serverPerf.SampleFrame(entry - _lastUpdateEntry, _lastFrameOwnTicks);
 
+                NetBacklogProbe.Tick(entry, gapMs);
+
                 if (gapMs >= FrameGapWarnMs)
                 {
                     _gapWindowStalls++;

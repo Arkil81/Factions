@@ -85,6 +85,8 @@ namespace Factions
                 s.Rosters = new WireRoster[0];
                 s.Hulls = new WireHull[0];
                 s.Designs = new string[0];
+                s.Stations = new WireRosterStation[0];
+                s.DesignInfo = new WireRosterDesign[0];
                 return s;
             }
 
@@ -136,8 +138,40 @@ namespace Factions
             }
 
             var designs = new List<string>();
-            foreach (BuildPrefabOption option in _runtime.DoctrineHullOptions(owner)) designs.Add(option.PrefabId);
+            var infos = new List<WireRosterDesign>();
+            CustomPrefabStore captured = _runtime.CapturedPrefabs;
+            foreach (BuildPrefabOption option in _runtime.DoctrineHullOptions(owner))
+            {
+                designs.Add(option.PrefabId);
+                long identityId;
+                string factionTag;
+                DateTime capturedUtc;
+                bool own = captured != null
+                    && captured.TryGetProvenance(option.PrefabId, out identityId, out factionTag, out capturedUtc)
+                    && string.Equals(factionTag, owner.Tag, StringComparison.OrdinalIgnoreCase);
+                infos.Add(new WireRosterDesign
+                {
+                    PrefabId = option.PrefabId ?? "",
+                    Label = string.IsNullOrEmpty(option.Label) ? option.PrefabId ?? "" : option.Label,
+                    Own = own,
+                });
+            }
             s.Designs = designs.ToArray();
+            s.DesignInfo = infos.ToArray();
+
+            var stations = new List<WireRosterStation>();
+            foreach (SpatialNode node in _runtime.World.Graph.OwnedBy(owner.Tag))
+            {
+                if (node == null) continue;
+                stations.Add(new WireRosterStation
+                {
+                    Id = node.Id ?? "",
+                    Label = node.DisplayName ?? "",
+                    X = node.Position.X, Y = node.Position.Y, Z = node.Position.Z,
+                });
+            }
+            stations.Sort((a, b) => string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase));
+            s.Stations = stations.ToArray();
             return s;
         }
 

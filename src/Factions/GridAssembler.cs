@@ -469,6 +469,7 @@ namespace Factions
             double serverMs = Ms(probe.Wall);
             long t1 = Stopwatch.GetTimestamp();
             MyMultiplayer.RaiseEvent(part.Grid, ClientPaste, chunk, merge);
+            NetBacklogProbe.CountAssemblyPaste(blocks.Count);
             double clientMs = Ms(t1);
             long t2 = Stopwatch.GetTimestamp();
             var server = MyMultiplayer.ReplicationLayer as MyReplicationServer;

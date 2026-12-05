@@ -34,7 +34,7 @@ namespace Factions.Core
             }
             Reconcile(st, world, log);
             AutoFill(st, rosters);
-            DeriveHeld(st, world);
+            DeriveHeld(st, world, rosters);
         }
 
         private struct Place : IEquatable<Place>
@@ -365,8 +365,19 @@ namespace Factions.Core
 
         /// <summary>Rebuilds <see cref="SpatialNode.RosterHeld"/> on the faction's nodes from the hulls
         /// rosters hold there.</summary>
-        public static void DeriveHeld(FactionState st, WorldModel world)
+        public static void DeriveHeld(FactionState st, WorldModel world, IList<FleetRoster> rosters = null)
         {
+            // A Mine roster's hulls parked at its home are left drawable: mining from there is its duty.
+            Dictionary<string, string> mineHome = null;
+            if (rosters != null)
+                foreach (FleetRoster r in rosters)
+                {
+                    if (r == null || r.Id == null || !string.Equals(r.Duty, RosterDuty.Mine, StringComparison.Ordinal)) continue;
+                    string home = RosterDispatch.HomeOf(r);
+                    if (home == null) continue;
+                    if (mineHome == null) mineHome = new Dictionary<string, string>(StringComparer.Ordinal);
+                    mineHome[r.Id] = home;
+                }
             foreach (SpatialNode node in world.Graph.Nodes.Values)
                 if (node.RosterHeld.Count > 0
                     && string.Equals(node.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase))
@@ -374,6 +385,9 @@ namespace Factions.Core
             foreach (Hull h in st.Hulls)
             {
                 if (h.RosterId == null || h.State != HullState.Parked) continue;
+                string mineAt;
+                if (mineHome != null && mineHome.TryGetValue(h.RosterId, out mineAt)
+                    && string.Equals(mineAt, h.Where, StringComparison.Ordinal)) continue;
                 SpatialNode node;
                 if (!world.Graph.Nodes.TryGetValue(h.Where, out node)) continue;
                 int n;

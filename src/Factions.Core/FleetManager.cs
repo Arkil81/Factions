@@ -1283,6 +1283,8 @@ namespace Factions.Core
             public List<string> Squadron;
             public List<WeaponBand> Bands;
             public double TransitMins;
+            /// <summary>Set when the wave is dispatched.</summary>
+            public string FleetId;
         }
 
         /// <summary>Sends what <paramref name="st"/> can reach at <paramref name="defendNode"/> in
@@ -1310,6 +1312,68 @@ namespace Factions.Core
             Dictionary<string, List<WeaponBand>> guardedStrength, IList<FactionState> states,
             WorldModel world, FactionTuning tuning, List<string> log)
         {
+            // A Guard roster's hulls are reserved like any roster's, so they reach the walk below only
+            // by being released for it. The roster is drawn first: whatever the marshal sends of a
+            // design at a node comes out of the roster's hulls there before the free pool's.
+            FleetRoster guard = RosterDispatch.ForDuty(st, tuning, RosterDuty.Guard, defendNode.Id);
+            Dictionary<string, Dictionary<string, int>> released = guard != null
+                ? RosterDispatch.Release(st, world, guard)
+                : null;
+            var committed = new List<GuardWave>();
+            try
+            {
+                MarshalDefenceWaves(st, defendNode, defendAgainst, guardedStrength, states, world, tuning, log, committed);
+            }
+            finally
+            {
+                if (guard != null) SettleGuardRoster(st, world, guard, released, committed, defendNode, log);
+            }
+        }
+
+        /// <summary>Puts a released Guard roster back under its reservation less what the committed waves
+        /// took, and names the roster on each wave that carries its hulls.</summary>
+        private static void SettleGuardRoster(FactionState st, WorldModel world, FleetRoster guard,
+            Dictionary<string, Dictionary<string, int>> released, List<GuardWave> committed,
+            SpatialNode defendNode, List<string> log)
+        {
+            var drawn = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+            foreach (GuardWave w in committed)
+            {
+                Dictionary<string, int> byPrefab;
+                if (!drawn.TryGetValue(w.Origin.Id, out byPrefab))
+                    drawn[w.Origin.Id] = byPrefab = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (string prefab in w.Squadron)
+                {
+                    int n;
+                    byPrefab.TryGetValue(prefab, out n);
+                    byPrefab[prefab] = n + 1;
+                }
+            }
+            Dictionary<string, int> sent = RosterDispatch.Settle(st, world, guard, released, drawn);
+            int total = 0;
+            foreach (GuardWave w in committed)
+            {
+                int n;
+                if (!sent.TryGetValue(w.Origin.Id, out n) || n <= 0) continue;
+                for (int i = 0; i < st.PendingFleets.Count; i++)
+                {
+                    if (st.PendingFleets[i].FleetId != w.FleetId) continue;
+                    PendingFleetAction tagged = st.PendingFleets[i];
+                    tagged.RosterId = guard.Id;
+                    st.PendingFleets[i] = tagged;
+                    break;
+                }
+            }
+            foreach (KeyValuePair<string, int> kv in sent) total += kv.Value;
+            if (total > 0)
+                log.Add(st.Tag + " GUARD_ROSTER_DRAWN roster=" + guard.Id + " hulls=" + total
+                        + " -> " + defendNode.Id);
+        }
+
+        private void MarshalDefenceWaves(FactionState st, SpatialNode defendNode, PendingFleetAction defendAgainst,
+            Dictionary<string, List<WeaponBand>> guardedStrength, IList<FactionState> states,
+            WorldModel world, FactionTuning tuning, List<string> log, List<GuardWave> committed)
+        {
             double attackDps;
             bool measurable = CombatStrength.TryOfAttack(defendAgainst, out attackDps);
             DateTime effectDeadline = EffectDeadline(defendAgainst);
@@ -1324,6 +1388,11 @@ namespace Factions.Core
             double damageToDestroy = measurable
                 ? CombatStrength.DamageToDestroy(attackDps, tuning.GuardOverwhelmMargin)
                 : 0;
+            // A planner-run faction sends a share of its fleet sized to the attacker, not everything
+            // that would destroy it (NestResponse).
+            bool sized = measurable && NestResponse.Applies(st);
+            double responseRatio = sized ? NestResponse.Ratio(st, defendNode.Id, tuning, world.UtcNow) : 0;
+            double responseDps = sized ? attackDps * responseRatio : 0;
 
             long treasury = world.GetTreasury(st.Tag);
             long guardSurplus = tuning.GuardWealthFractionPerWindow > 0
@@ -1352,7 +1421,9 @@ namespace Factions.Core
 
             while (waves.Count < maxWaves
                    && (waves.Count == 0
-                       || CombatStrength.DuelDamage(force, defendNode, tuning, matchupWith(null)) < damageToDestroy))
+                       || (sized
+                           ? ShipPool.TotalDps(force) < responseDps
+                           : CombatStrength.DuelDamage(force, defendNode, tuning, matchupWith(null)) < damageToDestroy)))
             {
                 SpatialNode origin = FindShipSource(world, tuning, st.Tag, barren, defendNode.Id, "Patrol");
                 if (origin == null) break;
@@ -1406,15 +1477,18 @@ namespace Factions.Core
                 // (CombatStrength.FieldableHullCap), so neither side sees a defence the other cannot.
                 int maxHulls = CombatStrength.GuardWaveMaxHulls(tuning, st.MilitaryPosture);
                 Func<string, bool> guardEligible = id => ShipPool.IsSuitableFor(ActionKind.Guard, guardCat, id);
-                List<string> squadron = SquadronAssembler.AssembleDefence(
-                    origin, guardCat, guardEligible, guardRoute, desiredConvoySize, maxHulls, waveTarget);
+                List<string> squadron = sized
+                    ? SquadronAssembler.AssembleSized(origin, guardCat, guardEligible, guardRoute, maxHulls,
+                                                      responseDps - ShipPool.TotalDps(force))
+                    : SquadronAssembler.AssembleDefence(
+                        origin, guardCat, guardEligible, guardRoute, desiredConvoySize, maxHulls, waveTarget);
 
                 // The opening bid is DPS and the bar is damage, and a hull that misses the long
                 // range brackets converts one into the other at a rate only its own bands know. So
                 // the wave is topped up a hull at a time against the real test, while it has room
                 // and the node has anything left. Without this the convoy stops one or two hulls
                 // short and the next wave trails a single ship behind it at a second GuardCost.
-                if (measurable && squadron.Count > 0)
+                if (measurable && !sized && squadron.Count > 0)
                     while (squadron.Count < maxHulls)
                     {
                         var withWave = new List<WeaponBand>(force);
@@ -1542,6 +1616,9 @@ namespace Factions.Core
                 FleetMunitions.Arm(ref guardFleet, world, tuning, log);
                 st.PendingFleets.Add(guardFleet);
                 dispatchedBands.AddRange(wave.Bands);
+                wave.FleetId = guardFleet.FleetId;
+                waves[i] = wave;
+                committed.Add(wave);
 
                 // Two margins, because they answer different questions and only the first decides
                 // anything. effect_margin_s is measured against when the raid's damage actually
@@ -1567,6 +1644,10 @@ namespace Factions.Core
                     ? " duel=" + committedDamage.ToString("0", CultureInfo.InvariantCulture)
                       + "/" + damageToDestroy.ToString("0", CultureInfo.InvariantCulture)
                     : string.Empty;
+                if (sized)
+                    duelField += " response=" + ShipPool.TotalDps(force).ToString("0", CultureInfo.InvariantCulture)
+                                 + "/" + responseDps.ToString("0", CultureInfo.InvariantCulture)
+                                 + " ratio=" + responseRatio.ToString("0.0#", CultureInfo.InvariantCulture);
                 log.Add(st.Tag + " GUARD_DISPATCH cost=" + tuning.GuardCost
                         + " count=" + wave.Squadron.Count
                         + " " + wave.Origin.Id + " -> " + defendNode.Id
@@ -1581,6 +1662,12 @@ namespace Factions.Core
                         + allyField);
             }
             AddGuardedStrength(guardedStrength, defendNode.Id, dispatchedBands);
+            if (sized)
+            {
+                var ids = new List<string>(committed.Count);
+                foreach (GuardWave w in committed) ids.Add(w.FleetId);
+                NestResponse.Record(st, defendNode.Id, ids, tuning, world.UtcNow);
+            }
         }
 
         /// <summary>Redirects one of this faction's in-flight Guards onto <paramref name="defendNode"/>
@@ -1677,7 +1764,8 @@ namespace Factions.Core
         /// <para><c>EffectDeadline</c> reads this as arriving-now with no queued dwell, so the
         /// reachability gate asks "can a defender be there immediately", which is the right question
         /// for an attack already underway and a stricter one than a raid gets.</para></summary>
-        private static PendingFleetAction PlayerAttackThreat(SpatialNode node, DateTime now, FactionTuning tuning)
+        private static PendingFleetAction PlayerAttackThreat(FactionState st, SpatialNode node, DateTime now,
+                                                             FactionTuning tuning)
         {
             // Contact is now -- the attacker is already on the node -- but the node is not lost
             // until the siege sequence completes, and that window is what a defender has to arrive
@@ -1686,6 +1774,7 @@ namespace Factions.Core
             double dwellSeconds = 0;
             DateTime loss = PlayerSiege.LossDeadlineUtc(node, tuning);
             if (loss != DateTime.MaxValue) dwellSeconds = Math.Max(0.0, (loss - now).TotalSeconds);
+            List<WeaponBand> bands = NestResponse.PlayerAttackerBands(st, node, tuning);
 
             return new PendingFleetAction
             {
@@ -1701,6 +1790,8 @@ namespace Factions.Core
                     new FleetStop { NodeId = node.Id, Kind = FleetStopKind.Engage, DurationSeconds = dwellSeconds }
                 },
                 LastResolvedSegment = -1,
+                // What the owner senses at the node; null leaves the attacker unmeasured, as before.
+                WeaponBands = bands.Count > 0 ? bands : null,
             };
         }
 
@@ -2068,7 +2159,7 @@ namespace Factions.Core
             PendingFleetAction against = hasInbound && !underPlayerAttack
                 ? threat
                 : underPlayerAttack
-                    ? PlayerAttackThreat(candidate, world.UtcNow, tuning)
+                    ? PlayerAttackThreat(st, candidate, world.UtcNow, tuning)
                     : calling
                         ? StationCallThreat(candidate, callAttackerFleetId, states, world.UtcNow)
                         : IntruderThreat(candidate, world.UtcNow);
@@ -2087,8 +2178,12 @@ namespace Factions.Core
                 // the failure the strength gate exists to prevent.
                 if (!CombatStrength.TryOfAttack(against, out committedAgainst)) return;
                 DuelMatchup standingMatchup = GuardMatchup(world, states, candidate, against, st, null);
-                if (CombatStrength.Destroys(standing, candidate, tuning, committedAgainst,
-                                            tuning.GuardOverwhelmMargin, standingMatchup)) return;
+                // A planner-run faction's "enough" is its response size, not the destroy bar.
+                if (NestResponse.Applies(st)
+                        ? ShipPool.TotalDps(standing)
+                          >= committedAgainst * NestResponse.Ratio(st, candidate.Id, tuning, world.UtcNow)
+                        : CombatStrength.Destroys(standing, candidate, tuning, committedAgainst,
+                                                  tuning.GuardOverwhelmMargin, standingMatchup)) return;
             }
 
             // An intruder alone ranks behind every other kind anywhere, an inbound raid hours out

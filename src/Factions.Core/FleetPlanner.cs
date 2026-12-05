@@ -39,8 +39,14 @@ namespace Factions.Core
         public const string Patrol = "Patrol";
         /// <summary>Holds its hulls and dispatches nothing.</summary>
         public const string Standby = "Standby";
+        /// <summary>Answers attacks on the faction's ground: a defence response draws its hulls first,
+        /// nearest first, and the rest stay where they are.</summary>
+        public const string Guard = "Guard";
+        /// <summary>Mines from the roster's home station: the roster runs as a standing Mine order anchored
+        /// there (<see cref="RosterMine"/>), and its hulls parked there stay drawable for that mining.</summary>
+        public const string Mine = "Mine";
 
-        public static readonly string[] All = { Raid, Defend, Patrol, Standby };
+        public static readonly string[] All = { Raid, Defend, Patrol, Standby, Guard, Mine };
 
         /// <summary>The canonical spelling of <paramref name="duty"/>, case ignored, or null.</summary>
         public static string Parse(string duty)

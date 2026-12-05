@@ -29,6 +29,9 @@ public class RostersComponent : MySessionComponentBase
     internal string LastCommandMessage { get; private set; }
     internal bool LastCommandOk { get; private set; }
     internal DateTime LastCommandUtc { get; private set; }
+    /// <summary>Counts command outcomes, so a dialog can tell the answer to its own send from an
+    /// earlier one.</summary>
+    internal int CommandSerial { get; private set; }
     /// <summary>The roster the last successful command created or edited, so the window can select it.</summary>
     internal string LastRosterId { get; private set; }
 
@@ -105,6 +108,7 @@ public class RostersComponent : MySessionComponentBase
         LastCommandOk = ok;
         LastCommandMessage = message;
         LastCommandUtc = DateTime.UtcNow;
+        CommandSerial++;
         Revision++;
     }
 

@@ -189,6 +189,16 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref rockContactPhysics, value);
     }
 
+    /// <summary>Ship designs this player starred in the roster editor (<see cref="Fleet.RosterEditScreen"/>):
+    /// they head its design list, and the designs neither starred nor the faction's own are hidden
+    /// until "Show all" is ticked. Saved here; not on the settings screen.</summary>
+    public List<string> FavouriteDesigns
+    {
+        get => favouriteDesigns;
+        set => favouriteDesigns = value ?? new List<string>();
+    }
+    private List<string> favouriteDesigns = new List<string>();
+
     #endregion
 
     #region Property change notification boilerplate

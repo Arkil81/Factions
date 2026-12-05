@@ -761,6 +761,7 @@ namespace Factions
         {
             try
             {
+                NetBacklogProbe.CountFactionsSend(steamId, payload.Length);
                 return MyAPIGateway.Multiplayer.SendMessageTo(FactionsWire.ChannelId, payload, steamId, true);
             }
             catch (Exception ex)

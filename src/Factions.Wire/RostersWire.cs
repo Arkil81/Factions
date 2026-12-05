@@ -18,7 +18,7 @@ namespace Factions.Wire
     {
         public string Id;
         public string Name;
-        /// <summary>Raid, Defend, Patrol or Standby.</summary>
+        /// <summary>Raid, Defend, Patrol, Standby, Guard or Mine.</summary>
         public string Duty;
         public int Squadrons;
         public string HomeNodeId;
@@ -49,6 +49,24 @@ namespace Factions.Wire
         public bool Manual;
     }
 
+    /// <summary>A station the faction owns, as a roster's "here" may name it.</summary>
+    public struct WireRosterStation
+    {
+        public string Id;
+        public string Label;
+        /// <summary>World position in kilometres, for "nearest to me".</summary>
+        public double X, Y, Z;
+    }
+
+    /// <summary>A design a roster may name, with what the window shows for it.</summary>
+    public struct WireRosterDesign
+    {
+        public string PrefabId;
+        public string Label;
+        /// <summary>A design captured from a member of this faction.</summary>
+        public bool Own;
+    }
+
     /// <summary>The faction's rosters and hulls, and the designs a roster may name.</summary>
     public struct WireRosters
     {
@@ -59,6 +77,10 @@ namespace Factions.Wire
         /// <summary>Designs the faction's yards can build: what a roster slot may name.</summary>
         public string[] Designs;
         public int RosterCap;
+        /// <summary>The faction's own stations, by name. Appended at the message end.</summary>
+        public WireRosterStation[] Stations;
+        /// <summary>Label and origin of each entry in <see cref="Designs"/>. Appended at the message end.</summary>
+        public WireRosterDesign[] DesignInfo;
     }
 
     public struct WireRosterCommandResult
@@ -170,6 +192,32 @@ namespace Factions.Wire
                 }
 
                 WritePicks(w, s.Designs);
+
+                int stations = s.Stations == null ? 0 : Math.Min(s.Stations.Length, MaxWireRosterPicks);
+                w.Write(stations);
+                for (int i = 0; i < stations; i++)
+                {
+                    int row = WireFrame.Begin(w);
+                    WireRosterStation st = s.Stations[i];
+                    w.Write(RosterCap(st.Id));
+                    w.Write(RosterCap(st.Label));
+                    w.Write(st.X);
+                    w.Write(st.Y);
+                    w.Write(st.Z);
+                    WireFrame.End(w, row);
+                }
+
+                int infos = s.DesignInfo == null ? 0 : Math.Min(s.DesignInfo.Length, MaxWireRosterPicks);
+                w.Write(infos);
+                for (int i = 0; i < infos; i++)
+                {
+                    int row = WireFrame.Begin(w);
+                    WireRosterDesign d = s.DesignInfo[i];
+                    w.Write(RosterCap(d.PrefabId));
+                    w.Write(RosterCap(d.Label));
+                    w.Write(d.Own);
+                    WireFrame.End(w, row);
+                }
                 return ms.ToArray();
             }
         }
@@ -250,6 +298,30 @@ namespace Factions.Wire
                     }
 
                     x.Designs = ReadPicks(r);
+
+                    int stations = r.ReadInt32();
+                    if (stations < 0 || stations > MaxWireRosterPicks) return false;
+                    x.Stations = new WireRosterStation[stations];
+                    for (int i = 0; i < stations; i++)
+                    {
+                        r.Enter();
+                        x.Stations[i] = new WireRosterStation
+                        {
+                            Id = r.ReadString(), Label = r.ReadString(),
+                            X = r.ReadDouble(), Y = r.ReadDouble(), Z = r.ReadDouble(),
+                        };
+                        r.Leave();
+                    }
+
+                    int infos = r.ReadInt32();
+                    if (infos < 0 || infos > MaxWireRosterPicks) return false;
+                    x.DesignInfo = new WireRosterDesign[infos];
+                    for (int i = 0; i < infos; i++)
+                    {
+                        r.Enter();
+                        x.DesignInfo[i] = new WireRosterDesign { PrefabId = r.ReadString(), Label = r.ReadString(), Own = r.ReadBoolean() };
+                        r.Leave();
+                    }
                     s = x;
                     return true;
                 }

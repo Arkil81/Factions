@@ -318,7 +318,7 @@ namespace Factions.Core
                     // no-op passes over an empty demand set when there's no demand and no order,
                     // preserving today's fast early-out for the common case.
                     if (cycle.AllDemands.Count == 0 && cycle.State.StandingOrders.Count == 0
-                        && cycle.ExtractionOrders.Count == 0)
+                        && cycle.ExtractionOrders.Count == 0 && !RosterMine.HasAny(cycle.State, tuning))
                     {
                         cycle.Phase = OperationsCyclePhase.Complete;
                         return true;
@@ -380,7 +380,7 @@ namespace Factions.Core
                     cycle.PendingVectors = new List<MaterialVector>();
                     ResetRequirementPass();
                     cycle.AutoMineOrderKeys = new List<string>();
-                    foreach (StandingOrder mineOrder in cycle.State.StandingOrdersByRank(StandingOrderKind.Mine))
+                    foreach (StandingOrder mineOrder in RosterMine.MineOrdersByRank(cycle.State, world, tuning))
                         cycle.AutoMineOrderKeys.Add(mineOrder.Id);
                     cycle.AutoMineIndex = 0;
                     cycle.AutoMinePass = new StandingMineScanPass();
@@ -547,7 +547,8 @@ namespace Factions.Core
 
                     // Looked up by id rather than held as a reference: the order may have been
                     // removed since the snapshot, and a removed order must simply not scan.
-                    StandingOrder order = cycle.State.FindStandingOrder(cycle.AutoMineOrderKeys[cycle.AutoMineIndex]);
+                    StandingOrder order = cycle.State.FindStandingOrder(cycle.AutoMineOrderKeys[cycle.AutoMineIndex])
+                                          ?? RosterMine.Find(cycle.State, cycle.AutoMineOrderKeys[cycle.AutoMineIndex]);
                     if (order != null && order.Kind == StandingOrderKind.Mine && !order.Paused
                         && world.UtcNow >= order.NextScanUtc)
                         ScanStandingMineOrder(cycle.State, order, cycle.AutoMinePass, cycle.OwnedNodes, cycle.Ctx, world, tuning, cycle.Context);

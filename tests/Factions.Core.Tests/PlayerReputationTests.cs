@@ -212,7 +212,7 @@ namespace Factions.Core.Tests
             FactionTuning t = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 39, \"TradeReputationThreshold\": 50000.0 }");
 
-            Assert.Equal(59, t.TuneVersion);
+            Assert.Equal(60, t.TuneVersion);
             Assert.Equal(1000000.0, t.TradeReputationThreshold, 6);
         }
 
