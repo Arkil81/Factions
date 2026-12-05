@@ -26,6 +26,7 @@ public class Config : INotifyPropertyChanged
     private bool trafficVoice = true;
     private bool fleetChat = true;
     private float voiceVolume = 1f;
+    private bool blockPrediction = true;
 
     private Binding mapKey = new Binding(MyKeys.M);
 
@@ -179,6 +180,15 @@ public class Config : INotifyPropertyChanged
     {
         get => voiceVolume;
         set => SetField(ref voiceVolume, value);
+    }
+
+    [Separator("Building")]
+
+    [Checkbox(label: "Show placed blocks at once", description: "On a slow connection a placed block appears only when the server answers. With this on, the block shows at once, see-through, with a soft click, and becomes solid when the server builds it. It disappears if the server refuses it or has not answered in 30 seconds.")]
+    public bool BlockPrediction
+    {
+        get => blockPrediction;
+        set => SetField(ref blockPrediction, value);
     }
 
     [Separator("Diagnostics")]

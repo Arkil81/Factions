@@ -130,42 +130,6 @@ internal static class ConfirmText
             irreversible: false);
     }
 
-    // ---- Fleet doctrine (PRD-4, PRD-7) --------------------------------------------------------
-
-    /// <summary>The dialog's own warning while the doctrine is empty, and the first paragraph of the
-    /// confirm that follows a Create.</summary>
-    internal const string FirstLineWarning =
-        "Your first line switches off automatic building: from then on your doctrine is the only thing "
-        + "that builds fleet ships, and every role with no line (traders, miners, escorts) stops being "
-        + "replaced. Store lines are separate.";
-
-    internal static string FirstLineBody(string prefabId, int target)
-    {
-        return Body(
-            "Add your first doctrine line: keep " + target + " x " + Name(prefabId) + "?",
-            null,
-            new[] { FirstLineWarning, "Removing your last line hands the choice of designs back to Factions." },
-            irreversible: false);
-    }
-
-    internal static string RemoveLineBody(string prefabId, int building, long have, bool lastLine)
-    {
-        return Body(
-            "Remove the doctrine line for " + Name(prefabId) + "?",
-            null,
-            new[]
-            {
-                "Factions stops replacing " + Name(prefabId) + " for this line.",
-                (building > 0 ? building + " build(s) already queued for it carry on" : "Nothing is queued for it")
-                + (have > 0 ? ", and the " + have + " you have stay yours." : "."),
-                lastLine
-                    ? "This is your last line: Factions goes back to choosing your fleet's designs itself."
-                    : null,
-                "To keep the line but stop it for now, use Pause instead.",
-            },
-            irreversible: false);
-    }
-
     // ---- Standing orders (PRD-7) --------------------------------------------------------------
 
     internal static string RemoveOrderBody(string orderId, string what, string where)

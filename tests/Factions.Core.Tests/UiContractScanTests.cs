@@ -176,7 +176,7 @@ namespace Factions.Core.Tests
                 "UI-18, a window derives from FactionsWindow, which carries the chrome and the layout grid:\n"
                 + string.Join("\n", found));
             // A scan that finds no window at all has stopped reading the client, not passed it.
-            Assert.True(windows >= 28, "found only " + windows + " windows on FactionsWindow");
+            Assert.True(windows >= 26, "found only " + windows + " windows on FactionsWindow");
         }
 
         // ---- Rules -----------------------------------------------------------------------------

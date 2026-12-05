@@ -7,8 +7,11 @@ using VRage.Game.Components;
 namespace FactionsUI.Fleet;
 
 /// <summary>
-/// Owns the Fleet window's data: subscribes to the viewing player's own faction doctrine, holds the
-/// decoded lines, the pressure rows and the census, and sends the window's actions.
+/// Owns the Fleet window's ship data: subscribes to the viewing player's own faction's fleet snapshot,
+/// holds the pressure rows, the census and the refit rows, and sends the refit and decommission
+/// commands. The rosters above them come from <see cref="RostersComponent"/>. The snapshot's line list
+/// is empty from a server that has retired doctrine lines; its design pick-list still serves the
+/// Store's New line.
 ///
 /// It has its own subscription rather than reading the Assets tab's register, for the reason
 /// <see cref="Nodes.NodeDetailComponent"/> records: <see cref="Assets.AssetsComponent"/> stops
@@ -16,11 +19,9 @@ namespace FactionsUI.Fleet;
 /// be reading state that stopped moving behind it — and would look entirely normal doing so. This
 /// component outlives that screen and that subscription.
 ///
-/// <para>Unlike the Mine list, the server re-sends this on its own cadence rather than only when the
-/// player edits something: a line's Have, Flying, Building and Pressure all move without the list
-/// moving. <see cref="Revision"/> here is bumped on every arrival, so the screen rebuilds on the
-/// cadence; <see cref="DoctrineRevision"/> is the server's own list revision, which the screen uses
-/// to tell an edit apart from a count changing.</para>
+/// <para>The server re-sends this on its own cadence rather than only when the player edits
+/// something: the census and the waiting work move on their own. <see cref="Revision"/> here is
+/// bumped on every arrival, so the screen rebuilds on the cadence.</para>
 /// </summary>
 [MySessionComponentDescriptor(MyUpdateOrder.AfterSimulation)]
 public class FleetDoctrineComponent : MySessionComponentBase
@@ -39,38 +40,21 @@ public class FleetDoctrineComponent : MySessionComponentBase
     /// in one Factions has not registered as a player faction — a real answer, not a missing one.</summary>
     internal string FactionTag { get; private set; }
 
-    /// <summary><c>FactionTuning.FleetDoctrineCap</c>, so the window can show "3/32" rather than a
-    /// bare count and a player can tell a full doctrine from a short one.</summary>
-    internal int Cap { get; private set; }
-
-    /// <summary>The server's own <c>FactionState.FleetDoctrineRevision</c>: bumped when a player
-    /// edits the doctrine and NOT when the counts beside it move.</summary>
-    internal int DoctrineRevision { get; private set; }
-
-    internal List<WireDoctrineLine> Lines { get; private set; } = new List<WireDoctrineLine>();
-
-    /// <summary>Work waiting on hulls no unpaused line covers.</summary>
+    /// <summary>Work waiting on ships no roster answers.</summary>
     internal List<WireDoctrinePressureRow> Unlined { get; private set; } = new List<WireDoctrinePressureRow>();
 
-    /// <summary>Every hull the faction owns, whether or not a line names it.</summary>
+    /// <summary>Every hull the faction owns, whether or not a roster names it.</summary>
     internal List<WireFleetCensusRow> Census { get; private set; } = new List<WireFleetCensusRow>();
 
     /// <summary>Designs with hulls on an older version or a refit set — the Refits window. Empty
     /// from a server that predates it.</summary>
     internal List<WireHullRefitRow> Refits { get; private set; } = new List<WireHullRefitRow>();
 
-    /// <summary>The build roles a line may name, in the server's own order.</summary>
-    internal List<string> Roles { get; private set; } = new List<string>();
-
-    /// <summary>The owned yards a line may be scoped to. Resolved server-side; the client has no
-    /// graph.</summary>
-    internal List<WireOrderOption> ScopeNodes { get; private set; } = new List<WireOrderOption>();
-
-    /// <summary>Every hull a line could name, each carrying the numbers a player chooses on and
-    /// which roles it fits — so one flat list serves a role-filtered picker.</summary>
+    /// <summary>Every design the faction's yards can build, each carrying the numbers a player chooses
+    /// on: the Store's New line picker.</summary>
     internal List<WireBuildPrefab> Prefabs { get; private set; } = new List<WireBuildPrefab>();
 
-    /// <summary>True once the pick-lists have arrived. The new-line dialog cannot usefully open
+    /// <summary>True once the design pick-list has arrived. The Store's New line cannot usefully open
     /// before then.</summary>
     internal bool HasOptions { get; private set; }
 
@@ -97,12 +81,9 @@ public class FleetDoctrineComponent : MySessionComponentBase
         Streaming = false;
         HasSnapshot = false;
         HasOptions = false;
-        Lines = new List<WireDoctrineLine>();
         Unlined = new List<WireDoctrinePressureRow>();
         Census = new List<WireFleetCensusRow>();
         Refits = new List<WireHullRefitRow>();
-        Roles = new List<string>();
-        ScopeNodes = new List<WireOrderOption>();
         Prefabs = new List<WireBuildPrefab>();
         Instance = null;
     }
@@ -150,8 +131,8 @@ public class FleetDoctrineComponent : MySessionComponentBase
         }
     }
 
-    /// <summary>Sends one action against one line. The server re-resolves the caller's faction and
-    /// the line within it; nothing here is trusted.</summary>
+    /// <summary>Sends one fleet command: a refit cap or a decommission, keyed by design. The server
+    /// re-resolves the caller's faction; nothing here is trusted.</summary>
     internal void SendCommand(WireDoctrineCommand command, string lineId, int value)
     {
         if (!Available || string.IsNullOrEmpty(lineId)) return;
@@ -179,38 +160,6 @@ public class FleetDoctrineComponent : MySessionComponentBase
         }
     }
 
-    /// <summary>Sends a create request. Every field is re-validated server-side through the same
-    /// entry point the chat verb uses — the pick-lists this dialog was built from are a convenience,
-    /// not an authorisation.</summary>
-    internal void SendCreate(string prefabId, int targetCount, int maxConcurrent,
-        string scopeNodeId)
-    {
-        if (!Available) return;
-        // Refused here, with the server's own sentence, when the server has said this player may
-        // not command their faction (FAC-575 part 1): the reply would only say the same, later.
-        if (Viewer.CommandBlocked is string blocked)
-        {
-            LastCommandMessage = blocked;
-            LastCommandUtc = DateTime.UtcNow;
-            Revision++;
-            return;
-        }
-        try
-        {
-            MyAPIGateway.Multiplayer.SendMessageToServer(
-                FactionsWire.ChannelId,
-                FactionsWire.WriteFleetDoctrineCreateRequest(prefabId, targetCount, maxConcurrent,
-                    scopeNodeId), true);
-        }
-        catch (Exception ex)
-        {
-            Plugin.Log("fleet doctrine create failed: " + ex);
-            LastCommandMessage = "Could not reach the server.";
-            LastCommandUtc = DateTime.UtcNow;
-            Revision++;
-        }
-    }
-
     private void OnSnapshot(byte[] data)
     {
         string tag;
@@ -227,9 +176,6 @@ public class FleetDoctrineComponent : MySessionComponentBase
         }
 
         FactionTag = tag ?? "";
-        Cap = cap;
-        DoctrineRevision = revision;
-        Lines = lines ?? new List<WireDoctrineLine>();
         Unlined = unlined ?? new List<WireDoctrinePressureRow>();
         Census = census ?? new List<WireFleetCensusRow>();
         Refits = refits ?? new List<WireHullRefitRow>();
@@ -237,7 +183,7 @@ public class FleetDoctrineComponent : MySessionComponentBase
         LastSnapshotUtc = DateTime.UtcNow;
         Revision++;
         if (Config.Current.DebugLogging)
-            Plugin.Log("DOCTRINE_SNAPSHOT tag=" + FactionTag + " lines=" + Lines.Count
+            Plugin.Log("DOCTRINE_SNAPSHOT tag=" + FactionTag + " lines=" + (lines != null ? lines.Count : 0)
                        + " unlined=" + Unlined.Count + " census=" + Census.Count + " rev=" + revision);
     }
 
@@ -251,14 +197,11 @@ public class FleetDoctrineComponent : MySessionComponentBase
             Plugin.Log("DOCTRINE_OPTIONS unreadable");
             return;
         }
-        Roles = roles ?? new List<string>();
-        ScopeNodes = nodes ?? new List<WireOrderOption>();
         Prefabs = prefabs ?? new List<WireBuildPrefab>();
         HasOptions = true;
         Revision++;
         if (Config.Current.DebugLogging)
-            Plugin.Log("DOCTRINE_OPTIONS roles=" + Roles.Count + " nodes=" + ScopeNodes.Count
-                       + " prefabs=" + Prefabs.Count);
+            Plugin.Log("DOCTRINE_OPTIONS prefabs=" + Prefabs.Count);
     }
 
     private void OnCommandResult(byte[] data)

@@ -6,13 +6,12 @@ using Xunit;
 namespace Factions.Core.Tests
 {
     /// <summary>
-    /// <see cref="FleetDoctrineReport"/> — what the Fleet window shows.
+    /// <see cref="FleetDoctrineReport"/> — the pressure no roster answers and the census the Fleet window
+    /// shows beside the rosters, plus the per-line counts the evaluator reads for a planned line.
     ///
-    /// <para>The rule these tests exist to hold is "never a second computation": the report's Have,
-    /// Flying and Building must be the shipyard manager's own numbers, and its pressure must be
-    /// attributed by the same predicate the <c>DOCTRINE_PRESSURE</c> log line uses. A window that
-    /// counted for itself could tell a player a line was satisfied while the evaluator kept
-    /// building, and the failure would look like a working window.</para>
+    /// <para>The rule these tests exist to hold is "never a second computation": pressure is attributed
+    /// by the same predicate the <c>DOCTRINE_PRESSURE</c> log line uses, and the census agrees with the
+    /// evaluator's own per-line flight count.</para>
     ///
     /// <para>Seeds and clocks are explicit throughout (<see cref="TestSupport.World"/> fixes both),
     /// so a demand's TTL and a fleet's arrival are decided by the test rather than by the wall
@@ -94,222 +93,150 @@ namespace Factions.Core.Tests
             });
         }
 
-        private static DoctrineLineReport LineNamed(FleetDoctrineReport report, string id)
-        {
-            foreach (DoctrineLineReport row in report.Lines)
-                if (row.Line.Id == id) return row;
-            return null;
-        }
-
-        // ---- counts come from the manager's own helpers -----------------------------------------
+        // ---- a planned line's counts come from the manager's own helpers -----------------------
 
         [Fact]
-        public void LineHave_IsExactlyWhatTheManagerCounts()
+        public void PlannedLineHave_IsParkedLessTheShelf_PlusFlying()
         {
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             SpatialNode yard = AddYard(world, "N1", st.Tag);
             yard.ShipStock["Hauler"] = 3;
-            // One of the three is on the shelf: never "ours" for doctrine purposes, so both the
-            // manager and the report must exclude it.
+            // One of the three is on the shelf: never "ours" for a roster's count.
             yard.ListedForSale["Hauler"] = 1;
             AddFlight(st, world, "Hauler", 2, "N1");
 
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 6);
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-            DoctrineLineReport row = LineNamed(report, line.Id);
+            DoctrineLine line = StandingOrderFixtures.AddKeep(st, "Hauler", 6);
 
-            // The assertion is the AGREEMENT, not the literal: if the counting rule changes, both
-            // sides move together and this still passes — which is the point.
-            Assert.Equal(ShipyardManager.CountDoctrineHave(world, st, line), row.Have);
-            Assert.Equal(ShipyardManager.CountDoctrineHullsInFlight(st, line), row.Flying);
-            // 2 parked (3 less the listed one) + 2 flying.
-            Assert.Equal(4, row.Have);
-            Assert.Equal(2, row.Flying);
+            Assert.Equal(4, ShipyardManager.CountDoctrineHave(world, st, line));
+            Assert.Equal(2, ShipyardManager.CountDoctrineHullsInFlight(st, line));
         }
 
         [Fact]
-        public void LineBuilding_CountsQueueEntriesInScope_WhoeverQueuedThem()
-        {
-            WorldModel world = MakeWorld();
-            FactionState st = MakeFaction();
-            SpatialNode here = AddYard(world, "N1", st.Tag);
-            SpatialNode elsewhere = AddYard(world, "N2", st.Tag, x: 5000);
-            here.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
-            elsewhere.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
-
-            DoctrineLine scoped = StandingOrderFixtures.AddDoctrineLine(
-                st, "Hauler", targetCount: 4, scopeNodeId: "N1");
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            // Scoped to N1, so only N1's entry counts — the same scope rule the evaluator places by.
-            Assert.Equal(1, LineNamed(report, scoped.Id).Building);
-            Assert.Equal(ShipyardManager.CountDoctrineBuildsInProgress(world, st.Tag, scoped),
-                         LineNamed(report, scoped.Id).Building);
-        }
-
-        /// <summary>PRD-9: the line names the yard its builds are at -- the busiest, ties by id --
-        /// and how many yards they are spread over, from the same walk that counts them, so the two
-        /// can never disagree. A shelf build of the same hull is not the line's and is not a yard.</summary>
-        [Fact]
-        public void LineBuildYard_IsTheBusiestYardInScope_AndTheCountSumsToBuilding()
+        public void PlannedLineBuilding_CountsEveryYardsQueue_ButNotTheShelfs()
         {
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             SpatialNode a = AddYard(world, "N1", st.Tag);
             SpatialNode b = AddYard(world, "N2", st.Tag, x: 5000);
-            SpatialNode c = AddYard(world, "N3", st.Tag, x: 9000);
             a.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
             b.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
-            b.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade" });
-            c.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade", DestinedForSale = true });
+            b.BuildQueue.Add(new BuildQueueEntry { PrefabId = "Hauler", Role = "Trade", DestinedForSale = true });
 
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 6);
-            DoctrineLineReport row = LineNamed(FleetDoctrineReport.Build(world, st), line.Id);
+            DoctrineLine line = StandingOrderFixtures.AddKeep(st, "Hauler", 6);
 
-            Assert.Equal(3, row.Building);
-            Assert.Equal(ShipyardManager.CountDoctrineBuildsInProgress(world, st.Tag, line), row.Building);
-            Assert.Equal("N2", row.BuildNodeId);
-            Assert.Equal(2, row.BuildYards);
-
-            // Nothing building: no yard.
-            DoctrineLine idle = StandingOrderFixtures.AddDoctrineLine(st, "BigHauler", targetCount: 1);
-            DoctrineLineReport idleRow = LineNamed(FleetDoctrineReport.Build(world, st), idle.Id);
-            Assert.Null(idleRow.BuildNodeId);
-            Assert.Equal(0, idleRow.BuildYards);
-        }
-
-        [Fact]
-        public void RouteBlocked_MirrorsTheManagersOwnBlockedState()
-        {
-            WorldModel world = MakeWorld();
-            FactionState st = MakeFaction();
-            AddYard(world, "N1", st.Tag);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 1);
-
-            // Not persisted and empty until the first Shipyard pass: a fresh line reads as unblocked
-            // rather than as blocked, which is what the window must show after a restart.
-            Assert.False(LineNamed(FleetDoctrineReport.Build(world, st), line.Id).RouteBlocked);
-
-            line.LastBlockedLogSignature = "line=" + line.Id + " prefab=Hauler reason=route";
-            Assert.True(LineNamed(FleetDoctrineReport.Build(world, st), line.Id).RouteBlocked);
-        }
-
-        [Fact]
-        public void OverCeiling_ReadsTheWorldsPerformanceCeiling()
-        {
-            WorldModel world = MakeWorld();
-            FactionState st = MakeFaction();
-            AddYard(world, "N1", st.Tag);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 1);
-
-            Assert.False(LineNamed(FleetDoctrineReport.Build(world, st), line.Id).OverCeiling);
-            world.PrefabOverCeiling = id => id == "Hauler";
-            Assert.True(LineNamed(FleetDoctrineReport.Build(world, st), line.Id).OverCeiling);
+            // A planned line has no scope: every yard's builds count, whoever queued them.
+            Assert.Null(line.ScopeNodeId);
+            Assert.Equal(2, ShipyardManager.CountDoctrineBuildsInProgress(world, st.Tag, line));
         }
 
         // ---- pressure attribution ---------------------------------------------------------------
 
         [Fact]
-        public void Pressure_GoesToTheHighestRankedLineWhoseScopeCoversTheNode()
+        public void Pressure_AKeepRosterAnswers_IsNotUnlined()
         {
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             AddYard(world, "N1", st.Tag);
+            StandingOrderFixtures.AddKeep(st, "Hauler", 2);
 
-            DoctrineLine low = StandingOrderFixtures.AddDoctrineLine(
-                st, "Hauler", targetCount: 2, priority: 0);
-            DoctrineLine high = StandingOrderFixtures.AddDoctrineLine(
-                st, "BigHauler", targetCount: 2, priority: 9);
+            PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
+
+            Assert.Empty(FleetDoctrineReport.Build(world, st).Unlined);
+        }
+
+        [Fact]
+        public void Pressure_AStandbyRosterOfTheSameHull_IsUnlined()
+        {
+            WorldModel world = MakeWorld();
+            FactionState st = MakeFaction();
+            AddYard(world, "N1", st.Tag);
+            // Standby holds its hulls, so the work they would fit waits: the roster plans the hull but
+            // does not answer the demand.
+            StandingOrderFixtures.AddRoster(st, RosterDuty.Standby, "Hauler", 2);
 
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
 
             FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            // The rank decides it, not the list order: the same choice ShipyardManager's pressure
-            // line makes when it names a line, so the window and the log cannot disagree.
-            Assert.Equal(1, LineNamed(report, high.Id).Pressure);
-            Assert.Equal(0, LineNamed(report, low.Id).Pressure);
-            Assert.Empty(report.Unlined);
+            Assert.Single(st.PlannedDoctrine);
+            Assert.Equal("Trade", Assert.Single(report.Unlined).Role);
         }
 
         [Fact]
-        public void Pressure_ForARoleWithNoLine_IsUnlined()
+        public void Pressure_AMineRosterAnswersMineOnly_ThoughItsHullFitsTradeToo()
         {
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             AddYard(world, "N1", st.Tag);
-            // A doctrine of a miner only, which fits Mine and Trade but no combat: "a role with no line
-            // is not built" is the design, and this row is what keeps the omission visible rather
-            // than silent.
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1);
+            StandingOrderFixtures.AddRoster(st, RosterDuty.Mine, "Ridill", 2);   // drill and hold
+
+            PostShipDemand(world, st, "Mine", "N1", destNodeId: "N8");
+            PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
+
+            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
+            Assert.Equal("Trade", Assert.Single(report.Unlined).Role);
+        }
+
+        [Fact]
+        public void Pressure_APatrolRosterAnswersPatrol_NotRaid()
+        {
+            WorldModel world = MakeWorld();
+            FactionState st = MakeFaction();
+            AddYard(world, "N1", st.Tag);
+            StandingOrderFixtures.AddRoster(st, RosterDuty.Patrol, "Gunboat", 2);
+
+            PostShipDemand(world, st, "Raid", "N1", destNodeId: "N8");
+            PostShipDemand(world, st, "Patrol", "N1", destNodeId: "N9");
+
+            Assert.Equal("Raid", Assert.Single(FleetDoctrineReport.Build(world, st).Unlined).Role);
+        }
+
+        [Fact]
+        public void Pressure_ARosterAnswers_OnlyByAHullThatFitsTheRole()
+        {
+            WorldModel world = MakeWorld();
+            FactionState st = MakeFaction();
+            AddYard(world, "N1", st.Tag);
+            // Keep answers any role, but a miner fits Mine and Trade and no combat: "a role with no
+            // hull is not built" is the design, and this row keeps the omission visible.
+            StandingOrderFixtures.AddKeep(st, "Ridill", 1);
 
             PostShipDemand(world, st, "Raid", "N1", destNodeId: "N9");
 
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            DoctrinePressureRow row = Assert.Single(report.Unlined);
+            DoctrinePressureRow row = Assert.Single(FleetDoctrineReport.Build(world, st).Unlined);
             Assert.Equal("Raid", row.Role);
             Assert.Equal("N1", row.NodeId);
             Assert.Equal(1, row.Demands);
         }
 
         [Fact]
-        public void Pressure_ACombatLineAnswersRaidAndPatrolBoth_AndSaysWhatItFits()
+        public void Pressure_AKeepRosterOfACombatHull_AnswersRaidAndPatrolBoth()
         {
-            // A line names a hull, and an armed hull fits both combat roles: there is no role on the
-            // line that could say it answers one and not the other.
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             AddYard(world, "N1", st.Tag);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Gunboat", targetCount: 2);
+            StandingOrderFixtures.AddKeep(st, "Gunboat", 2);
 
             PostShipDemand(world, st, "Raid", "N1", destNodeId: "N9");
             PostShipDemand(world, st, "Patrol", "N1", destNodeId: "N9");
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
 
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            DoctrineLineReport row = LineNamed(report, line.Id);
-            Assert.Equal(2, row.Pressure);
-            Assert.Equal(new[] { "Raid", "Patrol" }, row.Fits);
-            Assert.Equal("Trade", Assert.Single(report.Unlined).Role);
+            Assert.Equal("Trade", Assert.Single(FleetDoctrineReport.Build(world, st).Unlined).Role);
         }
 
         [Fact]
-        public void Pressure_AgainstAScopedLineAtAnotherNode_IsUnlined()
+        public void Pressure_OfAPausedRoster_ReadsAsUnlined()
         {
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             AddYard(world, "N1", st.Tag);
-            AddYard(world, "N2", st.Tag, x: 5000);
-            StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 2, scopeNodeId: "N1");
-
-            PostShipDemand(world, st, "Trade", "N2", destNodeId: "N9");
-
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-            Assert.Equal("N2", Assert.Single(report.Unlined).NodeId);
-            Assert.Equal(0, report.Lines[0].Pressure);
-        }
-
-        [Fact]
-        public void Pressure_OfAPausedLine_ReadsAsUnlined()
-        {
-            WorldModel world = MakeWorld();
-            FactionState st = MakeFaction();
-            AddYard(world, "N1", st.Tag);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(
-                st, "Hauler", targetCount: 2, paused: true);
+            // Zero squadrons: the roster plans nothing and answers nothing, so the work it is not
+            // doing shows as work nobody is doing.
+            StandingOrderFixtures.AddKeep(st, "Hauler", 2, paused: true);
 
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
 
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            // A paused line stops answering demand as well as stopping building, so the work it is
-            // not doing has to show as work nobody is doing. Crediting it to the paused line would
-            // read as "this line is on it" for a line that is switched off.
-            Assert.Equal(0, LineNamed(report, line.Id).Pressure);
-            Assert.Equal("Trade", Assert.Single(report.Unlined).Role);
+            Assert.Equal("Trade", Assert.Single(FleetDoctrineReport.Build(world, st).Unlined).Role);
         }
 
         [Fact]
@@ -318,7 +245,6 @@ namespace Factions.Core.Tests
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             AddYard(world, "N1", st.Tag);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 2);
 
             // Three blocked routes out of one node: the number of routes waiting IS the size of the
             // pressure, which is why the destination keys the demand.
@@ -326,7 +252,7 @@ namespace Factions.Core.Tests
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N8");
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
 
-            Assert.Equal(3, LineNamed(FleetDoctrineReport.Build(world, st), line.Id).Pressure);
+            Assert.Equal(3, Assert.Single(FleetDoctrineReport.Build(world, st).Unlined).Demands);
         }
 
         [Fact]
@@ -335,14 +261,10 @@ namespace Factions.Core.Tests
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             AddYard(world, "N1", st.Tag);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 2);
 
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9", destinedForSale: true);
 
-            // The store's hulls are a different purpose with a different buyer, and the evaluator
-            // does not gate them. Reporting one as pressure would ask a player to raise a target
-            // that would not have answered it anyway.
-            Assert.Equal(0, LineNamed(FleetDoctrineReport.Build(world, st), line.Id).Pressure);
+            // The store's hulls are a different purpose with a different buyer.
             Assert.Empty(FleetDoctrineReport.Build(world, st).Unlined);
         }
 
@@ -469,7 +391,7 @@ namespace Factions.Core.Tests
         // ---- shape ------------------------------------------------------------------------------
 
         [Fact]
-        public void EmptyDoctrine_StillReportsPressureAndCensus()
+        public void NoRosters_StillReportsPressureAndCensus()
         {
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
@@ -479,28 +401,9 @@ namespace Factions.Core.Tests
 
             FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
 
-            // The state the window is opened in: no doctrine yet, and the two things a player needs
-            // to see before writing one are what is waiting and what they already have.
-            Assert.Empty(report.Lines);
+            // The state the window is opened in: what is waiting and what the faction already has.
             Assert.Equal("Trade", Assert.Single(report.Unlined).Role);
             Assert.Equal("Drone", Assert.Single(report.Census).PrefabId);
-        }
-
-        [Fact]
-        public void LinesAreInEvaluationOrder()
-        {
-            WorldModel world = MakeWorld();
-            FactionState st = MakeFaction();
-            AddYard(world, "N1", st.Tag);
-            StandingOrderFixtures.AddDoctrineLine(st, "Low", targetCount: 1, priority: 0);
-            StandingOrderFixtures.AddDoctrineLine(st, "High", targetCount: 1, priority: 9);
-
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            // Highest rank first, exactly as ServiceDoctrine evaluates: the window lists them in the
-            // order they win a contested shipyard.
-            Assert.Equal("High", report.Lines[0].Line.PrefabId);
-            Assert.Equal("Low", report.Lines[1].Line.PrefabId);
         }
 
         [Fact]
@@ -509,17 +412,11 @@ namespace Factions.Core.Tests
             WorldModel world = MakeWorld();
             FactionState st = MakeFaction();
             SpatialNode lost = AddYard(world, "N1", st.Tag);
-            StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 2);
             PostShipDemand(world, st, "Trade", "N1", destNodeId: "N9");
 
             lost.OwnerFactionTag = "OTHER";
 
-            FleetDoctrineReport report = FleetDoctrineReport.Build(world, st);
-
-            // A demand outliving the loss of the node it sits at is not pressure on a doctrine that
-            // could no longer build there whatever its target said.
-            Assert.Empty(report.Unlined);
-            Assert.Equal(0, report.Lines[0].Pressure);
+            Assert.Empty(FleetDoctrineReport.Build(world, st).Unlined);
         }
     }
 }

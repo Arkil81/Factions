@@ -216,7 +216,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void FleetReport_CountsHullsInRepair_ByPrefab_AndPerLine()
+        public void FleetReport_CountsHullsInRepair_ByPrefab_AndTheyCountAsHad()
         {
             SpatialNode yard;
             WorldModel w = Yard(out yard);
@@ -226,18 +226,13 @@ namespace Factions.Core.Tests
             working.Collected["Comp:SteelPlate"] = 10;
             working.PartsCompleteUtc = T0;
             Hull(yard, "Clipper", 0.5, T0, "Comp:SteelPlate", 50);
-            var st = new FactionState { Tag = "F" };
-            st.FleetDoctrine.Add(new DoctrineLine { Id = "L1", PrefabId = "Tanto", TargetCount = 4 });
+            var st = new FactionState { Tag = "F", IsPlayerFaction = true };
+            DoctrineLine line = StandingOrderFixtures.AddKeep(st, "Tanto", 4);
 
             FleetDoctrineReport report = FleetDoctrineReport.Build(w, st);
 
-            DoctrineLineReport line = Assert.Single(report.Lines);
-            Assert.Equal(2, line.RepairWaiting);
-            Assert.Equal(1, line.Repairing);
-            // In repair is part of Have: the three Tantos are coming back, and the report's Have is
-            // the evaluator's own number (ShipyardManager.CountDoctrineHave), not a second count.
-            Assert.Equal(3L, line.Have);
-            Assert.Equal(line.RepairWaiting + line.Repairing, line.Have - line.Flying);
+            // In repair is part of what the evaluator counts as had: the three Tantos are coming back.
+            Assert.Equal(3L, ShipyardManager.CountDoctrineHave(w, st, line));
             FleetCensusRow tanto = report.Census.Single(r => r.PrefabId == "Tanto");
             Assert.Equal(2, tanto.RepairWaiting);
             Assert.Equal(1, tanto.Repairing);

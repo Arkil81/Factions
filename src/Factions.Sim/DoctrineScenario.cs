@@ -37,18 +37,13 @@ namespace Factions.Sim
                 Recipes = recipes,
             };
 
-            // EXP: the player faction, two yards, one doctrine line.
+            // EXP: the player faction, two yards, one Keep roster.
             SpatialNode expA = AddYard(world, "N600", "EXP", new Vec3(0, 0, 0));
             AddYard(world, "N601", "EXP", new Vec3(120, 0, 0));
             var exp = new FactionState { Tag = "EXP", IsPlayerFaction = true };
-            exp.AddDoctrineLine(new DoctrineLine
-            {
-                Id = exp.MintDoctrineLineId(),
-                PrefabId = Hauler,
-                TargetCount = 3,
-                MaxConcurrent = 1,
-                CreatedUtc = world.UtcNow,
-            });
+            var keep = new FleetRoster { Id = "R-001", Duty = RosterDuty.Keep, Squadrons = 1 };
+            keep.Slots.Add(new FleetRosterSlot { PrefabId = Hauler, Count = 3 });
+            exp.Rosters.Add(keep);
 
             // NPC control on the same clock and the same catalogue: whatever the doctrine changes
             // about EXP must leave this faction's demand and build rate exactly where it was.
@@ -59,7 +54,7 @@ namespace Factions.Sim
             var states = new List<FactionState> { exp, npc };
 
             Console.WriteLine("=== doctrine — seed " + seed + ", " + ticks + " ticks ===");
-            Console.WriteLine("EXP (player): doctrine FD-001 = Trade " + Hauler + " target=3 concurrent=1, two yards");
+            Console.WriteLine("EXP (player): Keep roster R-001 = " + Hauler + " x3, two yards");
             Console.WriteLine("IDIN (NPC control): one yard, no doctrine — its SHIP_DEMAND_PROACTIVE/BUILD_QUEUED must not change");
             Console.WriteLine("the catalogue also offers " + Drone + ", the cheaper hull the old pool preferred:");
             Console.WriteLine("  a BUILD_QUEUED for EXP naming it is the characteristic failure of this run.");
@@ -99,8 +94,8 @@ namespace Factions.Sim
 
             Console.WriteLine();
             Console.WriteLine("final: EXP parked=" + ParkedTotal(world, "EXP", Hauler)
-                              + " flying=" + ShipyardManager.CountDoctrineHullsInFlight(exp, exp.FleetDoctrine[0])
-                              + " target=" + exp.FleetDoctrine[0].TargetCount
+                              + " flying=" + ShipyardManager.CountDoctrineHullsInFlight(exp, new DoctrineLine { PrefabId = Hauler })
+                              + " target=" + keep.Slots[0].Count
                               + "   drones built=" + ParkedTotal(world, "EXP", Drone));
             return 0;
         }

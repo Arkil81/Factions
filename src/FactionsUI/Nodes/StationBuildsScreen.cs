@@ -34,8 +34,8 @@ internal sealed class StationBuildsScreen : FactionsWindow
     private const int BuildColumns = 7;
     private const int ComponentColumns = 7;
 
-    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s, for the reason
-    /// <c>FleetDoctrineScreen</c> records: these interior offsets are the ones confirmed in-game.</summary>
+    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s: these interior offsets are the ones
+    /// confirmed in-game.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationBuildsScreen Instance { get; private set; }

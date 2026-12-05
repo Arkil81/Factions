@@ -273,6 +273,7 @@ namespace Factions
             // Through Torch, not Harmony: NGPlugin patches the same method with Torch, which would drop
             // a Harmony detour on it (see the class).
             FactionWalletTransferPatch.TryPatch(Torch.Managers.GetManager<global::Torch.Managers.PatchManager.PatchManager>());
+            WalletResync.TryPatch(Torch.Managers.GetManager<global::Torch.Managers.PatchManager.PatchManager>());
 
             // Hand-applied rather than by attribute, each wrapping its own bind and reporting it.
             WeaponFireTelemetry.TryPatch(_harmony);
@@ -6105,6 +6106,8 @@ namespace Factions
             ProjectorTrackerSweep.Tick();
 
             if (!_sessionReady) return;
+            StallWatchdog.Enter("walletResync");
+            WalletResync.EnsureHooked();
             StallWatchdog.Enter("relationTrace");
             RelationTrace.Tick(DateTime.UtcNow);
             if (_simulationDeferred)

@@ -15,7 +15,7 @@ namespace Factions.Core
             "roster list | hulls [roster=<id>|free] [design=<text>] | add <duty> <design>:<n>[,<design>:<n>...] [opts]"
             + " | set <rosterId> [opts] | remove <rosterId> | assign <rosterId> <hullId>[,...] | unassign <hullId>[,...]"
             + " | auto <hullId>[,...] | name <hullId> <label>."
-            + " Duties: Raid, Defend, Patrol, Standby, Guard, Mine. opts: squadrons=<n> home=<nodeId> target=<nodeId> name=<label>"
+            + " Duties: Raid, Defend, Patrol, Standby, Guard, Mine, Keep. opts: squadrons=<n> home=<nodeId> target=<nodeId> name=<label>"
             + " priority=<n> slots=<design>:<n>[,...] (home=- or target=- clears).";
 
         private const string OptionNames =
@@ -91,12 +91,7 @@ namespace Factions.Core
         /// home, target, priority.</summary>
         public static string Describe(FactionState owner, FleetRoster r)
         {
-            var have = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (Hull h in owner.Hulls)
-                if (string.Equals(h.RosterId, r.Id, StringComparison.Ordinal))
-                {
-                    int n; have.TryGetValue(h.PrefabId, out n); have[h.PrefabId] = n + 1;
-                }
+            Dictionary<string, int> have = HaveByDesign(owner, r);
             var sb = new StringBuilder();
             sb.Append(r.Id);
             if (!string.IsNullOrEmpty(r.Name)) sb.Append(" \"").Append(r.Name).Append('"');
@@ -113,6 +108,25 @@ namespace Factions.Core
             if (!string.IsNullOrEmpty(r.TargetNodeId)) sb.Append(" target=").Append(r.TargetNodeId);
             if (r.Priority != 0) sb.Append(" priority=").Append(r.Priority.ToString(CultureInfo.InvariantCulture));
             return sb.ToString();
+        }
+
+        /// <summary>The hulls <paramref name="r"/> has, by design: its members, or for a roster that holds
+        /// none (<see cref="RosterDuty.HoldsNoHulls"/>) the faction's free hulls of each design, the store's
+        /// excepted.</summary>
+        public static Dictionary<string, int> HaveByDesign(FactionState owner, FleetRoster r)
+        {
+            var have = new Dictionary<string, int>(StringComparer.Ordinal);
+            if (owner == null || r == null) return have;
+            bool free = RosterDuty.HoldsNoHulls(r.Duty);
+            foreach (Hull h in owner.Hulls)
+            {
+                bool counts = free
+                    ? h.RosterId == null && h.State != HullState.Listed
+                    : string.Equals(h.RosterId, r.Id, StringComparison.Ordinal);
+                if (!counts) continue;
+                int n; have.TryGetValue(h.PrefabId, out n); have[h.PrefabId] = n + 1;
+            }
+            return have;
         }
 
         private static string Hulls(FactionState owner, IList<string> tokens, int from)
@@ -206,6 +220,8 @@ namespace Factions.Core
             if (tokens == null || tokens.Count < from + 2) return Result.Fail("Usage: roster assign <rosterId> <hullId>[,<hullId>...]");
             FleetRoster r = FindRoster(owner, tokens[from]);
             if (r == null) return Result.Fail("No roster '" + tokens[from] + "'.");
+            if (RosterDuty.HoldsNoHulls(r.Duty))
+                return Result.Fail("Roster " + r.Id + " keeps its ships free for any work, so it holds none.");
             List<Hull> hulls;
             string error;
             if (!TryFindHulls(owner, tokens, from + 1, out hulls, out error)) return Result.Fail(error);
@@ -395,6 +411,8 @@ namespace Factions.Core
                         return false;
                 }
             }
+            // A Keep roster's ships are free wherever they are: it has no home or target.
+            if (RosterDuty.HoldsNoHulls(r.Duty)) { r.HomeNodeId = null; r.TargetNodeId = null; }
             if (string.Equals(r.Duty, RosterDuty.Defend, StringComparison.Ordinal) && !string.IsNullOrEmpty(r.TargetNodeId))
             {
                 SpatialNode t = world.Graph.Nodes[r.TargetNodeId];

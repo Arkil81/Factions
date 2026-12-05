@@ -372,7 +372,7 @@ namespace Factions.Core
             ServiceDoctrine(st, world, tuning, log);
 
             // Read once: every demand group below asks the same question, and nothing in this pass
-            // writes FleetDoctrine, so the answer cannot change mid-pass.
+            // writes the rosters, so the answer cannot change mid-pass.
             bool doctrineActive = FactionLifecycle.DoctrineActive(st);
             bool plannedCombat = FleetPlanner.RunsCombat(st);
 
@@ -1751,7 +1751,7 @@ namespace Factions.Core
                 log.Add(factionTag + " STATION_REFIT_READY @" + logNodeId + " prefab=" + entry.PrefabId);
         }
 
-        /// <summary>Evaluates this faction's <see cref="FactionState.FleetDoctrine"/> -- "own N of
+        /// <summary>Evaluates this faction's planned lines (<see cref="FactionState.PlannedDoctrine"/>) -- "own N of
         /// this prefab, M building at a time, here or anywhere" -- and places at most the shortfall
         /// as real <see cref="BuildQueueEntry"/>s through <see cref="QueueBuild"/>, the same primitive
         /// <c>!factions station queue build</c> uses. Ranked: a higher-priority line is offered the
@@ -1798,13 +1798,11 @@ namespace Factions.Core
         /// (<see cref="CanFlyFromYard"/>) would produce a stranded grid, so it is not placeable for
         /// that line. A line with no placeable yard for that reason alone says so once, through
         /// <c>DOCTRINE_LINE_BLOCKED ... reason=route</c>.</para></summary>
-        /// <summary>The lines the evaluator services, in order: the faction's own doctrine by rank,
-        /// then the lines <see cref="FleetPlanner"/> wrote from its rosters, in plan order.</summary>
+        /// <summary>The lines the evaluator services, in plan order: what <see cref="FleetPlanner"/> wrote
+        /// from the faction's rosters.</summary>
         internal static List<DoctrineLine> DoctrineLinesToService(FactionState st)
         {
-            List<DoctrineLine> lines = st.FleetDoctrine.Count > 0 ? st.DoctrineByRank() : new List<DoctrineLine>();
-            lines.AddRange(st.PlannedDoctrine);
-            return lines;
+            return new List<DoctrineLine>(st.PlannedDoctrine);
         }
 
         private void ServiceDoctrine(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
@@ -1818,7 +1816,7 @@ namespace Factions.Core
                 if (string.IsNullOrEmpty(line.PrefabId) || line.TargetCount <= 0) continue;
                 // A line for a hull that is banned or over the performance ceiling places nothing.
                 // Skipped here rather than rejected per yard by QueueBuild, which would log once per
-                // pass forever; the Fleet window shows why (DoctrineLineReport.Exclusion).
+                // pass forever.
                 // A line names a design, not a revision: it counts every version and builds the
                 // latest this faction may use.
                 string buildId = PrefabVersions.LatestFor(world.PrefabCatalogue, line.PrefabId, st.Tag);
@@ -1965,8 +1963,8 @@ namespace Factions.Core
 
         /// <summary>The line that would build for <paramref name="role"/> at <paramref name="nodeId"/>:
         /// highest-ranked, unpaused, whose scope covers the node and whose hull is suitable for the
-        /// role (<see cref="ShipPool.IsSuitableForRole"/>). A line names a hull, not a role, so a
-        /// combat line answers Raid and Patrol pressure both. Null when the doctrine has none --
+        /// role (<see cref="ShipPool.IsSuitableForRole"/>) and, for a player, named by a roster whose duty
+        /// answers the role (<see cref="RosterAnswers"/>). Null when the plan has none --
         /// which is a real answer, not an error: a role with no line is a role the faction has decided
         /// not to own.
         ///
@@ -1981,9 +1979,26 @@ namespace Factions.Core
                 if (string.IsNullOrEmpty(line.PrefabId)
                     || !ShipPool.IsSuitableForRole(role, cat, line.PrefabId)) continue;
                 if (!DoctrineScopeCovers(line, nodeId)) continue;
+                if (!RosterAnswers(st, line.PrefabId, role)) continue;
                 return line;
             }
             return null;
+        }
+
+        /// <summary>For a player faction, whether an active roster naming <paramref name="prefabId"/> lets its
+        /// hulls do <paramref name="role"/> work (<see cref="RosterDuty.Answers"/>): a Standby roster's hulls
+        /// are held, so the work it could fit still waits. Every NPC line answers by hull alone.</summary>
+        private static bool RosterAnswers(FactionState st, string prefabId, string role)
+        {
+            if (!st.IsPlayerFaction) return true;
+            foreach (FleetRoster r in st.Rosters)
+            {
+                if (r == null || r.Squadrons <= 0 || r.Slots == null || !RosterDuty.Answers(r.Duty, role)) continue;
+                foreach (FleetRosterSlot slot in r.Slots)
+                    if (slot != null && slot.Count > 0 && string.Equals(slot.PrefabId, prefabId, StringComparison.Ordinal))
+                        return true;
+            }
+            return false;
         }
 
         /// <summary>Whether <paramref name="prefabId"/> could actually leave <paramref name="yard"/> --
@@ -2097,31 +2112,6 @@ namespace Factions.Core
         {
             if (e == null || e.DestinedForSale) return false;
             return PrefabVersions.SameFamily(world.PrefabCatalogue, e.PrefabId, line.PrefabId);
-        }
-
-        /// <summary>The yards where <see cref="CountDoctrineBuildsInProgress"/> finds its builds, as
-        /// (node id, builds there), most builds first and then by node id. The counts sum to
-        /// <see cref="CountDoctrineBuildsInProgress"/> by construction: one predicate, one walk. For the
-        /// Fleet window, which names the yard a line is building at; the evaluator never needs it.</summary>
-        public static List<KeyValuePair<string, int>> DoctrineBuildYards(WorldModel world, string factionTag,
-                                                                         DoctrineLine line)
-        {
-            var yards = new List<KeyValuePair<string, int>>();
-            if (world == null || line == null || string.IsNullOrEmpty(line.PrefabId)) return yards;
-            foreach (SpatialNode node in world.Graph.OwnedBy(factionTag))
-            {
-                if (!DoctrineScopeCovers(line, node.Id)) continue;
-                int here = 0;
-                foreach (BuildQueueEntry e in node.BuildQueue)
-                    if (IsDoctrineProgress(world, e, line)) here++;
-                if (here > 0) yards.Add(new KeyValuePair<string, int>(node.Id, here));
-            }
-            yards.Sort(delegate (KeyValuePair<string, int> a, KeyValuePair<string, int> b)
-            {
-                int cmp = b.Value.CompareTo(a.Value);
-                return cmp != 0 ? cmp : string.CompareOrdinal(a.Key, b.Key);
-            });
-            return yards;
         }
 
         /// <summary>Hulls of <paramref name="line"/>'s prefab currently FLYING on

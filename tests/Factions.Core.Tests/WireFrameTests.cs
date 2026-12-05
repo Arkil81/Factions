@@ -230,12 +230,14 @@ namespace Factions.Core.Tests
             Assert.Equal(WireFeatures.Scanner, FactionsWire.WithheldFeatures(67, 68, changes));
         }
 
+        /// <summary>Protocol 67: a 66 client would save a Keep roster back as Standby, so Rosters is withheld
+        /// from it, and from nothing else.</summary>
         [Fact]
-        public void No_feature_is_withheld_while_no_meaning_has_changed()
+        public void A_66_peer_loses_Rosters_alone()
         {
-            Assert.Empty(FactionsWire.MeaningChanges);
-            Assert.Equal(WireFeatures.None, FactionsWire.WithheldFeatures(FactionsWire.ProtocolVersion + 1));
-            Assert.Equal(WireFeatures.None, FactionsWire.WithheldFeatures(FactionsWire.ProtocolVersion - 1));
+            Assert.Equal(67, FactionsWire.ProtocolVersion);
+            Assert.Equal(WireFeatures.Rosters, FactionsWire.WithheldFeatures(66));
+            Assert.Equal(WireFeatures.None, FactionsWire.WithheldFeatures(67));
         }
     }
 }

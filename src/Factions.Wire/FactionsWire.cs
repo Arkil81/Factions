@@ -391,10 +391,9 @@ namespace Factions.Wire
         /// faction fleet doctrine; sent when the Fleet window opens and closes.</summary>
         FleetDoctrineRequest = 216,
 
-        /// <summary>Server -> client. The whole doctrine in evaluation order, each line with the
-        /// counts the manager itself evaluates against, plus the work waiting on hulls no line
-        /// covers and a census of the hulls the faction actually owns. Full state, never a delta —
-        /// the list is bounded by <c>FactionTuning.FleetDoctrineCap</c>.</summary>
+        /// <summary>Server -> client. The work waiting on hulls no roster answers, a census of the hulls
+        /// the faction actually owns, and the refit rows. Full state, never a delta. Its line list is
+        /// always empty since doctrine lines were retired.</summary>
         FleetDoctrineSnapshot = 217,
 
         /// <summary>Client -> server. One action against one doctrine line. Re-authorised against
@@ -3148,7 +3147,7 @@ namespace Factions.Wire
         /// its record or of its message is not a move (<see cref="WireFrame"/>). Peers one version
         /// apart still link (<see cref="IsCompatibleProtocol(int)"/>), and a feature whose meaning
         /// changed between them is withheld (<see cref="WithheldFeatures(int)"/>).</summary>
-        public const int ProtocolVersion = 66;  // 66: every list element is a length-framed record (WireFrame), and peers one protocol apart link (IsCompatibleProtocol); 65: the UI wire bundle -- station naming: node detail carries the faction's naming theme, rename policy and the station's suggested name; node commands NamingTheme, RenamePolicy, Rename and NameSuggestion; Found's target names the naming choice, not a style; map nodes carry a store state; node detail carries the capability mask, store state and store counts above the ownership seam; shelf lines and census rows carry a unit price, and the shelf snapshot a daily sales ledger; viewer standing (who the player is to the server), node and fleet contacts carry the owner tag, and the traffic voice preference has a third state; part 2+3: diplomacy rows carry their cause, the band thresholds and the gift's lift; map nodes carry the age of their defence reading; node detail carries the treasury, the budget window, each build's time to abandonment, each develop row's bill and each idle bank's reason; services terminal: ship-asset rows carry the retrieval countdown and expedite fee, refuel and rearm results carry the seller's terms (wallet balance, station, faction, discount, list total), design version info carries the scan block cap, and restore quotes carry the wallet balance; remainder: the campaigns snapshot carries the treasury, the campaign duration, the defend cost per circuit and each campaign's hold reason; doctrine lines carry the yard they build at; build and doctrine hull rows carry their component bill; mine hub options carry the ores in reach; 64: grid contacts (scanner kind 9, map fleets flagged IsGrid with a label and name); 63: faction intel request and snapshot (the Factions page Overview); 62: map nodes and node detail carry the scanned defence band, and node detail its age; 61: map nodes and node detail carry an intel tier, and map nodes a stage; 60: contacts and map fleets carry an intel tier, and a destination only when offered; 59: a Stock order can cover every station; 58: node detail splits worker supply into food hours and air hours; 57: occupation hails (traffic events 13, 14); 56: traffic callouts carry the speaker, and trespass hails are callouts; 55: node detail no longer carries the Found bar
+        public const int ProtocolVersion = 67;  // 67: a roster may carry the Keep duty, which a 66 client reads as Standby and would save back as one, so Rosters is withheld across 66/67 (MeaningChanges); 66: every list element is a length-framed record (WireFrame), and peers one protocol apart link (IsCompatibleProtocol); 65: the UI wire bundle -- station naming: node detail carries the faction's naming theme, rename policy and the station's suggested name; node commands NamingTheme, RenamePolicy, Rename and NameSuggestion; Found's target names the naming choice, not a style; map nodes carry a store state; node detail carries the capability mask, store state and store counts above the ownership seam; shelf lines and census rows carry a unit price, and the shelf snapshot a daily sales ledger; viewer standing (who the player is to the server), node and fleet contacts carry the owner tag, and the traffic voice preference has a third state; part 2+3: diplomacy rows carry their cause, the band thresholds and the gift's lift; map nodes carry the age of their defence reading; node detail carries the treasury, the budget window, each build's time to abandonment, each develop row's bill and each idle bank's reason; services terminal: ship-asset rows carry the retrieval countdown and expedite fee, refuel and rearm results carry the seller's terms (wallet balance, station, faction, discount, list total), design version info carries the scan block cap, and restore quotes carry the wallet balance; remainder: the campaigns snapshot carries the treasury, the campaign duration, the defend cost per circuit and each campaign's hold reason; doctrine lines carry the yard they build at; build and doctrine hull rows carry their component bill; mine hub options carry the ores in reach; 64: grid contacts (scanner kind 9, map fleets flagged IsGrid with a label and name); 63: faction intel request and snapshot (the Factions page Overview); 62: map nodes and node detail carry the scanned defence band, and node detail its age; 61: map nodes and node detail carry an intel tier, and map nodes a stage; 60: contacts and map fleets carry an intel tier, and a destination only when offered; 59: a Stock order can cover every station; 58: node detail splits worker supply into food hours and air hours; 57: occupation hails (traffic events 13, 14); 56: traffic callouts carry the speaker, and trespass hails are callouts; 55: node detail no longer carries the Found bar
 
         /// <summary>The first protocol whose records are framed. Nothing older is ever accepted: its
         /// lists cannot be read by a framed reader, nor it read a framed one.</summary>
@@ -3172,7 +3171,11 @@ namespace Factions.Wire
         /// <summary>Features whose payload changed meaning at a protocol, the one kind of change that
         /// still moves <see cref="ProtocolVersion"/>. Add a row in the same commit as the move:
         /// <c>new WireMeaningChange(WireFeatures.X, 67)</c>.</summary>
-        public static readonly WireMeaningChange[] MeaningChanges = new WireMeaningChange[0];
+        public static readonly WireMeaningChange[] MeaningChanges =
+        {
+            // A roster's duty may be Keep, which a 66 client reads as Standby and saves back as one.
+            new WireMeaningChange(WireFeatures.Rosters, 67),
+        };
 
         /// <summary>The features a peer at <paramref name="peerProtocol"/> must not use with this build:
         /// those whose meaning changed between the two protocols. The server takes them out of the

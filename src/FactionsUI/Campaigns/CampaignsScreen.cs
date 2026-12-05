@@ -15,7 +15,7 @@ namespace FactionsUI.Campaigns;
 /// the player's own. Placing one happens on the map, where the target is; this window is for
 /// seeing what stands and calling one off.
 ///
-/// Same chrome contract as <see cref="Fleet.FleetDoctrineScreen"/>: opened from the Assets tab,
+/// Same chrome contract as <see cref="Fleet.RostersScreen"/>: opened from the Assets tab,
 /// draws over its opener, data from <see cref="CampaignsComponent"/>'s own subscription.
 /// </summary>
 internal sealed class CampaignsScreen : FactionsWindow
@@ -92,7 +92,7 @@ internal sealed class CampaignsScreen : FactionsWindow
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
         Controls.Add(_heading);
 
-        // VisibleRowsCount decides the real height (see FleetDoctrineScreen); everything below the
+        // VisibleRowsCount decides the real height (see RostersScreen); everything below the
         // table is placed from its measured size.
         _table = new MyGuiControlTable
         {

@@ -314,7 +314,7 @@ internal sealed class StationTradeScreen : FactionsWindow
             }
 
             if (!detail.TradeHasHull)
-                sb.AppendLine("NO TRADE SHIP - buying sends nothing without one. Add a Trade line in the Fleet window.");
+                sb.AppendLine("NO TRADE SHIP - buying sends nothing without one. In the Fleet window, keep a trade ship with a Keep for any work roster.");
 
             sb.AppendLine("Trade fleets out: " + detail.TradeInFlight + " of " + detail.TradeMaxFleets + " allowed.");
             sb.AppendLine("Shortages other factions can see and supply: " + detail.TradeUnserved

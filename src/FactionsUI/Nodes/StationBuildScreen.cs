@@ -13,10 +13,9 @@ namespace FactionsUI.Nodes;
 /// <summary>
 /// The Build dialog: queue one hull at one shipyard, once.
 ///
-/// <para>Outside the fleet doctrine on purpose. The doctrine says what the fleet is made of and
-/// keeps it there; this queues a single hull and then it is done. A hand-built hull that matches a
-/// doctrine line counts toward that line's "have" — in-progress is any queue entry for the same
-/// prefab, whoever queued it — and one that matches no line is simply extra stock.</para>
+/// <para>Outside the rosters on purpose. Rosters say what the fleet is made of and keep it there;
+/// this queues a single hull and then it is done. A hand-built hull of a design a roster names counts
+/// toward that roster's design, and one no roster names is simply extra stock.</para>
 ///
 /// <para>The hull table (<see cref="HullPicker"/>) is filled from the server's own pick-list
 /// (<see cref="StationBuildComponent"/>), resolved server-side against the graph, the prefab
@@ -27,8 +26,7 @@ namespace FactionsUI.Nodes;
 /// </summary>
 internal sealed class StationBuildScreen : FactionsWindow
 {
-    /// <summary>Wide enough for the hull table's nine columns; <c>NewDoctrineLineScreen</c> uses the
-    /// same width for the same table.</summary>
+    /// <summary>Wide enough for the hull table's nine columns.</summary>
     private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.78f);
 
     internal static StationBuildScreen Instance { get; private set; }

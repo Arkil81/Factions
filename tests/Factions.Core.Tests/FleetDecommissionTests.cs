@@ -238,7 +238,7 @@ namespace Factions.Core.Tests
             WorldModel world = World(out a, out b, out st);
             st.PendingFleets.Add(new PendingFleetAction { ShipPrefabId = "Clipper", ConvoySize = 1, OriginNodeId = "N1" });
             FleetDecommission.Run(world, st, "Clipper", 0, true, new List<string>());
-            StandingOrderFixtures.AddDoctrineLine(st, "Clipper", targetCount: 3);
+            StandingOrderFixtures.AddKeep(st, "Clipper", 3);
             a.ShipStock["Clipper"] = 1;
             var log = new List<string>();
 
@@ -280,24 +280,66 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TheDoctrineAndShelfLinesNamingTheDesign_GoWithIt_AndNoOthers()
+        public void TheRosterSlotsAndShelfLinesNamingTheDesign_GoWithIt_AndNoOthers()
         {
             SpatialNode a, b; FactionState st;
             WorldModel world = World(out a, out b, out st);
             a.ShipStock["Clipper"] = 1;
-            DoctrineLine clipper = StandingOrderFixtures.AddDoctrineLine(st, "Clipper@2", targetCount: 5);
-            DoctrineLine tanto = StandingOrderFixtures.AddDoctrineLine(st, "Tanto", targetCount: 5);
+            FleetRoster mixed = StandingOrderFixtures.AddRoster(st, RosterDuty.Standby, "Clipper@2", 5);
+            mixed.Slots.Add(new FleetRosterSlot { PrefabId = "Tanto", Count = 2 });
+            FleetRoster tanto = StandingOrderFixtures.AddRoster(st, RosterDuty.Keep, "Tanto", 5);
+            FleetRoster onlyClipper = StandingOrderFixtures.AddRoster(st, RosterDuty.Patrol, "Clipper", 1);
             var shelfClipper = new ShelfLine { Id = "SH-001", PrefabId = "Clipper", TargetCount = 1 };
             var shelfTanto = new ShelfLine { Id = "SH-002", PrefabId = "Tanto", TargetCount = 1 };
             st.AddShelfLine(shelfClipper);
             st.AddShelfLine(shelfTanto);
+            var log = new List<string>();
+
+            DecommissionResult r = FleetDecommission.Run(world, st, "Clipper", 0, true, log);
+
+            Assert.Equal(new[] { mixed.Id, onlyClipper.Id }, r.RemovedFromRosters);
+            Assert.Equal(new[] { "SH-001" }, r.RemovedShelfLines);
+            Assert.Equal("Tanto", Assert.Single(mixed.Slots).PrefabId);
+            Assert.Equal("Tanto", Assert.Single(tanto.Slots).PrefabId);
+            // A roster left with no slots stays: the player deletes a roster, not the decommission.
+            Assert.Empty(onlyClipper.Slots);
+            Assert.Equal(3, st.Rosters.Count);
+            Assert.Equal(new[] { shelfTanto }, st.Shelf);
+            Assert.Contains("F ROSTER_SLOT_REMOVED roster=R-001 prefab=Clipper@2 reason=decommission", log);
+            Assert.Contains("F ROSTER_SLOT_REMOVED roster=R-003 prefab=Clipper reason=decommission", log);
+        }
+
+        [Fact]
+        public void HullsARosterHolds_AreDismantledToo_AndTheHoldIsReleased()
+        {
+            SpatialNode a, b; FactionState st;
+            WorldModel world = World(out a, out b, out st);
+            StandingOrderFixtures.AddRoster(st, RosterDuty.Standby, "Clipper", 2);
+            a.ShipStock["Clipper"] = 3;
+            a.RosterHeld["Clipper"] = 2;
 
             DecommissionResult r = FleetDecommission.Run(world, st, "Clipper", 0, true, new List<string>());
 
-            Assert.Equal(new[] { clipper.Id }, r.RemovedDoctrineLines);
-            Assert.Equal(new[] { "SH-001" }, r.RemovedShelfLines);
-            Assert.Equal(new[] { tanto }, st.FleetDoctrine);
-            Assert.Equal(new[] { shelfTanto }, st.Shelf);
+            Assert.Equal(3, r.Dismantled);
+            Assert.Equal(120, r.BomUnitsCredited);
+            Assert.False(a.ShipStock.ContainsKey("Clipper") && a.ShipStock["Clipper"] > 0);
+            Assert.False(a.RosterHeld.ContainsKey("Clipper"));
+        }
+
+        [Fact]
+        public void ACount_TakesTheFreeHullsBeforeTheHeldOnes()
+        {
+            SpatialNode a, b; FactionState st;
+            WorldModel world = World(out a, out b, out st);
+            StandingOrderFixtures.AddRoster(st, RosterDuty.Standby, "Clipper", 2);
+            a.ShipStock["Clipper"] = 3;
+            a.RosterHeld["Clipper"] = 2;
+
+            DecommissionResult r = FleetDecommission.Run(world, st, "Clipper", 2, true, new List<string>());
+
+            Assert.Equal(2, r.Dismantled);
+            Assert.Equal(1, a.ShipStock["Clipper"]);
+            Assert.Equal(1, a.RosterHeld["Clipper"]);   // one free hull, then one of the two held
         }
 
         [Fact]
@@ -305,23 +347,46 @@ namespace Factions.Core.Tests
         {
             SpatialNode a, b; FactionState st;
             WorldModel world = World(out a, out b, out st);
-            a.ShipStock["Clipper"] = 2;
+            FleetRoster roster = StandingOrderFixtures.AddRoster(st, RosterDuty.Standby, "Clipper", 5);
+            a.ShipStock["Clipper"] = 4;
             a.ListedForSale["Clipper"] = 1;
-            StandingOrderFixtures.AddDoctrineLine(st, "Clipper", targetCount: 5);
+            a.RosterHeld["Clipper"] = 2;
             var log = new List<string>();
 
             DecommissionResult r = FleetDecommission.Run(world, st, "Clipper", 0, false, log);
 
-            Assert.Equal(2, r.Dismantled);
+            // One free, two held, one off the shelf: the count an apply would reach.
+            Assert.Equal(4, r.Dismantled);
             Assert.Equal(1, r.Delisted);
-            Assert.Equal(80, r.BomUnitsCredited);
-            Assert.Single(r.RemovedDoctrineLines);
+            Assert.Equal(160, r.BomUnitsCredited);
+            Assert.Equal(new[] { roster.Id }, r.RemovedFromRosters);
             Assert.Empty(st.DecommissionOnReturn);
-            Assert.Equal(2, a.ShipStock["Clipper"]);
+            Assert.Equal(4, a.ShipStock["Clipper"]);
             Assert.Equal(1, a.ListedForSale["Clipper"]);
+            Assert.Equal(2, a.RosterHeld["Clipper"]);
             Assert.Equal(0, Steel(world, a));
-            Assert.Single(st.FleetDoctrine);
+            Assert.Single(roster.Slots);
             Assert.Empty(log);
+        }
+
+        [Fact]
+        public void ADryRun_ReportsTheSameCountTheApplyDismantles()
+        {
+            SpatialNode a, b; FactionState st;
+            WorldModel world = World(out a, out b, out st);
+            StandingOrderFixtures.AddRoster(st, RosterDuty.Standby, "Clipper", 5);
+            a.ShipStock["Clipper"] = 4;
+            a.ListedForSale["Clipper"] = 1;
+            a.RosterHeld["Clipper"] = 2;
+            b.ShipStock["Clipper"] = 2;
+            b.RosterHeld["Clipper"] = 1;
+
+            DecommissionResult dry = FleetDecommission.Run(world, st, "Clipper", 5, false, new List<string>());
+            DecommissionResult real = FleetDecommission.Run(world, st, "Clipper", 5, true, new List<string>());
+
+            Assert.Equal(real.Dismantled, dry.Dismantled);
+            Assert.Equal(real.Delisted, dry.Delisted);
+            Assert.Equal(5, real.Dismantled);
         }
 
         [Fact]

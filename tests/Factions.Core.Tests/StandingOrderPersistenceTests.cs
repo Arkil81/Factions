@@ -159,22 +159,6 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void StandingOrders_HoldMineOnly_TheDoctrineIsASeparateList()
-        {
-            var st = new FactionState { Tag = "ACME" };
-            StandingOrder mine = StandingOrderFixtures.AddMineOrder(st, "H", 60, DateTime.MinValue);
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1);
-
-            // Two lists, two id spaces, and nothing that leaks between them: a fleet goal is not a
-            // standing order any more, and a Mine order is not part of the fleet.
-            Assert.Equal(mine.Id, Assert.Single(st.StandingOrdersByRank(StandingOrderKind.Mine)).Id);
-            Assert.Equal(mine.Id, Assert.Single(st.StandingOrders).Id);
-            Assert.Equal(line.Id, Assert.Single(st.FleetDoctrine).Id);
-            Assert.StartsWith("SO-", mine.Id);
-            Assert.StartsWith("FD-", line.Id);
-        }
-
-        [Fact]
         public void EmptyList_IsOmittedFromTheBrainDoc()
         {
             var st = new FactionState { Tag = "ACME" };

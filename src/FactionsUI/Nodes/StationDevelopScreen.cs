@@ -17,7 +17,7 @@ namespace FactionsUI.Nodes;
 /// <para>A window of its own rather than a panel inside <see cref="NodeDetailScreen"/>. That window
 /// is already two full columns — a build queue with four action buttons beside a detail block — and
 /// a nine-row table with its own buttons does not fit under either without shrinking the queue to
-/// three visible rows. The precedent is <c>NewDoctrineLineScreen</c>: a second screen opened from a
+/// three visible rows. The precedent is <c>StationBuildScreen</c>: a second screen opened from a
 /// button on the first, drawn over it.</para>
 ///
 /// <para>It reads <see cref="NodeDetailComponent"/>'s snapshot rather than holding a subscription of
@@ -29,8 +29,8 @@ internal sealed class StationDevelopScreen : FactionsWindow
 {
     private const int CapabilityColumns = 6;
 
-    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s, for the reason
-    /// <c>FleetDoctrineScreen</c> records: these interior offsets are the ones confirmed in-game.</summary>
+    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s: these interior offsets are the ones
+    /// confirmed in-game.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationDevelopScreen Instance { get; private set; }

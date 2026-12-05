@@ -775,8 +775,8 @@ namespace Factions
                 if (doc == null) continue;
                 var migrations = new List<string>();
                 FactionState st = FactionStore.ApplyBrainDoc(doc, _world.Graph, _tuning.CampaignCooldown, migrations);  // re-adds sources + restores dormancy
-                // A migration rewrites persisted player intent (today: a retired Build standing order
-                // becoming a doctrine line). Loud once, on the load that did it.
+                // A migration rewrites persisted player intent (today: retired doctrine lines and Build
+                // standing orders dropped). Loud once, on the load that did it.
                 foreach (string migration in migrations) _log.Write(migration);
                 var mineMigrations = new List<string>();
                 StandingMineMigration.Convert(st, _world.Graph, _world.PrefabCatalogue, MineDesignOptions(st), mineMigrations);
@@ -4127,197 +4127,17 @@ namespace Factions
             return "Standing order " + order.Id + " added: " + DescribeStandingOrder(owner.Tag, order);
         }
 
-        // ---- fleet doctrine (docs/fleet-doctrine-plan.md) ---------------------------------------
-        //
-        // Same shape as the standing-order mutators above: validate against the world, mutate Core
-        // state, Flush(), write one DecisionLog line, return chat text. The entry points below are
-        // the ONLY way a line is created or changed -- the chat verbs, the bridge verb and (from
-        // slice 3) the client all route through them, so a client pick-list is a convenience and
-        // never an authorisation.
+        // ---- the fleet: rosters (docs/fleet-doctrine-plan.md) -----------------------------------
 
-        /// <summary>Player-facing list for `!factions fleet` -- every doctrine line, in the order
-        /// the shipyard evaluates them.</summary>
-        public string ListFleetDoctrineForPlayer(FactionState owner)
+        /// <summary>`!factions fleet`: the faction's rosters, which are its whole fleet plan.</summary>
+        public string ListFleetForPlayer(FactionState owner)
         {
             if (_world == null) return "Factions runtime not ready.";
             if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (owner.FleetDoctrine.Count == 0)
-                return "[" + owner.Tag + "] has no doctrine lines, so it builds no fleet ships. Add a line for "
-                    + "each design you want: !factions fleet help for syntax.";
-
-            var sb = new StringBuilder();
-            foreach (DoctrineLine line in owner.DoctrineByRank()) sb.AppendLine(DescribeDoctrineLine(owner, line));
-            sb.Append(owner.FleetDoctrine.Count).Append('/').Append(_tuning.FleetDoctrineCap)
-              .Append(" doctrine lines. This list is the only thing that builds FLEET hulls for you: "
-                      + "nothing else is picked, a line at its target stays there, and with no lines "
-                      + "nothing is built. Your shop stocks itself separately -- !factions store.");
-            return sb.ToString();
-        }
-
-        /// <summary>Adds a doctrine line for `!factions fleet add &lt;prefabId&gt; &lt;count&gt;
-        /// [concurrent=n] [node=Nxxx]`. Everything is validated HERE rather than discovered on the
-        /// first evaluation pass: a line that could never place a build would otherwise sit in the
-        /// player's list looking healthy and silently do nothing.
-        ///
-        /// <para>A line names a hull and no role. The pressure it answers is every role its hull is
-        /// suitable for (<see cref="ShipyardManager.HighestRankedLineFor"/>), which is a rule rather
-        /// than a guess: it is the test fleet dispatch applies to the finished hull.</para></summary>
-        public string AddDoctrineLineForPlayer(FactionState owner, string prefabId,
-            int targetCount, int maxConcurrent, string scopeNodeId)
-        {
-            if (_world == null) return "Factions runtime not ready.";
-            if (owner == null) return "Your faction is not registered with Factions yet.";
-            if (string.IsNullOrEmpty(prefabId) || targetCount <= 0)
-                return "Usage: !factions fleet add <prefabId> <count> [concurrent=<n>] [node=<nodeId>]";
-
-            if (!ShipyardManager.FitsAnyPlayerRole(_world.PrefabCatalogue, prefabId))
-                return "Prefab '" + prefabId + "' isn't suitable for any build role ("
-                    + string.Join(", ", ShipyardManager.PlayerQueueRoles)
-                    + "). !factions station queue prefabs <role> lists the ones that are.";
-
-            if (_world.IsPrefabBanned(prefabId)) return BannedRefusal(prefabId);
-
-            if (!ShipyardManager.HasBuildRecipe(_world.Recipes, prefabId))
-                return "No build recipe for prefab '" + prefabId + "' — nothing could ever be built for it.";
-
-            if (!string.IsNullOrEmpty(scopeNodeId))
-            {
-                SpatialNode scope;
-                string scopeError;
-                if (!TryResolveOwnedNode(owner, scopeNodeId, out scope, out scopeError)) return scopeError;
-                int shipyardLevel;
-                if (!scope.Capabilities.TryGetValue(NodeCapabilityKind.Shipyard, out shipyardLevel) || shipyardLevel < 1)
-                    return scopeNodeId + " has no Shipyard, so a line scoped to it could never build anything.";
-                scopeNodeId = scope.Id;
-            }
-
-            string capError;
-            if (!TryReserveDoctrineSlot(owner, out capError)) return capError;
-
-            bool wasInactive = owner.FleetDoctrine.Count == 0;
-            var line = new DoctrineLine
-            {
-                Id = owner.MintDoctrineLineId(),
-                PrefabId = prefabId,
-                TargetCount = targetCount,
-                MaxConcurrent = maxConcurrent > 0 ? maxConcurrent : 1,
-                ScopeNodeId = string.IsNullOrEmpty(scopeNodeId) ? null : scopeNodeId,
-                CreatedUtc = _world.UtcNow,
-            };
-            owner.AddDoctrineLine(line);
-            Flush();
-            _log.Write("DOCTRINE_LINE_ADDED_BY_PLAYER " + owner.Tag + " " + line.Id + " prefab=" + prefabId
-                       + " target=" + targetCount + " concurrent=" + line.MaxConcurrent
-                       + " scope=" + (line.ScopeNodeId ?? "any"));
-
-            string text = "Doctrine line " + line.Id + " added: " + DescribeDoctrineLine(owner, line);
-            // The first line is the switch: say so once, because from here on the managers stop
-            // choosing hulls and a role with no line is a role that is not built.
-            if (wasInactive && owner.IsPlayerFaction)
-                text += Environment.NewLine
-                    + "Your doctrine is now the only thing that builds FLEET hulls for [" + owner.Tag
-                    + "]. A role with no line is not built. Shop stock is separate -- !factions store.";
-            return text;
-        }
-
-        /// <summary>Removes a doctrine line for `!factions fleet remove &lt;id&gt;`. The id is never
-        /// reused (see <see cref="FactionState.MintDoctrineLineId"/>), so removing one cannot
-        /// renumber the others. Removing the LAST line hands hull selection back to the managers,
-        /// which is a big enough change to say out loud.</summary>
-        public string RemoveDoctrineLineForPlayer(FactionState owner, string lineId)
-        {
-            DoctrineLine line;
-            string error;
-            if (!TryResolveDoctrineLine(owner, lineId, out line, out error)) return error;
-
-            owner.RemoveDoctrineLine(line);
-            Flush();
-            _log.Write("DOCTRINE_LINE_REMOVED_BY_PLAYER " + owner.Tag + " " + line.Id
-                       + " prefab=" + (line.PrefabId ?? "?"));
-            string text = "Doctrine line " + line.Id + " removed.";
-            if (owner.FleetDoctrine.Count == 0 && owner.IsPlayerFaction)
-                text += " That was the last line: [" + owner.Tag + "] builds no fleet ships until you add one.";
-            return text;
-        }
-
-        /// <summary>Ranks a doctrine line for `!factions fleet priority &lt;id&gt; &lt;n&gt;`. Higher
-        /// is evaluated first, and evaluated first is what wins a shipyard slot two lines both want.
-        /// Deliberately the SAME scale as <see cref="BuildQueueEntry.Priority"/> and
-        /// <see cref="FactionState.InstallPriority"/>: a build a line places competes for components
-        /// with the builds and capability installs already there.</summary>
-        public string SetDoctrineLinePriorityForPlayer(FactionState owner, string lineId, int rank)
-        {
-            DoctrineLine line;
-            string error;
-            if (!TryResolveDoctrineLine(owner, lineId, out line, out error)) return error;
-
-            int previous = line.Priority;
-            owner.SetDoctrineLinePriority(line, rank);
-            Flush();
-            _log.Write("DOCTRINE_LINE_PRIORITY_BY_PLAYER " + owner.Tag + " " + line.Id
-                       + " from=" + previous + " to=" + rank);
-            return "Doctrine line " + line.Id + " ranked " + rank + " (was " + previous + "): "
-                + DescribeDoctrineLine(owner, line);
-        }
-
-        /// <summary>Pauses or resumes a doctrine line for `!factions fleet pause|resume &lt;id&gt;`.
-        /// The line keeps its id and rank and stops being evaluated -- distinct from removing it, the
-        /// same way pausing a shipyard is distinct from cancelling its build. A paused line also
-        /// stops answering pressure, so waiting work for its role reads as unlined.</summary>
-        public string SetDoctrineLinePausedForPlayer(FactionState owner, string lineId, bool paused)
-        {
-            DoctrineLine line;
-            string error;
-            if (!TryResolveDoctrineLine(owner, lineId, out line, out error)) return error;
-
-            if (line.Paused == paused)
-                return "Doctrine line " + line.Id + " is already " + (paused ? "paused." : "running.");
-            owner.SetDoctrineLinePaused(line, paused);
-            Flush();
-            _log.Write("DOCTRINE_LINE_PAUSED_BY_PLAYER " + owner.Tag + " " + line.Id + " paused=" + paused);
-            return "Doctrine line " + line.Id + (paused ? " paused." : " resumed.");
-        }
-
-        /// <summary>Sets how many hulls a line wants owned, for `!factions fleet target &lt;id&gt;
-        /// &lt;n&gt;`. Lowering it scraps nothing -- the target is a ceiling as well as a floor, so a
-        /// smaller number simply stops replacing losses.</summary>
-        public string SetDoctrineLineTargetForPlayer(FactionState owner, string lineId, int targetCount)
-        {
-            DoctrineLine line;
-            string error;
-            if (!TryResolveDoctrineLine(owner, lineId, out line, out error)) return error;
-            if (targetCount <= 0)
-                return "A target below 1 is a line you do not want: !factions fleet remove " + line.Id + ".";
-
-            int previous = line.TargetCount;
-            owner.SetDoctrineLineTarget(line, targetCount);
-            Flush();
-            _log.Write("DOCTRINE_LINE_TARGET_BY_PLAYER " + owner.Tag + " " + line.Id
-                       + " from=" + previous + " to=" + targetCount);
-            return "Doctrine line " + line.Id + " target " + targetCount + " (was " + previous + "): "
-                + DescribeDoctrineLine(owner, line);
-        }
-
-        /// <summary>Sets how many builds of a line's hull may run at once, for `!factions fleet
-        /// concurrent &lt;id&gt; &lt;n&gt;` and the Fleet window's own control. One build per
-        /// (node, role) is a separate cap the shipyard model applies regardless, so raising this
-        /// above the number of eligible yards in scope changes nothing.</summary>
-        public string SetDoctrineLineConcurrencyForPlayer(FactionState owner, string lineId, int maxConcurrent)
-        {
-            DoctrineLine line;
-            string error;
-            if (!TryResolveDoctrineLine(owner, lineId, out line, out error)) return error;
-            if (maxConcurrent <= 0)
-                return "At-once must be at least 1: !factions fleet pause " + line.Id
-                    + " is how you stop a line without deleting it.";
-
-            int previous = line.MaxConcurrent;
-            owner.SetDoctrineLineConcurrency(line, maxConcurrent);
-            Flush();
-            _log.Write("DOCTRINE_LINE_CONCURRENCY_BY_PLAYER " + owner.Tag + " " + line.Id
-                       + " from=" + previous + " to=" + maxConcurrent);
-            return "Doctrine line " + line.Id + " builds " + maxConcurrent + " at once (was " + previous
-                + "): " + DescribeDoctrineLine(owner, line);
+            if (owner.Rosters.Count == 0)
+                return "[" + owner.Tag + "] has no rosters, so it builds no fleet ships. "
+                       + Factions.Wire.UiText.FleetLinesRetired;
+            return RosterForPlayer(owner, new[] { "list" }, 0);
         }
 
         /// <summary>Runs a roster verb (<see cref="RosterCommands"/>) for <paramref name="owner"/>: the chat
@@ -4356,183 +4176,17 @@ namespace Factions
             return RosterForPlayer(owner, t, 3);
         }
 
-        /// <summary>Bridge verb `factions fleet &lt;tag&gt; [list|add|remove|priority|pause|resume|target] …`
-        /// -- the admin twin of the player's own `!factions fleet`, and the only way this slice can be
-        /// exercised on the headless test server: `HandleCommandFromServer` silently no-ops the chat
-        /// commands (the null server-player fails the permission check), and these verbs additionally
-        /// resolve the CALLER's faction, which a bridge command has none of. Every mutation routes
-        /// into the same player-facing method the chat verb calls -- an entry point, never a second
-        /// implementation, so verifying through it verifies the real path.</summary>
+        /// <summary>Bridge verb `factions fleet &lt;tag&gt;`: the admin twin of `!factions fleet`. The retired
+        /// doctrine-line verbs answer with the roster route.</summary>
         public string FleetDoctrineAdmin(string[] t)
         {
             if (_world == null) return "fleet: runtime not started (no session loaded).";
-            if (t == null || t.Length < 3)
-                return "Usage: factions fleet <tag> [list|add|remove|priority|pause|resume|target] ...";
-
+            if (t == null || t.Length < 3) return "Usage: factions fleet <tag>";
             FactionState owner = FindState(t[2]);
             if (owner == null) return "No faction '" + t[2] + "'.";
-
-            string sub = t.Length > 3 ? t[3] : "list";
-            switch (sub.ToLowerInvariant())
-            {
-                case "list":
-                    return ListFleetDoctrineForPlayer(owner);
-
-                case "add":
-                {
-                    int count;
-                    if (t.Length < 6 || !int.TryParse(t[5], out count) || count <= 0)
-                        return "Usage: factions fleet <tag> add <prefabId> <count> [concurrent=<n>] [node=<nodeId>]";
-                    int concurrent = 1;
-                    string scopeNodeId = null;
-                    string optionError;
-                    if (!TryReadDoctrineOptions(t, 6, ref concurrent, ref scopeNodeId, out optionError))
-                        return optionError;
-                    return AddDoctrineLineForPlayer(owner, t[4], count, concurrent, scopeNodeId);
-                }
-
-                case "remove":
-                    if (t.Length < 5) return "Usage: factions fleet <tag> remove <lineId>";
-                    return RemoveDoctrineLineForPlayer(owner, t[4]);
-
-                case "priority":
-                {
-                    int rank;
-                    if (t.Length < 6 || !int.TryParse(t[5], out rank))
-                        return "Usage: factions fleet <tag> priority <lineId> <n>";
-                    return SetDoctrineLinePriorityForPlayer(owner, t[4], rank);
-                }
-
-                case "target":
-                {
-                    int target;
-                    if (t.Length < 6 || !int.TryParse(t[5], out target))
-                        return "Usage: factions fleet <tag> target <lineId> <n>";
-                    return SetDoctrineLineTargetForPlayer(owner, t[4], target);
-                }
-
-                case "concurrent":
-                {
-                    int concurrency;
-                    if (t.Length < 6 || !int.TryParse(t[5], out concurrency))
-                        return "Usage: factions fleet <tag> concurrent <lineId> <n>";
-                    return SetDoctrineLineConcurrencyForPlayer(owner, t[4], concurrency);
-                }
-
-                case "pause":
-                    if (t.Length < 5) return "Usage: factions fleet <tag> pause <lineId>";
-                    return SetDoctrineLinePausedForPlayer(owner, t[4], true);
-
-                case "resume":
-                    if (t.Length < 5) return "Usage: factions fleet <tag> resume <lineId>";
-                    return SetDoctrineLinePausedForPlayer(owner, t[4], false);
-
-                default:
-                    return "fleet: unknown sub-verb '" + sub
-                        + "'. Expected list, add, remove, priority, target, concurrent, pause or resume.";
-            }
-        }
-
-        /// <summary>Reads the optional `concurrent=` / `node=` tail of a doctrine `add`, from
-        /// <paramref name="firstIndex"/> on. An unrecognised token is REFUSED rather than ignored:
-        /// silently dropping a typo'd option would create a line that is not the one the player asked
-        /// for. Shared by the chat verb and the bridge verb so the two grammars cannot drift.</summary>
-        public static bool TryReadDoctrineOptions(IList<string> tokens, int firstIndex,
-            ref int concurrent, ref string scopeNodeId, out string error)
-        {
-            for (int i = firstIndex; i < tokens.Count; i++)
-            {
-                string token = tokens[i];
-                if (string.IsNullOrEmpty(token)) continue;
-                int eq = token.IndexOf('=');
-                string key = eq > 0 ? token.Substring(0, eq) : token;
-                string value = eq > 0 && eq < token.Length - 1 ? token.Substring(eq + 1) : null;
-                if (value == null)
-                {
-                    error = "'" + token + "' isn't a doctrine option. Expected concurrent=<n> or node=<nodeId>.";
-                    return false;
-                }
-
-                if (key.Equals("node", StringComparison.OrdinalIgnoreCase))
-                    scopeNodeId = value.Equals("any", StringComparison.OrdinalIgnoreCase) ? null : value;
-                else if (key.Equals("concurrent", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!int.TryParse(value, out concurrent) || concurrent <= 0)
-                    {
-                        error = "concurrent= must be a positive number.";
-                        return false;
-                    }
-                }
-                else
-                {
-                    error = "'" + key + "' isn't a doctrine option. Expected concurrent=<n> or node=<nodeId>.";
-                    return false;
-                }
-            }
-            error = null;
-            return true;
-        }
-
-        /// <summary>Enforces <see cref="FactionTuning.FleetDoctrineCap"/> at the only place lines are
-        /// created. The list is persisted, so it is bounded per the repo's own rule; the cap is not a
-        /// balance knob and the message says so rather than pretending the limit is a game rule.</summary>
-        private bool TryReserveDoctrineSlot(FactionState owner, out string error)
-        {
-            if (owner.FleetDoctrine.Count >= _tuning.FleetDoctrineCap)
-            {
-                error = "[" + owner.Tag + "] already holds " + owner.FleetDoctrine.Count
-                    + " doctrine lines (limit " + _tuning.FleetDoctrineCap
-                    + "). Remove one with !factions fleet remove <id>.";
-                return false;
-            }
-            error = null;
-            return true;
-        }
-
-        private bool TryResolveDoctrineLine(FactionState owner, string lineId, out DoctrineLine line, out string error)
-        {
-            line = null;
-            if (_world == null) { error = "Factions runtime not ready."; return false; }
-            if (owner == null) { error = "Your faction is not registered with Factions yet."; return false; }
-            if (string.IsNullOrEmpty(lineId)) { error = "Which line? !factions fleet lists them by id."; return false; }
-
-            line = owner.FindDoctrineLine(lineId);
-            if (line == null)
-            {
-                error = "[" + owner.Tag + "] has no doctrine line '" + lineId + "'. !factions fleet lists them.";
-                return false;
-            }
-            error = null;
-            return true;
-        }
-
-        /// <summary>One chat line per doctrine line. The counts come from the same Core counters the
-        /// manager evaluates against, never a second implementation -- a listing that computed them
-        /// its own way could tell a player a line was satisfied while the shipyard kept building.</summary>
-        private string DescribeDoctrineLine(FactionState owner, DoctrineLine line)
-        {
-            var sb = new StringBuilder();
-            sb.Append(line.Id).Append("  rank=").Append(line.Priority);
-            if (line.Paused) sb.Append("  PAUSED");
-            sb.Append("  ").Append(line.PrefabId);
-            if (_world != null)
-            {
-                List<string> fits = ShipyardManager.RolesFitting(_world.PrefabCatalogue, line.PrefabId);
-                sb.Append("  fits=").Append(fits.Count > 0 ? string.Join("/", fits) : "none");
-            }
-            sb.Append("  target=").Append(line.TargetCount)
-              .Append("  at=").Append(string.IsNullOrEmpty(line.ScopeNodeId) ? "any" : line.ScopeNodeId)
-              .Append("  concurrent=").Append(line.MaxConcurrent > 0 ? line.MaxConcurrent : 1);
-            if (_world != null)
-            {
-                long flying = ShipyardManager.CountDoctrineHullsInFlight(owner, line, _world.PrefabCatalogue);
-                long repair = ShipyardManager.CountDoctrineHullsInRepair(_world, owner.Tag, line);
-                sb.Append("  have=").Append(ShipyardManager.CountDoctrineHave(_world, owner, line))
-                  .Append(" (flying ").Append(flying);
-                if (repair > 0) sb.Append(", in repair ").Append(repair);
-                sb.Append(')');
-            }
-            return sb.ToString();
+            if (t.Length > 3 && !string.Equals(t[3], "list", StringComparison.OrdinalIgnoreCase))
+                return Factions.Wire.UiText.FleetLinesRetired;
+            return ListFleetForPlayer(owner);
         }
 
         // ---- Player shelf: what this faction's shop sells (FAC-322) -----------------------------
@@ -4684,7 +4338,7 @@ namespace Factions
         }
 
         /// <summary>The bridge twin of the `store` family, for the same reason
-        /// <see cref="FleetDoctrineAdmin"/> exists: the headless test server has no client and
+        /// <see cref="RosterAdmin"/> exists: the headless test server has no client and
         /// `HandleCommandFromServer` no-ops the chat verbs. Every mutation routes into the same
         /// player-facing method the chat verb calls.</summary>
         public string ShelfAdmin(string[] t)
@@ -5048,10 +4702,9 @@ namespace Factions
             return result;
         }
 
-        /// <summary>The owned yards a doctrine line may be scoped to: a Shipyard at level 1 or
-        /// better, which is exactly what <see cref="AddDoctrineLineForPlayer"/> requires of a
-        /// <c>node=</c>. A narrowing of <see cref="StandingOrderNodeOptions"/>'s Shipyard flag rather
-        /// than a second eligibility rule.</summary>
+        /// <summary>The owned yards a fleet hull can be built at: a Shipyard at level 1 or better. A
+        /// narrowing of <see cref="StandingOrderNodeOptions"/>'s Shipyard flag rather than a second
+        /// eligibility rule.</summary>
         public List<SpatialNode> DoctrineScopeNodeOptions(FactionState owner)
         {
             var result = new List<SpatialNode>();
@@ -5083,20 +4736,14 @@ namespace Factions
             return result;
         }
 
-        /// <summary>The hull pick-list for the Fleet window's new-line dialog: every hull a doctrine
-        /// line could name, described by <see cref="BuildOptionsCatalogue"/> exactly as the Build
-        /// dialog's is.
+        /// <summary>The hull pick-list the Store's new-line dialog offers: every hull a line could name,
+        /// described by <see cref="BuildOptionsCatalogue"/> exactly as the Build dialog's is.
         ///
-        /// <para>Narrower than <see cref="BuildOptionsForPlayer"/> by one hull class, and for the
-        /// opposite reason: a hull with no build recipe is dropped here because a line naming one
-        /// would sit in the player's doctrine looking healthy and never place anything, whereas the
-        /// Build dialog queues once and reports the refusal immediately. Both checks are made again
-        /// in <see cref="AddDoctrineLineForPlayer"/> — this list is a convenience, never an
-        /// authorisation.</para>
+        /// <para>Narrower than <see cref="BuildOptionsForPlayer"/> by one hull class: a hull with no
+        /// build recipe is dropped here because a line naming one would never place anything, whereas the
+        /// Build dialog queues once and reports the refusal immediately.</para>
         ///
-        /// <para><c>CanFlyFromHere</c> on these rows means "can leave AT LEAST ONE owned yard": a
-        /// line is placed per yard and skips the ones the hull cannot leave, so the only thing worth
-        /// warning about before the line exists is a hull that can leave none of them.</para></summary>
+        /// <para><c>CanFlyFromHere</c> on these rows means "can leave AT LEAST ONE owned yard".</para></summary>
         public List<BuildPrefabOption> DoctrineHullOptions(FactionState owner)
         {
             var result = new List<BuildPrefabOption>();
@@ -5118,8 +4765,8 @@ namespace Factions
 
                 foreach (string id in names)
                 {
-                    // Only what a line could actually build: AddDoctrineLineForPlayer checks both,
-                    // so offering a hull that fails either would be offering a refusal.
+                    // Only what a line could actually build: offering a hull that fails either check
+                    // would be offering a refusal.
                     if (!ShipPool.IsSuitableForRole(role, _world.PrefabCatalogue, id)) continue;
                     if (!ShipyardManager.HasBuildRecipe(_world.Recipes, id)) continue;
                     candidates.Add(new KeyValuePair<string, string>(role, id));
@@ -5226,8 +4873,7 @@ namespace Factions
 
         /// <summary>One chat line per standing order. <paramref name="ownerTag"/> is unused now that
         /// Mine is the only kind left -- kept on the signature because every call site reads as
-        /// "describe THIS faction's order", and the client-facing describer beside it
-        /// (<see cref="DescribeDoctrineLine"/>) genuinely needs the faction.</summary>
+        /// "describe THIS faction's order".</summary>
         private string DescribeStandingOrder(string ownerTag, StandingOrder order)
         {
             var sb = new StringBuilder();

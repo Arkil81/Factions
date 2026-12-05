@@ -15,9 +15,9 @@ namespace FactionsUI.Store;
 /// The create dialog behind the Store window's "New line..." button: one hull, and how many of it to
 /// keep on sale.
 ///
-/// <para>Two fields where the doctrine's dialog has five. A shelf line names no role — the shop files
-/// a hull under its own capability class — and no scope node, because the shelf is faction-wide by
-/// construction. What is left is the hull and the count.</para>
+/// <para>Two fields. A shelf line names no role — the shop files a hull under its own capability
+/// class — and no scope node, because the shelf is faction-wide by construction. What is left is the
+/// hull and the count.</para>
 ///
 /// <para><b>The hull list is the Fleet window's.</b> <see cref="FleetDoctrineComponent.Prefabs"/> is
 /// filled once per doctrine subscribe and is the largest payload in the protocol; asking the server
@@ -32,8 +32,8 @@ namespace FactionsUI.Store;
 /// </summary>
 internal sealed class NewShelfLineScreen : FactionsWindow
 {
-    /// <summary>Deliberately the doctrine dialog's, which took it from <c>StationBuildScreen</c>:
-    /// these interior offsets are the ones confirmed in-game.</summary>
+    /// <summary>Deliberately <c>StationBuildScreen</c>'s: these interior offsets are the ones
+    /// confirmed in-game.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     internal static NewShelfLineScreen Instance { get; private set; }
@@ -81,7 +81,7 @@ internal sealed class NewShelfLineScreen : FactionsWindow
         // The design list rides on the Fleet window's subscription. Released only if this dialog
         // took it and the Fleet window is not holding it open.
         FleetDoctrineComponent fleet = FleetDoctrineComponent.Instance;
-        if (_subscribedFleet && fleet != null && Fleet.FleetDoctrineScreen.Instance == null)
+        if (_subscribedFleet && fleet != null && Fleet.RostersScreen.Instance == null)
             fleet.SetStreaming(false);
         base.OnRemoved();
     }
@@ -181,7 +181,7 @@ internal sealed class NewShelfLineScreen : FactionsWindow
 
     // ---- Picker -------------------------------------------------------------------------------
 
-    /// <summary>Every design the server offered the doctrine dialog, unfiltered by role: the Store files
+    /// <summary>Every design in the server's pick-list, unfiltered by role: the Store files
     /// a design under whatever class it belongs to, so a player is not choosing one.</summary>
     private void FillPrefabs()
     {

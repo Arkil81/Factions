@@ -45,8 +45,31 @@ namespace Factions.Core
         /// <summary>Mines from the roster's home station: the roster runs as a standing Mine order anchored
         /// there (<see cref="RosterMine"/>), and its hulls parked there stay drawable for that mining.</summary>
         public const string Mine = "Mine";
+        /// <summary>Builds and replaces its count and reserves nothing: its hulls stay in the free pool, drawable
+        /// by any dispatch. It has no home and no members.</summary>
+        public const string Keep = "Keep";
 
-        public static readonly string[] All = { Raid, Defend, Patrol, Standby, Guard, Mine };
+        public static readonly string[] All = { Raid, Defend, Patrol, Standby, Guard, Mine, Keep };
+
+        /// <summary>True for a duty whose roster holds no hulls (<see cref="Keep"/>).</summary>
+        public static bool HoldsNoHulls(string duty)
+        {
+            return string.Equals(duty, Keep, StringComparison.Ordinal);
+        }
+
+        /// <summary>Whether a roster kept for <paramref name="duty"/> answers <c>Ship:{role}</c> work with its
+        /// hulls: Keep answers every role, the other duties the role they are dispatched for.</summary>
+        public static bool Answers(string duty, string role)
+        {
+            if (duty == null || role == null) return false;
+            if (string.Equals(duty, Keep, StringComparison.Ordinal)) return true;
+            if (string.Equals(duty, Mine, StringComparison.Ordinal)) return string.Equals(role, "Mine", StringComparison.Ordinal);
+            if (string.Equals(duty, Raid, StringComparison.Ordinal)) return string.Equals(role, "Raid", StringComparison.Ordinal);
+            if (string.Equals(duty, Patrol, StringComparison.Ordinal)) return string.Equals(role, "Patrol", StringComparison.Ordinal);
+            if (string.Equals(duty, Guard, StringComparison.Ordinal) || string.Equals(duty, Defend, StringComparison.Ordinal))
+                return string.Equals(role, "Guard", StringComparison.Ordinal);
+            return false;
+        }
 
         /// <summary>The canonical spelling of <paramref name="duty"/>, case ignored, or null.</summary>
         public static string Parse(string duty)
@@ -114,25 +137,14 @@ namespace Factions.Core
         }
 
         /// <summary>Rebuilds <see cref="FactionState.PlannedDoctrine"/> from the faction's rosters and
-        /// writes <c>FLEET_PLAN</c> when the plan changes. A player's rosters maintain themselves the same
-        /// way, beside the player's own doctrine lines.</summary>
+        /// writes <c>FLEET_PLAN</c> when the plan changes. A player's rosters are the player's whole fleet
+        /// plan.</summary>
         public static void Refresh(FactionState st, FactionTuning tuning, List<string> log)
         {
             if (st == null) return;
             List<FleetRoster> rosters = ActiveRosters(st, tuning);
             if (rosters != null && st.IsPlayerFaction) rosters = ByPriority(rosters);
             List<DoctrineLine> planned = Plan(rosters, st.PlannedDoctrine);
-            // A player's own doctrine line counts every hull of its design, roster or not, so a roster
-            // naming the same design adds to it rather than being absorbed by it.
-            if (st.IsPlayerFaction)
-                foreach (DoctrineLine line in planned)
-                {
-                    long add = 0;
-                    foreach (DoctrineLine own in st.FleetDoctrine)
-                        if (!own.Paused && string.Equals(own.PrefabId, line.PrefabId, StringComparison.Ordinal))
-                            add += own.TargetCount;
-                    if (add > 0) line.TargetCount = (int)Math.Min(int.MaxValue, line.TargetCount + add);
-                }
 
             st.PlannedDoctrine.Clear();
             st.PlannedDoctrine.AddRange(planned);

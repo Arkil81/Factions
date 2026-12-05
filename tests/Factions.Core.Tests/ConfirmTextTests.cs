@@ -63,22 +63,6 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void FirstLineBody_warns_that_automatic_building_stops()
-        {
-            string body = ConfirmText.FirstLineBody("Laevateinn", 3);
-            Assert.Contains("switches off automatic building", body);
-            Assert.Contains("3 x Laevateinn", body);
-        }
-
-        [Fact]
-        public void RemoveLineBody_last_line_hands_choice_back()
-        {
-            Assert.Contains("your last line", ConfirmText.RemoveLineBody("A", 0, 0, lastLine: true));
-            Assert.DoesNotContain("your last line", ConfirmText.RemoveLineBody("A", 2, 4, lastLine: false));
-            Assert.Contains("2 build(s) already queued", ConfirmText.RemoveLineBody("A", 2, 4, lastLine: false));
-        }
-
-        [Fact]
         public void QueueBody_warns_a_stranded_hull()
         {
             Assert.Contains("stranded", ConfirmText.QueueBody("A", "N1", 1200, canFly: false));

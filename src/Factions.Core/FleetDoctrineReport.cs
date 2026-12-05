@@ -3,60 +3,9 @@ using System.Collections.Generic;
 
 namespace Factions.Core
 {
-    /// <summary>One doctrine line with the live counts the shipyard manager evaluates it against.
-    /// Every number here comes from the manager's own helper, never from a second count.</summary>
-    public sealed class DoctrineLineReport
-    {
-        public DoctrineLine Line;
-        /// <summary><see cref="ShipyardManager.CountDoctrineHave"/>: parked in scope, flying, and in
-        /// repair (<see cref="RepairWaiting"/> plus <see cref="Repairing"/>).</summary>
-        public long Have;
-        /// <summary>The flying half of <see cref="Have"/>.</summary>
-        public long Flying;
-        /// <summary><see cref="ShipyardManager.CountDoctrineBuildsInProgress"/>, summed from
-        /// <see cref="ShipyardManager.DoctrineBuildYards"/>, which walks the same entries.</summary>
-        public int Building;
-        /// <summary>The yard holding most of <see cref="Building"/>
-        /// (<see cref="ShipyardManager.DoctrineBuildYards"/>), or null while nothing is building.</summary>
-        public string BuildNodeId;
-        /// <summary>How many yards <see cref="Building"/> is spread over; 0 while nothing is
-        /// building.</summary>
-        public int BuildYards;
-        /// <summary>Live <c>Ship:{role}</c> demands in scope this line is the highest-ranked answer
-        /// for. Work waiting on hulls the doctrine has decided not to build -- the ceiling made
-        /// visible, and zero in the ordinary case.</summary>
-        public int Pressure;
-        /// <summary>No yard in scope this hull can fly out of.
-        ///
-        /// <para><b>Manager-owned, and read here rather than recomputed.</b> It is
-        /// <see cref="DoctrineLine.LastBlockedLogSignature"/> being non-null -- the state
-        /// <see cref="ShipyardManager.ServiceDoctrine"/> sets on the pass that found no placeable
-        /// yard and clears on the pass that finds one. Two consequences a caller must know: it is
-        /// <b>false until the first Shipyard pass after a restart</b>, because the field is not
-        /// persisted; and it means "blocked on the last pass", not "blocked right now". Recomputing
-        /// it here would need the route check per yard per line on every snapshot, and would be a
-        /// second answer to a question the evaluator already answers.</para></summary>
-        public bool RouteBlocked;
-        /// <summary>The line's hull is over the server's performance ceiling (FAC-385), so the
-        /// manager places nothing for it.</summary>
-        public bool OverCeiling;
-        /// <summary>The line's design is on the server's ban list (FAC-451), so the manager places
-        /// nothing for it. Set independently of <see cref="OverCeiling"/>; the window names the ban
-        /// first.</summary>
-        public bool Banned;
-        /// <summary>Hulls of the line's prefab in repair at a node in scope
-        /// (<see cref="SpatialNode.DamagedHulls"/>): still short of parts, and with their parts in.
-        /// Both are part of <see cref="Have"/>, the way <see cref="Flying"/> is.</summary>
-        public int RepairWaiting;
-        public int Repairing;
-        /// <summary>The roles the line's hull is suitable for
-        /// (<see cref="ShipyardManager.RolesFitting"/>) -- which <c>Ship:{role}</c> pressure it can
-        /// answer. Derived from the hull; a line carries no role of its own.</summary>
-        public List<string> Fits = new List<string>();
-    }
-
-    /// <summary>Work waiting on hulls that no unpaused line covers: a <c>Ship:{role}</c> demand
-    /// group at a node where no doctrine line whose hull fits that role has a scope reaching it.</summary>
+    /// <summary>Work waiting on hulls: a <c>Ship:{role}</c> demand group at a node that no roster answers,
+    /// by a design that fits the role in a roster whose duty does that work
+    /// (<see cref="ShipyardManager.HighestRankedLineFor"/>).</summary>
     public sealed class DoctrinePressureRow
     {
         public string Role;
@@ -69,7 +18,7 @@ namespace Factions.Core
     {
         public string PrefabId;
         /// <summary>Parked, less the store-listed slice
-        /// (<see cref="ShipyardManager.UnlistedStockAt"/>) -- the rule a line's Have counts by.</summary>
+        /// (<see cref="ShipyardManager.UnlistedStockAt"/>) -- the rule a planned line's have counts by.</summary>
         public long Parked;
         public long Flying;
         /// <summary>In repair across the faction's nodes: still short of parts, and with their
@@ -79,74 +28,39 @@ namespace Factions.Core
     }
 
     /// <summary>
-    /// Everything the Fleet window shows, assembled from the model: the doctrine with its live
-    /// counts, the demand pressure no line answers, and a census of the hulls the faction actually
-    /// owns.
+    /// What the Fleet window shows beside the rosters, assembled from the model: the demand pressure no
+    /// roster answers, and a census of the hulls the faction actually owns.
     ///
     /// <para>In Core rather than in the host so it is unit-testable and so the sim can print the
     /// same picture the client draws. The host maps these plain objects onto wire structs and adds
     /// nothing but display names.</para>
     ///
-    /// <para><b>Nothing here is a second computation.</b> Have, flying and building come from the
-    /// <see cref="ShipyardManager"/> helpers the evaluator itself uses, and pressure is attributed
-    /// with <see cref="ShipyardManager.HighestRankedLineFor"/> -- the same function that names the
-    /// line in the <c>DOCTRINE_PRESSURE</c> log line. A window that counted for itself could tell a
-    /// player a line was satisfied while the manager kept building.</para>
+    /// <para><b>Nothing here is a second computation.</b> Pressure is attributed with
+    /// <see cref="ShipyardManager.HighestRankedLineFor"/>, the same function that names the line in the
+    /// <c>DOCTRINE_PRESSURE</c> log line, so the window and the log agree on what waits.</para>
     /// </summary>
     public sealed class FleetDoctrineReport
     {
-        /// <summary>The doctrine in evaluation order (<see cref="FactionState.DoctrineByRank"/>).</summary>
-        public readonly List<DoctrineLineReport> Lines = new List<DoctrineLineReport>();
-
-        /// <summary>Pressure no unpaused line covers, ordered by role then node so two snapshots of
+        /// <summary>Pressure no roster answers, ordered by role then node so two snapshots of
         /// an unchanged world read identically.</summary>
         public readonly List<DoctrinePressureRow> Unlined = new List<DoctrinePressureRow>();
 
         /// <summary>Every hull the faction holds, ordered by prefab id.</summary>
         public readonly List<FleetCensusRow> Census = new List<FleetCensusRow>();
 
-        /// <summary>Assembles the report for one faction. An empty doctrine is a real answer, not a
-        /// missing one: the pressure rows and the census still describe a faction that has not
-        /// written a doctrine yet, which is exactly the state the window is opened in.</summary>
+        /// <summary>Assembles the report for one faction. A faction with no roster gets every pressure row
+        /// and its census, which is the state a new player opens the window in.</summary>
         public static FleetDoctrineReport Build(WorldModel world, FactionState st)
         {
             var report = new FleetDoctrineReport();
             if (world == null || st == null) return report;
-
-            var byLineId = new Dictionary<string, DoctrineLineReport>(StringComparer.Ordinal);
-            foreach (DoctrineLine line in st.DoctrineByRank())
-            {
-                var row = new DoctrineLineReport
-                {
-                    Line = line,
-                    Flying = ShipyardManager.CountDoctrineHullsInFlight(st, line, world.PrefabCatalogue),
-                    RouteBlocked = line.LastBlockedLogSignature != null,
-                    OverCeiling = world.IsPrefabOverCeiling(PrefabVersions.LatestFor(world.PrefabCatalogue, line.PrefabId, st.Tag)),
-                    Banned = world.IsPrefabBanned(PrefabVersions.LatestFor(world.PrefabCatalogue, line.PrefabId, st.Tag)),
-                    Fits = ShipyardManager.RolesFitting(world.PrefabCatalogue, line.PrefabId),
-                };
-                row.Have = ShipyardManager.CountDoctrineHave(world, st, line);
-                List<KeyValuePair<string, int>> yards = ShipyardManager.DoctrineBuildYards(world, st.Tag, line);
-                for (int yi = 0; yi < yards.Count; yi++) row.Building += yards[yi].Value;
-                row.BuildYards = yards.Count;
-                row.BuildNodeId = yards.Count > 0 ? yards[0].Key : null;
-                if (!string.IsNullOrEmpty(line.PrefabId))
-                    foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
-                        if (ShipyardManager.DoctrineScopeCovers(line, node.Id))
-                            HullDamage.CountRepairs(node, line.PrefabId, ref row.RepairWaiting, ref row.Repairing,
-                                                    world.PrefabCatalogue);
-                report.Lines.Add(row);
-                if (!string.IsNullOrEmpty(line.Id)) byLineId[line.Id] = row;
-            }
-
-            AttributePressure(world, st, report, byLineId);
+            AttributePressure(world, st, report);
             BuildCensus(world, st, report);
             return report;
         }
 
         /// <summary>Groups this faction's live <c>Ship:*</c> demands by (role, node) and hands each
-        /// group to the line that would have built for it, or to the unlined list when the doctrine
-        /// has none.
+        /// group no planned line answers to the unlined list.
         ///
         /// <para>The grouping matches <c>ShipyardManager</c>'s own: one group per (node, role), and
         /// the whole group counts, because a node carries a destination-keyed demand per blocked
@@ -154,8 +68,7 @@ namespace Factions.Core
         /// demands (<see cref="DemandEntry.DestinedForSale"/>) are excluded for the reason the
         /// evaluator excludes them -- the store's hulls are a different purpose the doctrine says
         /// nothing about -- and so is the station-refit pseudo-role, which names no fleet.</para></summary>
-        private static void AttributePressure(WorldModel world, FactionState st, FleetDoctrineReport report,
-            Dictionary<string, DoctrineLineReport> byLineId)
+        private static void AttributePressure(WorldModel world, FactionState st, FleetDoctrineReport report)
         {
             if (world.Demand == null) return;
 
@@ -195,17 +108,7 @@ namespace Factions.Core
             {
                 string role = roles[key];
                 string nodeId = nodes[key];
-                DoctrineLine line = ShipyardManager.HighestRankedLineFor(st, role, nodeId, world.PrefabCatalogue);
-
-                DoctrineLineReport row;
-                if (line != null && line.Id != null && byLineId.TryGetValue(line.Id, out row))
-                {
-                    row.Pressure += counts[key];
-                    continue;
-                }
-
-                // No line for this role in this scope, or the only ones are paused -- a paused line
-                // stops answering pressure, so its work reads as unlined rather than as its own.
+                if (ShipyardManager.HighestRankedLineFor(st, role, nodeId, world.PrefabCatalogue) != null) continue;
                 report.Unlined.Add(new DoctrinePressureRow
                 {
                     Role = role,

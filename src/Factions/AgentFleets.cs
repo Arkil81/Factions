@@ -282,18 +282,30 @@ namespace Factions
             return t;
         }
 
-        /// <summary>Per frame.</summary>
+        /// <summary>Per frame. Each step runs in its own watchdog section, and the caller's section is
+        /// handed back at the end.</summary>
         public void Tick(DateTime nowUtc)
         {
-            if (!_swept) { _swept = true; SweepLeftovers(); }
+            string callerSection = StallWatchdog.Current;
+            if (!_swept)
+            {
+                _swept = true;
+                StallWatchdog.Enter("fleets.leftovers");
+                SweepLeftovers();
+            }
+            StallWatchdog.Enter("fleets.flight");
             _spawner.TickFlight();
+            StallWatchdog.Enter("fleets.spawns");
             TickSpawns(nowUtc);
+            StallWatchdog.Enter("fleets.arrivals");
             TakeArrivals(nowUtc);
 
+            StallWatchdog.Enter("fleets.sweep");
             SweepGone(nowUtc);
             _scratch.Clear();
             foreach (Held g in _grids.Values)
             {
+                StallWatchdog.Enter("fleets.orders.state");
                 if (!_spawner.GridExists(g.Eid)) { _scratch.Add(g.Eid); continue; }
                 if (g.UnheldSince != DateTime.MinValue && nowUtc - g.UnheldSince >= UnheldGrace
                     && nowUtc - g.BornUtc >= UnheldGrace)
@@ -308,10 +320,13 @@ namespace Factions
                 }
                 if (g.Arrived) continue;
                 NexusFleetAsk a = g.Ask;
+                StallWatchdog.Enter("fleets.orders.launch");
                 g.Launching = a != null && a.Launch
                               && _spawner.BeginLaunch(g.Eid, new Vec3(a.Lx, a.Ly, a.Lz), a.Through);
+                StallWatchdog.Enter("fleets.orders.approach");
                 g.Approaching = !g.Launching && a != null && a.Approach
                                 && _spawner.BeginManoeuvre(g.Eid, new Vec3(a.Ax, a.Ay, a.Az));
+                StallWatchdog.Enter("fleets.orders.escort");
                 bool wing = a != null && a.Wing;
                 if (wing)
                 {
@@ -329,6 +344,7 @@ namespace Factions
                     _spawner.StopEscorting(g.Eid, g.EscortTargetKm);
                     g.Escorted = g.Escorting = false;
                 }
+                StallWatchdog.Enter("fleets.orders.wing");
                 if (wing)
                 {
                     g.Winged = _spawner.CommandWing(g.Eid, new WingDirective
@@ -344,7 +360,9 @@ namespace Factions
                     _spawner.EndWing(g.Eid, g.TargetKm);
                     g.InWing = g.Winged = false;
                 }
+                StallWatchdog.Enter("fleets.orders.turrets");
                 _spawner.HoldTurrets(g.Eid, null, a != null && a.Hold);
+                StallWatchdog.Enter("fleets.orders.combat");
                 NexusCombat combat = a != null ? a.Combat : NexusCombat.None;
                 if (combat == NexusCombat.Fight)
                 {
@@ -363,19 +381,24 @@ namespace Factions
                     _spawner.StopFighting(g.Eid);
                     g.InCombat = g.Fighting = false;
                 }
+                StallWatchdog.Enter("fleets.orders.health");
                 if (_spawner.ConsumeThrustLost(g.Eid)) g.ThrustLost++;
                 if (_spawner.ConsumeLaunchGiveUp(g.Eid)) g.GaveUp++;
             }
+            StallWatchdog.Enter("fleets.release");
             foreach (long id in _scratch)
             {
                 if (id > 0) { Forget(id, nowUtc); continue; }
                 Log.Info("NEXUS_FLEET_UNHELD eid=" + (-id) + " closed");
                 Close(-id, nowUtc);
             }
+            StallWatchdog.Enter("fleets.prune");
             Prune(_failed, nowUtc);
             Prune(_closed, nowUtc);
             Prune(_handedOff, nowUtc);
+            StallWatchdog.Enter("fleets.munitions");
             TickMunitions(nowUtc);
+            StallWatchdog.Enter(callerSection);
         }
 
         /// <summary>Drops each held grid that left the world without an order. Run before every report

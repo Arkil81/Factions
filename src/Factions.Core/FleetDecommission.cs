@@ -27,9 +27,9 @@ namespace Factions.Core
         public long SkippedInRepair;
         /// <summary>Queue entries still building the design. A decommission does not cancel them.</summary>
         public int StillQueued;
-        /// <summary>Doctrine lines naming the design that were removed, so the doctrine does not
+        /// <summary>Rosters that named the design and had it taken out of their slots, so they do not
         /// rebuild what was just dismantled.</summary>
-        public readonly List<string> RemovedDoctrineLines = new List<string>();
+        public readonly List<string> RemovedFromRosters = new List<string>();
         /// <summary>Shelf lines naming the design that were removed, so the store does not restock it.</summary>
         public readonly List<string> RemovedShelfLines = new List<string>();
         /// <summary>Hulls dismantled per node, in node-id order.</summary>
@@ -37,11 +37,11 @@ namespace Factions.Core
     }
 
     /// <summary>Retires a hull design from one faction's fleet (FAC-449): its parked hulls, shelf
-    /// listings included, become their components again at the node that held them, and the doctrine
-    /// and shelf lines naming it are removed so nothing rebuilds it.
+    /// listings included, become their components again at the node that held them, and the design is
+    /// taken out of every roster and shelf line naming it so nothing rebuilds it.
     ///
-    /// <para><b>Every hull it can reach, and a mark for the rest.</b> Parked hulls go first, then the
-    /// shelf, then hulls in a yard's repair or refit queue, which are dismantled for what they hold
+    /// <para><b>Every hull it can reach, and a mark for the rest.</b> Parked hulls go first (free ones,
+    /// then those a roster holds), then the shelf, then hulls in a yard's repair or refit queue, which are dismantled for what they hold
     /// (<see cref="CreditFromYard"/>) rather than repaired first. A hull flying on a pending fleet
     /// cannot be: turning a hull mid-mission into components has no SE-side counterpart and no
     /// accounting path. A decommission of every hull marks how many are flying
@@ -73,23 +73,32 @@ namespace Factions.Core
 
             var nodes = OwnedNodes(world, st);
 
-            // Parked hulls nobody has reserved, then the shelves, then the yards.
-            DismantleParked(world, st, nodes, family, false, apply, ref remaining, result, log);
-            DismantleParked(world, st, nodes, family, true, apply, ref remaining, result, log);
+            // Parked hulls nobody has reserved, then those a roster holds (the design leaves its rosters
+            // below, so they are held no longer), then the shelves, then the yards.
+            DismantleParked(world, st, nodes, family, PassFree, apply, ref remaining, result, log);
+            DismantleParked(world, st, nodes, family, PassHeld, apply, ref remaining, result, log);
+            DismantleParked(world, st, nodes, family, PassShelf, apply, ref remaining, result, log);
             DismantleFromYards(world, st, nodes, family, apply, ref remaining, result, log);
             result.ByNode.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
 
-            // The lines go with the design: a doctrine line would queue it again at once, and a shelf
-            // line would build it for the shop.
-            foreach (DoctrineLine line in new List<DoctrineLine>(st.FleetDoctrine))
+            // The design leaves every roster and shelf line naming it: a roster would queue it again at
+            // once, and a shelf line would build it for the shop. A roster left with no slots stays.
+            foreach (FleetRoster r in st.Rosters)
             {
-                if (line == null || !Matches(cat, line.PrefabId, family)) continue;
-                result.RemovedDoctrineLines.Add(line.Id);
-                if (!apply) continue;
-                st.RemoveDoctrineLine(line);
-                if (log != null)
-                    log.Add(st.Tag + " DOCTRINE_LINE_REMOVED line=" + line.Id + " prefab=" + line.PrefabId
-                            + " reason=decommission");
+                if (r == null || r.Slots == null) continue;
+                bool named = false;
+                for (int i = r.Slots.Count - 1; i >= 0; i--)
+                {
+                    FleetRosterSlot slot = r.Slots[i];
+                    if (slot == null || !Matches(cat, slot.PrefabId, family)) continue;
+                    named = true;
+                    if (!apply) continue;
+                    r.Slots.RemoveAt(i);
+                    if (log != null)
+                        log.Add(st.Tag + " ROSTER_SLOT_REMOVED roster=" + r.Id + " prefab=" + slot.PrefabId
+                                + " reason=decommission");
+                }
+                if (named) result.RemovedFromRosters.Add(r.Id);
             }
             foreach (ShelfLine line in new List<ShelfLine>(st.Shelf))
             {
@@ -134,7 +143,7 @@ namespace Factions.Core
         /// come home (<see cref="FactionState.DecommissionOnReturn"/>): parked, or queued for repair
         /// because they came back damaged. A mark takes no more than the hulls that were flying when it
         /// was set, so a build of the design that finishes afterwards is not eaten, and it is dropped
-        /// when it is used up, when nothing of the design is left flying, or when a doctrine or shelf
+        /// when it is used up, when nothing of the design is left flying, or when a roster or shelf
         /// line names the design again (the owner has taken it back). Runs on the shipyard pass.
         /// Returns how many it dismantled.</summary>
         public static int SweepReturned(WorldModel world, FactionState st, List<string> log)
@@ -162,7 +171,8 @@ namespace Factions.Core
                 // damaged, since the decommission emptied the yards, whereas parked stock may hold a
                 // build of the design that finished since.
                 DismantleFromYards(world, st, nodes, family, true, ref remaining, result, log);
-                DismantleParked(world, st, nodes, family, false, true, ref remaining, result, log);
+                DismantleParked(world, st, nodes, family, PassFree, true, ref remaining, result, log);
+                DismantleParked(world, st, nodes, family, PassHeld, true, ref remaining, result, log);
                 total += result.Dismantled;
 
                 if (remaining <= 0 || Flying(world, st, family) == 0)
@@ -187,11 +197,14 @@ namespace Factions.Core
             return nodes;
         }
 
-        /// <summary>One pass over parked stock: unreserved hulls, or (<paramref name="shelf"/>) hulls
-        /// taken off the shelf first.</summary>
+        private const int PassFree = 0, PassHeld = 1, PassShelf = 2;
+
+        /// <summary>One pass over parked stock: hulls nobody reserved (<see cref="PassFree"/>), then what a
+        /// roster holds (<see cref="PassHeld"/>), or hulls taken off the shelf first (<see cref="PassShelf"/>).</summary>
         private static void DismantleParked(WorldModel world, FactionState st, List<SpatialNode> nodes, string family,
-            bool shelf, bool apply, ref int remaining, DecommissionResult result, List<string> log)
+            int pass, bool apply, ref int remaining, DecommissionResult result, List<string> log)
         {
+            bool shelf = pass == PassShelf;
             IPrefabCatalogue cat = world.PrefabCatalogue;
             foreach (SpatialNode n in nodes)
             {
@@ -204,9 +217,17 @@ namespace Factions.Core
                     if (!Matches(cat, prefabId, family)) continue;
 
                     int take;
-                    if (!shelf)
+                    if (pass == PassFree)
                     {
                         take = Math.Min(ShipPool.Drawable(n, prefabId), remaining);
+                    }
+                    else if (pass == PassHeld)
+                    {
+                        // What the free pass left off the shelf is what a roster holds here. A dry run
+                        // took nothing, so it counts the free hulls out itself.
+                        int left = ShipPool.Available(n, prefabId) - (apply ? 0 : ShipPool.Drawable(n, prefabId));
+                        take = Math.Min(Math.Max(0, left), remaining);
+                        if (take > 0 && apply) ReleaseHeld(n, prefabId, take);
                     }
                     else
                     {
@@ -310,10 +331,22 @@ namespace Factions.Core
             return ShipyardManager.CountDoctrineHullsInRepair(world, st.Tag, new DoctrineLine { PrefabId = family });
         }
 
+        /// <summary>Lowers <paramref name="node"/>'s roster-held count for <paramref name="prefabId"/> by the
+        /// hulls just dismantled, so draws read the truth before the next hull-registry pass re-derives it.</summary>
+        private static void ReleaseHeld(SpatialNode node, string prefabId, int count)
+        {
+            int held;
+            if (!node.RosterHeld.TryGetValue(prefabId, out held)) return;
+            if (held <= count) node.RosterHeld.Remove(prefabId);
+            else node.RosterHeld[prefabId] = held - count;
+        }
+
         private static bool NamedByALine(FactionState st, IPrefabCatalogue cat, string family)
         {
-            foreach (DoctrineLine line in st.FleetDoctrine)
-                if (line != null && Matches(cat, line.PrefabId, family)) return true;
+            foreach (FleetRoster r in st.Rosters)
+                if (r != null && r.Slots != null)
+                    foreach (FleetRosterSlot slot in r.Slots)
+                        if (slot != null && Matches(cat, slot.PrefabId, family)) return true;
             foreach (ShelfLine line in st.Shelf)
                 if (line != null && Matches(cat, line.PrefabId, family)) return true;
             return false;

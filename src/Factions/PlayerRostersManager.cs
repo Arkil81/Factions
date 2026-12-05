@@ -94,22 +94,12 @@ namespace Factions
             s.Reason = "";
             s.RosterCap = _runtime.Tuning != null ? _runtime.Tuning.PlayerRosterCap : 0;
 
-            var have = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
-            foreach (Hull h in owner.Hulls)
-            {
-                if (h.RosterId == null) continue;
-                Dictionary<string, int> m;
-                if (!have.TryGetValue(h.RosterId, out m)) { m = new Dictionary<string, int>(StringComparer.Ordinal); have[h.RosterId] = m; }
-                int n; m.TryGetValue(h.PrefabId, out n); m[h.PrefabId] = n + 1;
-            }
-
             List<FleetRoster> ranked = FleetPlanner.ByPriority(owner.Rosters);
             s.Rosters = new WireRoster[ranked.Count];
             for (int i = 0; i < ranked.Count; i++)
             {
                 FleetRoster r = ranked[i];
-                Dictionary<string, int> m;
-                have.TryGetValue(r.Id, out m);
+                Dictionary<string, int> m = RosterCommands.HaveByDesign(owner, r);
                 var slots = new WireRosterSlot[r.Slots.Count];
                 for (int j = 0; j < r.Slots.Count; j++)
                 {

@@ -52,7 +52,7 @@ internal sealed class AssetsPage
     /// <summary>The row the GPS button's caption describes; any other selection resets it.</summary>
     private string _gpsCaptionFor;
     /// <summary>Opens the faction's Fleet window. Unlike <see cref="_openNode"/> it acts on no row
-    /// — a faction has one doctrine — so it is enabled purely on the server granting the feature.</summary>
+    /// — a faction has one fleet — so it is enabled purely on the server granting the feature.</summary>
     private readonly MyGuiControlButton _openFleet;
     private readonly MyGuiControlButton _openStore;
     private readonly MyGuiControlButton _openMarket;
@@ -255,13 +255,9 @@ internal sealed class AssetsPage
         };
         page.Controls.Add(openDemand);
 
-        // Beside the station button rather than on a tab of its own: the doctrine is faction-wide,
-        // and a tenth terminal page would rescale the whole vanilla tab-button row again (see
-        // FleetDoctrineScreen). Acts on no row, so it never takes a selection.
-        //
-        // This slot was "Standing orders" until v0.219.0. Mine orders are anchored at a station and
-        // moved to that station's own window; what is left that is genuinely faction-wide is the
-        // fleet doctrine, so the button says so.
+        // Beside the station button rather than on a tab of its own: the fleet is faction-wide, and
+        // a tenth terminal page would rescale the whole vanilla tab-button row again. Acts on no row,
+        // so it never takes a selection.
         // Half-width, sharing its row with Store, for the reason the Market/Campaigns row below is
         // split: a third full-width row at 0.378 lands below the page's clickable area and draws as
         // a button nothing can press. The two belong side by side anyway — one says what the fleet
@@ -271,8 +267,8 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Your fleet doctrine: the ship designs your faction builds and keeps, what is "
-                     + "waiting on ships, and what you already own.",
+            toolTip: "Your fleet: the rosters that say which ship designs your faction builds and keeps, "
+                     + "what is waiting on ships, and what you already own.",
             text: new StringBuilder("Fleet"),
             textScale: 0.7f)
         {
@@ -347,7 +343,7 @@ internal sealed class AssetsPage
         instance._gps = gps;
         showOnMap.ButtonClicked += _ => instance.ShowSelectedOnMap();
         gps.ButtonClicked += _ => instance.AddSelectedGps();
-        openFleet.ButtonClicked += _ => Fleet.FleetDoctrineScreen.Open();
+        openFleet.ButtonClicked += _ => Fleet.RostersScreen.Open();
         openStore.ButtonClicked += _ => Store.ShelfScreen.Open();
         openMarket.ButtonClicked += _ => Market.MarketScreen.Open();
         openCampaigns.ButtonClicked += _ => Campaigns.CampaignsScreen.Open();
@@ -602,12 +598,13 @@ internal sealed class AssetsPage
                 _gpsCaptionFor = null;
             }
         }
-        // Deliberately not gated on a selection: the doctrine belongs to the faction, not to
+        // Deliberately not gated on a selection: the fleet belongs to the faction, not to
         // whichever row happens to be highlighted.
         // The four faction windows also need a faction the server tracks: for anyone else each
         // opened onto its own "unavailable" line (FAC-575, audit KM-18). The market does not.
         string noFaction = Viewer.FactionBlocked;
-        DisabledReason.Apply(_openFleet, Fleet.FleetDoctrineComponent.Available && noFaction == null,
+        DisabledReason.Apply(_openFleet,
+            (Fleet.RostersComponent.Available || Fleet.FleetDoctrineComponent.Available) && noFaction == null,
             noFaction ?? StatusText.NotOffered(linked, "the fleet window"));
         // Same reasoning: the shelf belongs to the faction, not to the highlighted row.
         DisabledReason.Apply(_openStore, Store.ShelfComponent.Available && noFaction == null,

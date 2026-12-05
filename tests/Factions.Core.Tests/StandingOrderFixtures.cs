@@ -27,24 +27,39 @@ namespace Factions.Core.Tests
             return order;
         }
 
-        /// <summary>One doctrine line on <paramref name="st"/>, minted through the faction's own
-        /// counter so the ids a test reads back are the ids the manager would have written.</summary>
-        internal static DoctrineLine AddDoctrineLine(FactionState st, string prefabId, int targetCount,
-            string scopeNodeId = null, int maxConcurrent = 1, int priority = 0, bool paused = false)
+        /// <summary>A Keep roster on <paramref name="st"/> naming <paramref name="count"/> of
+        /// <paramref name="prefabId"/>, with the plan refreshed, so the shipyard evaluator builds toward it.
+        /// Returns the planned line for the hull, or null when <paramref name="paused"/> (0 squadrons plans
+        /// nothing). A player's planned lines merge per hull across rosters.</summary>
+        internal static DoctrineLine AddKeep(FactionState st, string prefabId, int count,
+            int maxConcurrent = 1, int priority = 0, bool paused = false)
         {
-            var line = new DoctrineLine
-            {
-                Id = st.MintDoctrineLineId(),
-                PrefabId = prefabId,
-                TargetCount = targetCount,
-                MaxConcurrent = maxConcurrent,
-                ScopeNodeId = scopeNodeId,
-                Priority = priority,
-                Paused = paused,
-            };
-            st.FleetDoctrine.Add(line);
-            return line;
+            if (!st.IsPlayerFaction)
+                throw new ArgumentException("Rosters plan lines for a player faction only; an NPC plans from tuning.");
+            FleetRoster roster = AddRoster(st, RosterDuty.Keep, prefabId, count, paused ? 0 : 1, priority);
+            roster.Slots[0].Concurrent = maxConcurrent;
+            FleetPlanner.Refresh(st, null, null);
+            foreach (DoctrineLine line in st.PlannedDoctrine)
+                if (string.Equals(line.PrefabId, prefabId, StringComparison.Ordinal)) return line;
+            return null;
         }
 
+        /// <summary>A roster of <paramref name="duty"/> with one slot of <paramref name="count"/> ×
+        /// <paramref name="prefabId"/>, ids R-001, R-002... in order of addition, and the plan refreshed.</summary>
+        internal static FleetRoster AddRoster(FactionState st, string duty, string prefabId, int count,
+            int squadrons = 1, int priority = 0)
+        {
+            var roster = new FleetRoster
+            {
+                Id = "R-" + (st.Rosters.Count + 1).ToString("000"),
+                Duty = duty,
+                Squadrons = squadrons,
+                Priority = priority,
+            };
+            roster.Slots.Add(new FleetRosterSlot { PrefabId = prefabId, Count = count });
+            st.Rosters.Add(roster);
+            FleetPlanner.Refresh(st, null, null);
+            return roster;
+        }
     }
 }

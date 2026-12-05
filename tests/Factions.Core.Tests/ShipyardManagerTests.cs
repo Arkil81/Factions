@@ -3178,8 +3178,8 @@ namespace Factions.Core.Tests
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             AddShipyard(world, "N1");
             AddShipyard(world, "N2", new Vec3(100, 0, 0));
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 10, maxConcurrent: 1);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 10, maxConcurrent: 1);
 
             List<string> log = TickShipyard(world, st);
 
@@ -3196,8 +3196,8 @@ namespace Factions.Core.Tests
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             AddShipyard(world, "N1");
             AddShipyard(world, "N2", new Vec3(100, 0, 0));
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 10, maxConcurrent: 3);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 10, maxConcurrent: 3);
 
             TickShipyard(world, st);
 
@@ -3228,7 +3228,7 @@ namespace Factions.Core.Tests
                 yard.BuildQueue.Add(existing);
             }
             var st = MakePlayerState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Gunboat", targetCount: 10, maxConcurrent: 2);
+            StandingOrderFixtures.AddKeep(st, "Gunboat", 10, maxConcurrent: 2);
 
             List<string> log = TickShipyard(world, st);
 
@@ -3260,8 +3260,8 @@ namespace Factions.Core.Tests
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill"] = 2;
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             TickShipyard(world, st);
 
@@ -3275,8 +3275,8 @@ namespace Factions.Core.Tests
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill"] = 2;
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             TickShipyard(world, st);
             Assert.Equal(0, CountEntriesFor(world, "Ridill"));
@@ -3304,8 +3304,8 @@ namespace Factions.Core.Tests
             var inProgress = new BuildQueueEntry { Id = "Mine:001", Role = "Mine", PrefabId = "Ridill" };
             inProgress.Bom["Comp:Steel"] = 40;
             a.BuildQueue.Add(inProgress);
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2, maxConcurrent: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2, maxConcurrent: 2);
 
             TickShipyard(world, st);
 
@@ -3330,8 +3330,8 @@ namespace Factions.Core.Tests
             // rather than the thing this test is about.
             occupied.Priority = ShipyardManager.RolePriority("Mine", world.Tuning);
             a.BuildQueue.Add(occupied);
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 5);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 5);
 
             TickShipyard(world, st);
 
@@ -3366,8 +3366,8 @@ namespace Factions.Core.Tests
             };
             shelf.Bom["Comp:Steel"] = 100;
             yard.BuildQueue.Add(shelf);
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             TickShipyard(world, st);
 
@@ -3379,23 +3379,6 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void Doctrine_ScopedToNode_CountsAndBuildsOnlyThere()
-        {
-            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
-            var world = MakeBuildGoalWorld(out recipes, out prefabs);
-            SpatialNode a = AddShipyard(world, "N1");
-            SpatialNode b = AddShipyard(world, "N2", new Vec3(100, 0, 0));
-            b.ShipStock["Ridill"] = 5; // out of scope: must not satisfy a line scoped to N1
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1, scopeNodeId: "N1");
-
-            TickShipyard(world, st);
-
-            Assert.Equal("Ridill", Assert.Single(a.BuildQueue).PrefabId);
-            Assert.Empty(b.BuildQueue);
-        }
-
-        [Fact]
         public void Doctrine_ListedForSale_IsNeverCountedAsOwned()
         {
             FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
@@ -3403,8 +3386,8 @@ namespace Factions.Core.Tests
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill"] = 2;
             yard.ListedForSale["Ridill"] = 2; // the whole shelf is spoken for by the store -- never "ours"
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 1);
 
             TickShipyard(world, st);
 
@@ -3412,14 +3395,13 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void Doctrine_PausedLine_IsNotEvaluated()
+        public void Doctrine_PausedRoster_PlansNothing_AndBuildsNothing()
         {
             FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             AddShipyard(world, "N1");
-            var st = MakeState();
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 5);
-            line.Paused = true;
+            var st = MakePlayerState();
+            Assert.Null(StandingOrderFixtures.AddKeep(st, "Ridill", 5, paused: true));
 
             TickShipyard(world, st);
 
@@ -3435,9 +3417,9 @@ namespace Factions.Core.Tests
             prefabs.DrillYieldScoreByPrefab["Wanted"] = 1.0;
             prefabs.CargoLitersByPrefab["Wanted"] = 1000;
             AddShipyard(world, "N1");
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 5, priority: 0);
-            StandingOrderFixtures.AddDoctrineLine(st, "Wanted", targetCount: 5, priority: 9);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 5, priority: 0);
+            StandingOrderFixtures.AddKeep(st, "Wanted", 5, priority: 9);
 
             TickShipyard(world, st);
 
@@ -3460,8 +3442,8 @@ namespace Factions.Core.Tests
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill"] = 3;
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 3);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 3);
 
             List<string> first = TickShipyard(world, st);
             List<string> second = TickShipyard(world, st);
@@ -3519,8 +3501,8 @@ namespace Factions.Core.Tests
             FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             // Two owned, both parked: satisfied.
             yard.ShipStock["Ridill"] = 2;
@@ -3537,27 +3519,6 @@ namespace Factions.Core.Tests
             Assert.Equal(0, CountEntriesFor(world, "Ridill"));
             Assert.Contains(log, l => l.Contains("DOCTRINE_BUILD ") && l.Contains(" have=2")
                                       && l.Contains(" flying=2") && l.Contains("placed=0"));
-        }
-
-        [Fact]
-        public void Doctrine_InFlightHulls_AreScopedByWhereTheHullComesHomeTo()
-        {
-            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
-            var world = MakeBuildGoalWorld(out recipes, out prefabs);
-            AddShipyard(world, "N1");
-            AddShipyard(world, "N2", new Vec3(100, 0, 0));
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1, scopeNodeId: "N1");
-
-            // The hull is flying home to N2, which the line's scope does not cover. Scoping counting
-            // and placement the same way is the whole contract: a line confined to N1 must not be
-            // satisfied by stock that will land somewhere else.
-            AddFlight(st, world, "Ridill", 1, "N2");
-
-            TickShipyard(world, st);
-
-            Assert.Equal("Ridill", Assert.Single(world.Graph.Nodes["N1"].BuildQueue).PrefabId);
-            Assert.Empty(world.Graph.Nodes["N2"].BuildQueue);
         }
 
         private static DamagedHull QueueRepair(SpatialNode node, string prefabId, bool partsIn, DateTime now)
@@ -3584,7 +3545,7 @@ namespace Factions.Core.Tests
             recipes.BomByPrefab["Ridill"] = new Dictionary<string, long> { { "SteelPlate", 100 }, { "Gun", 10 } };
             recipes.BomByPrefab["Ridill@2"] = new Dictionary<string, long> { { "SteelPlate", 100 }, { "Thruster", 30 } };
             yard = AddShipyard(world, "N1");
-            st = MakeState();
+            st = MakePlayerState();
             return world;
         }
 
@@ -3713,9 +3674,9 @@ namespace Factions.Core.Tests
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill@2"] = 1;
             QueueRepair(yard, "Ridill@2", partsIn: false, now: world.UtcNow);
-            var st = MakeState();
+            var st = MakePlayerState();
             AddFlight(st, world, "Ridill@2", 1, "N1");
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 3);
+            DoctrineLine line = StandingOrderFixtures.AddKeep(st, "Ridill", 3);
 
             TickShipyard(world, st);
 
@@ -3736,8 +3697,8 @@ namespace Factions.Core.Tests
             prefabs.CargoLitersByPrefab["Ridill@2"] = 1000;
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill"] = 1;
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             TickShipyard(world, st);
 
@@ -3757,8 +3718,8 @@ namespace Factions.Core.Tests
             QueueRepair(yard, "Ridill", partsIn: false, now: world.UtcNow);
             QueueRepair(yard, "Ridill", partsIn: true, now: world.UtcNow);
             QueueRepair(yard, "Other", partsIn: false, now: world.UtcNow);   // not this line's hull
-            var st = MakeState();
-            DoctrineLine line = StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 3);
+            var st = MakePlayerState();
+            DoctrineLine line = StandingOrderFixtures.AddKeep(st, "Ridill", 3);
 
             List<string> log = TickShipyard(world, st);
 
@@ -3780,30 +3741,14 @@ namespace Factions.Core.Tests
             SpatialNode yard = AddShipyard(world, "N1");
             yard.ShipStock["Ridill"] = 1;
             QueueRepair(yard, "Ridill", partsIn: false, now: world.UtcNow);
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 3);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 3);
 
             List<string> log = TickShipyard(world, st);
 
             Assert.Equal(1, CountEntriesFor(world, "Ridill"));
             Assert.Contains(log, l => l.Contains("DOCTRINE_BUILD ") && l.Contains(" have=2")
                                       && l.Contains(" repair=1") && l.Contains("placed=1"));
-        }
-
-        [Fact]
-        public void Doctrine_HullsInRepair_AreScopedByTheNodeTheyAreQueuedAt()
-        {
-            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
-            var world = MakeBuildGoalWorld(out recipes, out prefabs);
-            AddShipyard(world, "N1");
-            SpatialNode other = AddShipyard(world, "N2", new Vec3(100, 0, 0));
-            QueueRepair(other, "Ridill", partsIn: true, now: world.UtcNow);
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1, scopeNodeId: "N1");
-
-            TickShipyard(world, st);
-
-            Assert.Equal("Ridill", Assert.Single(world.Graph.Nodes["N1"].BuildQueue).PrefabId);
         }
 
         [Fact]
@@ -3814,7 +3759,7 @@ namespace Factions.Core.Tests
             AddTradeHull(recipes, prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
             var st = MakePlayerState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Hauler", targetCount: 2);
+            StandingOrderFixtures.AddKeep(st, "Hauler", 2);
 
             // Both hulls in the air: the fleet is at its target and there is nothing parked here, so
             // the demand below is genuinely unsatisfiable from local stock and reaches the gate.
@@ -3829,7 +3774,7 @@ namespace Factions.Core.Tests
             Assert.Empty(yard.BuildQueue);
             Assert.Contains(log, l => l.Contains("DOCTRINE_PRESSURE") && l.Contains("role=Trade")
                                       && l.Contains("node=N1") && l.Contains("demands=1")
-                                      && l.Contains("line=FD-001") && l.Contains("have=2/2"));
+                                      && l.Contains("line=PL-Hauler") && l.Contains("have=2/2"));
             // Not consumed: the demand is the standing evidence that work is waiting, and only its
             // own TTL retires it.
             Assert.NotEmpty(world.Demand.SnapshotShipDemands(st.Tag));
@@ -3847,7 +3792,7 @@ namespace Factions.Core.Tests
             // is not built" is the design; this line is what keeps the omission visible rather than
             // silent. (A miner would not do: its hold makes it fit Trade as well.)
             AddCombatHull(recipes, prefabs, "Gunboat");
-            StandingOrderFixtures.AddDoctrineLine(st, "Gunboat", targetCount: 1);
+            StandingOrderFixtures.AddKeep(st, "Gunboat", 1);
             world.Demand.Post(DemandEntry.ForShip(st.Tag, "Trade", yard.Id,
                 world.UtcNow.AddHours(6), minCargoLiters: 1, postedUtc: world.UtcNow));
 
@@ -3867,7 +3812,7 @@ namespace Factions.Core.Tests
             SpatialNode yard = AddShipyard(world, "N1");
             var st = MakePlayerState();
             AddCombatHull(recipes, prefabs, "Gunboat");
-            StandingOrderFixtures.AddDoctrineLine(st, "Gunboat", targetCount: 1);
+            StandingOrderFixtures.AddKeep(st, "Gunboat", 1);
             world.Demand.Post(DemandEntry.ForShip(st.Tag, "Trade", yard.Id,
                 world.UtcNow.AddHours(6), minCargoLiters: 1, postedUtc: world.UtcNow));
 
@@ -3888,15 +3833,15 @@ namespace Factions.Core.Tests
             world.Planets = new ConstantGravityCatalogue(g: 1.0, inAtmosphereEverywhere: true);
             prefabs.SetIonDown("Ridill", dryMassKg: 1000, forceN: 5000);
             SpatialNode yard = AddShipyard(world, "N1");
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             List<string> log = TickShipyard(world, st);
 
             // The player chose the hull, so the cargo and Dps floors are advisory -- but a hull that
             // cannot leave the yard it is built at is a stranded grid and a wasted BOM.
             Assert.Empty(yard.BuildQueue);
-            Assert.Contains(log, l => l.Contains("DOCTRINE_LINE_BLOCKED") && l.Contains("line=FD-001")
+            Assert.Contains(log, l => l.Contains("DOCTRINE_LINE_BLOCKED") && l.Contains("line=PL-Ridill")
                                       && l.Contains("reason=route"));
             Assert.Contains(log, l => l.Contains("DOCTRINE_BUILD ") && l.Contains("placeable=0"));
 
@@ -3913,8 +3858,8 @@ namespace Factions.Core.Tests
             var occupied = new BuildQueueEntry { Id = "Mine:001", Role = "Mine", PrefabId = "Other" };
             occupied.Bom["Comp:Steel"] = 100;
             yard.BuildQueue.Add(occupied);
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
 
             List<string> log = TickShipyard(world, st);
 
@@ -3942,7 +3887,7 @@ namespace Factions.Core.Tests
             npcYard.Capabilities[NodeCapabilityKind.Shipyard] = 1;
 
             var player = MakePlayerState();
-            StandingOrderFixtures.AddDoctrineLine(player, "Hauler", targetCount: 1);
+            StandingOrderFixtures.AddKeep(player, "Hauler", 1);
             var npc = new FactionState { Tag = "NPC" };
 
             var log = new List<string>();
@@ -3970,7 +3915,7 @@ namespace Factions.Core.Tests
             // The doctrine names a Mine line only, so any Trade-role entry that appears came from the
             // demand -- which is exactly what must not happen.
             var player = MakePlayerState();
-            StandingOrderFixtures.AddDoctrineLine(player, "Ridill", targetCount: 1);
+            StandingOrderFixtures.AddKeep(player, "Ridill", 1);
             var npc = new FactionState { Tag = "NPC" };
 
             foreach (FactionState st in new[] { player, npc })
@@ -3997,7 +3942,7 @@ namespace Factions.Core.Tests
             AddTradeHull(recipes, prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
             var st = MakePlayerState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1);
+            StandingOrderFixtures.AddKeep(st, "Ridill", 1);
 
             // A shelf build is a different purpose with a different buyer (StoreStockManager), and
             // the doctrine says nothing about what the shop stocks. A gate that caught this too
@@ -4421,8 +4366,8 @@ namespace Factions.Core.Tests
             FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
-            var st = MakeState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 1);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 1);
 
             List<string> log = TickShipyard(world, st);
 
@@ -4575,21 +4520,18 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void Doctrine_ALineForABannedDesign_PlacesNothing_AndTheReportSaysBanned()
+        public void Doctrine_ALineForABannedDesign_PlacesNothing()
         {
             FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
             var world = MakeBuildGoalWorld(out recipes, out prefabs);
             SpatialNode yard = AddShipyard(world, "N1");
             var st = MakePlayerState();
-            StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 2);
+            StandingOrderFixtures.AddKeep(st, "Ridill", 2);
             world.PrefabBanned = id => id == "Ridill";
 
             TickShipyard(world, st);
 
             Assert.Empty(yard.BuildQueue);
-            DoctrineLineReport line = Assert.Single(FleetDoctrineReport.Build(world, st).Lines);
-            Assert.True(line.Banned);
-            Assert.False(line.OverCeiling);
         }
 
         [Fact]

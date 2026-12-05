@@ -3713,21 +3713,25 @@ namespace Factions.Core
             return found;
         }
 
-        /// <summary>The prefabs of a player faction's active doctrine lines whose hull is suitable for
-        /// Mine (<see cref="ShipPool.IsMineSuitable"/>), or null when there are none (every NPC, and
-        /// every player without such a line). A line names a hull, not a role. Paused lines do not
-        /// count: a paused line has stopped speaking for the fleet. Held as design families, so
-        /// every version of a line's hull is its hull.</summary>
+        /// <summary>The designs a player faction's mining rosters name (Keep or Mine,
+        /// <see cref="RosterDuty.Answers"/>) whose hull is suitable for Mine
+        /// (<see cref="ShipPool.IsMineSuitable"/>), or null when there are none (every NPC, and every
+        /// player without one). A trip prefers these hulls. Held as design families, so every version
+        /// of a design counts.</summary>
         private static HashSet<string> MineDoctrinePrefabs(FactionState st, IPrefabCatalogue cat)
         {
             if (!FactionLifecycle.DoctrineActive(st)) return null;
             HashSet<string> result = null;
-            foreach (DoctrineLine line in st.FleetDoctrine)
+            foreach (FleetRoster r in st.Rosters)
             {
-                if (line == null || line.Paused || string.IsNullOrEmpty(line.PrefabId)) continue;
-                if (!ShipPool.IsMineSuitable(cat, line.PrefabId)) continue;
-                (result ?? (result = new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
-                    .Add(PrefabVersions.FamilyOf(cat, line.PrefabId));
+                if (r == null || r.Squadrons <= 0 || r.Slots == null || !RosterDuty.Answers(r.Duty, "Mine")) continue;
+                foreach (FleetRosterSlot slot in r.Slots)
+                {
+                    if (slot == null || slot.Count <= 0 || string.IsNullOrEmpty(slot.PrefabId)) continue;
+                    if (!ShipPool.IsMineSuitable(cat, slot.PrefabId)) continue;
+                    (result ?? (result = new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
+                        .Add(PrefabVersions.FamilyOf(cat, slot.PrefabId));
+                }
             }
             return result;
         }

@@ -2072,11 +2072,9 @@ namespace Factions.Core
     /// NAME (<see cref="Persistence.StandingOrderDoc.Kind"/>), never by ordinal, so reordering this
     /// enum cannot silently reinterpret an existing brain file.
     ///
-    /// <para><b>Build is retired.</b> "Keep N of this hull" is now a <see cref="DoctrineLine"/> on
-    /// <see cref="FactionState.FleetDoctrine"/>: a goal that only ever ADDED to whatever the managers
-    /// built anyway could not express "these hulls and no others". A brain file still carrying
-    /// <c>Kind: "Build"</c> is migrated to a doctrine line on load
-    /// (<see cref="Persistence.FactionStore.ApplyBrainDoc"/>) and never written back.</para>
+    /// <para><b>Build is retired.</b> "Keep N of this hull" is a roster (<see cref="FactionState.Rosters"/>).
+    /// A brain file still carrying <c>Kind: "Build"</c> drops the order on load
+    /// (<see cref="Persistence.FactionStore.ApplyBrainDoc"/>) and never writes it back.</para>
     ///
     /// <para><b>Stock</b> keeps <see cref="StandingOrder.TargetQuantity"/> of one item at one node,
     /// or at every founded station (<see cref="StandingOrder.AllStations"/>): see
@@ -2165,10 +2163,10 @@ namespace Factions.Core
         public bool NaturalMixWhereUnwanted;
     }
 
-    /// <summary>One line of a faction's fleet doctrine: "own <see cref="TargetCount"/> of
+    /// <summary>One hull line the shipyard evaluator builds toward: "own <see cref="TargetCount"/> of
     /// <see cref="PrefabId"/>, <see cref="MaxConcurrent"/> building at a time, here or anywhere".
-    /// Ranked; see <see cref="FactionState.FleetDoctrine"/> for what the list as a whole does and
-    /// <see cref="ShipyardManager.ServiceDoctrine"/> for the evaluator.
+    /// Written by <see cref="FleetPlanner"/> from rosters into <see cref="FactionState.PlannedDoctrine"/>;
+    /// see <see cref="ShipyardManager.ServiceDoctrine"/> for the evaluator.
     ///
     /// <para>The line names ONE hull. Selection heuristics (<c>ShipyardManager.SelectPrefabBom</c>)
     /// are never consulted for a doctrine-active faction -- that is the whole point: the cargo and
@@ -2217,9 +2215,7 @@ namespace Factions.Core
 
     public sealed class DoctrineLine
     {
-        /// <summary>Stable per-faction id ("FD-001"), minted from
-        /// <see cref="FactionState.DoctrineSeq"/> and never reused -- removing one line must not
-        /// renumber the ids a player already has written down for the others.</summary>
+        /// <summary>"PL-" and the hull: one planned line per hull (<see cref="FleetPlanner.Plan"/>).</summary>
         public string Id;
         /// <summary>Prefab SubtypeId this line owns -- the same key <see cref="SpatialNode.ShipStock"/>
         /// counts by, which is what makes the line countable against the model rather than against an
@@ -2683,9 +2679,8 @@ namespace Factions.Core
         /// posts the gap as demand and the node keeps the target back from hauls and sales
         /// (<see cref="StockOrders"/>). Rank does not apply to them.</para>
         ///
-        /// <para><b>Build goals are no longer here.</b> "Keep N of this hull" moved to
-        /// <see cref="FleetDoctrine"/>, which is a pool and a ceiling rather than an additive goal.
-        /// A brain file carrying the old kind is migrated on load and never written back.</para>
+        /// <para><b>Build goals are no longer here.</b> "Keep N of this hull" is a roster. A brain file
+        /// carrying the old kind drops it on load and never writes it back.</para>
         ///
         /// <para>Bounded by <see cref="FactionTuning.StandingOrderCap"/> and persisted in
         /// <c>BrainDoc.StandingOrders</c>, omitted when empty. Only ever populated for a faction with
@@ -2697,35 +2692,6 @@ namespace Factions.Core
         /// cursor survives between passes.</summary>
         public readonly Dictionary<string, StandingOrder> RosterMineOrders = new Dictionary<string, StandingOrder>(StringComparer.Ordinal);
 
-        /// <summary>This faction's fleet doctrine: the ranked list of <see cref="DoctrineLine"/>s
-        /// saying what the fleet is made of. Empty is the default and means "behave exactly as
-        /// before" -- see <see cref="FactionLifecycle.DoctrineActive"/>, the one predicate everything
-        /// downstream reads.
-        ///
-        /// <para><b>While a doctrine exists it is the only thing that puts a build on a yard.</b>
-        /// <see cref="ShipyardManager.PostProactiveShipDemands"/> posts nothing, and a
-        /// <c>Ship:{role}</c> demand from anywhere else never creates a build -- it stays in the
-        /// register as PRESSURE (work waiting on hulls) until its TTL retires it. So a line at its
-        /// target with a blocked haul stays at its target: growing the fleet is the player's call,
-        /// not a dispatcher's.</para>
-        ///
-        /// <para>Deliberately species-blind: the evaluator reads this list and does not care who
-        /// wrote it, so an NPC's doctrine can later be authored from its personality without moving
-        /// the evaluator. Only the two "autonomy off" gates ask
-        /// <see cref="FactionState.IsPlayerFaction"/>.</para>
-        ///
-        /// <para>Bounded by <see cref="FactionTuning.FleetDoctrineCap"/> and persisted in
-        /// <c>BrainDoc.FleetDoctrine</c>, omitted when empty.</para></summary>
-        public readonly List<DoctrineLine> FleetDoctrine = new List<DoctrineLine>();
-
-        /// <summary>Monotonic counter behind <see cref="DoctrineLine.Id"/>. Persisted alongside the
-        /// list so ids stay unique across a restart, and never decremented on removal.</summary>
-        public int DoctrineSeq;
-
-        /// <summary>Bumped on every player change to <see cref="FleetDoctrine"/>. Derived, never
-        /// persisted -- the same revision-driven send <see cref="StandingOrdersRevision"/> serves.</summary>
-        public int FleetDoctrineRevision;
-
         /// <summary>Log-on-change dedup for <c>DOCTRINE_PRESSURE</c>, keyed <c>role|nodeId</c>.
         /// Manager-owned and never persisted: unlike a doctrine line, a (role, node) pair with
         /// waiting work is not an object that outlives the tick, so the signature has nowhere else to
@@ -2733,12 +2699,12 @@ namespace Factions.Core
         public readonly Dictionary<string, string> DoctrinePressureLogSignatures =
             new Dictionary<string, string>(StringComparer.Ordinal);
 
-        /// <summary>The hull lines <see cref="FleetPlanner"/> wrote for this NPC from its personality's
-        /// rosters, in plan order. The evaluator services them after <see cref="FleetDoctrine"/>.
-        /// Rebuilt from tuning at the head of every shipyard pass and never persisted: the rosters are
-        /// the durable state, and the lines are derived from them. The line objects survive between
-        /// passes, keyed by hull, so <see cref="DoctrineLine.LastLogSignature"/> keeps its log-on-change
-        /// dedup. Empty for a player faction and for an NPC whose personality has no roster.</summary>
+        /// <summary>The hull lines <see cref="FleetPlanner"/> wrote from this faction's rosters (a player's
+        /// own, an NPC's personality's), in plan order: what the shipyard evaluator builds toward.
+        /// Rebuilt at the head of every shipyard pass and never persisted: the rosters are the durable
+        /// state, and the lines are derived from them. The line objects survive between passes, keyed by
+        /// hull, so <see cref="DoctrineLine.LastLogSignature"/> keeps its log-on-change dedup. Empty for a
+        /// faction with no roster.</summary>
         public readonly List<DoctrineLine> PlannedDoctrine = new List<DoctrineLine>();
 
         /// <summary>Last <c>FLEET_PLAN</c> summary logged. Log-on-change dedup only, not persisted.</summary>
@@ -2760,59 +2726,6 @@ namespace Factions.Core
         /// <see cref="FactionTuning.NestResponseCap"/>.</summary>
         public readonly List<NestResponseRecord> NestResponses = new List<NestResponseRecord>();
 
-        /// <summary>Adds <paramref name="line"/> and marks the doctrine changed.</summary>
-        public void AddDoctrineLine(DoctrineLine line)
-        {
-            if (line == null) return;
-            FleetDoctrine.Add(line);
-            FleetDoctrineRevision++;
-        }
-
-        /// <summary>Removes <paramref name="line"/>, marking the doctrine changed if it was there.</summary>
-        public bool RemoveDoctrineLine(DoctrineLine line)
-        {
-            if (line == null || !FleetDoctrine.Remove(line)) return false;
-            FleetDoctrineRevision++;
-            return true;
-        }
-
-        /// <summary>Re-ranks <paramref name="line"/> and marks the doctrine changed. A rank set to
-        /// what it already was still counts: the player asked for it.</summary>
-        public void SetDoctrineLinePriority(DoctrineLine line, int rank)
-        {
-            if (line == null) return;
-            line.Priority = rank;
-            FleetDoctrineRevision++;
-        }
-
-        /// <summary>Pauses or resumes <paramref name="line"/> and marks the doctrine changed.</summary>
-        public void SetDoctrineLinePaused(DoctrineLine line, bool paused)
-        {
-            if (line == null) return;
-            line.Paused = paused;
-            FleetDoctrineRevision++;
-        }
-
-        /// <summary>Sets how many hulls <paramref name="line"/> wants owned and marks the doctrine
-        /// changed. The target is a ceiling as well as a floor, so lowering it does not scrap
-        /// anything -- it stops replacing losses.</summary>
-        public void SetDoctrineLineTarget(DoctrineLine line, int targetCount)
-        {
-            if (line == null) return;
-            line.TargetCount = targetCount;
-            FleetDoctrineRevision++;
-        }
-
-        /// <summary>Sets how many builds of <paramref name="line"/>'s hull may be in progress at
-        /// once and marks the doctrine changed. A line places at most one build per yard per pass, so
-        /// a concurrency above 1 is reached across passes rather than in one.</summary>
-        public void SetDoctrineLineConcurrency(DoctrineLine line, int maxConcurrent)
-        {
-            if (line == null) return;
-            line.MaxConcurrent = maxConcurrent;
-            FleetDoctrineRevision++;
-        }
-
         /// <summary>What this player faction keeps on sale: "N of this hull", faction-wide. Empty is
         /// the default and means unchanged -- <see cref="StoreStockManager"/> chooses hulls by class
         /// balance and fills to the <see cref="FactionTuning.StoreShipSlotsSmallGrid"/> /
@@ -2821,9 +2734,9 @@ namespace Factions.Core
         /// faction.
         ///
         /// <para>Emptiness cannot express "sell nothing", which is why
-        /// <see cref="StoreShelfOptOut"/> exists beside it rather than being encoded here. Same
-        /// reasoning as <see cref="FleetDoctrine"/>: a player removing their last line gets the old
-        /// behaviour back, not a shop that silently stops restocking.</para>
+        /// <see cref="StoreShelfOptOut"/> exists beside it rather than being encoded here: a player
+        /// removing their last line gets the old behaviour back, not a shop that silently stops
+        /// restocking.</para>
         ///
         /// <para>Bounded by <see cref="FactionTuning.PlayerShelfCap"/> and persisted in
         /// <c>BrainDoc.Shelf</c>, omitted when empty.</para></summary>
@@ -2979,42 +2892,6 @@ namespace Factions.Core
             for (int i = 0; i < Shelf.Count; i++)
                 if (string.Equals(Shelf[i].PrefabId, prefabId, StringComparison.OrdinalIgnoreCase))
                     return Shelf[i];
-            return null;
-        }
-
-        /// <summary>Mints the next never-reused <see cref="DoctrineLine.Id"/> for this faction.</summary>
-        public string MintDoctrineLineId()
-        {
-            DoctrineSeq++;
-            return "FD-" + DoctrineSeq.ToString("D3");
-        }
-
-        /// <summary>This faction's doctrine in evaluation order: highest
-        /// <see cref="DoctrineLine.Priority"/> first, id as the tie-break. A total order with no
-        /// dependence on list insertion order, so the sim and the host place the same build given the
-        /// same world -- the id rather than the creation time, since two lines added in one command
-        /// batch can share a timestamp and the id cannot.</summary>
-        public List<DoctrineLine> DoctrineByRank()
-        {
-            var result = new List<DoctrineLine>(FleetDoctrine);
-            result.Sort(CompareDoctrineLines);
-            return result;
-        }
-
-        private static int CompareDoctrineLines(DoctrineLine a, DoctrineLine b)
-        {
-            int byRank = b.Priority.CompareTo(a.Priority);
-            if (byRank != 0) return byRank;
-            return string.CompareOrdinal(a.Id, b.Id);
-        }
-
-        /// <summary>The doctrine line with <paramref name="id"/> (case-insensitive, since a player
-        /// types it), or null.</summary>
-        public DoctrineLine FindDoctrineLine(string id)
-        {
-            if (string.IsNullOrEmpty(id)) return null;
-            foreach (DoctrineLine line in FleetDoctrine)
-                if (string.Equals(line.Id, id, StringComparison.OrdinalIgnoreCase)) return line;
             return null;
         }
 
@@ -3618,8 +3495,7 @@ namespace Factions.Core
         public double PlayerAttackSenseRadiusKm = 15.0;   // SE's view distance; a NEW field, so no TuneVersion bump
 
         public int PlayerRosterCap = 512;  // per-faction FactionState.Rosters list size -- a bound on a player-authored persisted collection sized for tens of squadrons per player (operator 2026-12-04: no clamp on squadrons); Squadrons itself is uncapped (a NEW field, so no TuneVersion bump)
-        public int FleetDoctrineCap = 32;  // per-faction FactionState.FleetDoctrine list size -- same reasoning as StandingOrderCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
-        public int PlayerShelfCap = 32;  // per-faction FactionState.Shelf list size -- same reasoning as FleetDoctrineCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
+        public int PlayerShelfCap = 32;  // per-faction FactionState.Shelf list size -- same reasoning as PlayerRosterCap: a bound on a player-authored persisted collection, not a balance knob (inline default: missing JSON key must not zero it; a NEW field, so no TuneVersion bump)
         public int FeatureRockGeneratorVersion = 4; // SE asteroid generator VERSION passed to CreateAsteroidShape's 4th argument -- NOT an index. Pinned rather than read from MySession.Static.Settings.VoxelGeneratorVersion so a world-settings change cannot reshape rock that is regenerated later, and so a client rebuilding the same rock uses the same number. Must be > 2: MyCompositeShapes' constructor returns early below that, skipping the material lists entirely (inline default: missing JSON key must not zero it -- 0 selects a legacy generator with no material control; purely additive vs the current TuneVersion, so no bump needed)
         public int MaxFeatureRockSpawnsPerTick = 8; // per-tick cap on newly spawned feature-rock OBJECTS (not cells) in the lazy view ring; the time-critical sync ring gets 4x this. Counted per object because at belt densities one cell is several synchronous AddVoxelMap calls, and an unbounded burst is the documented voxel-stall cause (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         public double FeatureRockCellSizeKm = 5.0; // side of the cubic cell the rock grid spawns and despawns in units of. Sized against the world's ViewDistance (15 km): a 15 km ball spans ~113 of these, so the per-frame walk stays small while a cell is still coarse enough that one holds several objects at typical density (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)

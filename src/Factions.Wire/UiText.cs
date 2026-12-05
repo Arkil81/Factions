@@ -353,10 +353,18 @@ namespace Factions.Wire
         /// the whole instruction, because an older client reaches it through a dialog that no longer
         /// leads anywhere.</summary>
         public const string MineOrdersRetired =
-            "Mining is set up with a Mine roster now. In the Fleet window press Rosters..., then New roster...: "
+            "Mining is set up with a Mine roster now. In the Fleet window press New roster...: "
             + "pick a drill design and the task \"Mine from here\" at a station. By chat: "
             + "!factions roster add mine <design>:1 home=<station>. A Mine roster mines what your stations are short "
             + "of; to ask for an ore, keep a Stock order for it at the station.";
+
+        /// <summary>The reply to every way a player used to keep ships by doctrine line: the
+        /// <c>!factions fleet</c> line verbs, their bridge twin and the old client's Fleet-window line
+        /// controls.</summary>
+        public const string FleetLinesRetired =
+            "Your fleet is kept by rosters now. In the Fleet window press New roster...: pick the designs and how "
+            + "many, and a task. \"Keep for any work\" builds and replaces them and leaves them free for any job. "
+            + "By chat: !factions roster add keep <design>:<n>[,<design>:<n>...].";
 
         /// <summary>Chat verbs a reply may quote, longest first, and the window a GUI player uses for
         /// the same thing. Matched on the words after <c>!factions</c>.</summary>
@@ -366,7 +374,7 @@ namespace Factions.Wire
             new[] { "station queue resume", "Resume in the Shipyard window" },
             new[] { "station queue", "the Shipyard window" },
             new[] { "station orders", "Want more... on the station window's Stock tab" },
-            new[] { "station mine", "the Rosters window" },
+            new[] { "station mine", "the Fleet window" },
             new[] { "station refit apply", "Apply in the Refit station window" },
             new[] { "station refit", "the Refit station window" },
             new[] { "station prefabs", "the Refit station window's design list" },

@@ -273,10 +273,9 @@ namespace Factions.Core
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public long TargetQuantity { get; set; }
 
-        // Build -- READ ONLY, and only to migrate. StandingOrderKind.Build is retired: a doc
-        // carrying Kind "Build" becomes a DoctrineLineDoc's worth of state on
-        // FactionState.FleetDoctrine (FactionStore.ApplyBrainDoc) and is never written back, so
-        // these six fields only ever appear in a file written before the doctrine existed.
+        // Build -- READ ONLY, and only to log the drop. StandingOrderKind.Build is retired: a doc
+        // carrying Kind "Build" is dropped on load (FactionStore.ApplyBrainDoc) and never written
+        // back, so these fields only ever appear in a file written before the doctrine existed.
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string PrefabId { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -423,29 +422,14 @@ namespace Factions.Core
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Concurrent { get; set; }
     }
 
-    /// <summary>Persistence DTO for a <see cref="DoctrineLine"/> -- one line of what a faction's
-    /// fleet is made of. Every field is player-set; the manager-owned log signatures are deliberately
-    /// absent, being state about logging rather than about the fleet. Defaults are omitted from JSON
-    /// (the repo's "keep JSON lean" rule), and an absent <c>BrainDoc.FleetDoctrine</c> loads as an
-    /// empty doctrine, which is exactly "behave as before".</summary>
+    /// <summary>A retired doctrine line as a brain written before rosters replaced it carries it. Read only, so
+    /// the load can log what it drops (<c>FLEET_LINE_DROPPED</c>); never written.</summary>
     public sealed class DoctrineLineDoc
     {
-        // A line carries no role: what it answers is read off its hull. A file written while lines
-        // had one still carries "Role"; the deserializer drops it as an unknown member.
         public string Id { get; set; }
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string PrefabId { get; set; }
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int TargetCount { get; set; }
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public int MaxConcurrent { get; set; }
-        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-        public string ScopeNodeId { get; set; }
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public int Priority { get; set; }
-        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool Paused { get; set; }
-        public DateTime CreatedUtc { get; set; }
     }
 
     /// <summary>Persistence DTO for a <see cref="ShelfLine"/> -- one row of what a faction keeps on
@@ -1508,9 +1492,9 @@ namespace Factions.Core
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int StandingOrderSeq { get; set; }                  // never-reused id counter behind StandingOrder.Id (omitted when zero)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-        public List<DoctrineLineDoc> FleetDoctrine { get; set; }   // what this faction's fleet is made of, ranked (omitted when empty)
+        public List<DoctrineLineDoc> FleetDoctrine { get; set; }   // READ ONLY: retired doctrine lines, dropped and logged on load, never written
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-        public int DoctrineSeq { get; set; }                       // never-reused id counter behind DoctrineLine.Id (omitted when zero)
+        public int DoctrineSeq { get; set; }                       // READ ONLY: the retired lines' id counter, never written
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<HullDoc> Hulls { get; set; }                   // named hulls (HullRegistry), omitted when empty
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
@@ -2596,29 +2580,8 @@ namespace Factions.Core
                     });
             }
 
-            // Omitted entirely when the faction has no doctrine, which is the common case for every
-            // NPC and for a player faction that has not written one. The per-faction brain files are
-            // loaded one at a time and bloat compounds.
-            List<DoctrineLineDoc> doctrine = null;
-            if (s.FleetDoctrine.Count > 0)
-            {
-                doctrine = new List<DoctrineLineDoc>(s.FleetDoctrine.Count);
-                foreach (DoctrineLine line in s.DoctrineByRank())
-                    doctrine.Add(new DoctrineLineDoc
-                    {
-                        Id = line.Id,
-                        PrefabId = line.PrefabId,
-                        TargetCount = line.TargetCount,
-                        MaxConcurrent = line.MaxConcurrent,
-                        ScopeNodeId = line.ScopeNodeId,
-                        Priority = line.Priority,
-                        Paused = line.Paused,
-                        CreatedUtc = line.CreatedUtc,
-                    });
-            }
-
-            // Same omission rule as the doctrine above, and the common case is the same: every NPC
-            // and every player faction that has not written one.
+            // Omitted when empty, the common case: every NPC and every player faction that has not
+            // written one. The per-faction brain files are loaded one at a time and bloat compounds.
             List<ShelfLineDoc> shelf = null;
             if (s.Shelf.Count > 0)
             {
@@ -3096,8 +3059,6 @@ namespace Factions.Core
                 TradeBudgetFloorOverride = s.TradeBudgetFloorOverride,
                 TradeWealthFractionOverride = s.TradeWealthFractionOverride,
                 StandingOrders = standingOrders,
-                FleetDoctrine = doctrine,
-                DoctrineSeq = s.DoctrineSeq,
                 Hulls = HullDoc.From(s.Hulls),
                 NextHullSerial = s.NextHullSerial > 1 ? s.NextHullSerial : 0,
                 Rosters = RosterDoc.From(s.Rosters),
@@ -3620,7 +3581,6 @@ namespace Factions.Core
                     });
                 }
 
-            s.DoctrineSeq = d.DoctrineSeq;
             HullDoc.Into(d.Hulls, s.Hulls);
             s.NextHullSerial = d.NextHullSerial > 1 ? d.NextHullSerial : 1;
             foreach (Hull h in s.Hulls)
@@ -3628,47 +3588,28 @@ namespace Factions.Core
             RosterDoc.Into(d.Rosters, s.Rosters);
             s.RosterSeq = d.RosterSeq;
             NestResponseDoc.Into(d.NestResponses, s.NestResponses);
-            if (d.FleetDoctrine != null)
+            // Doctrine lines are retired: rosters are a faction's fleet plan. A line is dropped, not
+            // converted, and the next save omits it. Dropping it scraps no hull.
+            if (d.FleetDoctrine != null && log != null)
                 foreach (DoctrineLineDoc l in d.FleetDoctrine)
                 {
                     if (l == null) continue;
-                    s.FleetDoctrine.Add(new DoctrineLine
-                    {
-                        Id = l.Id, PrefabId = l.PrefabId,
-                        TargetCount = l.TargetCount, MaxConcurrent = l.MaxConcurrent,
-                        ScopeNodeId = l.ScopeNodeId, Priority = l.Priority, Paused = l.Paused,
-                        CreatedUtc = l.CreatedUtc,
-                    });
+                    log.Add("FLEET_LINE_DROPPED faction=" + s.Tag + " line=" + (l.Id ?? "?")
+                            + " prefab=" + (l.PrefabId ?? "?") + " target=" + l.TargetCount
+                            + (l.Paused ? " paused" : ""));
                 }
 
             if (d.StandingOrders != null)
                 foreach (StandingOrderDoc o in d.StandingOrders)
                 {
-                    // MIGRATION: the retired StandingOrderKind.Build. Handled BEFORE the enum parse,
-                    // which no longer knows the name and would otherwise drop the order silently --
-                    // the player's fleet goal would vanish on the upgrade with nothing in the log.
-                    // The id is re-minted from the doctrine's own counter (SO-003 -> FD-001), and
-                    // ExcludeListedForSale is dropped rather than carried: a listed hull is never
-                    // "ours" for doctrine purposes, so the exclusion is unconditional now.
+                    // The retired StandingOrderKind.Build: dropped like a doctrine line, and logged
+                    // before the enum parse, which no longer knows the name and would drop it silently.
                     if (string.Equals(o.Kind, "Build", StringComparison.OrdinalIgnoreCase))
                     {
-                        var migrated = new DoctrineLine
-                        {
-                            Id = s.MintDoctrineLineId(),
-                            PrefabId = o.PrefabId,
-                            TargetCount = o.TargetCount,
-                            MaxConcurrent = o.MaxConcurrent,
-                            ScopeNodeId = o.ScopeNodeId,
-                            Priority = o.Priority,
-                            Paused = o.Paused,
-                            CreatedUtc = o.CreatedUtc,
-                        };
-                        s.FleetDoctrine.Add(migrated);
                         if (log != null)
-                            log.Add(s.Tag + " DOCTRINE_MIGRATED from=" + (o.Id ?? "?")
-                                    + " to=" + migrated.Id
-                                    + " prefab=" + (migrated.PrefabId ?? "?")
-                                    + " target=" + migrated.TargetCount);
+                            log.Add("FLEET_LINE_DROPPED faction=" + s.Tag + " line=" + (o.Id ?? "?")
+                                    + " prefab=" + (o.PrefabId ?? "?") + " target=" + o.TargetCount
+                                    + (o.Paused ? " paused" : ""));
                         continue;
                     }
 

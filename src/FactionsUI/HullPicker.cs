@@ -11,7 +11,7 @@ using VRageMath;
 namespace FactionsUI;
 
 /// <summary>
-/// The hull chooser shared by the Build dialog and the New doctrine line dialog: a text filter, a
+/// The hull chooser shared by the Build dialog and the Store's New line dialog: a text filter, a
 /// table of every hull the server offered with the numbers the choice is made on. The player picks a
 /// hull and nothing else: a request names the hull, and what it answers is read off the hull
 /// server-side, so the Roles column says what it fits rather than asking which one.

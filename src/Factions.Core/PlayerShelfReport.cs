@@ -22,8 +22,7 @@ namespace Factions.Core
         public string Role;
         /// <summary>Why the manager could not act on this line on its last pass, or null.
         ///
-        /// <para><b>Manager-owned and read here rather than recomputed</b>, exactly as
-        /// <see cref="DoctrineLineReport.RouteBlocked"/> is: it is
+        /// <para><b>Manager-owned and read here rather than recomputed</b>: it is
         /// <see cref="ShelfLine.LastBlockedLogSignature"/>, the state
         /// <c>StoreStockManager.ServiceShelf</c> sets on the pass that found the line unbuildable and
         /// clears on the pass that does not. So it is <b>null until the first store pass after a

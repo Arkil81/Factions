@@ -530,7 +530,7 @@ namespace Factions
 
             DecommissionResult r = FleetDecommission.Run(_world, owner, family, count, apply, _managerLog);
             if (r.Dismantled == 0 && r.MarkedOnReturn == 0
-                && r.RemovedDoctrineLines.Count == 0 && r.RemovedShelfLines.Count == 0)
+                && r.RemovedFromRosters.Count == 0 && r.RemovedShelfLines.Count == 0)
                 return "[" + owner.Tag + "] has no hull of '" + family + "' to decommission"
                        + (r.SkippedFlying > 0 ? " (" + r.SkippedFlying + " flying; a decommission with a count marks none)." : ".");
 
@@ -541,7 +541,7 @@ namespace Factions
                            + " dismantled=" + r.Dismantled + " delisted=" + r.Delisted + " fromYard=" + r.FromYard
                            + " markedOnReturn=" + r.MarkedOnReturn
                            + " bomCredited=" + r.BomUnitsCredited.ToString(CultureInfo.InvariantCulture)
-                           + " lines=" + r.RemovedDoctrineLines.Count + " shelfLines=" + r.RemovedShelfLines.Count
+                           + " rosters=" + r.RemovedFromRosters.Count + " shelfLines=" + r.RemovedShelfLines.Count
                            + " skippedFlying=" + r.SkippedFlying + " skippedRepair=" + r.SkippedInRepair);
             }
 
@@ -559,9 +559,9 @@ namespace Factions
                 sb.Append(" (").Append(string.Join(", ", parts)).Append(")");
             }
             sb.Append('.');
-            if (r.RemovedDoctrineLines.Count > 0)
-                sb.AppendLine().Append(apply ? "Removed" : "Would remove").Append(" doctrine line(s) ")
-                  .Append(string.Join(", ", r.RemovedDoctrineLines)).Append(", so it is not rebuilt.");
+            if (r.RemovedFromRosters.Count > 0)
+                sb.AppendLine().Append(apply ? "Taken" : "Would be taken").Append(" out of roster(s) ")
+                  .Append(string.Join(", ", r.RemovedFromRosters)).Append(", so it is not rebuilt.");
             if (r.RemovedShelfLines.Count > 0)
                 sb.AppendLine().Append(apply ? "Removed" : "Would remove").Append(" shelf line(s) ")
                   .Append(string.Join(", ", r.RemovedShelfLines)).Append(", so the store does not restock it.");

@@ -79,7 +79,7 @@ namespace Factions.Core.Tests
             world.PrefabCatalogue = cat;
 
             st = new FactionState { Tag = "P", IsPlayerFaction = true };
-            StandingOrderFixtures.AddDoctrineLine(st, "Doc", targetCount: 2);
+            StandingOrderFixtures.AddKeep(st, "Doc", 2);
 
             Node(world, "HubA", 0);
             Node(world, "HubB", 300).ShipStock["Doc"] = 1;

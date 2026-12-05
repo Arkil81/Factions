@@ -330,15 +330,15 @@ namespace Factions.Core.Tests
             Assert.DoesNotContain(log, l => l.Contains("via_pickup="));
         }
 
-        /// <summary>A player whose doctrine names the Mine hull flies that hull, even with a faster
-        /// one idle -- the doctrine outranks the rate.</summary>
+        /// <summary>A player whose Keep roster names the Mine hull flies that hull, even with a faster
+        /// one idle -- the named hull outranks the rate.</summary>
         [Fact]
         public void PlayerDoctrineHull_IsFlown_OverAFasterOneAtTheDeposit()
         {
             Catalogue cat;
             WorldModel world = MakeWorld(out cat);
             var st = new FactionState { Tag = "F", IsPlayerFaction = true };
-            StandingOrderFixtures.AddDoctrineLine(st, "Doc", targetCount: 4);
+            StandingOrderFixtures.AddKeep(st, "Doc", 4);
             Deposit(world, "Ore1", new Vec3(0, 0, 0)).ShipStock["Fast"] = 1;
             Node(world, "Yard", new Vec3(50, 0, 0)).ShipStock["Doc"] = 1;
             Node(world, "Hub", new Vec3(1, 0, 0));
@@ -371,6 +371,32 @@ namespace Factions.Core.Tests
 
             PendingFleetAction mine = Assert.Single(MineFleets(st));
             Assert.Equal("Fast", mine.ShipPrefabId);
+        }
+
+        /// <summary>Only a roster whose duty answers Mine names the preferred hull: a Standby or Patrol
+        /// roster of the same hull leaves the rate to decide, and a paused one names nothing.</summary>
+        [Theory]
+        [InlineData(RosterDuty.Mine, 1, "Doc")]
+        [InlineData(RosterDuty.Keep, 1, "Doc")]
+        [InlineData(RosterDuty.Standby, 1, "Fast")]
+        [InlineData(RosterDuty.Patrol, 1, "Fast")]
+        [InlineData(RosterDuty.Mine, 0, "Fast")]
+        public void OnlyARosterThatMines_NamesTheMineHull(string duty, int squadrons, string flown)
+        {
+            Catalogue cat;
+            WorldModel world = MakeWorld(out cat);
+            var st = new FactionState { Tag = "F", IsPlayerFaction = true };
+            StandingOrderFixtures.AddRoster(st, duty, "Doc", 4, squadrons);
+            Deposit(world, "Ore1", new Vec3(0, 0, 0)).ShipStock["Fast"] = 1;
+            Node(world, "Yard", new Vec3(50, 0, 0)).ShipStock["Doc"] = 1;
+            Node(world, "Hub", new Vec3(1, 0, 0));
+            OperationsManager mgr = Manager();
+
+            MineDispatchOutcome outcome;
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, world.Tuning, st, "Ore1", "Hub", null,
+                new List<string>(), out outcome));
+
+            Assert.Equal(flown, Assert.Single(MineFleets(st)).ShipPrefabId);
         }
 
         // ---- staged-cycle driver (same reflection hooks as OperationsCycleEquivalenceTests) ------

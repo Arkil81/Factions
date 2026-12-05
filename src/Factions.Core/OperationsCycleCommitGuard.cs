@@ -149,8 +149,7 @@ namespace Factions.Core
         /// <see cref="StandingOrder.LastScanLogSignature"/>, both manager-owned cursors, same
         /// reasoning as <see cref="SpatialNode.LastMinedUtc"/>/<see cref="SpatialNode.MineCooldownUntilUtc"/>
         /// not needing guard coverage beyond the node snapshot's own. Mine is the only kind left on
-        /// this list: fleet composition moved to FactionState.FleetDoctrine, which Operations never
-        /// reads and which therefore needs no coverage here.</summary>
+        /// this list: fleet composition is kept by rosters, which this guard does not cover.</summary>
         private static string StandingOrdersFingerprint(FactionState state)
         {
             var sb = new System.Text.StringBuilder();

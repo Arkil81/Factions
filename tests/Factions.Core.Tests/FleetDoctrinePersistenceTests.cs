@@ -6,79 +6,38 @@ using Xunit;
 
 namespace Factions.Core.Tests
 {
-    /// <summary>Round-trip, lean-JSON and migration rules for <see cref="FactionState.FleetDoctrine"/>,
-    /// plus the one predicate every doctrine gate reads
+    /// <summary>Retired doctrine lines and Build standing orders in a brain file: dropped at load, logged
+    /// once per line, never written back. Plus the one predicate every doctrine gate reads
     /// (<see cref="FactionLifecycle.DoctrineActive"/>).</summary>
     public class FleetDoctrinePersistenceTests
     {
-        private static FactionState RoundTrip(FactionState st, List<string> log = null)
+        private static BrainDoc Save(FactionState st)
         {
-            var graph = new SpatialGraph();
-            BrainDoc doc = FactionStore.ToBrainDoc(st, graph.OwnedBy(st.Tag), FactionStore.DefaultLogCap);
-            return FactionStore.ApplyBrainDoc(doc, new SpatialGraph(), null, log);
+            return FactionStore.ToBrainDoc(st, new SpatialGraph().OwnedBy(st.Tag), FactionStore.DefaultLogCap);
         }
 
-        [Fact]
-        public void DoctrineLine_RoundTripsEveryPlayerSuppliedField()
-        {
-            var st = new FactionState { Tag = "ACME", IsPlayerFaction = true };
-            DoctrineLine original = StandingOrderFixtures.AddDoctrineLine(st, "Ridill", targetCount: 10, scopeNodeId: "N1", maxConcurrent: 3, priority: 7, paused: true);
-            original.CreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-
-            FactionState back = RoundTrip(st);
-            DoctrineLine loaded = Assert.Single(back.FleetDoctrine);
-
-            Assert.Equal("FD-001", loaded.Id);
-            Assert.Equal("Ridill", loaded.PrefabId);
-            Assert.Equal(10, loaded.TargetCount);
-            Assert.Equal(3, loaded.MaxConcurrent);
-            Assert.Equal("N1", loaded.ScopeNodeId);
-            Assert.Equal(7, loaded.Priority);
-            Assert.True(loaded.Paused);
-            Assert.Equal(original.CreatedUtc, loaded.CreatedUtc);
-            // The counter travels with the list, so the next line minted after a restart cannot
-            // collide with an id the player already has written down.
-            Assert.Equal(1, back.DoctrineSeq);
-            Assert.Equal("FD-002", back.MintDoctrineLineId());
-        }
-
-        [Fact]
-        public void EmptyDoctrine_IsOmittedFromTheSerializedBrain()
-        {
-            var st = new FactionState { Tag = "ACME" };
-            var graph = new SpatialGraph();
-
-            BrainDoc doc = FactionStore.ToBrainDoc(st, graph.OwnedBy("ACME"), FactionStore.DefaultLogCap);
-
-            Assert.Null(doc.FleetDoctrine);
-            // "Keep JSON lean": every NPC brain would otherwise carry the key, and the per-faction
-            // files are loaded one at a time. Asserted on the SERIALIZED text, not just the DTO --
-            // a null field with the wrong NullValueHandling still writes "FleetDoctrine": null.
-            string json = JsonConvert.SerializeObject(doc);
-            Assert.DoesNotContain("FleetDoctrine", json, StringComparison.Ordinal);
-            Assert.DoesNotContain("DoctrineSeq", json, StringComparison.Ordinal);
-        }
-
-        /// <summary>The pre-doctrine brain file: a Mine order and a retired <c>Kind: "Build"</c>
-        /// goal in one list.</summary>
-        private static BrainDoc LegacyDocWithABuildOrder()
+        /// <summary>A brain written while doctrine lines existed: two lines (one paused), their counter,
+        /// a Mine order and a retired <c>Kind: "Build"</c> goal.</summary>
+        private static BrainDoc LegacyDoc()
         {
             return new BrainDoc
             {
                 Tag = "ACME",
                 IsPlayerFaction = true,
+                DoctrineSeq = 2,
+                FleetDoctrine = new List<DoctrineLineDoc>
+                {
+                    new DoctrineLineDoc { Id = "FD-001", PrefabId = "Eco_Ship_RhinoMiner", TargetCount = 50 },
+                    new DoctrineLineDoc { Id = "FD-002", PrefabId = "Yari", TargetCount = 2, Paused = true },
+                },
                 StandingOrderSeq = 3,
                 StandingOrders = new List<StandingOrderDoc>
                 {
-                    new StandingOrderDoc
-                    {
-                        Id = "SO-002", Kind = "Mine", HubNodeId = "Hub", PeriodSeconds = 60,
-                    },
+                    new StandingOrderDoc { Id = "SO-002", Kind = "Mine", HubNodeId = "Hub", PeriodSeconds = 60 },
                     new StandingOrderDoc
                     {
                         Id = "SO-003", Kind = "Build", PrefabId = "Ridill", Role = "Mine",
                         TargetCount = 4, MaxConcurrent = 2, ScopeNodeId = "N1", Priority = 5,
-                        ExcludeListedForSale = true,
                         CreatedUtc = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
                     },
                 },
@@ -86,88 +45,77 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void LegacyBuildOrder_LoadsAsOneDoctrineLine_AndLeavesOnlyMineOnTheOrderList()
+        public void LegacyLinesAndBuildOrders_AreDropped_AndEachIsLoggedOnce()
         {
             var log = new List<string>();
 
-            FactionState st = FactionStore.ApplyBrainDoc(LegacyDocWithABuildOrder(), new SpatialGraph(), null, log);
+            FactionState st = FactionStore.ApplyBrainDoc(LegacyDoc(), new SpatialGraph(), null, log);
 
-            DoctrineLine line = Assert.Single(st.FleetDoctrine);
-            Assert.Equal("Ridill", line.PrefabId);
-            Assert.Equal(4, line.TargetCount);
-            Assert.Equal(2, line.MaxConcurrent);
-            Assert.Equal("N1", line.ScopeNodeId);
-            Assert.Equal(5, line.Priority);
-            // Re-minted from the doctrine's own counter, not carried: the two lists have separate id
-            // spaces and a migrated line must be indistinguishable from a fresh one.
-            Assert.Equal("FD-001", line.Id);
-
+            // Nothing became a roster or a planned line: the lines are dropped, not converted.
+            Assert.Empty(st.Rosters);
+            Assert.Empty(st.PlannedDoctrine);
             StandingOrder kept = Assert.Single(st.StandingOrders);
             Assert.Equal(StandingOrderKind.Mine, kept.Kind);
             Assert.Equal("SO-002", kept.Id);
 
-            // The migration is logged once, not silently: a rewrite of the player's fleet goal must
-            // be findable afterwards.
-            Assert.Contains(log, l => l.Contains("DOCTRINE_MIGRATED") && l.Contains("from=SO-003")
-                                      && l.Contains("to=FD-001") && l.Contains("prefab=Ridill"));
+            Assert.Equal(3, log.FindAll(l => l.StartsWith("FLEET_LINE_DROPPED ", StringComparison.Ordinal)).Count);
+            Assert.Contains("FLEET_LINE_DROPPED faction=ACME line=FD-001 prefab=Eco_Ship_RhinoMiner target=50", log);
+            Assert.Contains("FLEET_LINE_DROPPED faction=ACME line=FD-002 prefab=Yari target=2 paused", log);
+            Assert.Contains("FLEET_LINE_DROPPED faction=ACME line=SO-003 prefab=Ridill target=4", log);
         }
 
         [Fact]
-        public void MigratedBuildOrder_IsNeverWrittenBackAsAStandingOrder()
+        public void DroppedLines_AreNeverWrittenBack_SoASecondLoadDropsNothing()
         {
-            FactionState st = FactionStore.ApplyBrainDoc(LegacyDocWithABuildOrder(), new SpatialGraph());
-            var graph = new SpatialGraph();
+            FactionState st = FactionStore.ApplyBrainDoc(LegacyDoc(), new SpatialGraph(), null, new List<string>());
 
-            BrainDoc flushed = FactionStore.ToBrainDoc(st, graph.OwnedBy("ACME"), FactionStore.DefaultLogCap);
+            BrainDoc flushed = Save(st);
 
-            StandingOrderDoc written = Assert.Single(flushed.StandingOrders);
-            Assert.Equal("Mine", written.Kind);
-            Assert.Single(flushed.FleetDoctrine);
-            // Idempotent: loading what we just wrote must not migrate a second time and double the
-            // doctrine.
-            Assert.Single(FactionStore.ApplyBrainDoc(flushed, new SpatialGraph()).FleetDoctrine);
+            Assert.Null(flushed.FleetDoctrine);
+            Assert.Equal(0, flushed.DoctrineSeq);
+            Assert.Equal("Mine", Assert.Single(flushed.StandingOrders).Kind);
+            var second = new List<string>();
+            FactionStore.ApplyBrainDoc(flushed, new SpatialGraph(), null, second);
+            Assert.DoesNotContain(second, l => l.StartsWith("FLEET_LINE_DROPPED ", StringComparison.Ordinal));
         }
 
         [Fact]
-        public void AbsentDoctrineField_LoadsAsAnEmptyDoctrine()
+        public void A_faction_with_rosters_writes_no_doctrine_keys()
         {
-            // A brain file written before this feature existed carries neither key. It must load as
-            // "no doctrine", which is the behaviour it had.
-            FactionState st = FactionStore.ApplyBrainDoc(new BrainDoc { Tag = "ACME" }, new SpatialGraph());
+            var st = new FactionState { Tag = "ACME", IsPlayerFaction = true };
+            StandingOrderFixtures.AddKeep(st, "Ridill", 3);
 
-            Assert.Empty(st.FleetDoctrine);
-            Assert.Equal(0, st.DoctrineSeq);
+            string json = JsonConvert.SerializeObject(Save(st));
+
+            // "Keep JSON lean", asserted on the serialized text: a null field with the wrong
+            // NullValueHandling would still write "FleetDoctrine": null.
+            Assert.DoesNotContain("FleetDoctrine", json, StringComparison.Ordinal);
+            Assert.DoesNotContain("DoctrineSeq", json, StringComparison.Ordinal);
+            Assert.Contains("Rosters", json, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void AbsentDoctrineField_LoadsWithNothingDropped()
+        {
+            var log = new List<string>();
+            FactionState st = FactionStore.ApplyBrainDoc(new BrainDoc { Tag = "ACME" }, new SpatialGraph(), null, log);
+
+            Assert.Empty(st.PlannedDoctrine);
+            Assert.Empty(log);
             Assert.False(FactionLifecycle.DoctrineActive(st));
         }
 
         [Fact]
-        public void DoctrineActive_IsEveryPlayerFaction_WithOrWithoutLines()
+        public void DoctrineActive_IsEveryPlayerFaction_WithOrWithoutRosters()
         {
-            var npcWithLines = new FactionState { Tag = "NPC" };
-            StandingOrderFixtures.AddDoctrineLine(npcWithLines, "Ridill", targetCount: 1);
-            var playerNoLines = new FactionState { Tag = "EXP", IsPlayerFaction = true };
-            var playerWithLines = new FactionState { Tag = "EXP", IsPlayerFaction = true };
-            StandingOrderFixtures.AddDoctrineLine(playerWithLines, "Ridill", targetCount: 1);
+            var npc = new FactionState { Tag = "NPC" };
+            var playerNoRosters = new FactionState { Tag = "EXP", IsPlayerFaction = true };
+            var playerWithRosters = new FactionState { Tag = "EXP", IsPlayerFaction = true };
+            StandingOrderFixtures.AddKeep(playerWithRosters, "Ridill", 1);
 
-            Assert.True(FactionLifecycle.DoctrineActive(playerWithLines));
-            Assert.True(FactionLifecycle.DoctrineActive(playerNoLines));
-            // The V1 scope limit: ServiceDoctrine reads the list alone; the autonomy gates read this.
-            Assert.False(FactionLifecycle.DoctrineActive(npcWithLines));
-        }
-
-        [Fact]
-        public void DoctrineByRank_RanksByPriorityThenId()
-        {
-            var st = new FactionState { Tag = "ACME" };
-            DoctrineLine a = StandingOrderFixtures.AddDoctrineLine(st, "A", targetCount: 1, priority: 0);
-            DoctrineLine b = StandingOrderFixtures.AddDoctrineLine(st, "B", targetCount: 1, priority: 9);
-            DoctrineLine c = StandingOrderFixtures.AddDoctrineLine(st, "C", targetCount: 1, priority: 9);
-
-            List<DoctrineLine> ranked = st.DoctrineByRank();
-
-            // Highest rank first; the id breaks the tie, so two lines added in one batch (which can
-            // share a creation timestamp to the tick) still evaluate in a fixed order.
-            Assert.Equal(new[] { b.Id, c.Id, a.Id }, new[] { ranked[0].Id, ranked[1].Id, ranked[2].Id });
+            Assert.True(FactionLifecycle.DoctrineActive(playerWithRosters));
+            Assert.True(FactionLifecycle.DoctrineActive(playerNoRosters));
+            Assert.False(FactionLifecycle.DoctrineActive(npc));
         }
     }
 }

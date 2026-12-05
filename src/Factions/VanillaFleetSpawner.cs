@@ -1302,26 +1302,39 @@ namespace Factions
 
         // ---- native flight control (see FleetFlightController) ------------------------------
 
+        /// <summary>Per frame. Each step runs in its own watchdog section, and the caller's section is
+        /// handed back at the end.</summary>
         public void TickFlight()
         {
+            string callerSection = StallWatchdog.Current;
             // A fleet that stopped asking mid-search gives its spawn slot back.
             if (_spawnSearch.Count > 0)
             {
                 DateTime staleAt = DateTime.UtcNow;
                 foreach (string key in _spawnSearch.TakeStale(staleAt)) SpawnPacing.Pacer.Landed(SpawnPacing.FleetKey(key), staleAt);
             }
+            StallWatchdog.Enter("flight.integrity");
             TickIntegrityJobs();
+            StallWatchdog.Enter("flight.hullProbes");
             TickHullProbes();
+            StallWatchdog.Enter("flight.controller");
             _flight.Tick();
+            StallWatchdog.Enter("flight.handback");
             PruneHandbackWatches();
+            StallWatchdog.Enter("flight.marks");
             SimGridMarks.Tick(DateTime.UtcNow);
 
             // Squadron housekeeping rides the frame tick so grids left behind by a fleet that
             // stopped polling are closed even when nothing else is spawning.
-            if (_squadrons.Count == 0 && _reapSubKeys.Count == 0) return;
-            DateTime now = DateTime.UtcNow;
-            SweepAbandonedSquadrons(now, null);
-            SweepLateSpawnResults(now);
+            if (_squadrons.Count > 0 || _reapSubKeys.Count > 0)
+            {
+                DateTime now = DateTime.UtcNow;
+                StallWatchdog.Enter("flight.squadrons");
+                SweepAbandonedSquadrons(now, null);
+                StallWatchdog.Enter("flight.lateResults");
+                SweepLateSpawnResults(now);
+            }
+            StallWatchdog.Enter(callerSection);
         }
 
         public bool BeginManoeuvre(long entityId, Vec3 targetKm)

@@ -195,7 +195,8 @@ namespace Factions.Core
         /// player's outgoing backlog, sampled once a second: Steam's bytes and packets queued for send,
         /// and SE's replication state for that client (unacknowledged state packets, the ack-window
         /// freeze, dirty state groups, replicables still streaming or pending, blocked events). See
-        /// <see cref="NetBacklogTracker"/>. Off by default.</summary>
+        /// <see cref="NetBacklogTracker"/>. Also WALLET_RESYNC, the accounts re-sent to clients at each client
+        /// registration (<c>WalletResync</c>). Off by default.</summary>
         public static bool NetQueue;
 
         /// <summary>Toggle name → (read, write). One table so the command, the startup state line and
@@ -235,7 +236,7 @@ namespace Factions.Core
                 { "relation",       "RELATION_RESOLVE — each viewer's answer for an owner faction when it changes, with the deciding step and the SE table entry; SCANNER_RELATION — each scanner send that changed a contact's relation or reset the client, with the reason and the shifts by owner; RELATION_ROWS — player-faction rows in SE's relation table, checked every 60 s, on change (Torch log)" },
                 { "intel",          "INTEL_GRADES — each scanning player's contacts by intelligence tier (contact, class, identity, armament, full) and how many squawk, when the census changes (Torch log)" },
                 { "seats",          "CREW_SEAT_YIELD — each bot that stood up from a seat, cryo chamber or bed because a player with access reached for it: the block, whether a deck spot was found, and the player (Torch log)" },
-                { "netq",           "NET_QUEUE — each player's outgoing backlog every 10 s: Steam bytes/packets queued, unacknowledged state packets, ack-window freeze, dirty state groups, grids streaming, blocked events; NET_BACKLOG_START/END — each backlog episode with its peak and the frame stall before it; NET_AFTER_STALL — every player once a second for 30 s after a frame of 500 ms or more (Torch log)" },
+                { "netq",           "NET_QUEUE — each player's outgoing backlog every 10 s: Steam bytes/packets queued, unacknowledged state packets, ack-window freeze, dirty state groups, grids streaming, blocked events; NET_BACKLOG_START/END — each backlog episode with its peak and the frame stall before it; NET_AFTER_STALL — every player once a second for 30 s after a frame of 500 ms or more; WALLET_RESYNC — each client registration, with the recently changed accounts re-sent to clients (Torch log)" },
                 { "fuel",           "FUEL_OBSERVED / FSD_OBSERVED — modelled vs observed burn on a materialised manoeuvre and on a player grid in supercruise — and FUEL_DRAWN, one line per leg the abstract fleet flies (very high volume; 'factions fuel' is the aggregate)" },
             };
 

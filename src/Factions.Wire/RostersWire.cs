@@ -5,7 +5,8 @@ using System.Text;
 
 namespace Factions.Wire
 {
-    /// <summary>One design in a roster: how many per squadron, and how many hulls the roster holds.</summary>
+    /// <summary>One design in a roster: how many per squadron, and how many hulls the roster holds (for a Keep
+    /// roster, the faction's free hulls of the design).</summary>
     public struct WireRosterSlot
     {
         public string PrefabId;
@@ -18,7 +19,7 @@ namespace Factions.Wire
     {
         public string Id;
         public string Name;
-        /// <summary>Raid, Defend, Patrol, Standby, Guard or Mine.</summary>
+        /// <summary>Raid, Defend, Patrol, Standby, Guard, Mine or Keep.</summary>
         public string Duty;
         public int Squadrons;
         public string HomeNodeId;

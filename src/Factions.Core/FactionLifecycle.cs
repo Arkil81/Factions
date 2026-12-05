@@ -81,7 +81,7 @@ namespace Factions.Core
         }
 
         /// <summary>Whether <paramref name="s"/>'s fleet is decided by its own
-        /// <see cref="FactionState.FleetDoctrine"/> rather than by <see cref="ShipyardManager"/>'s
+        /// rosters (<see cref="FactionState.PlannedDoctrine"/>) rather than by <see cref="ShipyardManager"/>'s
         /// hull-selection heuristics. The SINGLE predicate every doctrine gate reads, for the same
         /// reason <see cref="IsAutonomyDisabled"/> exists: two call sites inlining "player faction
         /// with a non-empty list" is two places to disagree about what a doctrine is.
@@ -92,14 +92,10 @@ namespace Factions.Core
         /// shelf builds for the store (a different purpose -- see
         /// <see cref="BuildQueueEntry.DestinedForSale"/>), dispatch, or any NPC faction.</para>
         ///
-        /// <para><b>Every player faction is governed, with or without lines.</b> A player faction's
-        /// fleet ships are built only by its doctrine lines and rosters; with none it builds no fleet
-        /// ships, and the work waiting on hulls shows as pressure in the Fleet window (FAC-594). The
-        /// player-faction half is a V1 scope limit, not a property of the evaluator:
-        /// <see cref="ShipyardManager.ServiceDoctrine"/> reads the list alone.</para>
-        ///
-        /// <para>A player's squadron rosters (<see cref="FactionState.Rosters"/>) count as doctrine:
-        /// their planned lines are built the same way.</para></summary>
+        /// <para><b>Every player faction is governed, with or without rosters.</b> A player faction's
+        /// fleet ships are built only by its rosters (<see cref="FactionState.Rosters"/>); with none it
+        /// builds no fleet ships, and the work waiting on hulls shows as pressure in the Fleet window
+        /// (FAC-594).</para></summary>
         public static bool DoctrineActive(FactionState s)
         {
             return s != null && s.IsPlayerFaction;

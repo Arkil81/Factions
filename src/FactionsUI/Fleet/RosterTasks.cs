@@ -17,8 +17,15 @@ internal static class RosterTasks
         internal bool UsesTarget;
     }
 
+    /// <summary>The duty whose ships the roster builds but never holds: they stay free for any job.</summary>
+    internal const string KeepDuty = "Keep";
+
+    /// <summary>Standby stays last: <see cref="IndexOf"/> falls back to it for a duty this build does
+    /// not know.</summary>
     internal static readonly Task[] All =
     {
+        new Task { Duty = KeepDuty, Label = "Keep for any work", UsesTarget = false,
+                   Description = "Built and replaced to this count, and free for any job: hauling, trade, mining and defence." },
         new Task { Duty = "Patrol", Label = "Patrol from here", UsesTarget = true,
                    Description = "Flies patrols that guard the station and the space around it." },
         new Task { Duty = "Defend", Label = "Defend here", UsesTarget = true,
@@ -43,5 +50,11 @@ internal static class RosterTasks
     internal static Task For(string duty)
     {
         return All[IndexOf(duty)];
+    }
+
+    /// <summary>True for the task that ties a roster to no station.</summary>
+    internal static bool IsKeep(string duty)
+    {
+        return string.Equals(duty, KeepDuty, StringComparison.OrdinalIgnoreCase);
     }
 }

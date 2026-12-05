@@ -119,7 +119,7 @@ internal sealed class RosterEditScreen : FactionsWindow
     public override void OnRemoved()
     {
         if (Instance == this) Instance = null;
-        // The Rosters window re-subscribes every frame it is up; opened from a station window there is
+        // The Fleet window re-subscribes every frame it is up; opened from a station window there is
         // no other subscriber.
         if (RostersScreen.Instance == null) RostersComponent.Instance?.SetStreaming(false);
         base.OnRemoved();
@@ -410,7 +410,15 @@ internal sealed class RosterEditScreen : FactionsWindow
     {
         if (_taskText == null || _task == null) return;
         long key = _task.GetSelectedKey();
-        _taskText.Text = key >= 0 && key < RosterTasks.All.Length ? RosterTasks.All[key].Description : "";
+        bool known = key >= 0 && key < RosterTasks.All.Length;
+        _taskText.Text = known ? RosterTasks.All[key].Description : "";
+        // Keep's ships are free for any job wherever they are, so the roster names no station.
+        bool keep = known && RosterTasks.IsKeep(RosterTasks.All[key].Duty);
+        if (_station != null)
+        {
+            if (keep && _station.GetSelectedKey() != NoStationKey) _station.SelectItemByKey(NoStationKey, false);
+            _station.Enabled = !keep;
+        }
     }
 
     // ---- Designs ------------------------------------------------------------------------------
@@ -621,7 +629,7 @@ internal sealed class RosterEditScreen : FactionsWindow
             tokens.Add("slots=" + slots);
         }
         tokens.Add("squadrons=" + squadrons.ToString(CultureInfo.InvariantCulture));
-        tokens.Add((task.UsesTarget ? "target=" : "home=") + stationId);
+        if (!RosterTasks.IsKeep(task.Duty)) tokens.Add((task.UsesTarget ? "target=" : "home=") + stationId);
         string name = (_name.Text ?? "").Trim();
         if (name.Length > 0 || _rosterId != null) tokens.Add("name=" + name);
 

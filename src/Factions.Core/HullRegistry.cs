@@ -246,7 +246,8 @@ namespace Factions.Core
 
         /// <summary>Releases hulls their roster no longer wants, then gives free hulls to the rosters
         /// with vacancies, highest priority first. A hull a player placed by hand
-        /// (<see cref="Hull.Manual"/>) is neither taken nor released here, unless its roster is gone.</summary>
+        /// (<see cref="Hull.Manual"/>) is neither taken nor released here, unless its roster is gone or
+        /// holds no hulls (<see cref="RosterDuty.HoldsNoHulls"/>).</summary>
         public static void AutoFill(FactionState st, IList<FleetRoster> rosters)
         {
             var byId = new Dictionary<string, FleetRoster>(StringComparer.Ordinal);
@@ -257,7 +258,7 @@ namespace Factions.Core
                     if (r == null || string.IsNullOrEmpty(r.Id) || byId.ContainsKey(r.Id)) continue;
                     byId[r.Id] = r;
                     var w = new Dictionary<string, int>(StringComparer.Ordinal);
-                    if (r.Squadrons > 0 && r.Slots != null)
+                    if (r.Squadrons > 0 && r.Slots != null && !RosterDuty.HoldsNoHulls(r.Duty))
                         foreach (FleetRosterSlot slot in r.Slots)
                         {
                             if (slot == null || string.IsNullOrEmpty(slot.PrefabId) || slot.Count <= 0) continue;
@@ -268,12 +269,17 @@ namespace Factions.Core
                     wanted[r.Id] = w;
                 }
 
-            // Release: a roster that is gone, or a member past its roster's count for that design.
+            // Release: a roster that is gone or holds no hulls (hand-placed members too), or a member past
+            // its roster's count for that design.
             var members = new Dictionary<string, Dictionary<string, List<Hull>>>(StringComparer.Ordinal);
             foreach (Hull h in st.Hulls)
             {
                 if (h.RosterId == null) continue;
-                if (!byId.ContainsKey(h.RosterId)) { h.RosterId = null; h.Manual = false; continue; }
+                FleetRoster holder;
+                if (!byId.TryGetValue(h.RosterId, out holder) || RosterDuty.HoldsNoHulls(holder.Duty))
+                {
+                    h.RosterId = null; h.Manual = false; continue;
+                }
                 Dictionary<string, List<Hull>> m;
                 if (!members.TryGetValue(h.RosterId, out m)) { m = new Dictionary<string, List<Hull>>(StringComparer.Ordinal); members[h.RosterId] = m; }
                 List<Hull> l;
