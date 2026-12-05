@@ -184,7 +184,7 @@ public class Config : INotifyPropertyChanged
 
     [Separator("Building")]
 
-    [Checkbox(label: "Show placed blocks at once", description: "On a slow connection a placed block appears only when the server answers. With this on, the block shows at once, see-through, with a soft click, and becomes solid when the server builds it. It disappears if the server refuses it or has not answered in 30 seconds.")]
+    [Checkbox(label: "Show placed blocks and paint at once", description: "On a slow connection a placed block, or paint, appears only when the server answers. With this on, a placed block shows at once, see-through, with a soft click, and becomes solid when the server builds it; paint shows at once. Either goes back if the server refuses it or has not answered in 30 seconds.")]
     public bool BlockPrediction
     {
         get => blockPrediction;

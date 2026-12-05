@@ -79,6 +79,9 @@
     <!-- The client's ledger of placed blocks the server has not answered for (FAC-607). SE-free;
          a ledger that never ends an entry shows in game as a ghost block that never goes away. -->
     <Compile Include="..\..\src\FactionsUI\Build\PendingBlocks.cs" LinkBase="FactionsUI\Build" />
+    <!-- The client's ledger of paint the server has not answered for (FAC-607). SE-free; a ledger
+         that drops the wrong request shows in game as a block left in a colour the server refused. -->
+    <Compile Include="..\..\src\FactionsUI\Build\PendingPaints.cs" LinkBase="FactionsUI\Build" />
     <!-- The store Ships window's details text. SE-free; the half whose failure - a scanned design
          shown as "origin unknown", or a seller with no name - is what a buyer decides on. -->
     <Compile Include="..\..\src\FactionsUI\Ships\StoreShipText.cs" LinkBase="FactionsUI" />
