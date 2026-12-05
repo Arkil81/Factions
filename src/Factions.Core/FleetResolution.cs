@@ -3194,7 +3194,7 @@ namespace Factions.Core
             long creditLoot = (long)(trade.CargoValue * fraction);
             if (creditLoot > 0)
             {
-                world.Earn(raid.ActorTag, creditLoot);
+                world.Earn(raid.ActorTag, creditLoot, MoneyCause.RaidLoot, null, trade.ActorTag);
                 trade.CargoValue -= creditLoot;
             }
             return creditLoot;
@@ -4401,8 +4401,8 @@ namespace Factions.Core
 
             emptyReason = null;
             long spent = ItemCredits.For(itemKey, loaded, unitPrice);
-            world.Spend(buyerTag, spent);
-            world.Earn(sellerTag, spent);
+            world.Spend(buyerTag, spent, MoneyCause.Procurement, null, sellerTag);
+            world.Earn(sellerTag, spent, MoneyCause.Procurement, null, buyerTag);
             fleet.CargoValue = spent;
             if (tradeInboundBudget != null)
                 tradeInboundBudget.Record(buyerTag, nowUtc, spent, tuning.SpendBudgetWindowSeconds);
@@ -4737,8 +4737,8 @@ namespace Factions.Core
                             if (fee > feeHeadroom) fee = feeHeadroom;
                             if (fee > 0)
                             {
-                                world.Spend(fleet.ActorTag, fee);
-                                world.Earn(mineNode.OwnerFactionTag, fee);
+                                world.Spend(fleet.ActorTag, fee, MoneyCause.MiningFee, mineNode.Id, mineNode.OwnerFactionTag);
+                                world.Earn(mineNode.OwnerFactionTag, fee, MoneyCause.MiningFee, mineNode.Id, fleet.ActorTag);
                             }
                             log.Add("MINE_FEE " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
                                     + " owner=" + mineNode.OwnerFactionTag
@@ -5048,11 +5048,11 @@ namespace Factions.Core
                                         // counterparty with its own budget took these units, which
                                         // is what makes this shelf worth keeping stocked.
                                         world.RecordUnitsSold(fleet.OriginNodeId, it.key, sellQty);
-                                        world.Earn(fleet.ActorTag, value);
+                                        world.Earn(fleet.ActorTag, value, MoneyCause.TradeSettlement, fleet.TargetNodeId, fleet.TargetTag);
                                         // Buyer side now tracked as a real expense too (symmetric with
                                         // the seller's Earn above) so a faction's own trade-purchase
                                         // spend shows up in its GetNetFlow/expense figures.
-                                        world.Spend(fleet.TargetTag, value);
+                                        world.Spend(fleet.TargetTag, value, MoneyCause.TradeSettlement, fleet.TargetNodeId, fleet.ActorTag);
                                         floorHeadroom -= value;
                                         windowRemaining -= value;
                                         settledTotal += value;
@@ -5104,8 +5104,8 @@ namespace Factions.Core
                             // settle the nominal flat fee as before; nothing to gate on scarcity or
                             // per-item affordability without item-level data.
                             settledTotal = (long)(fleet.CargoValue * ratio);
-                            world.Earn(fleet.ActorTag, settledTotal);
-                            world.Spend(fleet.TargetTag, settledTotal);
+                            world.Earn(fleet.ActorTag, settledTotal, MoneyCause.TradeSettlement, fleet.TargetNodeId, fleet.TargetTag);
+                            world.Spend(fleet.TargetTag, settledTotal, MoneyCause.TradeSettlement, fleet.TargetNodeId, fleet.ActorTag);
                         }
 
                         if (refusal == null)

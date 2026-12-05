@@ -699,6 +699,16 @@ namespace Factions.Wire
 
         /// <summary>Server -> client. The server's answer to a <see cref="RosterCommandRequest"/>.</summary>
         RosterCommandResult = 276,
+
+        // ---- Money ledger. Only meaningful once WireFeatures.Money is granted. ----
+
+        /// <summary>Client -> server. Subscribe to or unsubscribe from the viewer's money ledger;
+        /// sent when the Events tab's Money view is entered and left.</summary>
+        MoneyRequest = 277,
+
+        /// <summary>Server -> client. The viewer's faction ledger and personal book, with the faction's
+        /// treasury and debt. Full state, never a delta: both are capped server-side.</summary>
+        MoneySnapshot = 278,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1226,6 +1236,9 @@ namespace Factions.Wire
         /// <summary>The Rosters window: the faction's squadron rosters and named hulls, edited with the
         /// roster verbs (FAC-593).</summary>
         Rosters = 1L << 33,
+        /// <summary>The Events tab's Money view: where the viewer's faction money and their own went
+        /// (FAC-609). Read-only.</summary>
+        Money = 1L << 34,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:
@@ -1739,6 +1752,34 @@ namespace Factions.Wire
         /// <summary>True when the viewer's own faction is the one that acted. Resolved server-side
         /// so the client never has to compare tags to work out which end of a raid it is on.</summary>
         public bool ViewerIsActor;
+    }
+
+    /// <summary>One bucket of a money ledger: every movement of one cause, at one place, with one
+    /// counterparty, inside one UTC hour.</summary>
+    public struct WireMoneyEntry
+    {
+        /// <summary>Start of the UTC hour, as <see cref="DateTime.Ticks"/>.</summary>
+        public long HourTicks;
+        /// <summary>Matches the server's <c>MoneyCause</c> byte value. An unknown value is a newer
+        /// server: show it as unrecognised rather than dropping it.</summary>
+        public byte Cause;
+        /// <summary>Signed: positive is money in.</summary>
+        public long Amount;
+        public int Count;
+        public string NodeId;
+        /// <summary>Display name for <see cref="NodeId"/>, or empty when gone or unnamed.</summary>
+        public string NodeName;
+        /// <summary>The other faction's tag, or empty.</summary>
+        public string OtherTag;
+    }
+
+    /// <summary>What a Money snapshot carries besides its rows.</summary>
+    public struct WireMoneyHeader
+    {
+        /// <summary>Empty for a player in no registered faction; the faction rows are then empty too.</summary>
+        public string FactionTag;
+        public long Treasury;
+        public long Debt;
     }
 
     public struct WireAssetFleet
@@ -3276,6 +3317,7 @@ namespace Factions.Wire
         /// <summary>Bound on one node's ended-demand rows. Most recently ended first on the wire.</summary>
         public const int MaxEndedDemandRowsPerNode = 128;
         private const int MaxEventsPerMessage = 512;
+        private const int MaxMoneyRowsPerMessage = 1024;
         /// <summary>Bound on one market snapshot. The measured whole-world table is ~1,400 rows
         /// across 68 stations; this leaves room for the catalogue to grow without letting a corrupt
         /// length preallocate.</summary>
@@ -5582,6 +5624,128 @@ namespace Factions.Wire
                 }
             }
             catch { return false; }
+        }
+
+        // ---- Money ----------------------------------------------------------------------------
+
+        public static byte[] WriteMoneyRequest(bool stream)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.MoneyRequest);
+                w.Write(stream);
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadMoneyRequest(byte[] data, out bool stream)
+        {
+            stream = false;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.MoneyRequest) return false;
+                    stream = r.ReadBoolean();
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// The viewer's money: the faction's treasury, debt and ledger, then the viewer's personal
+        /// book. Rows are newest first in both lists, so a truncated message loses the oldest.
+        /// </summary>
+        public static byte[] WriteMoneySnapshot(WireMoneyHeader header, IList<WireMoneyEntry> faction,
+                                                IList<WireMoneyEntry> personal)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.MoneySnapshot);
+                w.Write(header.FactionTag ?? "");
+                w.Write(header.Treasury);
+                w.Write(header.Debt);
+                WriteMoneyRows(w, faction);
+                WriteMoneyRows(w, personal);
+                return ms.ToArray();
+            }
+        }
+
+        private static void WriteMoneyRows(BinaryWriter w, IList<WireMoneyEntry> rows)
+        {
+            int count = rows == null ? 0 : rows.Count;
+            if (count > MaxMoneyRowsPerMessage) count = MaxMoneyRowsPerMessage;
+            w.Write(count);
+            for (int i = 0; i < count; i++)
+            {
+                int frame0 = WireFrame.Begin(w);
+                WireMoneyEntry e = rows[i];
+                w.Write(e.HourTicks);
+                w.Write(e.Cause);
+                w.Write(e.Amount);
+                w.Write(e.Count);
+                w.Write(e.NodeId ?? "");
+                w.Write(e.NodeName ?? "");
+                w.Write(e.OtherTag ?? "");
+                WireFrame.End(w, frame0);
+            }
+        }
+
+        public static bool TryReadMoneySnapshot(byte[] data, out WireMoneyHeader header,
+                                                out List<WireMoneyEntry> faction, out List<WireMoneyEntry> personal)
+        {
+            header = new WireMoneyHeader();
+            faction = null;
+            personal = null;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.MoneySnapshot) return false;
+                    var h = new WireMoneyHeader();
+                    h.FactionTag = r.ReadString();
+                    h.Treasury = r.ReadInt64();
+                    h.Debt = r.ReadInt64();
+                    List<WireMoneyEntry> f, p;
+                    if (!TryReadMoneyRows(r, out f) || !TryReadMoneyRows(r, out p)) return false;
+                    header = h;
+                    faction = f;
+                    personal = p;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        private static bool TryReadMoneyRows(WireReader r, out List<WireMoneyEntry> rows)
+        {
+            rows = null;
+            int count = r.ReadInt32();
+            if (count < 0 || count > MaxMoneyRowsPerMessage) return false;
+            var read = new List<WireMoneyEntry>(count);
+            for (int i = 0; i < count; i++)
+            {
+                r.Enter();
+                var e = new WireMoneyEntry();
+                e.HourTicks = r.ReadInt64();
+                e.Cause = r.ReadByte();
+                e.Amount = r.ReadInt64();
+                e.Count = r.ReadInt32();
+                e.NodeId = r.ReadString();
+                e.NodeName = r.ReadString();
+                e.OtherTag = r.ReadString();
+                read.Add(e);
+                r.Leave();
+            }
+            rows = read;
+            return true;
         }
 
         // ---- Campaigns ------------------------------------------------------------------------

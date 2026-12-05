@@ -36,7 +36,7 @@ namespace Factions
             if (!string.IsNullOrEmpty(up.AdoptNode) && _world != null && _world.Graph != null)
                 _world.Graph.Nodes.TryGetValue(up.AdoptNode, out node);
             string payee = node != null && !string.IsNullOrEmpty(node.OwnerFactionTag) ? node.OwnerFactionTag : null;
-            if (payee != null && up.Fee > 0) _world.Earn(payee, up.Fee);
+            if (payee != null && up.Fee > 0) _world.Earn(payee, up.Fee, MoneyCause.DesignFee, node.Id);
             bool persisted = _customPrefabStore.RegisterDesign(up.EntityId, up.Fingerprint, builders, up.DisplayName,
                                                                up.Identity, DateTime.UtcNow);
             CaptureGeneration++;

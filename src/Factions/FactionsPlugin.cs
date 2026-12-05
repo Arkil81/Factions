@@ -165,6 +165,7 @@ namespace Factions
         private RestorationService _restorationService;
         private PlayerStationRefitManager _playerStationRefitManager;
         private PlayerEventsManager  _playerEventsManager;
+        private PlayerMoneyManager   _playerMoneyManager;
         private PlayerRockManager    _playerRockManager;
         private PlayerStandingOrdersManager _playerStandingOrdersManager;
         private PlayerFleetDoctrineManager _playerFleetDoctrineManager;
@@ -749,6 +750,9 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Assets
                           | Factions.Wire.WireFeatures.NodeDetail
                           | Factions.Wire.WireFeatures.Events
+                          // The Events tab's Money view. Not on the agent path: the personal book
+                          // is kept by the server that charged the player, and an agent keeps none.
+                          | Factions.Wire.WireFeatures.Money
                           | Factions.Wire.WireFeatures.StandingOrders
                           | Factions.Wire.WireFeatures.Campaigns
                           | Factions.Wire.WireFeatures.FactionDemand
@@ -864,6 +868,8 @@ namespace Factions
                 _playerStationRefitManager = new PlayerStationRefitManager(_runtime, _uplinkManager);
                 _playerDesignVersionManager = new PlayerDesignVersionManager(_runtime, _uplinkManager);
                 _playerEventsManager = new PlayerEventsManager(_runtime, _uplinkManager);
+                PlayerMoney.Open(InstanceDir);
+                _playerMoneyManager = new PlayerMoneyManager(_runtime, _uplinkManager);
                 _playerStandingOrdersManager = new PlayerStandingOrdersManager(_runtime, _uplinkManager);
                 _playerFleetDoctrineManager = new PlayerFleetDoctrineManager(_runtime, _uplinkManager);
                 _playerRostersManager = new PlayerRostersManager(_runtime, _uplinkManager);
@@ -3805,6 +3811,9 @@ namespace Factions
             try { _playerEventsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player events shutdown failed."); }
             _playerEventsManager = null;
+            try { _playerMoneyManager?.Close(); PlayerMoney.Close(); }
+            catch (Exception ex) { Log.Warn(ex, "Player money shutdown failed."); }
+            _playerMoneyManager = null;
             try { _playerRockManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player rock manager close failed."); }
             _playerRockManager = null;
@@ -3963,6 +3972,7 @@ namespace Factions
             _playerAssetsManager?.PruneOffline(online);
             _playerNodeDetailManager?.PruneOffline(online);
             _playerEventsManager?.PruneOffline(online);
+            _playerMoneyManager?.PruneOffline(online);
             _playerRockManager?.PruneOffline(online);
             _playerStandingOrdersManager?.PruneOffline(online);
             _playerFleetDoctrineManager?.PruneOffline(online);
@@ -5397,6 +5407,7 @@ namespace Factions
                     if (e.Kind == NexusStoreEventKind.Ship)
                     {
                         ShipSaleDecrement d = _storeManager.OnPlayerBoughtShip(e.Seller, e.Prefab, e.Credits);
+                        PlayerMoney.Record(buyer, MoneyCause.ShipSale, -e.Credits, d.Sold ? d.NodeId : null, e.Seller);
                         Log.Info("SHIP_SOLD prefab=" + e.Prefab + " server=" + home + " buyer=" + buyer + " seller=" + e.Seller
                                  + " credits=" + e.Credits
                                  + (d.Sold
@@ -5648,7 +5659,7 @@ namespace Factions
                 }
                 if (e.Kind != NexusContractEventKind.RepairFinished) continue;
                 long cost = world.Tuning.ReinforceCost;
-                world.Spend(e.Faction, cost);
+                world.Spend(e.Faction, cost, MoneyCause.Contract, e.Node);
                 world.Reinforce(e.Faction, e.Node);
                 Log.Info("Contract completed [Reinforce-via-Repair] faction=" + e.Faction + " node=" + e.Node
                          + " cost=" + cost + " server=" + home + " contract=" + e.Contract);
@@ -5664,7 +5675,7 @@ namespace Factions
             {
                 NexusBountySettlement s = settled[i];
                 if (s.Faction == null) continue;
-                _runtime.World.Spend(s.Faction, cost);
+                _runtime.World.Spend(s.Faction, cost, MoneyCause.Bounty);
                 Log.Info("Contract completed [Guard-via-PvEBounty] faction=" + s.Faction + " fleet=" + s.Fleet
                          + " cost=" + cost + " server=" + s.Home + " contract=" + s.Contract);
             }
@@ -5709,7 +5720,7 @@ namespace Factions
                 }
                 if (t.To != null && _runtime.FindFaction(t.To) != null)
                 {
-                    world.Earn(t.To, t.Amount);
+                    world.Earn(t.To, t.Amount, MoneyCause.MemberDeposit);
                     Log.Info("Faction ledger credited " + t.Amount + " for " + t.To + " (terminal deposit on server " + home + ")");
                 }
             }
@@ -6312,6 +6323,8 @@ namespace Factions
                     catch (Exception ex) { Log.Warn(ex, "Offline raid monitor tick failed."); }
                     try { _playerEventsManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player events tick failed."); }
+                    try { _playerMoneyManager?.Tick(); PlayerMoney.Tick(DateTime.UtcNow); }
+                    catch (Exception ex) { Log.Warn(ex, "Player money tick failed."); }
                     try { _playerStandingOrdersManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player standing orders tick failed."); }
                     try { _playerShelfManager?.Tick(); }

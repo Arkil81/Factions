@@ -162,7 +162,7 @@ namespace Factions.Core
             // Deposit and Withdraw follow (FactionWalletTransferPatch). A faction registering now
             // starts its ledger from the wallet as it stands after the charge, so it is not debited
             // twice.
-            if (req.Owner != null && quote.CostCredits > 0) _world.Spend(req.FactionTag, quote.CostCredits);
+            if (req.Owner != null && quote.CostCredits > 0) _world.Spend(req.FactionTag, quote.CostCredits, MoneyCause.Expansion);
             if (req.Owner == null && ensureRegistered != null) ensureRegistered();
 
             // The RAW position, not the probe's placed one. SeedNodeAt projects whatever it is

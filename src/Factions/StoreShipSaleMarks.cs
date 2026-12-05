@@ -123,6 +123,8 @@ namespace Factions
                     ShipSaleDecrement d = ShelfSold != null
                         ? ShelfSold(sale.ShelfFactionTag, prefabName, sale.TotalPrice)
                         : new ShipSaleDecrement();
+                    PlayerMoney.Record(sale.BuyerIdentityId, MoneyCause.ShipSale, -sale.TotalPrice,
+                        d.Sold ? d.NodeId : null, sale.ShelfFactionTag);
                     books = " seller=" + sale.ShelfFactionTag + " credits=" + sale.TotalPrice
                           + (d.Sold
                               ? " node=" + d.NodeId + " listed=" + d.ListedBefore + "->" + d.ListedAfter

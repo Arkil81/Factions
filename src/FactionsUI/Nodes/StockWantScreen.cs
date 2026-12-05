@@ -272,9 +272,9 @@ internal sealed class StockWantScreen : FactionsWindow
                 _set.Enabled = StockOrdersComponent.Available && component.HasSnapshot && _selectedKey != null;
                 Viewer.GateCommand(_set);
             }
+            if (_status != null) _status.Text = StatusText.AfterWait(_status.Text, component.HasSnapshot);
             if (_status != null && _items != null && component.HasStockItems && string.IsNullOrEmpty(_status.Text))
                 _status.Text = _items.RowsCount + " of " + component.StockItems.Count + " items";
-            if (_status != null && !component.HasSnapshot) _status.Text = "Waiting for the server...";
         }
         return base.Draw();
     }

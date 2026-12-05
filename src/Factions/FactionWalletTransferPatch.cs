@@ -123,9 +123,16 @@ namespace Factions
             string to = TagFor(toIdentifier);
             if (to != null)
             {
-                world.Earn(to, amount);
+                world.Earn(to, amount, MoneyCause.MemberDeposit);
                 Log.Info("Faction ledger credited " + amount + " for " + to + " (terminal deposit)");
             }
+
+            // The person's end, when one end is a person: a deposit leaves their wallet, a
+            // withdrawal arrives in it.
+            if (from != null && AnyFactionTag(toIdentifier) == null)
+                PlayerMoney.Record(toIdentifier, MoneyCause.MemberWithdrawal, amount, null, from);
+            if (to != null && AnyFactionTag(fromIdentifier) == null)
+                PlayerMoney.Record(fromIdentifier, MoneyCause.MemberDeposit, -amount, null, to);
         }
 
         /// <summary>The Factions tag behind an SE account identifier, or null when it belongs to a

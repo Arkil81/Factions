@@ -314,7 +314,7 @@ namespace Factions.Core
                             }
 
                             double holdBefore = decayNode.HoldStrength;
-                            world.Spend(st.Tag, tuning.ReinforceCost);
+                            world.Spend(st.Tag, tuning.ReinforceCost, MoneyCause.Reinforce);
                             _reinforceBudget.Record(st.Tag, world.UtcNow, tuning.ReinforceCost, tuning.SpendBudgetWindowSeconds);
                             treasury -= tuning.ReinforceCost;
                             st.ReinforceNodeCooldowns[decayNode.Id] = world.UtcNow + tuning.ReinforceNodeCooldown;
@@ -702,7 +702,7 @@ namespace Factions.Core
                                 continue;   // no eligible stock: no cost, no tempo stamp
                             }
 
-                            world.Spend(st.Tag, cost);
+                            world.Spend(st.Tag, cost, MoneyCause.Offensive);
                             _offensiveBudget.Record(st.Tag, world.UtcNow, cost, tuning.SpendBudgetWindowSeconds);
                             objective.Hold = CampaignHold.None;
                             objective.LastDispatchUtc = world.UtcNow;
@@ -897,7 +897,7 @@ namespace Factions.Core
                         }
 
                         defendObjective.Hold = CampaignHold.None;
-                        world.Spend(st.Tag, tuning.PatrolCost);
+                        world.Spend(st.Tag, tuning.PatrolCost, MoneyCause.Patrol);
                         _patrolBudget.Record(st.Tag, world.UtcNow, tuning.PatrolCost, tuning.SpendBudgetWindowSeconds);
                         // Every stop is claimed, not just the lead: the circuit is covering them all,
                         // and a second patrol sent to a node this one is already inbound to is the
@@ -1577,7 +1577,7 @@ namespace Factions.Core
             for (int i = 0; i < waves.Count; i++)
             {
                 GuardWave wave = waves[i];
-                world.Spend(st.Tag, tuning.GuardCost);
+                world.Spend(st.Tag, tuning.GuardCost, MoneyCause.Guard);
                 _guardBudget.Record(st.Tag, world.UtcNow, tuning.GuardCost, tuning.SpendBudgetWindowSeconds);
 
                 DateTime departed = world.UtcNow;
@@ -2256,7 +2256,7 @@ namespace Factions.Core
             _paidReinforceBlockedLogged.Remove(key);
 
             double holdBefore = node.HoldStrength;
-            world.Spend(st.Tag, tuning.ReinforceCost);
+            world.Spend(st.Tag, tuning.ReinforceCost, MoneyCause.Reinforce);
             _reinforceBudget.Record(st.Tag, world.UtcNow, tuning.ReinforceCost, tuning.SpendBudgetWindowSeconds);
             st.ReinforceNodeCooldowns[node.Id] = world.UtcNow + tuning.ReinforceNodeCooldown;
             world.Reinforce(st.Tag, node.Id);

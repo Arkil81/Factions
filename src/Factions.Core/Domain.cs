@@ -2389,6 +2389,14 @@ namespace Factions.Core
         /// <summary>Bumped on every append to <see cref="RecentEvents"/>. Derived, never persisted:
         /// it exists so a subscriber can be sent a snapshot only when the ring actually moved.</summary>
         public int EventsRevision;
+
+        /// <summary>Where this faction's money went, in hourly buckets, oldest first; bounded by
+        /// <see cref="FactionTuning.MoneyLedgerCap"/> and <see cref="FactionTuning.MoneyLedgerHours"/>.
+        /// Written only by <see cref="Factions.Core.MoneyLedger"/> and persisted.</summary>
+        public readonly List<MoneyEntry> MoneyLedger = new List<MoneyEntry>();
+
+        /// <summary>Bumped whenever <see cref="MoneyLedger"/> changes. Derived, never persisted.</summary>
+        public int MoneyRevision;
         /// <summary>Ranked partner factions by trade desirability, recomputed each brain Think() cycle.
         /// TradeManager reads this list each manager tick to decide whether and where to dispatch.
         /// Brain writes, TradeManager reads ÔÇö never the reverse.</summary>
@@ -3433,6 +3441,9 @@ namespace Factions.Core
         public double PresenceReinforceTargetSeconds = 1800.0; // ~30 min of continuous player presence at an owned node = one Reinforce action (inline default: missing JSON key must not zero it)
         public int PresenceReinforceMaxHops = 3; // graph-hops out from the node a member stands at that also accrue presence-as-Reinforce; 0 = the presence node alone (inline default: missing JSON key must not zero it)
         public double PresenceReinforceHopFalloff = 0.5; // accrual-rate multiplier per hop (hop 1 = 0.5x, hop 2 = 0.25x, hop 3 = 0.125x); purely additive vs the current TuneVersion, so no bump needed
+        public double PlayerAggressionEventGapSeconds = 600; // quiet seconds after which a player's damage to a station files a new PlayerAggression event rather than continuing the last attack (inline default; purely additive vs the current TuneVersion, so no bump needed)
+        public int MoneyLedgerCap = 200; // per-faction FactionState.MoneyLedger bucket count -- a bound on a persisted collection, not a balance knob (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
+        public int MoneyLedgerHours = 48; // hours of FactionState.MoneyLedger kept; older buckets drop first (inline default; purely additive vs the current TuneVersion, so no bump needed)
         public int RecentEventCap = 60; // per-faction FactionState.RecentEvents ring size -- what the Events tab can show and what a brain file carries (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         public int StandingOrderCap = 32;  // per-faction FactionState.StandingOrders list size -- a player-authored list, so the cap is a bound on a persisted collection, not a gameplay balance knob (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         /// <summary>Squadron rosters an NPC's combat fleet is planned from, by personality id (case

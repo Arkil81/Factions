@@ -1984,6 +1984,7 @@ namespace Factions.Sim
             // Same drain the host performs, at the same point in the tick: the sim keeps identical
             // faction histories, so a ring bug shows up offline rather than only on a live server.
             FactionEventLog.Drain(factions.Select(f => f.st).ToList(), world, tuning.RecentEventCap);
+            MoneyLedger.Drain(factions.Select(f => f.st).ToList(), world, tuning.MoneyLedgerCap, tuning.MoneyLedgerHours);
 
             Diplomacy.ProcessProposals(factions.Select(f => f.st), world, tuning,
                 onTruce: (a, b) => Console.WriteLine("  * TRUCE " + a + " <-> " + b + " (war fatigue -> peace)"),

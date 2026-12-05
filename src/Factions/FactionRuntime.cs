@@ -1207,6 +1207,7 @@ namespace Factions
             // first did, left a window minutes wide on a day with 15 restarts in it.)
             // Costs a count check when there is nothing to file, which is the normal case.
             FactionEventLog.Drain(_states, _world, _tuning.RecentEventCap);
+            MoneyLedger.Drain(_states, _world, _tuning.MoneyLedgerCap, _tuning.MoneyLedgerHours);
 
             // Same cadence and the same reason: the mirror must not be gated behind Speed > 0, or a
             // paused server's `sim step` would move the ledger with the visible wallet left behind.
@@ -2847,7 +2848,7 @@ namespace Factions
             if (!_stationFounder.FoundStation(nodeId, owner, _world.Graph, keep))
                 return "Something went wrong founding " + nodeId + ". Try again shortly.";
 
-            _world.Spend(owner.Tag, cost);
+            _world.Spend(owner.Tag, cost, MoneyCause.StationFounded, nodeId);
             Flush();
             SpatialNode founded;
             string name = _world.Graph.Nodes.TryGetValue(nodeId, out founded) ? founded.DisplayName : nodeId;
@@ -2904,7 +2905,7 @@ namespace Factions
 
             SpatialNode node = _world.Graph.Nodes[nodeId];
             WorkerRecruitValidator.Admit(node, granted, _world.UtcNow);
-            _world.Spend(owner.Tag, cost);
+            _world.Spend(owner.Tag, cost, MoneyCause.WorkersRecruited, nodeId);
             Flush();
             _log.Write("WORKERS_RECRUITED_BY_PLAYER " + owner.Tag + " node=" + nodeId + " count=" + granted
                 + " asked=" + count + " cost=" + cost + " workers=" + WorkerUpkeep.Headcount(node)
@@ -3038,7 +3039,7 @@ namespace Factions
             }
 
             _world.Develop(owner.Tag, nodeId, capability);
-            _world.Spend(owner.Tag, cost);
+            _world.Spend(owner.Tag, cost, MoneyCause.CapabilityDeveloped, nodeId);
             _oracle?.InvalidateNode(nodeId);   // parity with Enact's Develop case -- capability set changed
             Flush();
 
@@ -6184,7 +6185,7 @@ namespace Factions
             }
 
             if (!enacted) return;
-            _world.Spend(st.Tag, it.Cost);
+            _world.Spend(st.Tag, it.Cost, MoneyCause.FactionAction, it.TargetNodeId);
 
             // Fleet-kind cooldowns get jitter so convoys on parallel lanes don't pulse in sync.
             TimeSpan baseCooldown = _tuning.CooldownFor(it.Kind);
@@ -6617,6 +6618,7 @@ namespace Factions
             // still destroy. Kept as a belt-and-braces call for the direct Step() path, which does
             // not go through OnUpdateFrame at all.
             FactionEventLog.Drain(_states, _world, _tuning.RecentEventCap);
+            MoneyLedger.Drain(_states, _world, _tuning.MoneyLedgerCap, _tuning.MoneyLedgerHours);
             Diplomacy.ProcessProposals(_states, _world, _tuning,
                 onTruce: (a, b) =>
                 {
@@ -7409,7 +7411,7 @@ namespace Factions
             if (_world == null) return false;
             FactionState st = _states.FirstOrDefault(s => string.Equals(s.Tag, tag, StringComparison.OrdinalIgnoreCase));
             if (st == null) return false;
-            _world.SetTreasury(st.Tag, amount);
+            _world.SetTreasury(st.Tag, amount, MoneyCause.Adjustment);
             _log.Write("seed " + st.Tag + " treasury=" + amount);
             return true;
         }

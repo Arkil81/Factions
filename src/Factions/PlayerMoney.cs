@@ -1,0 +1,92 @@
+using System;
+using System.IO;
+using Factions.Core;
+using Newtonsoft.Json;
+
+namespace Factions
+{
+    /// <summary>
+    /// The host's personal money book (FAC-609): what this server charged or paid each player's own
+    /// account. A static facade because the patches that see those movements are static and run
+    /// inside SE's own store and banking code; <see cref="Record"/> is a no-op until a session opens
+    /// a book, so a call from a path that runs before load costs nothing.
+    ///
+    /// <para>Kept in this instance's own directory, never the shared data directory: every server
+    /// that charges a player keeps its own book, and two writing one file would clobber each other.
+    /// Game thread only, like the banking calls it sits beside.</para>
+    /// </summary>
+    internal static class PlayerMoney
+    {
+        private const string FileName = "player_money.json";
+        private const double SaveSeconds = 60;
+
+        private static PlayerMoneyBook _book;
+        private static string _path;
+        private static DateTime _nextSaveUtc;
+
+        internal static PlayerMoneyBook Book { get { return _book; } }
+
+        public static void Open(string instanceDir)
+        {
+            var book = new PlayerMoneyBook();
+            _path = Path.Combine(instanceDir, FileName);
+            try
+            {
+                if (File.Exists(_path))
+                    book.Load(JsonConvert.DeserializeObject<PlayerMoneyBookDoc>(File.ReadAllText(_path)), DateTime.UtcNow);
+            }
+            catch (Exception ex)
+            {
+                FactionsPlugin.Log.Warn(ex, FileName + " could not be read; personal money books start empty.");
+            }
+            _book = book;
+            _nextSaveUtc = DateTime.UtcNow.AddSeconds(SaveSeconds);
+        }
+
+        public static void Record(long identityId, MoneyCause cause, long amount, string nodeId = null, string otherTag = null)
+        {
+            PlayerMoneyBook book = _book;
+            if (book == null) return;
+            try
+            {
+                book.Record(identityId, DateTime.UtcNow, cause, amount, nodeId, otherTag);
+            }
+            catch (Exception ex)
+            {
+                FactionsPlugin.Log.Warn(ex, "A personal money entry was not recorded.");
+            }
+        }
+
+        /// <summary>Writes the book when it has changed and the save interval has passed.</summary>
+        public static void Tick(DateTime nowUtc)
+        {
+            if (_book == null || !_book.Dirty || nowUtc < _nextSaveUtc) return;
+            _nextSaveUtc = nowUtc.AddSeconds(SaveSeconds);
+            Save(nowUtc);
+        }
+
+        public static void Close()
+        {
+            if (_book != null && _book.Dirty) Save(DateTime.UtcNow);
+            _book = null;
+            _path = null;
+        }
+
+        private static void Save(DateTime nowUtc)
+        {
+            if (_book == null || string.IsNullOrEmpty(_path)) return;
+            try
+            {
+                string temp = _path + ".tmp";
+                File.WriteAllText(temp, JsonConvert.SerializeObject(_book.ToDoc(nowUtc), Formatting.None));
+                if (File.Exists(_path)) File.Replace(temp, _path, null);
+                else File.Move(temp, _path);
+                _book.MarkSaved();
+            }
+            catch (Exception ex)
+            {
+                FactionsPlugin.Log.Warn(ex, FileName + " could not be written.");
+            }
+        }
+    }
+}

@@ -1537,6 +1537,8 @@ namespace Factions.Core
         public List<string> Embargoes { get; set; }                 // embargoed faction tags (omitted when empty)
         public List<string> Log { get; set; }
         public List<FactionEventDoc> Events { get; set; }          // recent per-faction history ring (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<MoneyEntryDoc> Money { get; set; }             // hourly money ledger, MoneyLedger (omitted when empty)
         public List<SourceDoc> Sources { get; set; }
         public List<PendingFleetDoc> PendingFleets { get; set; }    // in-flight fleet events (replaces FleetEntityIds)
         public Dictionary<string, double> DemandPressure { get; set; } // ItemKind name → dynamic surplus threshold
@@ -3090,6 +3092,7 @@ namespace Factions.Core
                 Embargoes = s.Embargoes.Count > 0 ? new List<string>(s.Embargoes) : null,
                 Log = log,
                 Events = events,
+                Money = MoneyEntryDoc.From(s.MoneyLedger),
                 Sources = sources,
                 PendingFleets = pendingFleets,
                 DemandPressure = demandPressure,
@@ -3791,12 +3794,14 @@ namespace Factions.Core
             if (d.Events != null)
                 foreach (FactionEventDoc e in d.Events)
                 {
-                    if (e == null || string.IsNullOrEmpty(e.ActorTag)) continue;
+                    if (e == null) continue;
                     FactionEventKind kind;
                     // A file written by a newer build can name a kind this one has never heard of.
                     // Keeping it as Unknown preserves the ring's shape and lets the reader show
                     // "something happened" rather than silently shortening the history.
                     if (!Enum.TryParse(e.Kind, false, out kind)) kind = FactionEventKind.Unknown;
+                    if (string.IsNullOrEmpty(e.ActorTag)
+                        && (!FactionEventLog.HasNoFactionActor(kind) || string.IsNullOrEmpty(e.OtherTag))) continue;
                     s.RecentEvents.Add(new FactionEvent
                     {
                         Utc = e.Utc,
@@ -3808,6 +3813,13 @@ namespace Factions.Core
                         Ratio = e.Ratio ?? 0,
                     });
                 }
+
+            if (d.Money != null)
+            {
+                List<MoneyEntry> money = MoneyEntryDoc.To(d.Money);
+                money.Sort((a, b) => a.HourUtc.CompareTo(b.HourUtc));
+                s.MoneyLedger.AddRange(money);
+            }
 
             if (d.PendingFleets != null)
                 foreach (PendingFleetDoc pfd in d.PendingFleets)

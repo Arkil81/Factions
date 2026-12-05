@@ -169,7 +169,7 @@ namespace Factions.Core
                     if (bought > 0)
                     {
                         credits = ItemCredits.For(key, bought, unitPrice);
-                        world.Spend(tag, credits);
+                        world.Spend(tag, credits, MoneyCause.Fuel);
                     }
                 }
             }

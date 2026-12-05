@@ -300,7 +300,7 @@ namespace Factions.Core
 
             // Credit upkeep drain
             long upkeepCost = Tuning.UpkeepPerSource * stationCount;
-            AddTreasury(tag, -upkeepCost);
+            AddTreasury(tag, -upkeepCost, MoneyCause.Upkeep);
 
             // Interest accrual on outstanding debt
             long debt = GetDebt(tag);
@@ -309,7 +309,7 @@ namespace Factions.Core
             {
                 interestThisPass = Math.Max(1L, (long)(debt * Tuning.DebtInterestRate));
                 debt += interestThisPass;
-                AddTreasury(tag, -interestThisPass);
+                AddTreasury(tag, -interestThisPass, MoneyCause.DebtInterest);
                 _debt[tag] = debt;
                 AppendDebtEvent(tag, "interest", -interestThisPass, GetTreasury(tag), debt,
                     "Interest accrued on outstanding debt.");
@@ -331,7 +331,7 @@ namespace Factions.Core
                     long supportRepay = Math.Min(supportDebt, repay);
                     if (supportRepay > 0 && state != null)
                         state.CentralBankSupportDebt = supportDebt - supportRepay;
-                    AddTreasury(tag, -repay);
+                    AddTreasury(tag, -repay, MoneyCause.DebtRepayment);
                     debt -= repay;
                     if (debt > 0) _debt[tag] = debt; else _debt.Remove(tag);
                     AppendDebtEvent(tag, "repay", -repay, GetTreasury(tag), debt,
@@ -467,7 +467,7 @@ namespace Factions.Core
             if (levy > levyBase) levy = levyBase;
             if (levy <= 0) return;
 
-            AddTreasury(tag, -levy);
+            AddTreasury(tag, -levy, MoneyCause.BankLevy);
             pass.LevyRemaining -= levy;
             AppendCentralBankEvent("contraction", tag, -levy,
                 "Levy withdrew treasury held above the faction's own reserve.");
@@ -537,7 +537,7 @@ namespace Factions.Core
             bool shed = false;
             if (bal < Tuning.InsolvencyFloor)
             {
-                SetTreasury(tag, Tuning.InsolvencyFloor);
+                SetTreasury(tag, Tuning.InsolvencyFloor, MoneyCause.InsolvencyFloor);
                 long treasuryAtLedger;
                 if (!pass.TreasuryAtLedgerByTag.TryGetValue(tag, out treasuryAtLedger))
                     treasuryAtLedger = bal;

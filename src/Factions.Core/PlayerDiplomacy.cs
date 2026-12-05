@@ -282,7 +282,7 @@ namespace Factions.Core
                     + treasury + ". Nothing was paid.");
 
             double before = npc.RelationTo(player.Tag);
-            if (cost > 0) world.Spend(player.Tag, cost);
+            if (cost > 0) world.Spend(player.Tag, cost, MoneyCause.Gift, null, npc.Tag);
             Diplomacy.GiftRelation(npc, player.Tag, t);
             double after = npc.RelationTo(player.Tag);
             if (t.GiftDestCooldown > TimeSpan.Zero)

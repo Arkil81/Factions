@@ -58,6 +58,8 @@
     <Compile Include="..\..\src\FactionsUI\Map\MapLegend.cs" LinkBase="FactionsUI\Map" />
     <!-- The Events tab's "new since your last visit" mark: the read-up-to store and the boundary. -->
     <Compile Include="..\..\src\FactionsUI\Events\EventsSeen.cs" LinkBase="FactionsUI" />
+    <!-- The Money view's client copy and the totals its detail panel prints (FAC-609). -->
+    <Compile Include="..\..\src\FactionsUI\Events\MoneyWorld.cs" LinkBase="FactionsUI" />
     <!-- What a client window's status line says this frame, and the partial-trade and no-answer
          texts. SE-free; the failure it guards - a refusal overwritten by the idle line on the next
          frame - shows in game as a button that did nothing. -->

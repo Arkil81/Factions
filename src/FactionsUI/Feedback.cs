@@ -84,6 +84,17 @@ internal static class StatusText
     /// otherwise run off the screen.</summary>
     internal const int TooltipColumns = 90;
 
+    /// <summary>What a status label shows while a window waits for its first snapshot.</summary>
+    internal const string Waiting = "Waiting for the server...";
+
+    /// <summary>The label's text for a frame: <see cref="Waiting"/> until <paramref name="answered"/>, then
+    /// empty in place of <see cref="Waiting"/>, and anything else left as it is.</summary>
+    internal static string AfterWait(string shown, bool answered)
+    {
+        if (!answered) return Waiting;
+        return string.Equals(shown, Waiting, StringComparison.Ordinal) ? "" : shown ?? "";
+    }
+
     internal static bool Fresh(string text, DateTime utc, double seconds, DateTime nowUtc)
     {
         return !string.IsNullOrEmpty(text) && (nowUtc - utc).TotalSeconds < seconds;

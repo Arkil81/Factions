@@ -177,7 +177,7 @@ namespace Factions
                    (RestorationLiveGroup live, long payer, ulong steam, SpatialNode node, long fee, out string fingerprint) =>
                    {
                        if (node != null && !string.IsNullOrEmpty(node.OwnerFactionTag) && runtime.World != null)
-                           runtime.World.Earn(node.OwnerFactionTag, fee);
+                           runtime.World.Earn(node.OwnerFactionTag, fee, MoneyCause.DesignFee, node.Id);
                        return runtime.CommitRegistration(live, payer, fee, out fingerprint);
                    },
                    uplink, store)
@@ -736,6 +736,8 @@ namespace Factions
                 message = "Registering costs " + Num(RegisterFee) + " credits; your balance is " + Num(balance) + ".";
                 return false;
             }
+            PlayerMoney.Record(venue.PayerIdentity, MoneyCause.DesignFee, -RegisterFee,
+                venue.Node != null ? venue.Node.Id : null, venue.Node != null ? venue.Node.OwnerFactionTag : null);
             string fingerprint;
             bool persisted = _register(live, venue.PayerIdentity, venue.PayerSteam, venue.Node, RegisterFee, out fingerprint);
             _targets.Remove(grid.EntityId);
@@ -1346,6 +1348,12 @@ namespace Factions
             {
                 long payer = _job.Venue.PayerIdentity;
                 if (bill.Credits > 0 && !MyBankingSystem.ChangeBalance(payer, -bill.Credits)) return false;
+                if (bill.Credits > 0)
+                {
+                    SpatialNode venueNode = _job.Venue.Node;
+                    PlayerMoney.Record(payer, MoneyCause.Restoration, -bill.Credits,
+                        venueNode != null ? venueNode.Id : null, venueNode != null ? venueNode.OwnerFactionTag : null);
+                }
 
                 List<MyInventory> cargo = null;
                 foreach (RestorationBillLine l in bill.Lines)

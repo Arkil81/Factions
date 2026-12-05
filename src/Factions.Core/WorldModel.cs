@@ -494,6 +494,7 @@ namespace Factions.Core
         private readonly List<AbandonedNode> _abandonedNodes = new List<AbandonedNode>();
         private readonly List<ShipEvacuation> _shipEvacuations = new List<ShipEvacuation>();
         private readonly List<FactionEvent> _pendingEvents = new List<FactionEvent>();
+        private readonly List<PendingMoney> _pendingMoney = new List<PendingMoney>();
         private readonly InfluenceField _field;
         private readonly IRandom _rng;
         private IPriceOracle _priceOracle;
@@ -503,6 +504,10 @@ namespace Factions.Core
         /// bounds the damage if some caller never does, rather than letting a list grow for a
         /// session. Far above one tick's worth of events.</summary>
         private const int PendingEventCap = 512;
+
+        /// <summary>Backstop for <see cref="PendingMoney"/>, for the same reason as
+        /// <see cref="PendingEventCap"/>. Entries are already bucketed, so a frame's worth is a few.</summary>
+        private const int PendingMoneyCap = 1024;
 
         public WorldModel(IRandom rng)
         {
@@ -551,7 +556,17 @@ namespace Factions.Core
             return _cachedNetFlow.TryGetValue(factionTag, out v) ? v : 0;
         }
 
+        /// <summary>Sets a balance without recording a movement: loading a brain, seeding a new
+        /// faction. A set that IS a movement goes through the overload that names its cause.</summary>
         public void SetTreasury(string tag, long amount) { _treasury[tag] = amount; MarkTreasuryMirrorDirty(tag); }
+
+        /// <summary>Sets a balance and records the difference as a movement of <paramref name="cause"/>.</summary>
+        public void SetTreasury(string tag, long amount, MoneyCause cause)
+        {
+            long delta = amount - GetTreasury(tag);
+            SetTreasury(tag, amount);
+            RecordMoney(tag, delta, cause, null, null);
+        }
 
         /// <summary>Records real earned income (trade settlement, raid loot) outside the
         /// AccrueIncome pass that credited it. Folded into FactionState.CentralBankRecentIncome's
@@ -574,7 +589,54 @@ namespace Factions.Core
             _pendingBurnByTag.TryGetValue(factionTag, out prior);
             _pendingBurnByTag[factionTag] = prior + amount;
         }
-        public void AddTreasury(string tag, long delta) { _treasury[tag] = GetTreasury(tag) + delta; MarkTreasuryMirrorDirty(tag); }
+        /// <summary>Moves a balance with no named cause; the money ledger files it as
+        /// <see cref="MoneyCause.Unattributed"/>. Prefer the overload that names one.</summary>
+        public void AddTreasury(string tag, long delta) { AddTreasury(tag, delta, MoneyCause.Unattributed, null, null); }
+
+        /// <summary>Moves a balance and records why, where and with whom in the money ledger. Every
+        /// treasury movement passes through here, which is what makes a faction's ledger sum to the
+        /// change in its balance.</summary>
+        public void AddTreasury(string tag, long delta, MoneyCause cause, string nodeId = null, string otherTag = null)
+        {
+            _treasury[tag] = GetTreasury(tag) + delta;
+            MarkTreasuryMirrorDirty(tag);
+            RecordMoney(tag, delta, cause, nodeId, otherTag);
+        }
+
+        /// <summary>Collected per (faction, hour, cause, node, counterparty) until the host drains
+        /// it into the faction's ledger, so a pass that moves one treasury a dozen times for one
+        /// reason files one bucket. Not persisted; drained every frame, like the event list.</summary>
+        private void RecordMoney(string tag, long delta, MoneyCause cause, string nodeId, string otherTag)
+        {
+            if (delta == 0 || string.IsNullOrEmpty(tag)) return;
+            var e = new MoneyEntry
+            {
+                HourUtc = MoneyLedger.HourOf(UtcNow),
+                Cause = cause,
+                Amount = delta,
+                Count = 1,
+                NodeId = string.IsNullOrEmpty(nodeId) ? null : nodeId,
+                OtherTag = string.IsNullOrEmpty(otherTag) || string.Equals(otherTag, tag, StringComparison.OrdinalIgnoreCase)
+                    ? null : otherTag,
+            };
+            for (int i = _pendingMoney.Count - 1; i >= 0; i--)
+            {
+                PendingMoney p = _pendingMoney[i];
+                if (p.Entry.HourUtc != e.HourUtc
+                    || !string.Equals(p.Tag, tag, StringComparison.OrdinalIgnoreCase)
+                    || !MoneyLedger.SameBucket(p.Entry, e)) continue;
+                p.Entry.Amount += delta;
+                p.Entry.Count++;
+                _pendingMoney[i] = p;
+                return;
+            }
+            if (_pendingMoney.Count >= PendingMoneyCap) _pendingMoney.RemoveAt(0);
+            _pendingMoney.Add(new PendingMoney { Tag = tag, Entry = e });
+        }
+
+        /// <summary>Treasury movements recorded since the last drain. See <see cref="MoneyLedger.Drain"/>.</summary>
+        public IList<PendingMoney> PendingMoney { get { return _pendingMoney; } }
+        public void ClearPendingMoney() { _pendingMoney.Clear(); }
 
         /// <summary>Atomic debit-and-track: the single-call replacement for
         /// <c>AddTreasury(tag, -amount) + AddPendingExpense(tag, amount)</c>. Use for any real spend
@@ -582,7 +644,12 @@ namespace Factions.Core
         /// so it's guaranteed to show up in the next GetNetFlow snapshot.</summary>
         public void Spend(string tag, long amount)
         {
-            AddTreasury(tag, -amount);
+            Spend(tag, amount, MoneyCause.Unattributed);
+        }
+
+        public void Spend(string tag, long amount, MoneyCause cause, string nodeId = null, string otherTag = null)
+        {
+            AddTreasury(tag, -amount, cause, nodeId, otherTag);
             AddPendingExpense(tag, amount);
         }
 
@@ -592,7 +659,12 @@ namespace Factions.Core
         /// folded into FactionState.CentralBankRecentIncome's EMA on the next AccrueIncome call.</summary>
         public void Earn(string tag, long amount)
         {
-            AddTreasury(tag, amount);
+            Earn(tag, amount, MoneyCause.Unattributed);
+        }
+
+        public void Earn(string tag, long amount, MoneyCause cause, string nodeId = null, string otherTag = null)
+        {
+            AddTreasury(tag, amount, cause, nodeId, otherTag);
             AddPendingIncome(tag, amount);
         }
 
@@ -603,7 +675,7 @@ namespace Factions.Core
         public void BookMemberWithdrawal(string tag, long amount)
         {
             if (string.IsNullOrEmpty(tag) || amount <= 0) return;
-            AddTreasury(tag, -amount);
+            AddTreasury(tag, -amount, MoneyCause.MemberWithdrawal);
         }
 
         private IMemberWealth _memberWealth;
@@ -1559,11 +1631,14 @@ namespace Factions.Core
 
         /// <summary>Records one thing that happened. Stamps <see cref="UtcNow"/> so every caller
         /// agrees on the clock, and drops the record for an actor-less event rather than filing
-        /// something nothing can be attributed to.</summary>
+        /// something nothing can be attributed to -- except a kind whose actor is not a faction
+        /// (<see cref="FactionEventLog.HasNoFactionActor"/>), which is filed for its victim.</summary>
         public void RecordEvent(FactionEventKind kind, string actorTag, string otherTag, string nodeId,
                                 long amount = 0, double ratio = 0)
         {
-            if (kind == FactionEventKind.Unknown || string.IsNullOrEmpty(actorTag)) return;
+            if (kind == FactionEventKind.Unknown) return;
+            if (string.IsNullOrEmpty(actorTag)
+                && (!FactionEventLog.HasNoFactionActor(kind) || string.IsNullOrEmpty(otherTag))) return;
             if (_pendingEvents.Count >= PendingEventCap) _pendingEvents.RemoveAt(0);
 
             _pendingEvents.Add(new FactionEvent
@@ -3414,9 +3489,12 @@ namespace Factions.Core
                 || n.OwnerFactionTag == NeutralFaction.Tag) return false;
 
             AddThreat(n, Tuning.PlayerAggressionThreatPerFlush);
+            // Filed once per attack, not once per flush: an attack is a flush every tick for as long
+            // as it lasts, and each would be a notable entry evicting the rest of the ring.
+            bool freshAttack = (UtcNow - n.LastPlayerAggressionUtc).TotalSeconds >= Tuning.PlayerAggressionEventGapSeconds;
             n.LastPlayerAggressionUtc = UtcNow;
             _lastPlayerAggressionAnyUtc = UtcNow;
-            RecordEvent(FactionEventKind.PlayerAggression, null, n.OwnerFactionTag, nodeId);
+            if (freshAttack) RecordEvent(FactionEventKind.PlayerAggression, null, n.OwnerFactionTag, nodeId);
             return true;
         }
 
@@ -3827,7 +3905,7 @@ namespace Factions.Core
                 || !string.Equals(n.OwnerFactionTag, seller.Tag, StringComparison.Ordinal)) return null;
             string prior = TransferWhole(buyerTag, nodeId, seller);
             if (prior == null) return null;
-            if (price > 0) Earn(seller.Tag, price);
+            if (price > 0) Earn(seller.Tag, price, MoneyCause.NodeSale, nodeId, buyerTag);
             seller.NodeSaleCooldownUntilUtc = UtcNow.AddHours(Math.Max(0.0, Tuning.NodeSaleCooldownHours));
             return prior;
         }
@@ -4268,7 +4346,7 @@ namespace Factions.Core
                 return 0;
             }
 
-            AddTreasury(factionTag, grant);
+            AddTreasury(factionTag, grant, MoneyCause.BankGrant);
             if (state != null)
                 SetCentralBankGrantCooldownUntil(factionTag, state, UtcNow + Tuning.CentralBankGrantCooldown);
             remainingExpansionBudget -= grant;
@@ -4291,7 +4369,7 @@ namespace Factions.Core
                 return;
             }
 
-            AddTreasury(factionTag, loan);
+            AddTreasury(factionTag, loan, MoneyCause.BankLoan);
             SetDebt(factionTag, debt + loan);
             if (state != null)
                 state.CentralBankSupportDebt += loan;
@@ -4643,7 +4721,7 @@ namespace Factions.Core
                     long value = units * unitPrice;
                     if (targeted) allowance[key] -= units;
                     AddNodeInventory(n.Id, key, -units);
-                    AddTreasury(factionTag, value);
+                    AddTreasury(factionTag, value, MoneyCause.BankPurchase, n.Id);
                     if (state != null && state.IsPlayerFaction) state.Sales.Record(UtcNow, SalesChannel.Bank, value);
                     remainingExpansionBudget -= value;
                     spendBudget -= value;

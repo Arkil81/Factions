@@ -59,6 +59,23 @@ internal sealed class EventsPage
 
     private int _filter = FilterAll;
 
+    // ---- Money view (FAC-609) ----------------------------------------------------------------
+
+    private const int MoneyBoth = 0;
+    private const int MoneyFaction = 1;
+    private const int MoneyPersonal = 2;
+    /// <summary>The window the detail panel's totals cover.</summary>
+    private const int MoneySummaryHours = 24;
+    private const int MoneySummaryCauses = 8;
+
+    /// <summary>True while the page shows money rather than events. Survives the terminal being
+    /// reopened, so a player checking their books comes back to them.</summary>
+    private static bool _moneyMode;
+    private static int _moneyFilter = MoneyBoth;
+    private MyGuiControlButton _modeButton;
+    private MyGuiControlCombobox _filterBox;
+    private int _drawnMoneyRevision = -1;
+
     /// <summary>Identity of the selected row, so a rebuild triggered by a snapshot does not throw
     /// away what the player was reading.</summary>
     private string _selectedKey;
@@ -148,6 +165,19 @@ internal sealed class EventsPage
         filter.AddItem(CategoryLogistics, "Logistics", null, null, false);
         filter.SelectItemByKey(FilterAll, false);
         page.Controls.Add(filter);
+
+        var mode = new MyGuiControlButton(
+            position: new Vector2(-0.212f, -0.343f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.1f, 0.032f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            toolTip: "Switch between what happened to your faction and where its money and yours went.",
+            text: new StringBuilder("Money"),
+            textScale: 0.7f)
+        {
+            Name = "EventsMode",
+        };
+        page.Controls.Add(mode);
 
         var table = new MyGuiControlTable
         {
@@ -249,6 +279,10 @@ internal sealed class EventsPage
         table.ItemSelected += instance.OnRowSelected;
         table.ItemDoubleClicked += instance.OnRowDoubleClicked;
         filter.ItemSelected += () => instance.OnFilterChanged(filter);
+        instance._filterBox = filter;
+        instance._modeButton = mode;
+        mode.ButtonClicked += _ => instance.ToggleMode();
+        instance.ApplyMode();
 
         // A ninth page has to make every button narrower, not only carve room for its own — the same
         // arithmetic the Assets tab does for the eighth, and for the same reason: the row steps by
@@ -286,6 +320,7 @@ internal sealed class EventsPage
             if (page != null) page.EndViewing(events);
             Active = null;
             events.SetWant(EventsComponent.WantTab, false);
+            StopMoney();
             return;
         }
 
@@ -293,6 +328,7 @@ internal sealed class EventsPage
         {
             page.EndViewing(events);
             events.SetWant(EventsComponent.WantTab, false);
+            StopMoney();
             return;
         }
 
@@ -306,12 +342,25 @@ internal sealed class EventsPage
 
         // Called every frame on purpose: a tab entered before the uplink was granted starts
         // streaming the moment it is, rather than staying empty until the player leaves and returns.
-        events.SetWant(EventsComponent.WantTab, true);
+        events.SetWant(EventsComponent.WantTab, !_moneyMode);
+        MoneyComponent money = MoneyComponent.Instance;
+        if (money != null) money.SetStreaming(_moneyMode);
         page.Draw(events);
+    }
+
+    private static void StopMoney()
+    {
+        MoneyComponent money = MoneyComponent.Instance;
+        if (money != null) money.SetStreaming(false);
     }
 
     private void Draw(EventsComponent events)
     {
+        if (_moneyMode)
+        {
+            DrawMoney();
+            return;
+        }
         if (_drawnRevision != events.World.Revision)
         {
             Rebuild();
@@ -329,6 +378,11 @@ internal sealed class EventsPage
 
     private void Rebuild()
     {
+        if (_moneyMode)
+        {
+            RebuildMoney();
+            return;
+        }
         EventsComponent events = EventsComponent.Instance;
         if (events == null || _table == null) return;
 
@@ -403,14 +457,18 @@ internal sealed class EventsPage
     /// window at all.</summary>
     private void RefreshOpenButton(EventsWorld.FactionEventRow e)
     {
+        RefreshPlaceButtons(e != null ? e.NodeId : null, e != null ? e.Key : null);
+    }
+
+    private void RefreshPlaceButtons(string nodeId, string key)
+    {
         if (_openNode == null) return;
-        bool place = e != null && !string.IsNullOrEmpty(e.NodeId);
+        bool place = !string.IsNullOrEmpty(nodeId);
         _openNode.Enabled = place && NodeDetailComponent.Available;
         if (_showOnMap != null) _showOnMap.Enabled = place && Map.MapLinks.Available;
         if (_gps != null)
         {
             _gps.Enabled = place;
-            string key = e != null ? e.Key : null;
             if (key != _gpsCaptionFor)
             {
                 _gps.Text = "GPS";
@@ -419,35 +477,48 @@ internal sealed class EventsPage
         }
     }
 
-    private EventsWorld.FactionEventRow SelectedEvent()
+    /// <summary>The selected row's place, whichever view it is from. False for a row with none.</summary>
+    private bool SelectedPlace(out string nodeId, out string nodeName, out string key)
     {
+        nodeId = nodeName = key = null;
         MyGuiControlTable.Row row = _table != null ? _table.SelectedRow : null;
-        return row != null ? row.UserData as EventsWorld.FactionEventRow : null;
+        object data = row != null ? row.UserData : null;
+        var e = data as EventsWorld.FactionEventRow;
+        if (e != null) { nodeId = e.NodeId; nodeName = e.NodeName; key = e.Key; }
+        var m = data as MoneyWorld.MoneyRow;
+        if (m != null) { nodeId = m.NodeId; nodeName = m.NodeName; key = m.Key; }
+        return !string.IsNullOrEmpty(nodeId);
     }
 
     private void ShowSelectedOnMap()
     {
-        EventsWorld.FactionEventRow e = SelectedEvent();
-        if (e == null || string.IsNullOrEmpty(e.NodeId)) return;
-        Map.MapLinks.ShowNode(e.NodeId, null, e.NodeName, null);
+        string nodeId, nodeName, key;
+        if (!SelectedPlace(out nodeId, out nodeName, out key)) return;
+        Map.MapLinks.ShowNode(nodeId, null, nodeName, null);
     }
 
     private void AddSelectedGps()
     {
-        EventsWorld.FactionEventRow e = SelectedEvent();
-        if (e == null || string.IsNullOrEmpty(e.NodeId) || _gps == null) return;
-        _gps.Text = Map.MapLinks.GpsButtonText(Map.MapLinks.AddNodeGps(e.NodeId, e.NodeName, null));
-        _gpsCaptionFor = e.Key;
+        string nodeId, nodeName, key;
+        if (!SelectedPlace(out nodeId, out nodeName, out key) || _gps == null) return;
+        _gps.Text = Map.MapLinks.GpsButtonText(Map.MapLinks.AddNodeGps(nodeId, nodeName, null));
+        _gpsCaptionFor = key;
     }
 
     private void OnFilterChanged(MyGuiControlCombobox filter)
     {
-        _filter = (int)filter.GetSelectedKey();
+        if (_moneyMode) _moneyFilter = (int)filter.GetSelectedKey();
+        else _filter = (int)filter.GetSelectedKey();
         Rebuild();
     }
 
     private void OnRowSelected(MyGuiControlTable table, MyGuiControlTable.EventArgs args)
     {
+        if (_moneyMode)
+        {
+            OnMoneyRowSelected();
+            return;
+        }
         MyGuiControlTable.Row row = table.SelectedRow;
         var e = row != null ? row.UserData as EventsWorld.FactionEventRow : null;
         _selectedKey = e != null ? e.Key : null;
@@ -464,9 +535,246 @@ internal sealed class EventsPage
     /// those reach here through the double-click, which cannot be armed per row.</summary>
     private void OpenSelectedNode()
     {
+        string nodeId, nodeName, key;
+        if (SelectedPlace(out nodeId, out nodeName, out key)) NodeDetailScreen.Open(nodeId);
+    }
+
+    // ---- Money view (FAC-609) ----------------------------------------------------------------
+
+    private void ToggleMode()
+    {
+        _moneyMode = !_moneyMode;
+        ApplyMode();
+        Rebuild();
+    }
+
+    /// <summary>Re-labels the shared controls for the current view. The table keeps its four
+    /// columns in both, so only the names, widths and the filter's choices change.</summary>
+    private void ApplyMode()
+    {
+        _selectedKey = null;
+        _drawnRevision = -1;
+        _drawnMoneyRevision = -1;
+        if (_modeButton != null) _modeButton.Text = _moneyMode ? "Events" : "Money";
+        if (_table != null)
+        {
+            _table.Clear();
+            if (_moneyMode)
+            {
+                _table.SetCustomColumnWidths(new float[4] { 0.14f, 0.36f, 0.2f, 0.3f });
+                _table.SetColumnName(0, new StringBuilder("Hour"));
+                _table.SetColumnName(1, new StringBuilder("What"));
+                _table.SetColumnName(2, new StringBuilder("Amount"));
+                _table.SetColumnName(3, new StringBuilder("Where / with"));
+            }
+            else
+            {
+                _table.SetCustomColumnWidths(new float[4] { 0.14f, 0.42f, 0.16f, 0.28f });
+                _table.SetColumnName(0, new StringBuilder("When"));
+                _table.SetColumnName(1, new StringBuilder("Event"));
+                _table.SetColumnName(2, new StringBuilder("With"));
+                _table.SetColumnName(3, new StringBuilder("Where"));
+            }
+        }
+        if (_filterBox != null)
+        {
+            _filterBox.ClearItems();
+            if (_moneyMode)
+            {
+                _filterBox.AddItem(MoneyBoth, "Faction and personal", null, null, false);
+                _filterBox.AddItem(MoneyFaction, "Faction treasury", null, null, false);
+                _filterBox.AddItem(MoneyPersonal, "Your wallet", null, null, false);
+                _filterBox.SelectItemByKey(_moneyFilter, false);
+            }
+            else
+            {
+                _filterBox.AddItem(FilterAll, "All events", null, null, false);
+                _filterBox.AddItem(CategoryAttack, "Attacks & losses", null, null, false);
+                _filterBox.AddItem(CategoryTrade, "Trade & convoys", null, null, false);
+                _filterBox.AddItem(CategoryIndustry, "Industry", null, null, false);
+                _filterBox.AddItem(CategoryLogistics, "Logistics", null, null, false);
+                _filterBox.SelectItemByKey(_filter, false);
+            }
+        }
+        RefreshPlaceButtons(null, null);
+    }
+
+    private void DrawMoney()
+    {
+        MoneyComponent money = MoneyComponent.Instance;
+        if (money == null) return;
+        if (_drawnMoneyRevision != money.World.Revision)
+        {
+            RebuildMoney();
+            return;
+        }
+        double now = NowSeconds();
+        if (now < _nextAgeRefreshSeconds) return;
+        _nextAgeRefreshSeconds = now + AgeRefreshSeconds;
+        RefreshMoneyStatus(money);
+    }
+
+    private void RebuildMoney()
+    {
+        MoneyComponent money = MoneyComponent.Instance;
+        if (money == null || _table == null) return;
+        MoneyWorld world = money.World;
+        _drawnMoneyRevision = world.Revision;
+
+        MoneyWorld.MoneyRow selected = null;
+        TableRows.PreservingScroll(_table, () =>
+        {
+            _table.Clear();
+            foreach (MoneyWorld.MoneyRow r in world.Rows)
+            {
+                if (_moneyFilter == MoneyFaction && r.Personal) continue;
+                if (_moneyFilter == MoneyPersonal && !r.Personal) continue;
+                AddMoneyRow(r);
+                if (r.Key == _selectedKey)
+                {
+                    _table.SelectedRowIndex = _table.RowsCount - 1;
+                    selected = r;
+                }
+            }
+        });
+        if (selected == null) _selectedKey = null;
+        WriteMoneyDetail(world, selected);
+        RefreshPlaceButtons(selected != null ? selected.NodeId : null, selected != null ? selected.Key : null);
+        RefreshMoneyStatus(money);
+        _nextAgeRefreshSeconds = NowSeconds() + AgeRefreshSeconds;
+    }
+
+    private void AddMoneyRow(MoneyWorld.MoneyRow r)
+    {
+        var row = new MyGuiControlTable.Row(r);
+        DateTime local = r.HourUtc.ToLocalTime();
+        string hour = local.ToString(local.Date == DateTime.Now.Date ? "HH:00" : "ddd HH:00");
+        row.AddCell(new MyGuiControlTable.Cell(hour, null, local.ToString("g") + " - " + local.AddHours(1).ToString("t")));
+        string what = (r.Personal ? "You: " : "") + MoneyText.Name(r.Cause) + (r.Count > 1 ? " x" + r.Count : "");
+        row.AddCell(new MyGuiControlTable.Cell(what, null, MoneyText.Explain(r.Cause, r.Personal)));
+        row.AddCell(new MyGuiControlTable.Cell(Signed(r.Amount), null, null, r.Amount > 0 ? Color.LightGreen : Color.Salmon));
+        row.AddCell(new MyGuiControlTable.Cell(MoneyWhere(r), null,
+            string.IsNullOrEmpty(r.NodeId) ? null : UiText.PlaceTip(r.NodeId)));
+        _table.Add(row);
+    }
+
+    private static string MoneyWhere(MoneyWorld.MoneyRow r)
+    {
+        string place = string.IsNullOrEmpty(r.NodeId) ? "" : UiText.Place(r.NodeName, r.NodeId);
+        if (string.IsNullOrEmpty(r.OtherTag)) return place;
+        return place.Length == 0 ? "[" + r.OtherTag + "]" : place + "  [" + r.OtherTag + "]";
+    }
+
+    private static string Signed(long amount)
+    {
+        return (amount > 0 ? "+" : "") + UiText.Credits(amount);
+    }
+
+    private void OnMoneyRowSelected()
+    {
         MyGuiControlTable.Row row = _table != null ? _table.SelectedRow : null;
-        var e = row != null ? row.UserData as EventsWorld.FactionEventRow : null;
-        if (e != null && !string.IsNullOrEmpty(e.NodeId)) NodeDetailScreen.Open(e.NodeId);
+        var r = row != null ? row.UserData as MoneyWorld.MoneyRow : null;
+        _selectedKey = r != null ? r.Key : null;
+        MoneyComponent money = MoneyComponent.Instance;
+        if (money != null) WriteMoneyDetail(money.World, r);
+        RefreshPlaceButtons(r != null ? r.NodeId : null, r != null ? r.Key : null);
+    }
+
+    /// <summary>The selected row, when there is one, then the balance and the last day's totals by
+    /// cause: the answer to "where did it go" is the totals, and a row is only one line of it.</summary>
+    private void WriteMoneyDetail(MoneyWorld world, MoneyWorld.MoneyRow r)
+    {
+        if (_detail == null) return;
+        _detail.Clear();
+        if (!world.HasSnapshot)
+        {
+            _detail.AppendText(MoneyComponent.Available ? "Waiting for the server..." : "Not linked to a Factions server.");
+            return;
+        }
+
+        if (r != null)
+        {
+            _detail.AppendText((r.Personal ? "Your wallet: " : "Faction treasury: ") + MoneyText.Name(r.Cause));
+            _detail.AppendLine();
+            _detail.AppendText(MoneyText.Explain(r.Cause, r.Personal));
+            _detail.AppendLine();
+            DateTime local = r.HourUtc.ToLocalTime();
+            _detail.AppendText("Between " + local.ToString("g") + " and " + local.AddHours(1).ToString("t"));
+            _detail.AppendLine();
+            _detail.AppendText(Signed(r.Amount) + (r.Count > 1 ? " over " + r.Count + " movements" : ""));
+            _detail.AppendLine();
+            string where = MoneyWhere(r);
+            if (where.Length > 0)
+            {
+                _detail.AppendText("Where / with: " + where);
+                _detail.AppendLine();
+            }
+            _detail.AppendLine();
+        }
+
+        if (!string.IsNullOrEmpty(world.FactionTag))
+        {
+            _detail.AppendText("[" + world.FactionTag + "] treasury: " + UiText.Credits(world.Treasury));
+            _detail.AppendLine();
+            if (world.Debt > 0)
+            {
+                _detail.AppendText("Debt: " + UiText.Credits(world.Debt)
+                                   + ". While the faction owes money its in-game balance reads 0, and income above the floor repays the debt first.");
+                _detail.AppendLine();
+            }
+            WriteTotals(world.Sum(false, MoneySummaryHours, DateTime.UtcNow), "Faction, last " + MoneySummaryHours + " h");
+        }
+        else
+        {
+            _detail.AppendText("You are in no registered faction, so there is no faction treasury to show.");
+            _detail.AppendLine();
+        }
+        _detail.AppendLine();
+        WriteTotals(world.Sum(true, MoneySummaryHours, DateTime.UtcNow), "Your wallet, last " + MoneySummaryHours + " h");
+    }
+
+    private void WriteTotals(MoneyWorld.Totals t, string title)
+    {
+        _detail.AppendText(title + ": in " + Signed(t.In) + ", out " + UiText.Credits(-t.Out) + ", net " + Signed(t.Net));
+        _detail.AppendLine();
+        if (t.ByCause.Count == 0)
+        {
+            _detail.AppendText("  Nothing recorded.");
+            _detail.AppendLine();
+            return;
+        }
+        for (int i = 0; i < t.ByCause.Count && i < MoneySummaryCauses; i++)
+        {
+            _detail.AppendText("  " + MoneyText.Name(t.ByCause[i].Key) + ": " + Signed(t.ByCause[i].Value));
+            _detail.AppendLine();
+        }
+        if (t.ByCause.Count > MoneySummaryCauses)
+        {
+            _detail.AppendText("  and " + (t.ByCause.Count - MoneySummaryCauses) + " more");
+            _detail.AppendLine();
+        }
+    }
+
+    private void RefreshMoneyStatus(MoneyComponent money)
+    {
+        MoneyWorld world = money.World;
+        if (_heading != null)
+            _heading.Text = string.IsNullOrEmpty(world.FactionTag) ? "Money" : "[" + world.FactionTag + "] money";
+        if (_status == null) return;
+        if (!MoneyComponent.Available)
+        {
+            _status.Text = "This server does not offer the money ledger.";
+            return;
+        }
+        if (!world.HasSnapshot)
+        {
+            _status.Text = "Waiting for the server...";
+            return;
+        }
+        int age = (int)Math.Max(0, (DateTime.UtcNow - world.LastSnapshotUtc).TotalSeconds);
+        _status.Text = world.Rows.Count == 0
+            ? "No money has moved yet."
+            : world.Rows.Count + " hourly row(s)   -   updated " + UiText.Ago(age);
     }
 
     // ---- Detail panel ---------------------------------------------------------------------
@@ -653,6 +961,7 @@ internal sealed class EventsPage
             case EventsWorld.EventKind.BuildExpired:
             case EventsWorld.EventKind.BuildCancelled:
             case EventsWorld.EventKind.BuildOverridden:
+            case EventsWorld.EventKind.StationRefitReady:
                 return CategoryIndustry;
             case EventsWorld.EventKind.HaulResolved:
             case EventsWorld.EventKind.ConvoyDispatched:
@@ -757,6 +1066,10 @@ internal sealed class EventsPage
             case EventsWorld.EventKind.BuildOverridden:
                 return "A queued build " + place + " was replaced by another for the same role; "
                        + "the old one was refunded.";
+            case EventsWorld.EventKind.PlayerAggression:
+                return "A player opened fire on our station " + place + ".";
+            case EventsWorld.EventKind.StationRefitReady:
+                return "A station refit has all its components " + place + "; the station will be rebuilt to the new design.";
             default:
                 return "This build does not recognise this event. The server is newer than the "
                        + "client.";

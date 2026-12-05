@@ -80,6 +80,7 @@ namespace Factions
             WireMessageKind.AssetsRequest,
             WireMessageKind.NodeDetailRequest,
             WireMessageKind.EventsRequest,
+            WireMessageKind.MoneyRequest,
             WireMessageKind.StandingOrdersRequest,
             WireMessageKind.MarketRequest,
         };

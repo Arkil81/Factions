@@ -60,6 +60,10 @@ internal static class EventLabels
                 return "Build cancelled";
             case EventsWorld.EventKind.BuildOverridden:
                 return "Build replaced";
+            case EventsWorld.EventKind.PlayerAggression:
+                return "! Station under player fire";
+            case EventsWorld.EventKind.StationRefitReady:
+                return "Station refit ready";
             default:
                 return "Unrecognised event";
         }

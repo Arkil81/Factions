@@ -218,6 +218,13 @@ namespace Factions.Core
                    + "|" + e.Amount.ToString(CultureInfo.InvariantCulture);
         }
 
+        /// <summary>Kinds whose actor is not a faction, so <see cref="FactionEvent.ActorTag"/> is
+        /// null and the event is filed for <see cref="FactionEvent.OtherTag"/> alone.</summary>
+        public static bool HasNoFactionActor(FactionEventKind kind)
+        {
+            return kind == FactionEventKind.PlayerAggression;
+        }
+
         /// <summary>
         /// Whether a kind is one the tab exists for — something done TO the faction, or a loss it
         /// took — as opposed to routine traffic it generates itself.

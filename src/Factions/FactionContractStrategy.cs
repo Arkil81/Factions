@@ -1178,7 +1178,7 @@ namespace Factions
                 // authority booked the cost when it saw the kill (NexusBountyLedger).
                 if (_world != null)
                 {
-                    _world.Spend(hooked.FactionTag, hooked.ActionCost);
+                    _world.Spend(hooked.FactionTag, hooked.ActionCost, MoneyCause.Bounty);
                     Log.Info("Contract completed [Guard-via-PvEBounty] faction=" + hooked.FactionTag
                         + " fleet=" + hooked.FleetId + " cost=" + hooked.ActionCost);
                 }
@@ -1310,7 +1310,7 @@ namespace Factions
                 }
                 else
                 {
-                    _world.Spend(hooked.FactionTag, hooked.ActionCost);
+                    _world.Spend(hooked.FactionTag, hooked.ActionCost, MoneyCause.Contract, hooked.NodeId);
                     _world.Reinforce(hooked.FactionTag, hooked.NodeId);
                     Log.Info("Contract completed [Reinforce-via-Repair] faction=" + hooked.FactionTag
                         + " node=" + hooked.NodeId + " cost=" + hooked.ActionCost);

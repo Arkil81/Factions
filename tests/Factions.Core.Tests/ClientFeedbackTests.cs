@@ -184,5 +184,18 @@ namespace Factions.Core.Tests
             Assert.Null(PartialText.ShortfallReason(null));
             Assert.Equal("the inventory filled up", PartialText.ShortfallReason("Moved 40 of 100; the inventory filled up."));
         }
+
+        /// <summary>FAC-610: a dialog with no item list kept "Waiting for the server..." after the snapshot
+        /// came, because nothing else ever wrote its status line.</summary>
+        [Fact]
+        public void AfterWait_ShowsWaitingUntilAnswered_ThenClearsOnlyItsOwnText()
+        {
+            Assert.Equal(StatusText.Waiting, StatusText.AfterWait("", false));
+            Assert.Equal(StatusText.Waiting, StatusText.AfterWait("Pick an item first.", false));
+            Assert.Equal("", StatusText.AfterWait(StatusText.Waiting, true));
+            Assert.Equal("Wanted takes a whole number, 0 or more.",
+                StatusText.AfterWait("Wanted takes a whole number, 0 or more.", true));
+            Assert.Equal("", StatusText.AfterWait(null, true));
+        }
     }
 }

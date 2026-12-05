@@ -599,14 +599,17 @@ namespace Factions
             // that we don't separately model, and we never have to reconcile which ledger is "right".
             if (creditsDelta != 0 && !string.IsNullOrEmpty(node.OwnerFactionTag))
             {
+                // The customer's side is the same amount the other way: SE moved both wallets.
+                PlayerMoney.Record(buyerIdentityId, creditsDelta > 0 ? MoneyCause.StoreSale : MoneyCause.StorePurchase,
+                    -creditsDelta, node.Id, node.OwnerFactionTag);
                 if (creditsDelta > 0)
                 {
-                    _world.Earn(node.OwnerFactionTag, creditsDelta);
+                    _world.Earn(node.OwnerFactionTag, creditsDelta, MoneyCause.StoreSale, node.Id);
                     RecordSale(node.OwnerFactionTag, SalesChannel.Goods, creditsDelta);
                 }
                 else
                 {
-                    _world.Spend(node.OwnerFactionTag, -creditsDelta);
+                    _world.Spend(node.OwnerFactionTag, -creditsDelta, MoneyCause.StorePurchase, node.Id);
                     RecordSale(node.OwnerFactionTag, SalesChannel.GoodsBought, -creditsDelta);
                     // Charge the same window the listing was sized against, so a second station
                     // cannot re-promise credits this one has already committed.
@@ -684,7 +687,8 @@ namespace Factions
 
             // A station purchase is a station purchase: charge the same window the buy orders are
             // sized against so a second station cannot re-promise credits this one just committed.
-            _world.Spend(node.OwnerFactionTag, creditsPaid);
+            _world.Spend(node.OwnerFactionTag, creditsPaid, MoneyCause.Salvage, node.Id);
+            PlayerMoney.Record(buyerIdentityId, MoneyCause.Salvage, creditsPaid, node.Id, node.OwnerFactionTag);
             _buyBudget.Record(node.OwnerFactionTag, _world.UtcNow, creditsPaid, _tuning.SpendBudgetWindowSeconds);
 
             if (comps.Units > 0 || holds.Units > 0) _recordActivity?.Invoke(node.Id);
@@ -717,7 +721,8 @@ namespace Factions
 
             ServiceSettlement.RepairDebit debit = ServiceSettlement.DebitRepair(node.Inventory, components);
 
-            _world.Earn(node.OwnerFactionTag, cost);
+            _world.Earn(node.OwnerFactionTag, cost, MoneyCause.Repair, node.Id);
+            PlayerMoney.Record(buyerIdentityId, MoneyCause.Repair, -cost, node.Id, node.OwnerFactionTag);
             if (debit.Debited > 0) _recordActivity?.Invoke(node.Id);
 
             Log.Info("REPAIR_SETTLED node=" + node.Id + " faction=" + node.OwnerFactionTag
@@ -741,7 +746,8 @@ namespace Factions
             if (!ServicesSettlementEnabled || fee <= 0) return;
             if (node == null || string.IsNullOrEmpty(node.OwnerFactionTag)) return;
 
-            _world.Earn(node.OwnerFactionTag, fee);
+            _world.Earn(node.OwnerFactionTag, fee, MoneyCause.Expedite, node.Id);
+            PlayerMoney.Record(buyerIdentityId, MoneyCause.Expedite, -fee, node.Id, node.OwnerFactionTag);
 
             Log.Info("EXPEDITE_SETTLED node=" + node.Id + " faction=" + node.OwnerFactionTag
                    + " player=" + buyerIdentityId + " credits=" + fee
@@ -782,6 +788,14 @@ namespace Factions
         /// <param name="service">"refuel" or "rearm", for the log line.</param>
         /// <param name="unitsByKey">Inventory units that actually landed, per key.</param>
         /// <param name="credits">The player's real wallet loss, always positive.</param>
+        /// <summary>The money cause of a supply settlement, by the service name its caller passes.</summary>
+        internal static MoneyCause SupplyCause(string service)
+        {
+            if (string.Equals(service, "rearm", StringComparison.OrdinalIgnoreCase)) return MoneyCause.Rearm;
+            if (string.Equals(service, "restore", StringComparison.OrdinalIgnoreCase)) return MoneyCause.Restoration;
+            return MoneyCause.Refuel;
+        }
+
         public void HandleDockSupplySettled(SpatialNode node, long buyerIdentityId, string service,
             IDictionary<string, long> unitsByKey, long credits)
         {
@@ -802,8 +816,13 @@ namespace Factions
             }
             if (credits > 0)
             {
-                _world.Earn(node.OwnerFactionTag, credits);
+                MoneyCause cause = SupplyCause(service);
+                _world.Earn(node.OwnerFactionTag, credits, cause, node.Id);
                 RecordSale(node.OwnerFactionTag, SalesChannel.Goods, credits);
+                // A restore charges its player per step, bank share included, and books that
+                // there; this is only the station's share, batched.
+                if (cause != MoneyCause.Restoration)
+                    PlayerMoney.Record(buyerIdentityId, cause, -credits, node.Id, node.OwnerFactionTag);
             }
 
             Log.Info("DOCK_SUPPLY_SETTLED service=" + service + " node=" + node.Id
@@ -1003,7 +1022,7 @@ namespace Factions
             if (d.Sold) _recordActivity?.Invoke(d.NodeId);
             if (credits > 0)
             {
-                _world.Earn(factionTag, credits);
+                _world.Earn(factionTag, credits, MoneyCause.ShipSale, d.Sold ? d.NodeId : null);
                 RecordSale(factionTag, SalesChannel.Hulls, credits);
             }
             return d;

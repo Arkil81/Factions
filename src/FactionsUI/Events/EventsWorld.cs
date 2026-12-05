@@ -123,5 +123,7 @@ internal sealed class EventsWorld
         BuildCancelled = 18,
         BuildOverridden = 19,
         RaidEngaged = 20,
+        PlayerAggression = 21,
+        StationRefitReady = 22,
     }
 }

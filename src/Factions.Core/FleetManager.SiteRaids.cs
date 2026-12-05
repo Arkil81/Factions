@@ -262,7 +262,7 @@ namespace Factions.Core
                     st.PendingFleets[i] = pf;
                     break;
                 }
-            world.Spend(st.Tag, cost);
+            world.Spend(st.Tag, cost, MoneyCause.Offensive);
             _offensiveBudget.Record(st.Tag, now, cost, tuning.SpendBudgetWindowSeconds);
             site.LastRaidUtc = now;
             world.PendingSiteRaidNotices.Add(new SiteRaidNotice

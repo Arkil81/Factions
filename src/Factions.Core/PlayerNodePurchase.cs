@@ -154,7 +154,7 @@ namespace Factions.Core
             // charge back. A faction registering now starts its ledger from the wallet as it stands
             // after the charge, so it is not debited twice.
             FactionState buyer = req.Buyer;
-            if (buyer != null && q.Price > 0) _world.Spend(req.FactionTag, q.Price);
+            if (buyer != null && q.Price > 0) _world.Spend(req.FactionTag, q.Price, MoneyCause.NodePurchase, req.NodeId, q.SellerTag);
             if (buyer == null && ensureRegistered != null) buyer = ensureRegistered();
 
             string prior = _world.SellNode(req.FactionTag, req.NodeId, req.Seller, q.Price);
@@ -163,7 +163,7 @@ namespace Factions.Core
                 if (q.Price > 0)
                 {
                     _economy.ChangeFactionBalance(req.FactionIdentityId, q.Price);
-                    _world.AddTreasury(req.FactionTag, q.Price);
+                    _world.AddTreasury(req.FactionTag, q.Price, MoneyCause.Refund, req.NodeId);
                 }
                 return Refuse(result, PlayerNodePurchaseRefusal.TransferFailed);
             }

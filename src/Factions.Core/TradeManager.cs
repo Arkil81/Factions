@@ -470,7 +470,7 @@ namespace Factions.Core
 
                 // The one dispatch-time charge. Levied per vector, outside any staged context, and
                 // only for a convoy that actually flew -- a staged Ship: demand costs nothing.
-                world.Spend(st.Tag, tuning.TradeCost);
+                world.Spend(st.Tag, tuning.TradeCost, MoneyCause.TradeDispatch);
                 _tradeBudget.Record(st.Tag, world.UtcNow, tuning.TradeCost, tuning.SpendBudgetWindowSeconds);
                 claims.Add(claim);
                 tradeClaims.Add(claim);
