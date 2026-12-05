@@ -195,6 +195,41 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void ScannerContacts_Armed_RoundTripsForFleetsAndGridsWithoutDesyncingTheNextContact()
+        {
+            // A grid writes no owner tag, so its armed flag sits where a fleet's tag would. The
+            // node after it is what proves the reader stayed on the record boundary.
+            var present = new List<WireContact>
+            {
+                new WireContact { Key = "fleet:f1", Kind = FactionsWire.ContactKindFleet, Label = "Fleet",
+                                  Relation = (byte)WireRelation.Enemy, FleetKind = 8, ConvoySize = 3,
+                                  OwnerTag = "PIRT", Armed = true },
+                new WireContact { Key = "grid:7", Kind = FactionsWire.ContactKindGrid, Label = "Large grid",
+                                  EntityId = 7L, Relation = (byte)WireRelation.Enemy, Armed = true },
+                new WireContact { Key = "fleet:f2", Kind = FactionsWire.ContactKindFleet, Label = "Fleet",
+                                  Relation = (byte)WireRelation.Neutral, FleetKind = 2, ConvoySize = 1 },
+                new WireContact { Key = "node:a", Kind = 0, Label = "Station", OwnerTag = "AWL",
+                                  Relation = (byte)WireRelation.Own },
+            };
+
+            byte[] data = FactionsWire.WriteScannerContacts(present, new List<string>(), false);
+
+            List<WireContact> got;
+            List<string> removed;
+            bool reset;
+            Assert.True(FactionsWire.TryReadScannerContacts(data, out got, out removed, out reset));
+            Assert.Equal(4, got.Count);
+            Assert.True(got[0].Armed);
+            Assert.Equal("PIRT", got[0].OwnerTag);
+            Assert.True(got[1].Armed);
+            Assert.Equal(7L, got[1].EntityId);
+            Assert.False(got[2].Armed);
+            Assert.False(got[3].Armed);
+            Assert.Equal("node:a", got[3].Key);
+            Assert.Equal("AWL", got[3].OwnerTag);
+        }
+
+        [Fact]
         public void ScannerContacts_NodeName_RoundTripsAndFleetsCarryNone()
         {
             // The name is written only for a non-fleet kind, in the slot the fleet block takes for

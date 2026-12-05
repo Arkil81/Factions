@@ -8,6 +8,21 @@ namespace Factions.Core.Tests
 {
     public sealed class PlayerScannerTests
     {
+        [Theory]
+        [InlineData(ScannerContactKind.Fleet, IntelTier.Armament, 120.0, true)]
+        [InlineData(ScannerContactKind.RaidEngagement, IntelTier.Full, 120.0, true)]
+        [InlineData(ScannerContactKind.Grid, IntelTier.Full, 40.0, true)]
+        [InlineData(ScannerContactKind.Fleet, IntelTier.Identity, 120.0, false)]
+        [InlineData(ScannerContactKind.Grid, IntelTier.Class, 40.0, false)]
+        [InlineData(ScannerContactKind.Fleet, IntelTier.Full, 0.0, false)]
+        [InlineData(ScannerContactKind.Station, IntelTier.Full, 120.0, false)]
+        public void ShowsArmed_NeedsAShipWithWeaponsReadAtTheArmamentTier(
+            ScannerContactKind kind, IntelTier tier, double dps, bool expected)
+        {
+            var c = new ScannerContact { Kind = kind, Tier = tier, WeaponDps = dps };
+            Assert.Equal(expected, PlayerScanner.ShowsArmed(c));
+        }
+
         [Fact]
         public void Resolve_LevelZeroReturnsNoContacts()
         {

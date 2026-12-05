@@ -483,6 +483,16 @@ namespace Factions.Core
             }
         }
 
+        /// <summary>Whether the viewer may be told a contact is armed: a ship or grid read at the
+        /// Armament tier or better that carries weapons. A place never is; its defence is a band on
+        /// the map, not a contact flag.</summary>
+        public static bool ShowsArmed(ScannerContact c)
+        {
+            if (c.Kind != ScannerContactKind.Fleet && c.Kind != ScannerContactKind.RaidEngagement
+                && c.Kind != ScannerContactKind.Grid) return false;
+            return c.Tier >= IntelTier.Armament && c.WeaponDps > 0;
+        }
+
         private static bool IsStation(SpatialNode node)
         {
             return node.StableStationId > 0 || !string.IsNullOrEmpty(node.StationPrefabId);

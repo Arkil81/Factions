@@ -502,13 +502,18 @@ namespace Factions
             // Guarded at the call site, not inside the writer: the concatenation below must not
             // run at all on the normal path, which is every linked player every scanner pass.
             if (UplinkManager.DebugTraffic)
+            {
+                int armed = 0;
+                for (int i = 0; i < present.Count; i++) if (present[i].Armed) armed++;
                 _uplink.WriteTraffic("SCANNER_CONTACTS steam=" + steamId
                     + " new=" + delta.NewContacts.Count
                     + " updated=" + delta.UpdatedContacts.Count
                     + " removed=" + delta.RemovedKeys.Count
                     + " sensorKm=" + state.GridSensor.StrengthKm.ToString("0.0", CultureInfo.InvariantCulture)
                     + " antennas=" + state.AntennaCount
+                    + " armed=" + armed
                     + (reset ? " reset" : ""));
+            }
         }
 
         private void AppendWireContacts(
@@ -547,6 +552,7 @@ namespace Factions
                     // here so a contact graded on another path cannot leak an owner it did not earn.
                     OwnerTag = c.Kind != ScannerContactKind.Grid && !c.Unclaimed && IntelGrade.ShowsIdentity(c.Tier)
                         ? c.OwnerTag : null,
+                    Armed = PlayerScanner.ShowsArmed(c),
                 });
             }
         }

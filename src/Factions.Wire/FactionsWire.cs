@@ -1338,6 +1338,11 @@ namespace Factions.Wire
         /// "whose is it" is answerable in words and not only as a relation colour (FAC-575, audit
         /// HUD-8).</summary>
         public string OwnerTag;
+        /// <summary>A ship or grid the viewer has read at the Armament tier or better that carries
+        /// weapons. False for every place, and below that tier, where the server has not earned the
+        /// answer. The last field of the record: a peer that predates it reads false and skips it
+        /// (<see cref="WireFrame"/>).</summary>
+        public bool Armed;
     }
 
     /// <summary>One world node as the map sees it. Positions are km, matching Core; the client
@@ -3708,6 +3713,7 @@ namespace Factions.Wire
                         w.Write(c.DisplayName ?? "");
                     }
                     if (c.Kind != ContactKindGrid) w.Write(c.OwnerTag ?? "");
+                    w.Write(c.Armed);
                     WireFrame.End(w, frame0);
                 }
                 int removedCount = removedKeys == null ? 0 : removedKeys.Count;
@@ -3778,6 +3784,7 @@ namespace Factions.Wire
                             c.DisplayName = r.ReadString();
                         }
                         c.OwnerTag = c.Kind != ContactKindGrid ? r.ReadString() : "";
+                        c.Armed = r.ReadBoolean();
                         readPresent.Add(c);
                         r.Leave();
                     }

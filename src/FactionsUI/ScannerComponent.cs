@@ -548,6 +548,7 @@ public class ScannerComponent : MySessionComponentBase
     private const float SectorArrowScale = 1.25f;
     private const double ClosingPulseHz = 2.0;
     private const float ClosingCueScale = 0.6f;
+    private const float ArmedCueScale = 0.5f;
 
     /// <summary>How far from screen centre, in normalized units, a marker gets its detail without
     /// Alt: SE's own name-fade radius (<c>MyHudMarkerRender</c>, gone by 0.15).</summary>
@@ -571,6 +572,7 @@ public class ScannerComponent : MySessionComponentBase
             rotation: 0f, rotSpeed: 0f, ignoreBounds: true);
 
         if (c.Closing) DrawClosingCue(normalized, iconSize, colour, now);
+        if (c.ShowsArmedCue) DrawArmedCue(normalized, iconSize, colour);
 
         bool hostileLine;
         if (p.Key.StartsWith(NodeKeyPrefix, StringComparison.Ordinal)
@@ -608,6 +610,17 @@ public class ScannerComponent : MySessionComponentBase
             rotation: 0f, rotSpeed: 0f, ignoreBounds: true);
     }
 
+    /// <summary>An armed hostile contact (FAC-604): a steady triangle at the icon's upper left,
+    /// opposite the closing cue, so a ship that is both reads as both.</summary>
+    private static void DrawArmedCue(Vector2 centre, Vector2 iconSize, Color colour)
+    {
+        MyGuiManager.DrawSpriteBatch(ArmedTexture, centre + new Vector2(-iconSize.X * 0.75f, -iconSize.Y * 0.75f),
+            iconSize * ArmedCueScale, colour,
+            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
+            useFullClientArea: true, waitTillLoaded: false, maskTexture: null,
+            rotation: 0f, rotSpeed: 0f, ignoreBounds: true);
+    }
+
     /// <summary>A marker's text before its distance. Without detail a marker keeps only what the
     /// icon cannot say: a grid its owner's tag, a fleet its phrase, a place "(free)". With detail
     /// (the marker under the crosshair, FAC-602) the name goes in front, and the owner's tag and a
@@ -625,6 +638,9 @@ public class ScannerComponent : MySessionComponentBase
         // names its owner; the server sends no tag for one, nor below the identity tier.
         if (!string.IsNullOrEmpty(c.OwnerTag))
             text = text.Length > 0 ? text + " [" + c.OwnerTag + "]" : "[" + c.OwnerTag + "]";
+        // A grid's label already ends in its weapons word at this tier; a fleet's does not.
+        if (c.Armed && c.Kind != FactionsWire.ContactKindGrid)
+            text = text.Length > 0 ? text + PhraseSeparator + "armed" : "armed";
         return text;
     }
 
@@ -733,12 +749,14 @@ public class ScannerComponent : MySessionComponentBase
         float alpha = 0f;
         double nearest = double.MaxValue;
         bool closing = false;
+        bool armed = false;
         for (int i = 0; i < members.Count; i++)
         {
             anchor += members[i].Normalized;
             alpha = Math.Max(alpha, members[i].Alpha);
             nearest = Math.Min(nearest, members[i].Distance);
             closing |= members[i].Contact.Closing;
+            armed |= members[i].Contact.ShowsArmedCue;
         }
         anchor /= members.Count;
         Vector2 mini = iconSize * BundleIconScale;
@@ -758,6 +776,12 @@ public class ScannerComponent : MySessionComponentBase
                 Color cue = lead;
                 cue.A = (byte)(alpha * 255f);
                 DrawClosingCue(anchor, iconSize, cue, now);
+            }
+            if (armed)
+            {
+                Color cue = lead;
+                cue.A = (byte)(alpha * 255f);
+                DrawArmedCue(anchor, iconSize, cue);
             }
             HudText.Draw(members.Count + " contacts  " + FormatDistance(nearest),
                 new Vector2(anchor.X, anchor.Y - mini.Y - LabelGap),
@@ -933,6 +957,8 @@ public class ScannerComponent : MySessionComponentBase
 
     /// <summary>The closing cue (FAC-604): SE's alert mark, small, beside the contact's own icon.</summary>
     private const string ClosingTexture = "Textures\\HUD\\marker_alert.dds";
+    /// <summary>SE's enemy marker, a white downward triangle that takes the relation tint.</summary>
+    private const string ArmedTexture = "Textures\\HUD\\marker_enemy.dds";
 
     /// <summary>
     /// The marker for one contact. A node is named by its <c>ScannerContactKind</c>; a convoy is
@@ -1003,6 +1029,17 @@ public class ScannerComponent : MySessionComponentBase
         /// keeps the cue from flickering on a contact that holds its range.</summary>
         public bool Closing;
 
+        /// <summary>The server read this ship or grid at the Armament tier and it carries weapons
+        /// (FAC-604). False from a server that predates the field.</summary>
+        public bool Armed;
+
+        /// <summary>Whether the armed cue draws: an armed contact that is hostile or unidentified.
+        /// An armed friend or neutral is not a threat the HUD needs to point at.</summary>
+        public bool ShowsArmedCue
+        {
+            get { return Armed && !HudOverride.IsPlace(Kind) && (Relation == 3 || Relation == (byte)WireRelation.Unknown); }
+        }
+
         private const double ClosingOnMps = 15.0;
         private const double ClosingOffMps = 5.0;
 
@@ -1028,6 +1065,7 @@ public class ScannerComponent : MySessionComponentBase
             EntityId = w.EntityId;
             Unclaimed = w.Unclaimed;
             Relation = w.Relation;
+            Armed = w.Armed;
 
             _moving = w.Moving;
             _velocityMPerSec = _moving
