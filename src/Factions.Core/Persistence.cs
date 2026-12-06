@@ -832,6 +832,53 @@ namespace Factions.Core
         }
     }
 
+
+    /// <summary>The persisted part of a player hunt (<see cref="PendingFleetAction.HuntPreyIdentityId"/>
+    /// and the fields beside it). The offer, its deadline and the toll persist so a restart finds an
+    /// open offer and breaks the hunt off (<see cref="PlayerHunts.AfterRestart"/>).</summary>
+    public sealed class PlayerHuntDoc
+    {
+        public long Pilot { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Grid { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? OfferUtc { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? OfferUntilUtc { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Toll { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool Fighting { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? FightUntilUtc { get; set; }
+
+        public static PlayerHuntDoc From(PendingFleetAction f)
+        {
+            if (f.HuntPreyIdentityId == 0) return null;
+            return new PlayerHuntDoc
+            {
+                Pilot = f.HuntPreyIdentityId,
+                Grid = f.HuntPreyGridId,
+                OfferUtc = f.HuntOfferUtc != default(DateTime) ? f.HuntOfferUtc : (DateTime?)null,
+                OfferUntilUtc = f.HuntOfferUntilUtc != default(DateTime) ? f.HuntOfferUntilUtc : (DateTime?)null,
+                Toll = f.HuntTollAsked,
+                Fighting = f.HuntFighting,
+                FightUntilUtc = f.HuntFightUntilUtc != default(DateTime) ? f.HuntFightUntilUtc : (DateTime?)null,
+            };
+        }
+
+        public void ApplyTo(ref PendingFleetAction f)
+        {
+            f.HuntPreyIdentityId = Pilot;
+            f.HuntPreyGridId = Grid;
+            f.HuntOfferUtc = OfferUtc ?? default(DateTime);
+            f.HuntOfferUntilUtc = OfferUntilUtc ?? default(DateTime);
+            f.HuntTollAsked = Toll;
+            f.HuntFighting = Fighting;
+            f.HuntFightUntilUtc = FightUntilUtc ?? default(DateTime);
+        }
+    }
+
     public sealed class PendingFleetDoc
     {
         public string Kind { get; set; }            // ActionKind name: Trade, Raid, or Patrol
@@ -848,6 +895,18 @@ namespace Factions.Core
         /// <see cref="PendingFleetAction.InterceptedByFleetId"/>). Omitted when null.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string InterceptedByFleetId { get; set; }
+        /// <summary>See <see cref="PendingFleetAction.HuntPreyFleetId"/>. Omitted when null.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string HuntPreyFleetId { get; set; }
+        /// <summary>See <see cref="PendingFleetAction.HuntPreyTag"/>. Omitted when null.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string HuntPreyTag { get; set; }
+        /// <summary>See <see cref="PendingFleetAction.HuntFocusId"/>. Omitted when null.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string HuntFocusId { get; set; }
+        /// <summary>A player hunt's state (FAC-617 slice 4b); null for every other fleet, and omitted.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public PlayerHuntDoc PlayerHunt { get; set; }
         public string TargetNodeId { get; set; }
         public double OriginX { get; set; }
         public double OriginY { get; set; }
@@ -1237,6 +1296,10 @@ namespace Factions.Core
         public string NodeId { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string Region { get; set; }
+        /// <summary>See <see cref="FightRecord.FocusId"/>. Omitted when null, which is every fight
+        /// but a campaign's hunt and every record written before it existed.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Focus { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public long AttackerDps { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
@@ -1465,6 +1528,14 @@ namespace Factions.Core
         public Dictionary<string, double> ActionRepetition { get; set; }         // ActionKind name -> repetition pressure
         public Dictionary<string, DateTime> TradeDestCooldowns { get; set; }   // partnerTag -> next-allowed Trade dispatch
         public Dictionary<string, DateTime> PatrolNodeCooldowns { get; set; } // nodeId -> next-allowed Patrol dispatch (omitted when empty)
+        /// <summary>See <see cref="FactionState.HuntOwnerStamps"/>: prey owner tag -> last hunt committed
+        /// against it. Omitted when empty.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, DateTime> HuntOwnerStamps { get; set; }
+        /// <summary>See <see cref="FactionState.HuntPilotStamps"/>: pilot identity -> last hail by this
+        /// faction's hunters. Omitted when empty.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, DateTime> HuntPilotStamps { get; set; }
         public Dictionary<string, DateTime> ReinforceNodeCooldowns { get; set; } // nodeId -> next-allowed Reinforce dispatch (omitted when empty)
         public Dictionary<string, double> ReinforcePresenceSeconds { get; set; } // nodeId -> accrued presence-as-Reinforce seconds (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -2493,6 +2564,17 @@ namespace Factions.Core
             Dictionary<string, DateTime> patrolNodeCooldowns = s.PatrolNodeCooldowns.Count > 0
                 ? new Dictionary<string, DateTime>(s.PatrolNodeCooldowns) : null;
 
+            Dictionary<string, DateTime> huntOwnerStamps = s.HuntOwnerStamps.Count > 0
+                ? new Dictionary<string, DateTime>(s.HuntOwnerStamps) : null;
+
+            Dictionary<string, DateTime> huntPilotStamps = null;
+            if (s.HuntPilotStamps.Count > 0)
+            {
+                huntPilotStamps = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+                foreach (var kv in s.HuntPilotStamps)
+                    huntPilotStamps[kv.Key.ToString(System.Globalization.CultureInfo.InvariantCulture)] = kv.Value;
+            }
+
             Dictionary<string, DateTime> reinforceNodeCooldowns = s.ReinforceNodeCooldowns.Count > 0
                 ? new Dictionary<string, DateTime>(s.ReinforceNodeCooldowns) : null;
 
@@ -2817,6 +2899,10 @@ namespace Factions.Core
                     OriginNodeId = pf.OriginNodeId,
                     ReturnNodeId = pf.ReturnNodeId,
                     InterceptedByFleetId = pf.InterceptedByFleetId,
+                    HuntPreyFleetId = pf.HuntPreyFleetId,
+                    HuntPreyTag = pf.HuntPreyTag,
+                    HuntFocusId = pf.HuntFocusId,
+                    PlayerHunt = PlayerHuntDoc.From(pf),
                     TargetNodeId = pf.TargetNodeId,
                     OriginX = pf.OriginPosKm.X, OriginY = pf.OriginPosKm.Y, OriginZ = pf.OriginPosKm.Z,
                     TargetX = pf.TargetPosKm.X, TargetY = pf.TargetPosKm.Y, TargetZ = pf.TargetPosKm.Z,
@@ -3044,6 +3130,8 @@ namespace Factions.Core
                 ActionRepetition = actionRepetition,
                 TradeDestCooldowns = tradeDestCooldowns,
                 PatrolNodeCooldowns = patrolNodeCooldowns,
+                HuntOwnerStamps = huntOwnerStamps,
+                HuntPilotStamps = huntPilotStamps,
                 ReinforceNodeCooldowns = reinforceNodeCooldowns,
                 ReinforcePresenceSeconds = reinforcePresenceSeconds,
                 Knowledge = knowledge,
@@ -3275,6 +3363,7 @@ namespace Factions.Core
                     Opponent = f.OpponentTag,
                     NodeId = f.NodeId,
                     Region = f.RegionKey,
+                    Focus = f.FocusId,
                     AttackerDps = f.AttackerDps,
                     DefenderDps = f.DefenderDps,
                     Ratio = f.AttackerRatio,
@@ -3478,6 +3567,7 @@ namespace Factions.Core
                         OpponentTag = f.Opponent,
                         NodeId = f.NodeId,
                         RegionKey = f.Region,
+                        FocusId = f.Focus,
                         AttackerDps = f.AttackerDps,
                         DefenderDps = f.DefenderDps,
                         AttackerRatio = f.Ratio,
@@ -3510,6 +3600,18 @@ namespace Factions.Core
 
             if (d.PatrolNodeCooldowns != null)
                 foreach (var kv in d.PatrolNodeCooldowns) s.PatrolNodeCooldowns[kv.Key] = kv.Value;
+
+            if (d.HuntOwnerStamps != null)
+                foreach (var kv in d.HuntOwnerStamps) s.HuntOwnerStamps[kv.Key] = kv.Value;
+
+            if (d.HuntPilotStamps != null)
+                foreach (var kv in d.HuntPilotStamps)
+                {
+                    long pilot;
+                    if (long.TryParse(kv.Key, System.Globalization.NumberStyles.Integer,
+                                      System.Globalization.CultureInfo.InvariantCulture, out pilot) && pilot != 0)
+                        s.HuntPilotStamps[pilot] = kv.Value;
+                }
 
             if (d.ReinforceNodeCooldowns != null)
                 foreach (var kv in d.ReinforceNodeCooldowns) s.ReinforceNodeCooldowns[kv.Key] = kv.Value;
@@ -3840,6 +3942,9 @@ namespace Factions.Core
                         OriginNodeId = pfd.OriginNodeId,
                         ReturnNodeId = pfd.ReturnNodeId,
                         InterceptedByFleetId = pfd.InterceptedByFleetId,  // null for pre-FAC-277 brain docs
+                        HuntPreyFleetId = pfd.HuntPreyFleetId,            // null for every fleet that is not hunting
+                        HuntPreyTag = pfd.HuntPreyTag,
+                        HuntFocusId = pfd.HuntFocusId,                    // null for an opportunist hunt and every older doc
                         TargetNodeId = pfd.TargetNodeId,
                         OriginPosKm = new Vec3(pfd.OriginX, pfd.OriginY, pfd.OriginZ),
                         TargetPosKm = new Vec3(pfd.TargetX, pfd.TargetY, pfd.TargetZ),
@@ -3902,6 +4007,12 @@ namespace Factions.Core
                         if (loaded.HullIntegrity != null)
                         {
                             loaded.HullIntegrity = NormalizeHullIntegrity(loaded.HullIntegrity, loaded.HullSlotCount);
+                            s.PendingFleets[last] = loaded;
+                        }
+                        if (pfd.PlayerHunt != null)
+                        {
+                            loaded = s.PendingFleets[last];
+                            pfd.PlayerHunt.ApplyTo(ref loaded);
                             s.PendingFleets[last] = loaded;
                         }
                     }

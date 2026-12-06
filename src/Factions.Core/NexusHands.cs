@@ -307,6 +307,20 @@ namespace Factions.Core
         /// weapon can hurt, and only the shard the base stands on can tell.</summary>
         [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
         public bool SafeZone;
+        /// <summary>See <see cref="PlayerContact.Respawn"/>: the agent's own answer for a ship there.</summary>
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public bool Respawn;
+        /// <summary>See <see cref="PlayerContact.PilotNear"/>: only the shard the ship stands on knows
+        /// where its owner is.</summary>
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public bool PilotNear;
+        /// <summary>See <see cref="PlayerContact.CargoValue"/>, sampled on the agent.</summary>
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public long Cargo;
+        /// <summary>See <see cref="PlayerContact.PilotIdentityId"/>, in the agent's identity space: the
+        /// authority maps it to its own by Steam id.</summary>
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public long Pilot;
 
         public PlayerContact ToContact()
         {
@@ -315,6 +329,7 @@ namespace Factions.Core
                 IdentityId = Identity, GridEntityId = Grid, PositionKm = new Vec3(X, Y, Z),
                 Signature = Signature, BroadcastRadiusKm = BroadcastKm,
                 Dps = Dps, IsStatic = Static, Value = Value, OwnerFactionId = Faction, InSafeZone = SafeZone,
+                Respawn = Respawn, PilotNear = PilotNear, CargoValue = Cargo, PilotIdentityId = Pilot,
             };
         }
 
@@ -327,6 +342,7 @@ namespace Factions.Core
                 Signature = Math.Round(c.Signature, 4), BroadcastKm = Math.Round(c.BroadcastRadiusKm, 3),
                 Dps = Math.Round(c.Dps, 1), Static = c.IsStatic, Value = c.Value, Faction = c.OwnerFactionId,
                 SafeZone = c.InSafeZone,
+                Respawn = c.Respawn, PilotNear = c.PilotNear, Cargo = c.CargoValue, Pilot = c.PilotIdentityId,
             };
         }
     }

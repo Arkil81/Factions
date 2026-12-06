@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 
 namespace Factions.Core
@@ -29,5 +30,11 @@ namespace Factions.Core
         /// <summary>Raids whose owner has had the engaged notice, by fleet log id, so a siege's later
         /// dwells do not repeat it. Not persisted: a restart may tell a running raid once more.</summary>
         public readonly HashSet<string> ShieldEngagedTold = new HashSet<string>();
+
+        /// <summary>When a pilot was first seen on the server, by identity, from the host's player
+        /// index (<c>players.json</c> <c>FirstSeenUtc</c>); null when the host has never seen them. The
+        /// new-player grace of a player hunt reads it (<see cref="PlayerHuntGuard"/>, FAC-617 slice 4b),
+        /// and an unknown pilot is treated as new. Null in the sim, where nobody is ever prey.</summary>
+        public Func<long, DateTime?> PlayerFirstSeen;
     }
 }

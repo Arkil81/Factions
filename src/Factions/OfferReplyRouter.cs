@@ -8,7 +8,7 @@ using Torch.Managers.ChatManager;
 namespace Factions
 {
     /// <summary>
-    /// The one reader of a typed yes or no for claim and conquer offers. Torch hands every chat line to
+    /// The one reader of a typed yes or no for claim, conquer and toll offers. Torch hands every chat line to
     /// every subscriber, so while each manager read chat itself a single "yes" answered a claim offer
     /// and a conquer offer at once. Here a reply answers exactly one offer: the one it names
     /// (<c>yes N123</c>), the only one the player may answer, or, when several are open and none is
@@ -22,6 +22,13 @@ namespace Factions
         private readonly ClaimOfferManager _claims;
         private readonly ConquerOfferManager _conquers;
         private ChatManagerServer _chat;
+
+        /// <summary>A hunter's passage toll open to the player (FAC-617 slice 4b), under this server's
+        /// identity; null when hunts are not wired.</summary>
+        public Action<long, List<OpenOffer>> CollectTolls { get; set; }
+
+        /// <summary>Answers the toll (identity, yes); false when it was no longer open.</summary>
+        public Func<long, bool, bool> AnswerToll { get; set; }
 
         public OfferReplyRouter(ClaimOfferManager claims, ConquerOfferManager conquers)
         {
@@ -68,6 +75,7 @@ namespace Factions
             var open = new List<OpenOffer>();
             if (_claims != null) _claims.CollectOpen(claimIdentity, open);
             if (_conquers != null) _conquers.CollectOpen(conquerIdentity, open);
+            if (CollectTolls != null) CollectTolls(claimIdentity, open);
 
             int index;
             OfferReplyChoice choice = OfferReply.Choose(open, namedNode, out index);
@@ -87,6 +95,7 @@ namespace Factions
             }
 
             OpenOffer chosen = open[index];
+            if (chosen.Toll) return AnswerToll != null && AnswerToll(claimIdentity, isYes);
             return chosen.Conquer
                 ? _conquers.Answer(conquerIdentity, isYes, chosen.NodeId)
                 : _claims.Answer(claimIdentity, isYes, chosen.NodeId);

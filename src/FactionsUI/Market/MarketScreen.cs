@@ -20,6 +20,9 @@ namespace FactionsUI.Market;
 ///
 /// Draws over its opener (<see cref="MyGuiScreenBase.CanHideOthers"/> stays false), and takes its
 /// own subscription rather than reading the map's cache, which stops refreshing when the map closes.
+///
+/// <para>Also opens <see cref="Store.BankSalesScreen"/>: selling goods to the central bank is a trade
+/// at a price, and this is the faction-wide window about trading goods.</para>
 /// </summary>
 internal sealed class MarketScreen : FactionsWindow
 {
@@ -33,6 +36,7 @@ internal sealed class MarketScreen : FactionsWindow
     private MyGuiControlTable _table;
     private MyGuiControlTextbox _filter;
     private MyGuiControlButton _modeButton;
+    private MyGuiControlButton _bankSales;
     private MyGuiControlButton[] _rowButtons;
 
     private int _drawnRevision = -1;
@@ -98,6 +102,23 @@ internal sealed class MarketScreen : FactionsWindow
             new Vector2(left, top), null, "", null, 0.9f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
         Controls.Add(_heading);
+
+        // On the heading row, right-aligned to the table's edge: the row under the table is full, and
+        // the table already fills the height down to the status line.
+        _bankSales = new MyGuiControlButton(
+            position: new Vector2(left + 0.85f, top - 0.004f),
+            visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
+            size: new Vector2(0.16f, 0.034f),
+            originAlign: MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP,
+            toolTip: "Choose which components, weapons, ammo and consumables the central bank may buy "
+                     + "from your stations' oversupply. Keep an item to stockpile it; the rest sells as before.",
+            text: new StringBuilder("Bank sales..."),
+            textScale: 0.7f,
+            onButtonClick: _ => Store.BankSalesScreen.Open())
+        {
+            Enabled = false,
+        };
+        Controls.Add(_bankSales);
 
         // VisibleRowsCount decides the real height: MyGuiControlTable.RefreshInternals overwrites
         // Size.Y, so everything below is placed from the table's size AFTER construction, never from
@@ -210,6 +231,8 @@ internal sealed class MarketScreen : FactionsWindow
     public override bool Update(bool hasFocus)
     {
         bool result = base.Update(hasFocus);
+
+        if (_bankSales != null) _bankSales.Enabled = Store.BankSalesComponent.Available;
 
         MarketComponent component = MarketComponent.Instance;
         if (component == null) return result;

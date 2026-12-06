@@ -16,9 +16,9 @@ namespace FactionsUI.Store;
 /// default, and the bank's own rule), sell oversupply above a faction-wide target, or don't sell.
 /// The bank only ever buys a node's oversupply; the rules only narrow that.
 ///
-/// <para>Opened from the Store window, because what the faction sells is decided there, and because
-/// that window needs no node -- a faction holding none can still mark an item kept before it has
-/// any. The list is the whole catalogue for the same reason.</para>
+/// <para>Opened from the Market window: a sale to the bank is a trade of goods at a price, and that
+/// window needs no node -- a faction holding none can still mark an item kept before it has any.
+/// The list is the whole catalogue for the same reason.</para>
 ///
 /// <para>The table is built the way <see cref="HullPicker"/>'s is: a text filter over it, every
 /// column sorting on a header click on the cell's raw value, and every column left-aligned with
@@ -30,7 +30,7 @@ internal sealed class BankSalesScreen : FactionsWindow
 {
     private const int Columns = 5;
 
-    /// <summary>The Store window's, so the two line up when one is opened over the other.</summary>
+    /// <summary>The Market window's, so the two line up when one is opened over the other.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     private static readonly Color DontSellColor = Palette.BankDontSell;

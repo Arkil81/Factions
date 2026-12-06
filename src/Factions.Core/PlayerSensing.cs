@@ -48,12 +48,36 @@ namespace Factions.Core
         public long OwnerFactionId;
 
         /// <summary>SE rates the owner Enemies of the sensing faction: the relation its hulls and
-        /// turrets fire on. Filled by the host for static grids.</summary>
+        /// turrets fire on. Filled by the host per sensing faction, for static grids and, since
+        /// FAC-617 slice 4b, for ships (a player hunt's standing guardrail).</summary>
         public bool Hostile;
 
         /// <summary>The grid sits inside an enabled safe zone that does not belong to the sensing
-        /// faction. Filled by the host for static grids.</summary>
+        /// faction. Filled by the host for static grids and, since FAC-617 slice 4b, for ships.</summary>
         public bool InSafeZone;
+
+        /// <summary>The grid is an SE respawn ship (<c>MyCubeGrid.IsRespawnGrid</c>): never a hunt's
+        /// prey (FAC-617 slice 4b). Ships only.</summary>
+        public bool Respawn;
+
+        /// <summary>The owner is seated in the grid or stands within
+        /// <see cref="FactionTuning.ObservationRadiusKm"/> of it, on the server the grid is on: a
+        /// parked ship whose owner is elsewhere is never a hunt's prey (FAC-617 slice 4b). Ships only.</summary>
+        public bool PilotNear;
+
+        /// <summary>The cargo containers' contents at the item price catalogue, credits
+        /// (<see cref="PlayerCargo"/>). Sampled only for a ship that passes the guardrails the server
+        /// it is on can judge (not a respawn ship, its owner near, not in a safe zone); zero otherwise.</summary>
+        public long CargoValue;
+
+        /// <summary>The owner's identity on this server, when it differs from <see cref="IdentityId"/>:
+        /// a contact an agent reported carries the agent's identity, and the pilot's standing, wallet,
+        /// grace and cooldown are read against this server's. Zero means <see cref="IdentityId"/>.</summary>
+        public long PilotIdentityId;
+
+        /// <summary>The identity a player hunt keys its pilot on: <see cref="PilotIdentityId"/> when the
+        /// host set one, else <see cref="IdentityId"/>.</summary>
+        public long Pilot { get { return PilotIdentityId != 0 ? PilotIdentityId : IdentityId; } }
 
         /// <summary>Who a site or a force belongs to: the owner's SE faction, or the owner alone for a
         /// player in none (<see cref="PlayerSiteBook.OwnerKeyOf"/>).</summary>

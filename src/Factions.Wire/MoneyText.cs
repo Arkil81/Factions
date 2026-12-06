@@ -9,7 +9,7 @@ namespace Factions.Wire
     public static class MoneyText
     {
         /// <summary>One past the highest cause this build knows.</summary>
-        public const byte CauseCount = 43;
+        public const byte CauseCount = 44;
 
         public static bool IsKnown(byte cause)
         {
@@ -64,6 +64,7 @@ namespace Factions.Wire
                 case 40: return "Admin adjustment";
                 case 41: return "Refund";
                 case 42: return "Faction action";
+                case 43: return "Passage toll";
                 default: return "Unrecognised";
             }
         }
@@ -126,6 +127,7 @@ namespace Factions.Wire
                 case 40: return "An administrator set the balance directly.";
                 case 41: return "A charge was returned because what it paid for did not happen.";
                 case 42: return "The cost of an action the faction took.";
+                case 43: return "Credits paid to a raider for passage instead of being robbed, or collected by one.";
                 default: return "This client does not recognise this entry. The server is newer than the client.";
             }
         }

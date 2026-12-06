@@ -31,6 +31,17 @@ namespace Factions
             if (vanilla == null) return;
 
             long eid = fleet.MaterialisedEntityId;
+            // A player hunter (FAC-617 slice 4b) shadows the ship with its turrets held until the toll
+            // is refused, then fights it; PursuitFor hands the flight controller the ship.
+            if (PlayerHunts.IsPlayerHunt(fleet) && PlayerHunts.HoldsFire(fleet))
+            {
+                vanilla.HoldTurrets(eid, fleet.EscortEntityIds, true);
+                if (fleet.HuntPreyGridId == 0 || !HuntPolicy.IsLiveHunt(fleet)) vanilla.StopFighting(eid);
+                else vanilla.ShadowAtHold(eid, fleet.TargetPosKm, fleet.HuntPreyGridId,
+                        TrespassLadder.ShadowStandoffM, TrespassLadder.ShadowLeashM, fleet.FleetId);
+                _tacticHints.Observe(fleet.FleetId, null, now);
+                return;
+            }
             // A Guard shadowing an intruder holds its weapons, turrets included, until the ladder
             // reaches Intercept or something at the node gives it a fight.
             bool holdFire = TrespassLadder.GuardHoldsFire(fleet, _world, _states);
@@ -46,7 +57,7 @@ namespace Factions
                 _tacticHints.Observe(fleet.FleetId, null, now);
                 return;
             }
-            if (!TacticalRead.FightsAtHold(fleet, now, _tuning))
+            if (!PlayerHunts.IsPlayerHunt(fleet) && !TacticalRead.FightsAtHold(fleet, now, _tuning))
             {
                 vanilla.StopFighting(eid);
                 _tacticHints.Observe(fleet.FleetId, null, now);
@@ -77,10 +88,12 @@ namespace Factions
 
         /// <summary>The intruder a Guard at Intercept pursues past its node's leash, while that grid
         /// is still in the faction's space (<see cref="TrespassLadder.PursuitTarget"/>); 0 for none.
+        /// A player hunter in its fight pursues the ship it hunts.
         /// A pursuit re-marks the Guard's own node, so the chase keeps it on duty as the intruder
         /// runs past nodes nearer to it.</summary>
         private long PursuitFor(PendingFleetAction fleet, DateTime now)
         {
+            if (PlayerHunts.IsPlayerHunt(fleet)) return fleet.HuntFighting ? fleet.HuntPreyGridId : 0;
             if (!fleet.AgainstIntruder || fleet.FleetId == null) return 0;
             KeyValuePair<DateTime, long> read;
             if (_pursuitRead.TryGetValue(fleet.FleetId, out read) && now - read.Key < PursuitReadInterval)

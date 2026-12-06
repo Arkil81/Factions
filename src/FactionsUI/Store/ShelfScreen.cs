@@ -49,7 +49,6 @@ internal sealed class ShelfScreen : FactionsWindow
     private MyGuiControlButton _targetUp;
     private MyGuiControlButton _targetDown;
     private MyGuiControlButton _stocking;
-    private MyGuiControlButton _bankSales;
 
     private int _drawnRevision = -1;
 
@@ -183,24 +182,16 @@ internal sealed class ShelfScreen : FactionsWindow
             + "Store builds already queued are cancelled within a few minutes, and the components "
             + "they had collected go back to the station.",
             OnStockingClicked);
-        // A fourth column on the second row only: the row has room for it, and it belongs beside
-        // restocking -- both decide what leaves the faction through a sale. Opens its own window
-        // because the choice is per item, over a list far longer than this one.
-        _bankSales = AddActionButton(new Vector2(left + buttonGap * 3f, buttonTop + 0.05f), buttonSize,
-            "Bank sales...",
-            "Choose which components, weapons, ammo and consumables the bank may buy from your "
-            + "stations. Keep an item to stockpile it; the rest sells as before.",
-            OnBankSalesClicked);
 
         float censusTop = buttonTop + 0.105f;
         AddSideLabel(new Vector2(left, censusTop), "On sale now");
         // Where the rest of what a faction sells is governed (STO-3): this window is hulls only.
         var goods = new MyGuiControlLabel(
             new Vector2(left + 0.86f, censusTop + 0.004f), null,
-            "Goods: each station's Stock and Orders, and Bank sales", null, 0.65f, "Blue",
+            "Goods: each station's Stock and Orders, and Market > Bank sales", null, 0.65f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
         goods.SetToolTip("This window sells ships only. What a station sells and buys is set in its own "
-                         + "window (Stock and Orders); what the central bank may buy from you is Bank sales.");
+                         + "window (Stock and Orders); what the central bank may buy from you is Bank sales, in the Market window.");
         Controls.Add(goods);
 
         _census = new MyGuiControlTable
@@ -442,7 +433,6 @@ internal sealed class ShelfScreen : FactionsWindow
         if (_targetDown != null) _targetDown.Enabled = enabled;
         if (_newLine != null) _newLine.Enabled = ShelfComponent.Available;
         if (_stocking != null) _stocking.Enabled = ShelfComponent.Available;
-        if (_bankSales != null) _bankSales.Enabled = ShelfComponent.Available;
         Viewer.GateCommand(_pause);
         Viewer.GateCommand(_remove);
         Viewer.GateCommand(_targetUp);
@@ -570,11 +560,6 @@ internal sealed class ShelfScreen : FactionsWindow
         if (component == null) return;
         component.SendCommand(
             component.StockingOff ? WireShelfCommand.StockingOn : WireShelfCommand.StockingOff, "", 0);
-    }
-
-    private void OnBankSalesClicked(MyGuiControlButton button)
-    {
-        BankSalesScreen.Open();
     }
 
     private void Send(WireShelfCommand command, int value)

@@ -33,10 +33,14 @@ namespace Factions
         public PlayerIndexWriter(string storageDir)
         {
             _path = Path.Combine(storageDir, "players.json");
-            LoadExisting();
+            LoadExisting(DateTime.UtcNow);
         }
 
-        private void LoadExisting()
+        /// <summary>Loads the persisted index. An entry written before <c>FirstSeenUtc</c> existed is
+        /// seeded to <paramref name="bootUtc"/> (<see cref="Factions.Core.PlayerHuntGuard.SeedFirstSeen"/>):
+        /// a player known before the field shipped is not new, and the deploy is the earliest moment
+        /// this server can vouch for.</summary>
+        private void LoadExisting(DateTime bootUtc)
         {
             try
             {
@@ -44,7 +48,11 @@ namespace Factions
                 var file = JsonConvert.DeserializeObject<PlayerIndexFile>(File.ReadAllText(_path));
                 if (file == null || file.Known == null) return;
                 foreach (var pair in file.Known)
-                    if (pair.Value != null) _known[pair.Key] = pair.Value;
+                {
+                    if (pair.Value == null) continue;
+                    pair.Value.FirstSeenUtc = Factions.Core.PlayerHuntGuard.SeedFirstSeen(pair.Value.FirstSeenUtc, bootUtc);
+                    _known[pair.Key] = pair.Value;
+                }
             }
             catch (Exception ex)
             {
@@ -77,6 +85,21 @@ namespace Factions
             {
                 if (entry == null || entry.IdentityId != identityId) continue;
                 lastSeenUtc = entry.LastSeenUtc;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>When this identity was first seen online by this index, for a player hunt's
+        /// new-player grace. False for one never seen, which the grace reads as new.</summary>
+        public bool TryGetFirstSeen(long identityId, out DateTime firstSeenUtc)
+        {
+            firstSeenUtc = default(DateTime);
+            if (identityId == 0) return false;
+            foreach (KnownPlayerEntry entry in _known.Values)
+            {
+                if (entry == null || entry.IdentityId != identityId || entry.FirstSeenUtc == default(DateTime)) continue;
+                firstSeenUtc = entry.FirstSeenUtc;
                 return true;
             }
             return false;
@@ -121,7 +144,7 @@ namespace Factions
                     KnownPlayerEntry entry;
                     if (!_known.TryGetValue(steamId, out entry))
                     {
-                        entry = new KnownPlayerEntry();
+                        entry = new KnownPlayerEntry { FirstSeenUtc = now };
                         _known[steamId] = entry;
                     }
                     entry.Name = name;
@@ -187,7 +210,7 @@ namespace Factions
 
                 if (entry == null)
                 {
-                    entry = new KnownPlayerEntry();
+                    entry = new KnownPlayerEntry { FirstSeenUtc = now };
                     _known[steamId] = entry;
                 }
                 if (name != null) entry.Name = name;
@@ -233,6 +256,9 @@ namespace Factions
             public long IdentityId { get; set; }
             public DateTime LastSeenUtc { get; set; }
             public string PromoteLevel { get; set; }
+            /// <summary>First seen online by this index; seeded to the boot for an entry written
+            /// before the field existed.</summary>
+            public DateTime FirstSeenUtc { get; set; }
         }
     }
 }

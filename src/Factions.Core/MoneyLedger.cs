@@ -71,6 +71,9 @@ namespace Factions.Core
         Refund = 41,
         /// <summary>The cost of an action an NPC brain enacted.</summary>
         FactionAction = 42,
+        /// <summary>Passage bought from a hunting raider: a cost to the carrier's owner, income to the
+        /// hunter (FAC-617).</summary>
+        Toll = 43,
     }
 
     /// <summary>

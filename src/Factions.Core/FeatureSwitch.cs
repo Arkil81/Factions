@@ -70,7 +70,21 @@ namespace Factions.Core
         /// owner's walk never goes over the cap and queued cuts are dropped.</summary>
         public const string MinePreemption = "mine-preemption";
 
-        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption };
+        /// <summary>Raiders hunt fleets and attack a node only where they can win
+        /// (docs/fleet-doctrine-plan.md, slice 4; <see cref="HuntPolicy"/>). It changes every raider's
+        /// offensive behaviour, so it is switched (AGENTS.md rule 8): off on its first deploy (v0.699.0),
+        /// on at boot from v0.702.0. Player ships are hunted only with <see cref="PlayerHunts"/> on as well.</summary>
+        public const string FleetHunts = "fleet-hunts";
+
+        /// <summary>Raiders also hunt player ships, hail them and offer passage for a toll
+        /// (docs/fleet-doctrine-plan.md, slice 4b; <see cref="PlayerHuntGuard"/>). It sends fleets at
+        /// players' ships and debits their wallets, so it is switched (AGENTS.md rule 8) apart from
+        /// <see cref="FleetHunts"/>, which it also needs: off on its first deploy (v0.702.0), on at boot from
+        /// v0.703.0. Off, no player ship is chosen and no ship's hunt facts are
+        /// sampled; a hunt already under way runs to its end.</summary>
+        public const string PlayerHunts = "player-hunts";
+
+        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption, FleetHunts, PlayerHunts };
 
         private static readonly Dictionary<string, bool> State =
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
@@ -84,6 +98,8 @@ namespace Factions.Core
                 { SiteRaids, true },
                 { PlayerThreat, true },
                 { MinePreemption, true },
+                { FleetHunts, true },
+                { PlayerHunts, true },
             };
 
         public static bool IsOn(string name)

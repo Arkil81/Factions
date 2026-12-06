@@ -24,6 +24,9 @@ namespace Factions.Core
         public bool Conquer;
         /// <summary>Whether this player may answer it, rather than be refused.</summary>
         public bool MayAnswer;
+        /// <summary>A hunter's passage toll (FAC-617 slice 4b) rather than a claim or conquer offer; its
+        /// <see cref="NodeId"/> is <see cref="PlayerHunts.OfferReplyId"/>.</summary>
+        public bool Toll;
     }
 
     /// <summary>
@@ -129,7 +132,8 @@ namespace Factions.Core
             for (int i = 0; i < open.Count; i++)
             {
                 if (!open[i].MayAnswer) continue;
-                parts.Add(open[i].NodeId + (open[i].Conquer ? " (take it from its owner)" : " (claim it)"));
+                parts.Add(open[i].NodeId + (open[i].Toll ? " (pay for passage)"
+                                            : open[i].Conquer ? " (take it from its owner)" : " (claim it)"));
                 if (example == null) example = open[i].NodeId;
             }
             return "You have " + parts.Count + " offers open: " + string.Join(", ", parts.ToArray())

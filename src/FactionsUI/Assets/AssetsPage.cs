@@ -284,7 +284,7 @@ internal sealed class AssetsPage
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             toolTip: "Your faction's hull store: the ship designs you keep on sale, their prices, what is "
                      + "for sale right now, and what sales paid in. Goods are not sold here: each station's "
-                     + "Stock and Orders decide those, and Bank sales what the bank may buy.",
+                     + "Stock and Orders decide those, and Market > Bank sales what the bank may buy.",
             text: new StringBuilder("Hull store"),
             textScale: 0.7f)
         {
@@ -302,7 +302,8 @@ internal sealed class AssetsPage
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.14f, 0.032f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Prices at every station your faction knows, and the trades they imply.",
+            toolTip: "Prices at every station your faction knows, the trades they imply, and Bank sales: "
+                     + "what the central bank may buy from you.",
             text: new StringBuilder("Market"),
             textScale: 0.7f)
         {

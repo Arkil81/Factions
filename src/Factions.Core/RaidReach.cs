@@ -111,12 +111,32 @@ namespace Factions.Core
         }
 
         /// <summary>Both filters at once: a node <paramref name="s"/> may nominate or rank for a
-        /// brain-issued campaign.</summary>
+        /// brain-issued campaign. With <paramref name="response"/> (a hunter's,
+        /// <see cref="HuntPolicy"/>) the node's defence includes its owner's guard response.</summary>
         public static bool IsTarget(FactionState s, SpatialNode target, double ceilingDps, IPrefabCatalogue catalogue,
-            DateTime nowUtc, FactionTuning tuning)
+            DateTime nowUtc, FactionTuning tuning, HuntPolicy.GuardResponseCache response = null)
         {
             if (target == null) return false;
-            return !RecentlyRefused(s, target.Id, nowUtc, tuning) && CanContest(target, ceilingDps, catalogue, tuning);
+            if (RecentlyRefused(s, target.Id, nowUtc, tuning)) return false;
+            return response != null
+                ? CanContest(target, ceilingDps, catalogue, tuning, response.BandsFor(target))
+                : CanContest(target, ceilingDps, catalogue, tuning);
+        }
+
+        /// <summary>As <see cref="CanContest(SpatialNode, double, IPrefabCatalogue, FactionTuning)"/>,
+        /// with <paramref name="responseBands"/> — the hulls the owner would sail in — added to the
+        /// node's own defence, as the dispatch gate adds them.</summary>
+        public static bool CanContest(SpatialNode target, double ceilingDps, IPrefabCatalogue catalogue,
+            FactionTuning tuning, List<WeaponBand> responseBands)
+        {
+            if (responseBands == null || responseBands.Count == 0) return CanContest(target, ceilingDps, catalogue, tuning);
+            if (target == null || catalogue == null || tuning == null) return true;
+            if (tuning.RaidCommitRatio <= 0) return true;
+            if (ceilingDps <= 0) return true;
+            List<WeaponBand> bands = CombatStrength.NodeDefenceBands(target, catalogue, tuning, null);
+            bands.AddRange(responseBands);
+            if (ShipPool.TotalDps(bands) <= 0) return true;
+            return CombatStrength.Survives(bands, target, tuning, ceilingDps, tuning.RaidSurvivalMargin);
         }
 
         /// <summary>False only when a squadron of <paramref name="ceilingDps"/> would be destroyed by

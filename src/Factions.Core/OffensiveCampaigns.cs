@@ -432,7 +432,9 @@ namespace Factions.Core
             public int HullsLost;
             public long MetDps;
             /// <summary>"repelled", "succeeded", "expired" (a conquest that ran out of time with
-            /// fights to its name but nothing taken), or "idle" (no fight was had under it).</summary>
+            /// fights to its name but nothing taken), or "idle" (no fight was had under it). A hunt
+            /// flown for a terror campaign is one of its raids (<see cref="FightRecord.FocusId"/>);
+            /// a paid toll counts as a raid won.</summary>
             public string Outcome;
         }
 
@@ -542,6 +544,10 @@ namespace Factions.Core
             List<FightRecord> fights = string.IsNullOrEmpty(objective.TargetNodeId)
                 ? FightLedger.AttacksOn(s, v.RegionKey, focus.SetAtUtc)
                 : AttacksOnNode(s, objective.TargetNodeId, focus.SetAtUtc);
+            // Plus the hunts flown for it (FAC-617 slice 4c). A hunt is filed under its prey with no
+            // node, so neither lookup above can match one and nothing is counted twice; it carries
+            // the focus it was sent under instead, so it counts wherever the prey was caught.
+            fights.AddRange(FightLedger.AttacksUnder(s, focus.Id, focus.SetAtUtc));
             foreach (FightRecord f in fights)
             {
                 v.Raids++;

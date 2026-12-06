@@ -979,6 +979,8 @@ namespace Factions
                 _conquerOfferManager.RemoteWhisper = (identityId, text, offer) =>
                     QueueRemoteNotice(identityId, text, "Red", 0, true, offer);
                 _offerReplyRouter = new OfferReplyRouter(_claimOfferManager, _conquerOfferManager);
+                _offerReplyRouter.CollectTolls = CollectTollOffers;
+                _offerReplyRouter.AnswerToll = AnswerToll;
                 _offerReplyRouter.AttachChat(Torch.CurrentSession?.Managers?.GetManager<ChatManagerServer>());
                 _presenceReinforceManager = new PresenceReinforceManager(_runtime);
                 _respawnPlacement = new RespawnPlacement(_runtime, _decisionLog);
@@ -1070,6 +1072,16 @@ namespace Factions
                             ? (DateTime?)seen : null;
                     });
                 _runtime.World.MemberStanding = _reputationManager;
+                // A player hunt's new-player grace reads when the pilot was first seen (FAC-617 slice 4b).
+                _runtime.World.PlayerFirstSeen = identityId =>
+                {
+                    DateTime first;
+                    return _playerIndexWriter != null && _playerIndexWriter.TryGetFirstSeen(identityId, out first)
+                        ? (DateTime?)first : null;
+                };
+                _runtime.PreyContact = PreyContactOf;
+                _runtime.SendTollHail = SendTollHail;
+                _runtime.ChargeTollRefusal = ChargeTollRefusal;
                 _storeManager.OnPlayerTrade = _reputationManager.RecordTrade;
                 // Member reputation display (diplomacy-plan.md rule 4): SE's join/leave/change events,
                 // and the projection pass on the economy quantum, right after the relation table is.
@@ -4597,34 +4609,8 @@ namespace Factions
             {
                 var grid = Sandbox.Game.Entities.MyEntities.GetEntityById(pair.Key) as MyCubeGrid;
                 if (grid == null || grid.MarkedForClose || grid.Physics == null) continue;
-
-                long identityId = OwnerIdentityOf(grid);
-                if (identityId == 0) continue;   // nobody to attribute it to; not a player contact
-
-                VRageMath.Vector3D pos = grid.PositionComp.GetPosition();
-                double broadcastKm;
-                if (!_gridBroadcastKm.TryGetValue(pair.Key, out broadcastKm)) broadcastKm = 0;
-
-                WeaponSample weapons;
-                bool isStatic = IsStaticOrOnStatic(grid);
-                var faction = MySession.Static.Factions != null ? MySession.Static.Factions.TryGetPlayerFaction(identityId) : null;
-
-                contacts.Add(new Factions.Core.PlayerContact
-                {
-                    IdentityId = identityId,
-                    GridEntityId = pair.Key,
-                    PositionKm = new Factions.Core.Vec3(pos.X / 1000.0, pos.Y / 1000.0, pos.Z / 1000.0),
-                    Signature = pair.Value,
-                    BroadcastRadiusKm = broadcastKm,
-                    Dps = _gridWeapons.TryGetValue(pair.Key, out weapons) ? weapons.Dps : 0,
-                    IsStatic = isStatic,
-                    Value = isStatic ? GridBookValue(grid) : 0,
-                    OwnerFactionId = faction != null ? faction.FactionId : 0,
-                    // A base no weapon can hurt is never raided (docs/player-base-raids.md §4). SE's own
-                    // answer, so it covers a player zone, a station's and the global setting alike.
-                    InSafeZone = isStatic && !MySessionComponentSafeZones.IsActionAllowed(
-                        grid, VRage.Game.ObjectBuilders.Components.MySafeZoneAction.Damage),
-                });
+                Factions.Core.PlayerContact? c = LocalPlayerContact(grid, pair.Value);
+                if (c.HasValue) contacts.Add(c.Value);
             }
 
             // Authority: each agent's grids, as it last sampled them. They are in the same world
@@ -4635,9 +4621,45 @@ namespace Factions
                 if (nowUtc - kv.Value.Value > AgentContactsMaxAge) continue;
                 List<NexusPlayerContact> list = kv.Value.Key;
                 for (int i = 0; i < list.Count; i++)
-                    if (list[i] != null && list[i].Identity != 0) contacts.Add(list[i].ToContact());
+                    if (list[i] != null && list[i].Identity != 0) contacts.Add(AgentContact(kv.Key, list[i]));
             }
             return contacts;
+        }
+
+        /// <summary>One of this server's player-owned grids as a contact; null when no player owns it.</summary>
+        private Factions.Core.PlayerContact? LocalPlayerContact(MyCubeGrid grid, double signature)
+        {
+            long identityId = OwnerIdentityOf(grid);
+            if (identityId == 0) return null;   // nobody to attribute it to; not a player contact
+
+            VRageMath.Vector3D pos = grid.PositionComp.GetPosition();
+            double broadcastKm;
+            if (!_gridBroadcastKm.TryGetValue(grid.EntityId, out broadcastKm)) broadcastKm = 0;
+
+            WeaponSample weapons;
+            bool isStatic = IsStaticOrOnStatic(grid);
+            var faction = MySession.Static.Factions != null ? MySession.Static.Factions.TryGetPlayerFaction(identityId) : null;
+            bool hunts = !isStatic && SamplesHuntFacts;
+
+            var c = new Factions.Core.PlayerContact
+            {
+                IdentityId = identityId,
+                GridEntityId = grid.EntityId,
+                PositionKm = new Factions.Core.Vec3(pos.X / 1000.0, pos.Y / 1000.0, pos.Z / 1000.0),
+                Signature = signature,
+                BroadcastRadiusKm = broadcastKm,
+                Dps = _gridWeapons.TryGetValue(grid.EntityId, out weapons) ? weapons.Dps : 0,
+                IsStatic = isStatic,
+                Value = isStatic ? GridBookValue(grid) : 0,
+                OwnerFactionId = faction != null ? faction.FactionId : 0,
+                // A base no weapon can hurt is never raided (docs/player-base-raids.md §4), and a ship
+                // no weapon can hurt is never hunted (FAC-617 slice 4b). SE's own answer, so it covers
+                // a player zone, a station's and the global setting alike.
+                InSafeZone = (isStatic || hunts) && !MySessionComponentSafeZones.IsActionAllowed(
+                    grid, VRage.Game.ObjectBuilders.Components.MySafeZoneAction.Damage),
+            };
+            if (hunts) FillHuntFacts(ref c, grid);
+            return c;
         }
 
         /// <summary>The grid is static, or its physical hierarchy's root is: a rotor head or a piston
@@ -6309,6 +6331,8 @@ namespace Factions
                     catch (Exception ex) { Log.Warn(ex, "Player excitation sample failed."); }
                     try { TickTrespassHails(); }
                     catch (Exception ex) { Log.Warn(ex, "Trespass hail tick failed."); }
+                    try { if (_trespassHailer != null && _runtime != null) _runtime.TickPlayerHunts(); }
+                    catch (Exception ex) { Log.Warn(ex, "Player hunt tick failed."); }
                     StallWatchdog.Enter("playerManagers");
                     try { _playerScannerManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player scanner tick failed."); }

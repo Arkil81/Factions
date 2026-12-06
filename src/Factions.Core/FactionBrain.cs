@@ -969,9 +969,17 @@ namespace Factions.Core
             // and nor is ground the commit gate refused us at within RaidRefusalMemory: either way it
             // would be refused every tempo for the life of the campaign (FAC-552).
             double ceilingDps = RaidReach.CeilingDps(owned, world.PrefabCatalogue, t);
+            // A hunter prices the defender's guard response into nomination and raids nodes seldom
+            // (HuntPolicy): a scaled score, and none at all inside its node-raid cooldown. Retaliation,
+            // below, keeps the response gate and nothing else.
+            bool hunter = HuntPolicy.IsHunter(s);
+            HuntPolicy.GuardResponseCache response = hunter ? new HuntPolicy.GuardResponseCache(world, t) : null;
+            bool nodeRaidsResting = hunter && HuntPolicy.InNodeRaidCooldown(s, world.UtcNow, t);
 
             var picks = new Dictionary<string, RegionPick>(StringComparer.Ordinal);
-            foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
+            foreach (NodeBelief belief in nodeRaidsResting
+                         ? Enumerable.Empty<NodeBelief>()
+                         : KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
             {
                 SpatialNode n = belief.Node;
                 string owner = belief.OwnerTag;
@@ -984,8 +992,9 @@ namespace Factions.Core
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);                   // can we project force there?
                 if (reach < t.RaidReachThreshold) continue;
-                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
+                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (1.0 - 0.5 * belief.HoldStrength); // value, easier if weakly held
+                if (hunter) score *= t.HunterNodeRaidScale;
                 if (!hostileOwner)
                 {
                     // A predatory raid, not a grudge: appetite scales it, and warmth damps it. Applied
@@ -1059,7 +1068,7 @@ namespace Factions.Core
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);
                 if (reach < t.RaidReachThreshold) continue;
-                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
+                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (1.0 - 0.5 * belief.HoldStrength);
                 if (hostileOwner) score *= t.RetaliateHostileTargetQualityBoost;
                 if (score <= 0) continue;
@@ -1120,6 +1129,7 @@ namespace Factions.Core
             if (owned.Count == 0) return;
             // A conquest softens with raids first, so it is bounded by the same squadron (FAC-552).
             double ceilingDps = RaidReach.CeilingDps(owned, world.PrefabCatalogue, t);
+            HuntPolicy.GuardResponseCache response = HuntPolicy.IsHunter(s) ? new HuntPolicy.GuardResponseCache(world, t) : null;
 
             var picks = new Dictionary<string, RegionPick>(StringComparer.Ordinal);
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
@@ -1134,7 +1144,7 @@ namespace Factions.Core
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);
                 if (reach < t.RaidReachThreshold) continue;
-                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
+                if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 double weakness = 1.0 - Clamp01(belief.HoldStrength / Math.Max(0.0001, t.ConquerHoldCeiling));
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (0.5 + 0.5 * weakness);
                 score *= WarWeariness(fat, t);                                // weary discourages; it never forbids
@@ -1429,13 +1439,15 @@ namespace Factions.Core
             // why it refuses (FAC-552).
             double ceilingDps = playerIssued ? 0
                 : RaidReach.CeilingDps(world.Graph.OwnedBy(s.Tag), world.PrefabCatalogue, t);
+            HuntPolicy.GuardResponseCache response = !playerIssued && HuntPolicy.IsHunter(s)
+                ? new HuntPolicy.GuardResponseCache(world, t) : null;
             var ranked = new List<KeyValuePair<string, double>>();
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
             {
                 SpatialNode n = belief.Node;
                 if (!OffensiveCampaigns.Advances(objective, n, s.Tag)) continue;
                 if (!OffensiveCampaigns.IsCampaignTarget(s, n, t, world.UtcNow, playerIssued)) continue;
-                if (!playerIssued && !RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t)) continue;
+                if (!playerIssued && !RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 string owner = belief.OwnerTag;
                 if (owner == null) continue;
                 if (conquest)

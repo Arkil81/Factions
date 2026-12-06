@@ -1137,6 +1137,11 @@ namespace Factions.Core
         /// the 0..1 traits this is not a bias but an absolute: it models an actor that does not do
         /// diplomacy at all, rather than one that is merely very bad at it.</summary>
         public bool Implacable;
+
+        /// <summary>Picks on fleets first and attacks a node only where it can win there
+        /// (docs/fleet-doctrine-plan.md, slice 4). Read through <see cref="HuntPolicy.IsHunter"/>, which
+        /// also requires the <see cref="FeatureSwitch.FleetHunts"/> switch.</summary>
+        public bool HuntsFleets;
     }
 
     public sealed class Personality
@@ -1492,6 +1497,63 @@ namespace Factions.Core
         /// it. Null until a convoy has been caught. Persisted (null omitted).
         /// <para>Provenance: FAC-307.</para></summary>
         public string InterceptedByFleetId;
+
+        /// <summary>A fleet hunt (FAC-617 slice 4a): the <see cref="FleetId"/> of the carrier this raid
+        /// is hunting, with <see cref="HuntPreyTag"/> its owner (a fleet id is unique only within its
+        /// owner's roster). Set at dispatch and kept for the fleet's life, so a hunter on its way home is
+        /// still known as one (it is not a node raid, and its loot goes home). Whether the hunt is still
+        /// after its prey -- and so holds the claim that keeps a second hunter off it -- is
+        /// <see cref="HuntPolicy.IsLiveHunt"/>: not turned home, not retreating, not resolved.
+        /// Persisted (null omitted).</summary>
+        public string HuntPreyFleetId;
+        /// <summary>The owner of <see cref="HuntPreyFleetId"/>. Persisted (null omitted).</summary>
+        public string HuntPreyTag;
+        /// <summary>The <see cref="CampaignFocus.Id"/> of the terror campaign a hunt was flown for
+        /// (FAC-617 slice 4c), copied onto the fights it files (<see cref="FightRecord.FocusId"/>) so the
+        /// campaign's close scores them. Null for an opportunist hunt and for every other fleet.
+        /// Persisted (null omitted).</summary>
+        public string HuntFocusId;
+        /// <summary>Whether this fleet was sent as a hunt (<see cref="HuntPreyFleetId"/> set); see
+        /// <see cref="HuntPolicy.IsLiveHunt"/> for whether it still is one.</summary>
+        public bool IsHunting { get { return HuntPreyFleetId != null; } }
+
+        // A player hunt (FAC-617 slice 4b): the prey is a player's ship, not a fleet.
+        // HuntPreyFleetId is then PlayerHunts.PreyId(pilot), so every fleet-hunt rule that reads it
+        // (IsHunting, IsLiveHunt, the concurrency cap, the coordinate mission leg) holds unchanged.
+
+        /// <summary>The pilot a player hunt is after: the ship owner's identity on this server. Zero
+        /// for every fleet that is not hunting a player (<see cref="PlayerHunts.IsPlayerHunt"/>).
+        /// Persisted (omitted when zero).</summary>
+        public long HuntPreyIdentityId;
+        /// <summary>The entity id of the ship a player hunt is after. Persisted (omitted when zero).</summary>
+        public long HuntPreyGridId;
+        /// <summary>When the hunt's lead hailed the pilot with the passage offer; default before the
+        /// hail. Persisted (omitted when default), so a restart finds an open offer and breaks off.</summary>
+        public DateTime HuntOfferUtc;
+        /// <summary>When the passage offer runs out (<see cref="FactionTuning.HuntTollWindowSeconds"/>
+        /// after the hail). Persisted (omitted when default).</summary>
+        public DateTime HuntOfferUntilUtc;
+        /// <summary>The toll the hail asked, credits. Persisted (omitted when zero).</summary>
+        public long HuntTollAsked;
+        /// <summary>The offer was refused (or voided) and the hunters fight. Persisted (omitted when false).</summary>
+        public bool HuntFighting;
+        /// <summary>When a player hunt's fight ends and the hunters go home. Persisted (omitted when default).</summary>
+        public DateTime HuntFightUntilUtc;
+        /// <summary>A refusal answered in chat (<c>no</c>, or a <c>yes</c> the wallet could not cover)
+        /// waiting for the next tracking step, which checks the guardrails again before releasing the
+        /// turrets. Not persisted: a restart breaks an open offer off anyway.</summary>
+        public string HuntRefusal;
+        /// <summary>Why the player hunter's turrets were released (<see cref="PlayerHunts.RefusedNo"/>,
+        /// timeout, no money, fired), for the host's reputation charge. Not persisted.</summary>
+        public string HuntFireReason;
+        /// <summary>The closest the hunter has come to its player prey while tracking it unmaterialised,
+        /// km, and when; a hunt that has not closed in for <see cref="FactionTuning.HuntPlayerOutrunSeconds"/>
+        /// was outrun. Not persisted: a restart starts the measurement again.</summary>
+        public double HuntGapKm;
+        public DateTime HuntGapUtc;
+        /// <summary>Where the prey was at the last tracking step; the anchor a materialised hunter
+        /// shadows. Not persisted.</summary>
+        public Vec3 HuntPreyLastPosKm;
 
         /// <summary>The bench scenario this fleet belongs to (<c>factions bench fight|raid</c>), or
         /// null for every fleet the simulation dispatched. A bench fleet runs the ordinary pipeline --
@@ -3057,6 +3119,15 @@ namespace Factions.Core
         /// <c>FactionBrain.ComputePerceivedThreatBonus</c>, same as <see cref="ReinforcePriority"/>/
         /// <see cref="TradePriority"/> — brain writes, FleetManager reads, never persisted.</summary>
         public readonly Dictionary<string, double> PerceivedThreatBonusByNode = new Dictionary<string, double>();
+        /// <summary>A hunter's last hunt committed against each prey owner, by owner tag: one hunt per
+        /// owner per <see cref="FactionTuning.HuntOwnerCooldownMinutes"/> (FAC-617 slice 4a). Pruned
+        /// as it is written. Persisted, omitted when empty.</summary>
+        public readonly Dictionary<string, DateTime> HuntOwnerStamps = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        /// <summary>When this faction's hunters last hailed each pilot, by identity (FAC-617 slice 4b).
+        /// The cooldown is per pilot across every faction (<see cref="PlayerHuntGuard.LastHailed"/> reads
+        /// all of them); each faction keeps its own stamps so they persist with its brain. Pruned as it
+        /// is written. Persisted, omitted when empty.</summary>
+        public readonly Dictionary<long, DateTime> HuntPilotStamps = new Dictionary<long, DateTime>();
         /// <summary>When the offensive commit gate last refused a squadron of ours at each node — the
         /// gate's whole answer, guard response and brackets included, remembered so nomination and the
         /// manager's pick stop re-drawing a node it just refused (<see cref="RaidReach"/>). Never
@@ -6371,6 +6442,104 @@ namespace Factions.Core
         /// re-draw-every-tempo behaviour returns. New key: survives on this initialiser.</summary>
         public TimeSpan RaidRefusalMemory = TimeSpan.FromHours(1);
 
+        /// <summary>For a faction that hunts fleets (<see cref="HuntPolicy.IsHunter"/>): the factor on a
+        /// brain-nominated node raid's score, so a node raid seldom outranks the faction's other
+        /// actions. Retaliation is not scaled. New key: survives on this initialiser.</summary>
+        public double HunterNodeRaidScale = 0.25;
+
+        /// <summary>For a faction that hunts fleets: at most one brain-issued node raid per this many
+        /// hours, measured from the last node raid in flight or fought. Retaliation and terror
+        /// campaigns are exempt. At or below zero there is no cooldown. New key: survives on this
+        /// initialiser.</summary>
+        public double HunterNodeRaidCooldownHours = 6.0;
+
+        // Fleet hunts (FAC-617 slice 4a, docs/fleet-doctrine-plan.md): a hunter detects an NPC carrier,
+        // flies to a point it can meet it at, offers it passage for a toll and robs it otherwise. Read
+        // only while the fleet-hunts switch is on. New keys, so no TuneVersion gate.
+
+        /// <summary>How far from a node the hunter owns a carrier may be and still be considered prey,
+        /// km. A cheap prefilter ahead of the sensor test, which is the binding limit near home. 2500 km
+        /// is five minutes at the shipped cruise speed, the same reach
+        /// <see cref="GuardResponseMaxTransitMinutes"/> gives a guard response: a hunt is a local strike,
+        /// not an expedition. New key: survives on this initialiser.</summary>
+        public double HuntRangeKm = 2500.0;
+
+        /// <summary>How much earlier than the prey the hunter must reach the meeting point, seconds, and
+        /// how long it keeps waiting past the prey's expected time. Covers the resolver's pass interval
+        /// and the gap between the planner's straight-line estimate and a leg routed round a planet.
+        /// New key: survives on this initialiser.</summary>
+        public double HuntArrivalMarginSeconds = 30.0;
+
+        /// <summary>Points sampled along the rest of the prey's current leg when looking for an ambush
+        /// (operator design, 2026-12-06). New key: survives on this initialiser.</summary>
+        public int HuntAmbushSamples = 8;
+
+        /// <summary>How close the prey's track must pass a hunter holding its ambush for the meeting to
+        /// happen, km. 30 km covers a miner wandering its 24–28 km ring round the deposit
+        /// (<see cref="MineWander.RingMaxKm"/>) and is twice <see cref="ObservationRadiusKm"/>'s shipped
+        /// 15 km, so a meeting a player could watch is caught. New key: survives on this initialiser.</summary>
+        public double HuntCatchKm = 30.0;
+
+        /// <summary>Hunts one faction may have in flight at once (operator, 2026-12-06). New key:
+        /// survives on this initialiser.</summary>
+        public int HuntMaxConcurrent = 2;
+
+        /// <summary>One hunt per prey owner per this many minutes, from the commit, so a neighbour's
+        /// trade is thinned rather than stopped. New key: survives on this initialiser.</summary>
+        public double HuntOwnerCooldownMinutes = 30.0;
+
+        /// <summary>The passage toll as a fraction of the caught carrier's cargo value (operator,
+        /// 2026-12-06: 20 %). New key: survives on this initialiser.</summary>
+        public double HuntTollCargoFraction = 0.2;
+
+        /// <summary>Least toll asked, credits: the shipped <see cref="RaidCost"/>, so a paid toll at least
+        /// repays the sortie that collected it. New key: survives on this initialiser.</summary>
+        public long HuntTollMin = 12000;
+
+        /// <summary>Most toll asked, credits. Above the design's own 1.24M player example, so a 20 % toll
+        /// on any cargo up to 10M credits is uncapped. New key: survives on this initialiser.</summary>
+        public long HuntTollMax = 2000000;
+
+        // Player hunts (FAC-617 slice 4b): the same hunters take player ships, under seven guardrails
+        // and with a pay-for-passage hail. Read only while the fleet-hunts switch is on. New keys, so
+        // no TuneVersion gate.
+
+        /// <summary>A pilot first seen within this many hours is never prey (operator, 2026-12-06: 24 h,
+        /// wall clock). At or below zero there is no grace. New key: survives on this initialiser.</summary>
+        public double HuntPlayerGraceHours = 24.0;
+
+        /// <summary>A ship whose cargo is worth less than this, credits, is never prey. The shipped
+        /// <see cref="HuntTollMin"/> over <see cref="HuntTollCargoFraction"/>: below it the floor, not
+        /// the 20 % share, would set the toll. New key: survives on this initialiser.</summary>
+        public long HuntPlayerMinCargo = 60000;
+
+        /// <summary>A pilot hailed by any hunter is not hailed again for this many hours (operator,
+        /// 2026-12-06: 4 h), per pilot identity whichever faction hailed. New key: survives on this
+        /// initialiser.</summary>
+        public double HuntPlayerCooldownHours = 4.0;
+
+        /// <summary>How long the pilot has to answer the passage hail, seconds. New key: survives on
+        /// this initialiser.</summary>
+        public double HuntTollWindowSeconds = 60.0;
+
+        /// <summary>How close the hunter must be to the prey ship for its lead to hail, km. Inside
+        /// <see cref="ObservationRadiusKm"/>, so the hunters are materialised and visible when they hail,
+        /// and outside vanilla turret reach. New key: survives on this initialiser.</summary>
+        public double HuntPlayerHailKm = 5.0;
+
+        /// <summary>An unmaterialised hunter is re-aimed at its prey once the ship is farther than this
+        /// from the point it is flying to, km. New key: survives on this initialiser.</summary>
+        public double HuntPlayerRetargetKm = 5.0;
+
+        /// <summary>An unmaterialised hunter that has not closed on its prey for this many seconds was
+        /// outrun (<c>HUNT_LOST reason=outran</c>). At or below zero a hunt is never outrun. New key:
+        /// survives on this initialiser.</summary>
+        public double HuntPlayerOutrunSeconds = 300.0;
+
+        /// <summary>How far from the prey the owner's other armed ships still count toward the force a
+        /// player hunt is sized against, km. New key: survives on this initialiser.</summary>
+        public double HuntPlayerForceKm = 15.0;
+
         /// <summary>Max share of <c>CentralBankRecentIncome</c> spendable on offensive dispatch per
         /// <see cref="SpendBudgetWindowSeconds"/>, on top of the floor below. The Guard/Patrol
         /// <see cref="SpendBudget"/> triple, applied to the offensive block.</summary>
@@ -7821,6 +7990,9 @@ namespace Factions.Core
         /// <summary>Where a target with no node stands, km. Read only when <see cref="TargetNodeId"/> is
         /// null; a site raid sets it to the site's centroid.</summary>
         public Vec3? TargetPosKm;
+        /// <summary>A fleet hunt: the <see cref="PendingFleetAction.FleetId"/> of the prey, copied onto
+        /// the hunter as <see cref="PendingFleetAction.HuntPreyFleetId"/>. Null for every other intent.</summary>
+        public string TargetFleetId;
         public override string ToString()
         {
             if (TargetFactionTag != null) return Kind + "(" + TargetFactionTag + ")";

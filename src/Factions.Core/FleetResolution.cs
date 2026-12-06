@@ -427,6 +427,13 @@ namespace Factions.Core
             return stops;
         }
 
+        /// <summary>Whether the fleet's current leg is a mission leg aimed at a position rather than a
+        /// node: a raid on a player site, or a hunt flying to its meeting point.</summary>
+        private static bool IsCoordinateMissionLeg(PendingFleetAction fleet)
+        {
+            return fleet.TargetNodeId == null && (fleet.TargetSiteId != null || fleet.HuntPreyFleetId != null);
+        }
+
         /// <summary>The current leg's semantic stop, re-queued behind the generated clearance stops.
         /// Carries the leg's Pickup/Mine payload so a routed detour does not strip it.</summary>
         private static FleetStop ReQueuedCurrentStop(PendingFleetAction fleet)
@@ -435,8 +442,8 @@ namespace Factions.Core
             {
                 NodeId = fleet.TargetNodeId,
                 Kind = fleet.CurrentStopKind,
-                // A site raid's leg has no node: the position is the stop.
-                HasPosition = fleet.TargetNodeId == null && fleet.TargetSiteId != null,
+                // A site raid's or a hunt's leg has no node: the position is the stop.
+                HasPosition = IsCoordinateMissionLeg(fleet),
                 PositionKm = fleet.TargetPosKm,
                 PickupItemKey = fleet.PickupItemKey,
                 PickupQuantity = fleet.PickupQuantity,
@@ -466,7 +473,7 @@ namespace Factions.Core
             // clearance stops generated for them) are planned on TargetSiteId.
             if (world == null || tuning == null || immediate || tuning.FleetSpeedKmPerMin <= 0
                 || (fleet.TargetNodeId == null
-                    && (fleet.TargetSiteId == null || fleet.CurrentStopKind == FleetStopKind.Navigation)))
+                    && (!IsCoordinateMissionLeg(fleet) || fleet.CurrentStopKind == FleetStopKind.Navigation)))
                 return fleet;
 
             // The node the hull actually leaves from: what FuelDrawMode 2 takes the leg's fuel out
@@ -913,6 +920,7 @@ namespace Factions.Core
                 FleetId = PendingFleetAction.MintId(roster, actorTag, departed, targetNodeId ?? targetTag ?? intent.TargetSiteId),
                 CurrentStopKind = FleetStopKind.Service,
                 TargetSiteId = intent.TargetSiteId,
+                HuntPreyFleetId = intent.TargetFleetId,
                 RemainingStops = RequiresReturnLeg(kind) && originNodeId != null
                     ? new List<FleetStop>
                     {
@@ -1025,6 +1033,10 @@ namespace Factions.Core
 
             // Which dwell fights the grids hold, before anything reads them.
             ObserveFights(states, world, tuning, rng, log);
+
+            // A hunter holding its ambush meets the carrier it came for, before any waypoint meeting
+            // can take that carrier first.
+            ResolveHunts(states, world, tuning, rng, log, prices, encountered);
 
             // Mid-transit encounters first: fleets crossing the same intermediate waypoint.
             ResolveMidTransitMeetings(states, world, tuning, rng, log, prices, encountered);
@@ -2294,12 +2306,15 @@ namespace Factions.Core
         /// <see cref="FleetStopKind.Intercept"/> leg ending at <paramref name="until"/>. The leg it
         /// was flying is pushed back onto the itinerary as the next stop, with its own kind and
         /// payload, so nothing about the mission is lost -- an arrival leg re-flies as a zero-length
-        /// hop and resolves the moment the hold ends; a mid-transit leg is re-planned from here.</summary>
-        private static void PinAtNode(ref PendingFleetAction fleet, string node, SpatialNode meet, DateTime now, DateTime until)
+        /// hop and resolves the moment the hold ends; a mid-transit leg is re-planned from here.
+        /// <para>The position form (<paramref name="node"/> null, <paramref name="at"/> set) holds the
+        /// fleet where a hunt caught it, off any node, and re-queues whatever leg it was flying.</para></summary>
+        private static void PinAtNode(ref PendingFleetAction fleet, string node, SpatialNode meet, DateTime now, DateTime until,
+                                      Vec3? at = null)
         {
             if (fleet.RemainingStops == null) fleet.RemainingStops = new List<FleetStop>();
             if (fleet.CurrentStopKind != FleetStopKind.Intercept
-                && (fleet.TargetNodeId != null || fleet.CurrentStopKind == FleetStopKind.Navigation))
+                && (fleet.TargetNodeId != null || fleet.CurrentStopKind == FleetStopKind.Navigation || at.HasValue))
             {
                 fleet.RemainingStops.Insert(0, new FleetStop
                 {
@@ -2317,7 +2332,7 @@ namespace Factions.Core
                         ? (fleet.EstimatedArrivalUtc - fleet.DepartedUtc).TotalSeconds : 0
                 });
             }
-            Vec3 pos = meet != null ? meet.Position : fleet.CurrentPosKm(now);
+            Vec3 pos = meet != null ? meet.Position : at.HasValue ? at.Value : fleet.CurrentPosKm(now);
             fleet.OriginPosKm = pos;
             fleet.TargetPosKm = pos;
             fleet.TargetNodeId = node;
@@ -2417,6 +2432,7 @@ namespace Factions.Core
                     double raidStrength = raid.ForcedRatio.HasValue ? Math.Max(0.0, Math.Min(1.0, raid.ForcedRatio.Value)) : 1.0;
                     ResolveConvoyEncounter(raidRef, (si, fi), node, raidStrength, "", " (window)",
                                            states, world, tuning, rng, log, prices);
+                    if (IsHuntOn(raid, fleet)) AfterHuntEncounter(raidRef, (si, fi), states, world, tuning);
                     fleet = owner.PendingFleets[fi];
                     if (fleet.Intercepted) return;   // lost to the pirate; the cleanup pass removes it
                 }
@@ -3179,8 +3195,10 @@ namespace Factions.Core
                     if (taken <= 0) continue;
                     var kv = new KeyValuePair<string, long>(key, held);
                     if (taken >= held) trade.Cargo.Remove(key); else trade.Cargo[key] = held - taken;
-                    if (raid.OriginNodeId != null)
-                        world.AddNodeInventory(raid.OriginNodeId, kv.Key, taken);  // kv.Key is SubTypeId
+                    // A hunter leaves from a point in space, so its home is where the loot goes.
+                    string lootTo = raid.OriginNodeId ?? (raid.IsHunting ? raid.ReturnNodeId : null);
+                    if (lootTo != null)
+                        world.AddNodeInventory(lootTo, kv.Key, taken);  // kv.Key is SubTypeId
                     else
                         world.AddSubTypeInventory(raid.ActorTag, kv.Key, taken);
                     long unitValue = prices != null ? prices.BasePrice(kv.Key) : 0;
@@ -3616,8 +3634,10 @@ namespace Factions.Core
             if (!BenchScenario.FilesFight(attacker)) return;
             SpatialNode targetNode = null;
             if (attacker.TargetNodeId != null) world.Graph.Nodes.TryGetValue(attacker.TargetNodeId, out targetNode);
+            // A hunt is fought over a fleet, not a node: filed under the prey, wherever it was caught.
             FightLedger.Record(states, attacker, defenderTag, targetNode, ratio, intercepted, attacker.OpposedDps,
-                world.UtcNow, tuning.FightHistoryCap);
+                world.UtcNow, tuning.FightHistoryCap,
+                attacker.IsHunting ? HuntRegionKey(attacker.HuntPreyFleetId) : null);
         }
 
         /// <summary>Files the diplomatic incident for an attack destroyed before it landed. Called
@@ -3632,6 +3652,12 @@ namespace Factions.Core
         private static void RecordRepelledAttack(PendingFleetAction attacker, WorldModel world)
         {
             if (attacker.IsBench) return;
+            // A hunt's victim is the prey's owner; there is no target node.
+            if (attacker.IsHunting)
+            {
+                world.RecordRepelledAttack(attacker.ActorTag, attacker.HuntPreyTag, null, attacker.Kind);
+                return;
+            }
             SpatialNode target;
             if (attacker.TargetNodeId == null
                 || !world.Graph.Nodes.TryGetValue(attacker.TargetNodeId, out target)) return;

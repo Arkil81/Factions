@@ -80,7 +80,9 @@ namespace Factions.Core
             Dictionary<string, List<WeaponBand>> guardedStrength = BuildGuardedStrengthIndex(states);
             // The other half of the same question, for the picket rather than the garrison: which
             // hostiles are holding still somewhere, and therefore catchable at all.
-            Dictionary<string, PendingFleetAction> dwellingHostiles = BuildDwellingHostileIndex(states);
+            Dictionary<string, PendingFleetAction> dwellingHostiles = BuildDwellingHostileIndex(states, world);
+            // Carriers in flight and claimed prey, built once for every hunter this pass.
+            var huntPass = new HuntPass();
 
             foreach (FactionState st in states)
             {
@@ -521,11 +523,34 @@ namespace Factions.Core
                             // would have nominated anything else never ran for it, so a focus of
                             // any other provenance on such a faction is a leftover, not an order.
                             if (!brainDriven && !focus.PlayerIssued) continue;
+                            // A terror campaign on a hunter picks on fleets first (FAC-617 slice 4c):
+                            // a carrier caught in its region is this tempo's strike, and only with
+                            // none catchable does it fall through to the node raid below. Ahead of
+                            // the candidate check, since a region with no raidable node can still be
+                            // terrorised on its trade lanes.
+                            if (HuntPolicy.TerrorHunts(st, focus, objective)
+                                && (objective.LastDispatchUtc == DateTime.MinValue
+                                    || world.UtcNow - objective.LastDispatchUtc >= tuning.OffensiveTempo)
+                                && TryTerrorHunt(st, states, focus, objective, world, tuning, log, huntPass))
+                            {
+                                objective.Hold = CampaignHold.None;
+                                objective.LastDispatchUtc = world.UtcNow;
+                                continue;
+                            }
                             if (objective.Candidates.Count == 0) { objective.Hold = CampaignHold.NoTarget; continue; }
                             // Tempo: how often ONE campaign may strike. Per objective, so a faction
                             // running two of them fights on two clocks.
                             if (objective.LastDispatchUtc != DateTime.MinValue
                                 && world.UtcNow - objective.LastDispatchUtc < tuning.OffensiveTempo) continue;
+                            // A hunter raids nodes seldom: inside its node-raid cooldown a brain-issued
+                            // campaign waits, unless it answers an attack or is a terror campaign.
+                            if (!focus.PlayerIssued && objective.Cause != CampaignCause.Retaliation
+                                && objective.Cause != CampaignCause.Terror
+                                && HuntPolicy.IsHunter(st) && HuntPolicy.InNodeRaidCooldown(st, world.UtcNow, tuning))
+                            {
+                                objective.Hold = CampaignHold.NoTarget;
+                                continue;
+                            }
 
                             // The objective's WantedCombatDps is the yard's build target, read by
                             // ShipyardManager.PostProactiveShipDemands; it is not a gate here. The
@@ -714,6 +739,9 @@ namespace Factions.Core
                 // Raids on player bases (docs/player-base-raids.md §3–§4): their own pass, because a
                 // site is not a node and carries no campaign objective. A player faction raids nothing.
                 if (brainDriven) ManageSiteRaids(st, states, world, tuning, log);
+
+                // Fleet hunts (FAC-617 slice 4a): a raider robs NPC carriers rather than nodes.
+                if (brainDriven) ManageHunts(st, states, world, tuning, log, huntPass);
 
                 // A patrol already in the air answers a hostile holding still inside the focus
                 // before a new one is dispatched: the hull is free and usually closer, and the
@@ -1027,8 +1055,12 @@ namespace Factions.Core
         ///
         /// <para>The dwell's own end is the deadline. <see cref="PendingFleetAction.EstimatedArrivalUtc"/>
         /// on a dwell leg is when the hold expires, so a diversion that cannot arrive before it
-        /// arrives at an empty node.</para></summary>
-        private static Dictionary<string, PendingFleetAction> BuildDwellingHostileIndex(IList<FactionState> states)
+        /// arrives at an empty node.</para>
+        /// <para>A hunter holding its ambush off any node (FAC-617 slice 4a) is filed under the nearest
+        /// node (<see cref="AmbushAnchorNode"/>): hunting has a risk, and the prey owner's patrols may
+        /// come for it.</para></summary>
+        private static Dictionary<string, PendingFleetAction> BuildDwellingHostileIndex(IList<FactionState> states,
+                                                                                         WorldModel world = null)
         {
             var index = new Dictionary<string, PendingFleetAction>(StringComparer.OrdinalIgnoreCase);
             for (int si = 0; si < states.Count; si++)
@@ -1043,14 +1075,17 @@ namespace Factions.Core
                         continue;
                     if (f.Kind != ActionKind.Raid && f.Kind != ActionKind.Retaliate && f.Kind != ActionKind.Conquer)
                         continue;
-                    if (f.TargetNodeId == null) continue;
+                    string key = f.TargetNodeId;
+                    if (key == null && f.IsHunting && f.CurrentStopKind == FleetStopKind.Intercept)
+                        key = AmbushAnchorNode(world, f.TargetPosKm);
+                    if (key == null) continue;
 
                     PendingFleetAction existing;
                     // The one that will still be there longest, so a diversion has the best chance of
                     // arriving while it is still worth arriving.
-                    if (index.TryGetValue(f.TargetNodeId, out existing)
+                    if (index.TryGetValue(key, out existing)
                         && existing.EstimatedArrivalUtc >= f.EstimatedArrivalUtc) continue;
-                    index[f.TargetNodeId] = f;
+                    index[key] = f;
                 }
             }
             return index;
@@ -1923,7 +1958,7 @@ namespace Factions.Core
         /// a transit and an engagement dwell away, so at least one pass lands first, and a faction
         /// that spends each pass down to nothing reads as broke at most instants and still pays. Its
         /// spend-window budget is not read. Pact partners' Guards are not priced.</para></summary>
-        public static List<string> ProjectedGuardResponse(WorldModel world, FactionTuning tuning,
+        public static List<string> ProjectedGuardResponse(IWorldView world, FactionTuning tuning,
             SpatialNode target, DateTime? deadline, double ownerIncomePerPass = 0)
         {
             var hulls = new List<string>();

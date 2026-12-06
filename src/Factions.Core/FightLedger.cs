@@ -35,6 +35,12 @@ namespace Factions.Core
         /// <summary>The target node's <see cref="NodeRegion"/> key, null when it stands in none —
         /// what lets a campaign against a region find its own fights.</summary>
         public string RegionKey;
+        /// <summary>The <see cref="CampaignFocus.Id"/> a hunt flown for a terror campaign was sent
+        /// under (<see cref="PendingFleetAction.HuntFocusId"/>), on the attacker's copy only; null for
+        /// every other fight and for every record written before slice 4c of FAC-617. A hunt is filed
+        /// under its prey (<c>hunt:&lt;id&gt;</c>), not a region, so this is what lets the campaign's
+        /// close find it wherever the prey was caught.</summary>
+        public string FocusId;
         /// <summary>Summed weapon DPS the attacker brought.</summary>
         public long AttackerDps;
         /// <summary>Summed DPS the attacker met — Guard bands, station bands and the flat station
@@ -65,8 +71,11 @@ namespace Factions.Core
         /// was destroyed before landing, so its ratio is 0 whatever <paramref name="attackerRatio"/>
         /// says. Either side may be absent from <paramref name="states"/> (a player faction, an
         /// unowned node); the other still gets its copy.</summary>
+        /// <param name="regionKey">Files the fight under this key instead of the target node's region; a
+        /// hunt passes <c>hunt:&lt;preyFleetId&gt;</c>. Null keeps the node's.</param>
         public static FightRecord Record(IList<FactionState> states, PendingFleetAction attacker, string defenderTag,
-            SpatialNode targetNode, double attackerRatio, bool intercepted, long opposedDps, DateTime nowUtc, int cap)
+            SpatialNode targetNode, double attackerRatio, bool intercepted, long opposedDps, DateTime nowUtc, int cap,
+            string regionKey = null)
         {
             double ratio = intercepted ? 0 : Math.Max(0, Math.Min(1, attackerRatio));
             int convoy = Math.Max(1, attacker.ConvoySize);
@@ -76,8 +85,11 @@ namespace Factions.Core
                 Kind = attacker.Kind,
                 Attacking = true,
                 OpponentTag = defenderTag,
-                NodeId = attacker.TargetNodeId,
-                RegionKey = targetNode != null ? NodeRegion.Of(targetNode).ToKey() : null,
+                // A fight filed under its own key is not a fight over the node the fleet happens to be
+                // flying to (a hunter caught on its way home must not read as a node raid).
+                NodeId = regionKey != null ? null : attacker.TargetNodeId,
+                RegionKey = regionKey ?? (targetNode != null ? NodeRegion.Of(targetNode).ToKey() : null),
+                FocusId = attacker.HuntFocusId,
                 AttackerDps = (long)TotalDps(attacker.WeaponBands),
                 DefenderDps = Math.Max(0, opposedDps),
                 AttackerRatio = ratio,
@@ -91,6 +103,7 @@ namespace Factions.Core
                 FightRecord theirs = record;
                 theirs.Attacking = false;
                 theirs.OpponentTag = attacker.ActorTag;
+                theirs.FocusId = null;   // the attacker's campaign, not the defender's
                 Append(Find(states, defenderTag), theirs, cap);
             }
             return record;
@@ -147,6 +160,19 @@ namespace Factions.Core
             if (s == null || regionKey == null) return result;
             foreach (FightRecord f in s.Fights)
                 if (f.Attacking && f.Utc >= sinceUtc && string.Equals(f.RegionKey, regionKey, StringComparison.Ordinal))
+                    result.Add(f);
+            return result;
+        }
+
+        /// <summary>The fights <paramref name="s"/> attacked with since <paramref name="sinceUtc"/>
+        /// under the campaign focus <paramref name="focusId"/> (<see cref="FightRecord.FocusId"/>): a
+        /// terror campaign's hunts.</summary>
+        public static List<FightRecord> AttacksUnder(FactionState s, string focusId, DateTime sinceUtc)
+        {
+            var result = new List<FightRecord>();
+            if (s == null || string.IsNullOrEmpty(focusId)) return result;
+            foreach (FightRecord f in s.Fights)
+                if (f.Attacking && f.Utc >= sinceUtc && string.Equals(f.FocusId, focusId, StringComparison.Ordinal))
                     result.Add(f);
             return result;
         }

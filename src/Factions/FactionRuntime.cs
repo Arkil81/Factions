@@ -8342,6 +8342,15 @@ namespace Factions
                             // and asks for none of it (FactionRuntime.Wing).
                             if (FlyCommanded(fleet)) continue;
 
+                            // A player hunter holds its turrets on the way in too (FAC-617 slice 4b):
+                            // vanilla turrets fire on any Enemies grid in range. A no-op unless the
+                            // state changes; HoldFight and the 5 s hunt pass release them.
+                            if (PlayerHunts.IsPlayerHunt(fleet) && PlayerHunts.HoldsFire(fleet))
+                            {
+                                var huntSpawner = _spawner as VanillaFleetSpawner;
+                                if (huntSpawner != null) huntSpawner.HoldTurrets(fleet.MaterialisedEntityId, fleet.EscortEntityIds, true);
+                            }
+
                             // A queued arrival spawned at its holding slot (traffic control, T4) is
                             // flown to the slot, not its target, and asks for no launch: the approach
                             // controller parks it there and keeps it there, which also keeps the stall

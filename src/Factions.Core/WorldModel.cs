@@ -3413,6 +3413,16 @@ namespace Factions.Core
             });
         }
 
+        /// <summary>Files the incident for a carrier robbed by a fleet hunt (FAC-617 slice 4a): the
+        /// victim is the carrier's owner and there is no node. Same guards and weight as a landed
+        /// <see cref="Raid"/>; the hunter declares nothing.</summary>
+        public void RecordHuntIncident(string attackerTag, string victimTag)
+        {
+            if (attackerTag == null || victimTag == null
+                || victimTag == attackerTag || victimTag == NeutralFaction.Tag) return;
+            _incidents.Add(new RaidIncident { Attacker = attackerTag, Victim = victimTag, NodeId = null, Kind = ActionKind.Raid });
+        }
+
         /// <summary>Takes a node's station safe zone down for
         /// <see cref="FactionTuning.RaidSafeZoneDownSeconds"/>. A raid that lands is otherwise
         /// invisible in-world — the hold number moves and nothing a player can see changes — so this

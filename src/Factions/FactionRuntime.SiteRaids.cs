@@ -36,23 +36,41 @@ namespace Factions
             }
         }
 
-        /// <summary>Marks each static contact <paramref name="st"/> senses as hostile or not, by the
-        /// relation its hulls fire on: SE's own, from the faction founder (who owns every hull it
-        /// spawns) to the grid's owner.</summary>
+        /// <summary>Marks each contact <paramref name="st"/> senses as hostile or not, by the relation
+        /// its hulls fire on: SE's own, from the faction founder (who owns every hull it spawns) to the
+        /// grid's owner for a base, and to the ship's pilot for a ship (<see cref="PlayerContact.Pilot"/>,
+        /// a player hunt's guardrail 4). A ship's reading only matters with <c>fleet-hunts</c> on.</summary>
         private static void MarkSiteHostility(FactionState st)
         {
             MySession session = MySession.Static;
             if (session == null || session.Factions == null || st.SensedPlayers.Count == 0) return;
-            var faction = session.Factions.TryGetFactionById(st.FactionId);
-            long founder = faction != null ? faction.FounderId : 0;
+            long founder = FounderOf(st);
+            bool ships = FeatureSwitch.IsOn(FeatureSwitch.FleetHunts);
             for (int i = 0; i < st.SensedPlayers.Count; i++)
             {
                 PlayerContact c = st.SensedPlayers[i];
-                if (!c.IsStatic) continue;
-                c.Hostile = founder != 0 && c.IdentityId != 0
-                            && MyIDModule.GetRelationPlayerPlayer(founder, c.IdentityId) == MyRelationsBetweenPlayers.Enemies;
+                if (!c.IsStatic && !ships) continue;
+                c.Hostile = IsEnemies(founder, c.IsStatic ? c.IdentityId : c.Pilot);
                 st.SensedPlayers[i] = c;
             }
+        }
+
+        /// <summary>The founder of <paramref name="st"/>'s SE faction, who owns every hull it spawns; 0
+        /// when SE has no such faction.</summary>
+        private static long FounderOf(FactionState st)
+        {
+            MySession session = MySession.Static;
+            if (st == null || session == null || session.Factions == null) return 0;
+            var faction = session.Factions.TryGetFactionById(st.FactionId);
+            return faction != null ? faction.FounderId : 0;
+        }
+
+        /// <summary>Whether SE rates <paramref name="identityId"/> Enemies of the hulls
+        /// <paramref name="founder"/> owns: the relation their turrets fire on.</summary>
+        private static bool IsEnemies(long founder, long identityId)
+        {
+            return founder != 0 && identityId != 0
+                   && MyIDModule.GetRelationPlayerPlayer(founder, identityId) == MyRelationsBetweenPlayers.Enemies;
         }
 
         /// <summary>Applies the queued <see cref="WarDeclaration"/>s: every identity the owner key names
