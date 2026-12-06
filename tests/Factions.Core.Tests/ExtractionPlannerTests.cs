@@ -47,7 +47,6 @@ namespace Factions.Core.Tests
             t.ExtractionResumeFraction = 0.75;
             t.ExtractionMinedEmaHours = 6.0;
             t.MineOverburdenFraction = 0.0;
-            t.MineCooldownMultiplier = 1.0;
             return w;
         }
 
@@ -381,7 +380,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void EveryDepositCoolingDownOrWorked_IsDepositBound()
+        public void EveryDepositBootstrapCoolingOrFull_IsDepositBound()
         {
             WorldModel w = World();
             IronHub(w, 1e9);
@@ -389,11 +388,44 @@ namespace Factions.Core.Tests
             IronDeposit(w, "D2", 20);
             cooling.MineCooldownUntilUtc = w.UtcNow.AddMinutes(5);
             ExtractionFleetIndex fleet = Drills(1e6, 1e6);
-            fleet.WorkedDepositIds.Add("D2");
+            for (int i = 0; i < w.Tuning.MineMaxMinersPerDeposit; i++) fleet.AddWorked("D2");
 
             StandingExtractionOrder o = Only(Plan(w, Inputs(fleet)), Iron);
             Assert.Equal(ExtractionBound.DepositBound, o.Bound);
             Assert.Equal(0, o.DeliverablePerHour, 6);
+        }
+
+        [Fact]
+        public void APartlyWorkedDeposit_StillPairsDrillsWithItsFreeSlots()
+        {
+            WorldModel w = World();
+            w.Tuning.MineMaxMinersPerDeposit = 3;
+            IronHub(w, 1e9);
+            IronDeposit(w, "D1", 10);
+            ExtractionFleetIndex fleet = Drills(1, 1, 1);
+            fleet.AddWorked("D1");
+
+            StandingExtractionOrder o = Only(Plan(w, Inputs(fleet)), Iron);
+            // Two slots left on the one deposit, so two of the three drills pair and the third has no
+            // seam: the order is short of ground, not of hulls.
+            Assert.True(o.DeliverablePerHour > 0);
+            Assert.Equal(ExtractionBound.DepositBound, o.Bound);
+        }
+
+        [Fact]
+        public void TheCap_PairsUpToThatManyDrillsWithOneDeposit()
+        {
+            WorldModel w = World();
+            IronHub(w, 1e9);
+            IronDeposit(w, "D1", 10);
+
+            w.Tuning.MineMaxMinersPerDeposit = 1;
+            double one = Only(Plan(w, Inputs(Drills(1, 1, 1))), Iron).DeliverablePerHour;
+            w.Tuning.MineMaxMinersPerDeposit = 3;
+            double three = Only(Plan(w, Inputs(Drills(1, 1, 1))), Iron).DeliverablePerHour;
+
+            Assert.True(one > 0);
+            Assert.Equal(3 * one, three, 3);
         }
 
         [Fact]
@@ -412,8 +444,10 @@ namespace Factions.Core.Tests
             IronHub(w, 1e12);
             IronDeposit(w, "D1", 10);
             IronDeposit(w, "D2", 20);
+            w.Tuning.MineMaxMinersPerDeposit = 3;
 
-            StandingExtractionOrder o = Only(Plan(w, Inputs(Drills(1, 1, 1))), Iron);
+            // Two deposits of three slots each: six drills fill them and the seventh has no seam.
+            StandingExtractionOrder o = Only(Plan(w, Inputs(Drills(1, 1, 1, 1, 1, 1, 1))), Iron);
             Assert.Equal(ExtractionBound.DepositBound, o.Bound);
         }
 
@@ -427,11 +461,11 @@ namespace Factions.Core.Tests
             StandingExtractionOrder o = Only(Plan(w, Inputs(Drills(1e9))), Iron);
             Assert.Equal(ExtractionBound.None, o.Bound);
 
-            // The sustained rate: drill x richness x density, halved by the rest a deposit owes.
+            // The sustained rate: drill x richness x density. A deposit owes no rest after a dwell.
             double factor = MineTargeting.NodeRichnessFactor(d1, w.Tuning,
                 new Dictionary<string, double> { { Iron, 1.0 } }, w.Registry);
             Assert.True(factor > 0, "fixture: the deposit has to be drillable");
-            double expected = 1e9 * factor / 2.0 * 3600.0;
+            double expected = 1e9 * factor * 3600.0;
             Assert.True(Math.Abs(o.DeliverablePerHour - expected) <= expected * 1e-12);
         }
 
@@ -481,10 +515,10 @@ namespace Factions.Core.Tests
             Assert.Equal(2, index.IdleDrillLitersPerSecond.Count);
             Assert.Equal(DrillCatalogue.Score * w.Tuning.MineDrillLitersPerScorePoint * w.Tuning.MineDutyCycle,
                          index.IdleDrillLitersPerSecond[0], 6);
-            Assert.Contains("D1", index.WorkedDepositIds);
-            Assert.Contains("D2", index.WorkedDepositIds);
-            Assert.DoesNotContain("D3", index.WorkedDepositIds);
-            Assert.DoesNotContain("Waypoint", index.WorkedDepositIds);
+            Assert.Equal(1, index.WorkedCount("D1"));
+            Assert.Equal(1, index.WorkedCount("D2"));
+            Assert.Equal(0, index.WorkedCount("D3"));
+            Assert.Equal(0, index.WorkedCount("Waypoint"));
         }
 
         private sealed class DrillCatalogue : IPrefabCatalogue

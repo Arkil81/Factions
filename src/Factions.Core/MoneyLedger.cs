@@ -106,9 +106,8 @@ namespace Factions.Core
         }
 
         /// <summary>
-        /// Folds one movement into <paramref name="ledger"/>, then trims it: rows older than
-        /// <paramref name="hours"/> before <paramref name="nowUtc"/> go first, then the oldest until
-        /// <paramref name="cap"/> holds. The list stays in hour order because a new bucket is always
+        /// Folds one movement into <paramref name="ledger"/>, then trims it (see <see cref="Trim"/>).
+        /// The list stays in hour order because a new bucket is always
         /// for the current hour, so the search walks back from the end and stops at an older hour.
         /// </summary>
         public static void Add(List<MoneyEntry> ledger, MoneyEntry e, int cap, int hours, DateTime nowUtc)
@@ -148,6 +147,13 @@ namespace Factions.Core
                    && string.Equals(a.OtherTag ?? "", b.OtherTag ?? "", StringComparison.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// Bounds <paramref name="ledger"/>: rows older than <paramref name="hours"/> go first. Then,
+        /// while it holds more than <paramref name="cap"/> rows, the oldest closed hour that still
+        /// has per-place rows is compacted to one row per cause and direction. Only once every
+        /// closed hour is compact do the oldest rows go. Compaction keeps every amount, so totals
+        /// over any span of whole hours survive it; only the place and counterparty are lost.
+        /// </summary>
         public static void Trim(List<MoneyEntry> ledger, int cap, int hours, DateTime nowUtc)
         {
             if (ledger == null) return;
@@ -158,7 +164,48 @@ namespace Factions.Core
                 while (drop < ledger.Count && ledger[drop].HourUtc < oldest) drop++;
                 if (drop > 0) ledger.RemoveRange(0, drop);
             }
-            if (cap >= 0 && ledger.Count > cap) ledger.RemoveRange(0, ledger.Count - cap);
+            if (cap < 0 || ledger.Count <= cap) return;
+
+            DateTime current = HourOf(nowUtc);
+            int start = 0;
+            while (ledger.Count > cap && start < ledger.Count && ledger[start].HourUtc < current)
+            {
+                int end = start;
+                bool detailed = false;
+                while (end < ledger.Count && ledger[end].HourUtc == ledger[start].HourUtc)
+                {
+                    if (ledger[end].NodeId != null || ledger[end].OtherTag != null) detailed = true;
+                    end++;
+                }
+                start = detailed ? start + CompactHour(ledger, start, end) : end;
+            }
+            if (ledger.Count > cap) ledger.RemoveRange(0, ledger.Count - cap);
+        }
+
+        /// <summary>Replaces rows [start, end) — one hour — with one row per cause and sign, in the
+        /// order each first appeared. Returns how many rows the hour now has.</summary>
+        private static int CompactHour(List<MoneyEntry> ledger, int start, int end)
+        {
+            var merged = new List<MoneyEntry>();
+            for (int i = start; i < end; i++)
+            {
+                MoneyEntry e = ledger[i];
+                int at = -1;
+                for (int j = 0; j < merged.Count; j++)
+                    if (merged[j].Cause == e.Cause && (merged[j].Amount > 0) == (e.Amount > 0)) { at = j; break; }
+                if (at < 0)
+                {
+                    merged.Add(new MoneyEntry { HourUtc = e.HourUtc, Cause = e.Cause, Amount = e.Amount, Count = e.Count });
+                    continue;
+                }
+                MoneyEntry m = merged[at];
+                m.Amount += e.Amount;
+                m.Count += e.Count;
+                merged[at] = m;
+            }
+            ledger.RemoveRange(start, end - start);
+            ledger.InsertRange(start, merged);
+            return merged.Count;
         }
 
         /// <summary>

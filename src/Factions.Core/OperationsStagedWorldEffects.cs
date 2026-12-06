@@ -213,6 +213,14 @@ namespace Factions.Core
             if (_nodes.TryGetValue(nodeId, out node)) node.MineCooldownUntilUtc = value;
         }
 
+        private readonly List<KeyValuePair<string, string>> _preemptions = new List<KeyValuePair<string, string>>();
+
+        /// <summary>Held until <see cref="TryCommit"/>, with the owner's trip that justifies it.</summary>
+        public void RequestMinePreemption(string depositId, string ownerTag)
+        {
+            if (depositId != null && ownerTag != null) _preemptions.Add(new KeyValuePair<string, string>(depositId, ownerTag));
+        }
+
         // ---- demand history -------------------------------------------------------------------------
 
         public IEnumerable<KeyValuePair<string, double>> SnapshotDemandHistory(string nodeId)
@@ -395,6 +403,7 @@ namespace Factions.Core
             OperationsManager.PublishUnservedDemands(state, _unservedDemands);
             foreach (DemandEntry demand in _demandPosts) world.Demand.Post(demand);
             foreach (InvestmentRequest investment in _investmentPosts) world.Investments.Post(investment);
+            foreach (KeyValuePair<string, string> p in _preemptions) MinePreemption.Request(world, p.Key, p.Value);
             if (log != null) log.AddRange(_logs);
             _committed = true;
             return true;

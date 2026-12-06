@@ -152,11 +152,11 @@ namespace Factions.Core.Tests
             // The ore went aboard; none of it was left in the owner's stock.
             Assert.Equal(0, world.GetNodeInventory("Deposit", "Ore:Iron"));
             Assert.Equal(0, world.GetNodeInventory("Deposit", "Ore:Stone"));
-            Assert.True(world.Graph.Nodes["Deposit"].MineCooldownUntilUtc > world.UtcNow);
+            Assert.True(world.Graph.Nodes["Deposit"].MineCooldownUntilUtc <= world.UtcNow);   // no rest after a dwell
         }
 
         [Fact]
-        public void ForeignExtraction_ExtractsNothing_WhenTheOwnerWorkedTheDepositMeanwhile()
+        public void ForeignExtraction_StillExtracts_WhenTheOwnerWorkedTheDepositMeanwhile()
         {
             WorldModel world; FactionState miner, owner;
             List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
@@ -164,18 +164,29 @@ namespace Factions.Core.Tests
             MineDispatchOutcome outcome;
             Assert.Equal(PlayerMineResult.Ok, TriggerForeign(world, miner, roster, log, out outcome));
 
-            // The owner's own dwell resolved while the foreign drill was on its way.
-            DateTime ownersRest = miner.PendingFleets.Single().EstimatedArrivalUtc.AddHours(10);
-            world.Graph.Nodes["Deposit"].MineCooldownUntilUtc = ownersRest;
+            // The owner's own dwell resolved while the foreign drill was on its way. A deposit no
+            // longer rests, so the later arrival is not turned away.
+            world.Graph.Nodes["Deposit"].LastMinedUtc = miner.PendingFleets.Single().DepartedUtc;
 
             ResolveThroughDwell(world, roster, miner, log);
 
-            Assert.Contains(log, l => l.Contains("MINE_EXTRACT_REFUSED") && l.Contains("reason=depleted"));
-            Assert.DoesNotContain(log, l => l.Contains("MINE_FEE"));
+            Assert.DoesNotContain(log, l => l.Contains("MINE_EXTRACT_REFUSED"));
+            Assert.Contains(log, l => l.Contains("MINE_FEE") && l.Contains("owner=OWN"));
             PendingFleetAction mine = miner.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
-            Assert.True(mine.Cargo == null || mine.Cargo.Values.Sum() == 0);
-            Assert.Equal(0, world.GetTreasury("OWN"));
-            Assert.Equal(ownersRest, world.Graph.Nodes["Deposit"].MineCooldownUntilUtc);
+            Assert.True(mine.Cargo != null && mine.Cargo.Values.Sum() > 0);
+        }
+
+        [Fact]
+        public void ForeignTrip_IsNotDispatched_WhenTheMinerHasNothingAboveItsFloor()
+        {
+            WorldModel world; FactionState miner, owner;
+            List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
+            world.SetTreasury("F", world.Tuning.InsolvencyFloor);
+            var log = new List<string>();
+            MineDispatchOutcome outcome;
+
+            Assert.Equal(PlayerMineResult.SourceUnaffordable, TriggerForeign(world, miner, roster, log, out outcome));
+            Assert.DoesNotContain(miner.PendingFleets, f => f.Kind == ActionKind.Mine);
         }
 
         [Fact]
@@ -232,6 +243,80 @@ namespace Factions.Core.Tests
 
             Assert.Contains(log, l => l.Contains("MINE_EXTRACT_REFUSED") && l.Contains("reason=unaffordable"));
             Assert.Equal(0, world.GetTreasury("OWN"));
+        }
+
+        [Fact]
+        public void ForeignExtraction_Refused_WhenTheFeeBuysNotOneUnit()
+        {
+            WorldModel world; FactionState miner, owner;
+            List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
+            var log = new List<string>();
+            MineDispatchOutcome outcome;
+            Assert.Equal(PlayerMineResult.Ok, TriggerForeign(world, miner, roster, log, out outcome));
+
+            // One credit above the floor: at 10 credits a unit and a fee of about a third, not one unit.
+            world.SetTreasury("F", world.Tuning.InsolvencyFloor + 1);
+            world.ClearPendingEvents();
+            ResolveThroughDwell(world, roster, miner, log);
+
+            Assert.Contains(log, l => l.Contains("MINE_EXTRACT_REFUSED") && l.Contains("reason=unaffordable"));
+            Assert.DoesNotContain(log, l => l.Contains("MINE_EXTRACTED"));
+            Assert.DoesNotContain(log, l => l.Contains("MINE_FEE"));
+            PendingFleetAction mine = miner.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
+            Assert.True(mine.Cargo == null || mine.Cargo.Values.Sum() == 0);
+            Assert.Equal(default(DateTime), world.Graph.Nodes["Deposit"].MineCooldownUntilUtc);
+            Assert.Equal(world.Tuning.InsolvencyFloor + 1, world.GetTreasury("F"));
+            FactionEvent e = Assert.Single(world.PendingEvents, x => x.Kind == FactionEventKind.MineRefused);
+            Assert.Equal("F", e.ActorTag);
+            Assert.Null(e.OtherTag);
+            Assert.Equal("Deposit", e.NodeId);
+            Assert.Equal(FactionEvent.MineRefusedUnaffordable, e.Amount);
+        }
+
+        [Fact]
+        public void ForeignExtraction_Refused_RecordsWhyForEveryReason()
+        {
+            WorldModel world; FactionState miner, owner;
+            List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
+            var log = new List<string>();
+            MineDispatchOutcome outcome;
+            Assert.Equal(PlayerMineResult.Ok, TriggerForeign(world, miner, roster, log, out outcome));
+
+            world.SetTreasury("F", world.Tuning.InsolvencyFloor);
+            world.ClearPendingEvents();
+            ResolveThroughDwell(world, roster, miner, log);
+
+            FactionEvent e = Assert.Single(world.PendingEvents, x => x.Kind == FactionEventKind.MineRefused);
+            Assert.Equal(FactionEvent.MineRefusedUnaffordable, e.Amount);
+
+            Assert.Equal(0, ForeignMining.RefusalCode("depleted"));   // a deposit no longer rests
+            Assert.Equal(FactionEvent.MineRefusedUnaffordable, ForeignMining.RefusalCode("unaffordable"));
+            Assert.Equal(FactionEvent.MineRefusedClosed, ForeignMining.RefusalCode("closed"));
+            Assert.Equal(FactionEvent.MineRefusedSwitchedOff, ForeignMining.RefusalCode("switched_off"));
+        }
+
+        [Fact]
+        public void ForeignExtraction_RefusedTrip_RecordsNoDeliveryWhenItGetsHome()
+        {
+            WorldModel world; FactionState miner, owner;
+            List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
+            var log = new List<string>();
+            MineDispatchOutcome outcome;
+            Assert.Equal(PlayerMineResult.Ok, TriggerForeign(world, miner, roster, log, out outcome));
+
+            world.SetTreasury("F", world.Tuning.InsolvencyFloor);
+            ResolveThroughDwell(world, roster, miner, log);
+            world.ClearPendingEvents();
+            for (int i = 0; i < 4 && !log.Any(l => l.Contains("MINE_RESOLVED")); i++)
+            {
+                PendingFleetAction f = miner.PendingFleets.Single(x => x.Kind == ActionKind.Mine);
+                world.UtcNow = f.EstimatedArrivalUtc.AddSeconds(1);
+                PendingFleetResolver.ResolveArrivals(roster, world, world.Tuning, new SeededRandom(1), log,
+                    prices: new FlatOrePrices(10), itemVolumes: MineTestVolumes);
+            }
+
+            Assert.Contains(log, l => l.Contains("MINE_RESOLVED") && l.Contains("delivered=0"));
+            Assert.DoesNotContain(world.PendingEvents, x => x.Kind == FactionEventKind.MineResolved);
         }
 
         [Fact]

@@ -19,9 +19,10 @@ namespace Factions.Core
     /// <see cref="FactionTuning.AllyRelationThreshold"/>, read from the owner's standing toward the
     /// miner.</para>
     ///
-    /// <para><b>The owner comes first.</b> A foreign trip whose deposit was extracted after it was
-    /// dispatched -- the cooldown is running when it arrives -- extracts nothing and pays nothing,
-    /// so a foreign drill never takes ore the deposit has not regenerated.</para>
+    /// <para><b>The owner comes first.</b> A deposit takes
+    /// <see cref="FactionTuning.MineMaxMinersPerDeposit"/> trips at once, whoever sent them. When the
+    /// owner wants a slot on a full deposit that holds a foreign trip, that trip is cut short and
+    /// leaves with what it has loaded (<see cref="MinePreemption"/>).</para>
     /// </summary>
     public static class ForeignMining
     {
@@ -63,16 +64,27 @@ namespace Factions.Core
             return null;
         }
 
-        /// <summary>Why a foreign trip arriving at <paramref name="deposit"/> extracts nothing, or null
-        /// when it may extract: <c>switched_off</c>, <c>closed</c> (no owner state, or barred) or
-        /// <c>depleted</c> (extracted since the trip was dispatched).</summary>
+        /// <summary>Why a foreign trip arriving at a deposit extracts nothing, or null when it may
+        /// extract: <c>switched_off</c> or <c>closed</c> (no owner state, or barred).</summary>
         public static string ExtractionRefusal(bool foreignMiningOn, FactionState miner, FactionState owner,
-            SpatialNode deposit, DateTime nowUtc, FactionTuning tuning)
+            FactionTuning tuning)
         {
             if (!foreignMiningOn) return "switched_off";
             if (!IsOpenTo(owner, miner, tuning)) return "closed";
-            if (deposit != null && deposit.MineCooldownUntilUtc > nowUtc) return "depleted";
             return null;
+        }
+
+        /// <summary>The <see cref="FactionEventKind.MineRefused"/> amount for a refusal reason as
+        /// <see cref="ExtractionRefusal"/> or the fee check names it; 0 for an unknown one.</summary>
+        public static long RefusalCode(string refusal)
+        {
+            switch (refusal)
+            {
+                case "unaffordable": return FactionEvent.MineRefusedUnaffordable;
+                case "closed": return FactionEvent.MineRefusedClosed;
+                case "switched_off": return FactionEvent.MineRefusedSwitchedOff;
+                default: return 0;
+            }
         }
 
         /// <summary>The fee on <paramref name="value"/> credits of ore at <paramref name="rate"/>.</summary>

@@ -5,15 +5,12 @@ using Xunit;
 
 namespace Factions.Core.Tests
 {
-    /// <summary>The two halves of the 4x-mining balance change, which move in opposite directions and
-    /// reach an existing server by different routes.
+    /// <summary>The Mine rate, and what a resolved dwell leaves on its deposit.
     ///
     /// <para><see cref="FactionTuning.MineDutyCycle"/> is a new key no build has ever persisted,
-    /// so its shipped value reaches a live tuning.json unaided.
-    /// <see cref="FactionTuning.MineCooldownMultiplier"/> is not: every live host persisted 10.0, so
-    /// it has to come through <c>ApplyVersionedContractDefaults</c> or the node lockout never
-    /// shortens. Both claims are asserted here, each with the negative control that stops it passing
-    /// for the wrong reason.</para></summary>
+    /// so its shipped value reaches a live tuning.json unaided. A resolved dwell leaves the deposit
+    /// free: concurrency is bounded by <see cref="FactionTuning.MineMaxMinersPerDeposit"/>, not by a
+    /// rest.</para></summary>
     public class MineRateAndCooldownTests
     {
         private sealed class Catalogue : IPrefabCatalogue
@@ -41,11 +38,6 @@ namespace Factions.Core.Tests
 
         // ---- shipped defaults --------------------------------------------------------------------
 
-        [Fact]
-        public void ShippedDefaults_RestANodeExactlyAsLongAsItWasWorked()
-        {
-            Assert.Equal(1.0, TestSupport.Tuning().MineCooldownMultiplier, 6);
-        }
 
         [Fact]
         public void ShippedDefaults_CarryTheHalfDutyCycle()
@@ -54,33 +46,6 @@ namespace Factions.Core.Tests
         }
 
         // ---- how each reaches an existing server -------------------------------------------------
-
-        /// <summary>The cooldown's whole reason for being in the version gate: a host carrying the
-        /// tenfold lockout every earlier build persisted must be migrated off it.</summary>
-        [Fact]
-        public void ExistingTuningAtTheTenfoldCooldown_IsMigrated()
-        {
-            FactionTuning t = TestSupport.TuningWithOverride(@"{
-                ""TuneVersion"": 43,
-                ""MineCooldownMultiplier"": 10.0
-            }");
-
-            Assert.Equal(1.0, t.MineCooldownMultiplier, 6);
-        }
-
-        /// <summary>The gate's other half: past the bump, an operator's own lockout must survive every
-        /// boot. Without this the test above would also pass on an implementation that stamped the
-        /// default unconditionally and ignored the version entirely.</summary>
-        [Fact]
-        public void TuningAlreadyAtTheNewVersion_KeepsAnOperatorsOwnCooldown()
-        {
-            FactionTuning t = TestSupport.TuningWithOverride(@"{
-                ""TuneVersion"": " + TestSupport.Tuning().TuneVersion + @",
-                ""MineCooldownMultiplier"": 6.0
-            }");
-
-            Assert.Equal(6.0, t.MineCooldownMultiplier, 6);
-        }
 
         /// <summary>The duty cycle needs no gate, and this is the case that proves it: a tuning.json
         /// already AT the current version, so the gate does not fire at all, and no MineDutyCycle key
@@ -129,19 +94,17 @@ namespace Factions.Core.Tests
             Assert.Equal(4.0, dwellAtLow / dwellAtHigh, 6);
         }
 
-        /// <summary>Cooldown is dwell-derived, so a faster rate shortens the lockout by the same
-        /// factor on top of whatever <see cref="FactionTuning.MineCooldownMultiplier"/> says. Resolves
-        /// the dispatched dwell into a real <c>MineCooldownUntilUtc</c> rather than restating the
-        /// arithmetic.</summary>
+        /// <summary>A resolved dwell leaves no lockout on its deposit, even under a tuning.json that
+        /// still carries the old multiplier. The fixture's dwell really resolved, which
+        /// <see cref="SpatialNode.LastMinedUtc"/> shows; without that the zero would be vacuous.</summary>
         [Fact]
-        public void FasterRate_ShortensTheNodeLockoutByTheSameFactor()
+        public void AResolvedDwell_LeavesTheDepositFree()
         {
             DateTime resolvedAt = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
-            double lockoutAtLow = ResolvedCooldownSeconds(0.125, resolvedAt);
-            double lockoutAtHigh = ResolvedCooldownSeconds(0.5, resolvedAt);
-
-            Assert.True(lockoutAtLow > 0, "the low-duty fixture must actually set a cooldown");
-            Assert.Equal(4.0, lockoutAtLow / lockoutAtHigh, 6);
+            DateTime lastMined;
+            double lockout = ResolvedCooldownSeconds(0.5, resolvedAt, out lastMined);
+            Assert.True(lastMined > resolvedAt, "the fixture's dwell must actually resolve");
+            Assert.True(lockout <= 0);
         }
 
         // ---- fixture -----------------------------------------------------------------------------
@@ -193,7 +156,7 @@ namespace Factions.Core.Tests
 
         /// <summary>Runs that same dispatch through <see cref="PendingFleetResolver"/> so the node's
         /// real <see cref="SpatialNode.MineCooldownUntilUtc"/> is what gets measured.</summary>
-        private static double ResolvedCooldownSeconds(double dutyCycle, DateTime resolvedAt)
+        private static double ResolvedCooldownSeconds(double dutyCycle, DateTime resolvedAt, out DateTime lastMined)
         {
             var world = TestSupport.World();
             world.UtcNow = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
@@ -218,6 +181,7 @@ namespace Factions.Core.Tests
 
             FactionTuning tuning = TestSupport.Tuning();
             tuning.MineDutyCycle = dutyCycle;
+            tuning.MineCooldownMultiplier = 10.0;
 
             var volumes = new Volumes();
             new OperationsManager(itemVolumes: volumes)
@@ -228,6 +192,7 @@ namespace Factions.Core.Tests
             PendingFleetResolver.ResolveArrivals(new List<FactionState> { st }, world, tuning,
                 new SeededRandom(1), new List<string>(), null, null, null, volumes);
 
+            lastMined = ore.LastMinedUtc;
             return (ore.MineCooldownUntilUtc - world.UtcNow).TotalSeconds;
         }
     }

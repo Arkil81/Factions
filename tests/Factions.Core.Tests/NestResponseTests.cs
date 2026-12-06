@@ -381,11 +381,11 @@ namespace Factions.Core.Tests
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 59, \"PersonalityRosters\": { \"factorum\": [ { \"Id\": \"raid\", \"Duty\": \"Raid\", \"Squadrons\": 2, "
                 + "\"Slots\": [ { \"PrefabId\": \"GE_FactorumWarshipD\", \"Count\": 1 } ] } ] } }");
-            Assert.Equal(60, migrated.TuneVersion);
+            Assert.Equal(62, migrated.TuneVersion);
             Assert.Equal(new[] { "raid", "guard" }, migrated.PersonalityRosters["factorum"].Select(r => r.Id).ToArray());
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 60, \"PersonalityRosters\": { \"factorum\": [ { \"Id\": \"raid\", \"Duty\": \"Raid\", \"Squadrons\": 2, "
+                "{ \"TuneVersion\": 62, \"PersonalityRosters\": { \"factorum\": [ { \"Id\": \"raid\", \"Duty\": \"Raid\", \"Squadrons\": 2, "
                 + "\"Slots\": [ { \"PrefabId\": \"GE_FactorumWarshipD\", \"Count\": 1 } ] } ] } }");
             Assert.Equal(new[] { "raid" }, kept.PersonalityRosters["factorum"].Select(r => r.Id).ToArray());
         }

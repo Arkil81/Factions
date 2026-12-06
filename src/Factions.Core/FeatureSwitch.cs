@@ -64,7 +64,13 @@ namespace Factions.Core
         /// is dispatched and `factions sites` still reports what each site would draw.</summary>
         public const string SiteRaids = "site-raids";
 
-        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids };
+        /// <summary>A deposit's owner cuts a foreign Mine trip short to take its slot
+        /// (MinePreemption). It rewrites another faction's fleet in flight, so it is switched
+        /// (AGENTS.md rule 8): off on its first deploy (v0.696.0), on at boot from v0.697.0. Off, the
+        /// owner's walk never goes over the cap and queued cuts are dropped.</summary>
+        public const string MinePreemption = "mine-preemption";
+
+        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption };
 
         private static readonly Dictionary<string, bool> State =
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
@@ -77,6 +83,7 @@ namespace Factions.Core
                 { ForeignMining, true },
                 { SiteRaids, true },
                 { PlayerThreat, true },
+                { MinePreemption, true },
             };
 
         public static bool IsOn(string name)

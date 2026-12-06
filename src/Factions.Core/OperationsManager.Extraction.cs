@@ -164,8 +164,8 @@ namespace Factions.Core
 
         /// <summary>Walks one open extraction order's catchment (<see cref="WalkMineCatchment"/>):
         /// every deposit within <see cref="FactionTuning.MineSearchRadiusKm"/> of the hub that yields
-        /// the order's ore, richest first, one full-hold trip per free deposit, composition the
-        /// order's ore alone.
+        /// the order's ore, richest first, full-hold trips into each deposit's free slots, composition
+        /// the order's ore alone.
         ///
         /// <para><b>The limit is the target rate.</b> Before each candidate the walk compares the
         /// extraction rate of the Mine trips already bound for the hub with this ore -- prior cycles'
@@ -177,9 +177,10 @@ namespace Factions.Core
         /// against <c>target - mined</c> instead would settle at half the target, since a trip in
         /// flight and the same trip delivered would each be counted.</para>
         ///
-        /// <para>No hub slot cap, unlike a player order: the one-trip-per-deposit rule
-        /// (<see cref="FactionTickContext.WorkedMineSources"/>, the pass's claims) is what bounds
-        /// concurrency, and it needs no <see cref="CountInFlightMineFleetsToward"/> scan. The walk
+        /// <para>No hub slot cap, unlike a player order: the per-deposit cap
+        /// (<see cref="FactionTuning.MineMaxMinersPerDeposit"/>, counted in
+        /// <see cref="FactionTickContext.MineTripsAtDeposit"/>) is what bounds concurrency, and it
+        /// needs no <see cref="CountInFlightMineFleetsToward"/> scan. The walk
         /// ends at the first trip that finds no idle drill anywhere; that trip has staged the
         /// <c>Ship:Mine</c> fallback and, for a faction that owns no drill at all, minted the
         /// FAC-204 bootstrap.</para></summary>

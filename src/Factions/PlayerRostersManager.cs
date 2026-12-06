@@ -24,6 +24,12 @@ namespace Factions
         private readonly UplinkManager _uplink;
         private readonly HashSet<ulong> _streaming = new HashSet<ulong>();
         private readonly Dictionary<ulong, string> _lastSent = new Dictionary<ulong, string>();
+        /// <summary>Mine roster fit verdicts by roster, home and composition, each kept for
+        /// <see cref="FitCacheSeconds"/>: a route check per design and deposit is too much to redo on
+        /// every scanner beat while a window is open, and the catchment changes slowly.</summary>
+        private readonly Dictionary<string, KeyValuePair<DateTime, List<RosterSlotFit>>> _fitCache =
+            new Dictionary<string, KeyValuePair<DateTime, List<RosterSlotFit>>>(StringComparer.Ordinal);
+        private const double FitCacheSeconds = 120;
 
         public PlayerRostersManager(FactionRuntime runtime, UplinkManager uplink)
         {
@@ -32,6 +38,7 @@ namespace Factions
             if (_uplink == null) return;
             _uplink.RegisterHandler(WireMessageKind.RostersRequest, OnRostersRequest);
             _uplink.RegisterHandler(WireMessageKind.RosterCommandRequest, OnCommandRequest);
+            _uplink.RegisterHandler(WireMessageKind.RosterFitRequest, OnFitRequest);
         }
 
         public int SubscriberCount { get { return _streaming.Count; } }
@@ -100,12 +107,18 @@ namespace Factions
             {
                 FleetRoster r = ranked[i];
                 Dictionary<string, int> m = RosterCommands.HaveByDesign(owner, r);
+                List<RosterSlotFit> fits = MineFit(owner, r);
                 var slots = new WireRosterSlot[r.Slots.Count];
                 for (int j = 0; j < r.Slots.Count; j++)
                 {
                     int n = 0;
                     if (m != null) m.TryGetValue(r.Slots[j].PrefabId, out n);
-                    slots[j] = new WireRosterSlot { PrefabId = r.Slots[j].PrefabId ?? "", Count = r.Slots[j].Count, Have = n };
+                    RosterSlotFit fit = fits.Find(f => string.Equals(f.PrefabId, r.Slots[j].PrefabId, StringComparison.Ordinal));
+                    slots[j] = new WireRosterSlot
+                    {
+                        PrefabId = r.Slots[j].PrefabId ?? "", Count = r.Slots[j].Count, Have = n,
+                        Fit = fit != null ? fit.Codes : "", FitText = fit != null ? fit.Text : "",
+                    };
                 }
                 s.Rosters[i] = new WireRoster
                 {
@@ -163,6 +176,69 @@ namespace Factions
             stations.Sort((a, b) => string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase));
             s.Stations = stations.ToArray();
             return s;
+        }
+
+        /// <summary><see cref="RosterMineFit.Evaluate"/> for <paramref name="r"/>, cached; empty for a
+        /// roster that is not a Mine roster.</summary>
+        private List<RosterSlotFit> MineFit(FactionState owner, FleetRoster r)
+        {
+            if (!string.Equals(r.Duty, RosterDuty.Mine, StringComparison.OrdinalIgnoreCase)) return new List<RosterSlotFit>();
+            var key = new System.Text.StringBuilder();
+            key.Append(owner.Tag).Append('|').Append(r.Id).Append('|').Append(r.HomeNodeId);
+            foreach (FleetRosterSlot slot in r.Slots) key.Append('|').Append(slot.PrefabId);
+            string k = key.ToString();
+            DateTime now = DateTime.UtcNow;
+            KeyValuePair<DateTime, List<RosterSlotFit>> cached;
+            if (_fitCache.TryGetValue(k, out cached) && (now - cached.Key).TotalSeconds < FitCacheSeconds) return cached.Value;
+            if (_fitCache.Count > 512) _fitCache.Clear();
+            List<RosterSlotFit> fits = RosterMineFit.Evaluate(owner, r, _runtime.States, _runtime.World, _runtime.Tuning);
+            _fitCache[k] = new KeyValuePair<DateTime, List<RosterSlotFit>>(now, fits);
+            return fits;
+        }
+
+        /// <summary>The roster editor asks how the designs it has selected suit a Mine roster homed at
+        /// one station. Answered from the same per-design verdicts, cached per faction, station and
+        /// design. Read-only: no spend check, only that the viewer's faction holds the station, which
+        /// <see cref="RosterMineFit.EvaluateDesigns"/> checks.</summary>
+        private void OnFitRequest(ulong steamId, byte[] data)
+        {
+            string home;
+            string[] prefabs;
+            if (!FactionsWire.TryReadRosterFitRequest(data, out home, out prefabs))
+            {
+                FactionsPlugin.Log.Warn("Roster fit request from " + steamId + " was unreadable.");
+                return;
+            }
+            if (_runtime == null || _runtime.World == null) return;
+            FactionState owner = ViewerFaction(LinkedViewers.IdentityFor(steamId));
+            var fits = new List<WireRosterFit>();
+            if (owner != null)
+            {
+                DateTime now = DateTime.UtcNow;
+                if (_fitCache.Count > 512) _fitCache.Clear();
+                foreach (string prefab in prefabs)
+                {
+                    if (string.IsNullOrEmpty(prefab)) continue;
+                    string k = owner.Tag + "|@" + home + "|" + prefab;
+                    KeyValuePair<DateTime, List<RosterSlotFit>> cached;
+                    List<RosterSlotFit> one;
+                    if (_fitCache.TryGetValue(k, out cached) && (now - cached.Key).TotalSeconds < FitCacheSeconds) one = cached.Value;
+                    else
+                    {
+                        one = RosterMineFit.EvaluateDesigns(owner, home, new[] { prefab }, _runtime.States,
+                            _runtime.World, _runtime.Tuning);
+                        _fitCache[k] = new KeyValuePair<DateTime, List<RosterSlotFit>>(now, one);
+                    }
+                    foreach (RosterSlotFit f in one)
+                        fits.Add(new WireRosterFit
+                        {
+                            PrefabId = f.PrefabId ?? "", Deposits = f.Deposits, Reachable = f.Reachable,
+                            MedianLoadPercent = (int)Math.Floor(Math.Max(0, Math.Min(1, f.MedianLoad)) * 100),
+                            Fit = f.Codes ?? "", FitText = f.Text ?? "",
+                        });
+                }
+            }
+            _uplink.Send(steamId, FactionsWire.WriteRosterFitResult(home ?? "", fits));
         }
 
         private string NodeName(string nodeId)

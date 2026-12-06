@@ -9,8 +9,9 @@ using Xunit;
 namespace Factions.Core.Tests
 {
     /// <summary>FAC-395 slices 1 and 2b: the Mine loop an NPC's extraction orders and a player's
-    /// standing orders share -- in-flight netting, one trip per deposit at a time, and the fastest
-    /// idle drill at dispatch. The build-side rank (drill rate per cost) is in
+    /// standing orders share -- in-flight netting, the per-deposit cap, and the fastest idle drill at
+    /// dispatch. The fixture runs at a cap of one trip per deposit, so a second hull on a seam is
+    /// what each drill-choice test is free to send elsewhere; the cap's own tests raise it. The build-side rank (drill rate per cost) is in
     /// <see cref="ShipyardManagerTests"/>; the planner wiring and the walk's trace tokens in
     /// <see cref="ExtractionOrderDispatchTests"/>.</summary>
     public sealed class MineSharedLoopTests
@@ -47,6 +48,7 @@ namespace Factions.Core.Tests
             var world = TestSupport.World();
             world.UtcNow = new DateTime(2026, 9, 27, 12, 0, 0, DateTimeKind.Utc);
             world.Tuning = TestSupport.Tuning();
+            world.Tuning.MineMaxMinersPerDeposit = 1;
             cat = new Catalogue();
             cat.Drill["Slow"] = 1;
             cat.Drill["Fast"] = 100;
@@ -227,11 +229,30 @@ namespace Factions.Core.Tests
             Assert.Single(log, l => l.Contains("MINE_DISPATCHED"));
         }
 
+        /// <summary>The cap is what stops the second trip, not the deposit being worked: at two slots
+        /// the same seam takes both drills in one pass.</summary>
+        [Fact]
+        public void ADepositWithTwoSlots_TakesASecondTripInTheSamePass()
+        {
+            Catalogue cat;
+            WorldModel world = MakeWorld(out cat);
+            world.Tuning.MineMaxMinersPerDeposit = 2;
+            var st = new FactionState { Tag = "F" };
+            Deposit(world, "Ore1", new Vec3(0, 0, 0)).ShipStock["Fast"] = 3;
+            Node(world, "NeedA", new Vec3(1, 0, 0));
+            Want(world, "NeedA");
+
+            Tick(Manager(), world, st);
+
+            List<PendingFleetAction> mines = MineFleets(st);
+            Assert.Equal(2, mines.Count);
+            Assert.All(mines, f => Assert.Equal("Ore1", DwellSite(f)));
+        }
+
         // ---- standing orders: the working skip spends no slot ---------------------------------
 
-        /// <summary>A hub whose catchment has one deposit already being worked toward it: the scan
-        /// fills its open slots on the OTHER deposits -- the same number of trips it sent before,
-        /// one per deposit, instead of stacking one on the worked seam.</summary>
+        /// <summary>A hub whose catchment has one deposit already full: the scan fills the free slots
+        /// on the OTHER deposits instead of stacking one past the cap.</summary>
         [Fact]
         public void StandingOrder_FillsItsOpenSlotsOnFreeDeposits_AndStacksNothingOnAWorkedOne()
         {
@@ -257,7 +278,7 @@ namespace Factions.Core.Tests
             Assert.Equal(new[] { "Ore1", "Ore2", "Ore3" }, mines.Select(DwellSite).OrderBy(s => s).ToArray());
             string scan = Assert.Single(log, l => l.Contains("MINE_AUTO_SCAN"));
             Assert.Contains("inflight=1 open=2 dispatched=2", scan);
-            Assert.Contains("Ore1:working", scan);
+            Assert.Contains("Ore1:full", scan);
         }
 
         // ---- the fastest idle drill ------------------------------------------------------------

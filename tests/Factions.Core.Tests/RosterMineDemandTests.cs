@@ -192,7 +192,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void AnOreTheStationWants_SteersTheTrip()
+        public void AnOreTheStationWants_SteersTheTrip_UpToItsGap()
         {
             FactionState st;
             WorldModel world = MineEstate(out st, "Iron", "Nickel");
@@ -201,10 +201,32 @@ namespace Factions.Core.Tests
 
             new OperationsManager(itemVolumes: new Volumes()).Tick(new List<FactionState> { st }, world, world.Tuning, log);
 
+            // A 30,000 L hold against a 1,000-unit gap (1 L a unit): the trip carries the 1,000 L the
+            // station wants and fills the other 29,000 L with the deposit's natural mix, so a small
+            // gap does not send a whole hold after one ore.
+            Dictionary<string, double> natural = MineTargeting.ComputeTargetWeights(world.Graph.Nodes["D1"], world.Tuning, null);
+            Dictionary<string, double> weights = DispatchedWeights(st);
+            const double hold = 30_000;
+            Assert.Equal((1000 + natural["Ore:Nickel"] * (hold - 1000)) / hold, weights["Ore:Nickel"], 6);
+            Assert.Equal(natural["Ore:Iron"] * (hold - 1000) / hold, weights["Ore:Iron"], 6);
+            Assert.Contains(log, l => l.Contains("MINE_AUTO_SCAN order=R-001") && l.Contains("ores=Nickel:100")
+                && l.Contains("remaining=gap_covered"));
+        }
+
+        [Fact]
+        public void AGapLargerThanTheHold_TakesTheWholeHoldOfThatOre()
+        {
+            FactionState st;
+            WorldModel world = MineEstate(out st, "Iron", "Nickel");
+            AddStock(st, "Hub", "Ore:Nickel", 100_000);
+            var log = new List<string>();
+
+            new OperationsManager(itemVolumes: new Volumes()).Tick(new List<FactionState> { st }, world, world.Tuning, log);
+
             Dictionary<string, double> weights = DispatchedWeights(st);
             Assert.Equal(1.0, weights["Ore:Nickel"], 6);
             Assert.False(weights.ContainsKey("Ore:Iron"));
-            Assert.Contains(log, l => l.Contains("MINE_AUTO_SCAN order=R-001") && l.Contains("ores=Nickel:100"));
+            Assert.DoesNotContain(log, l => l.Contains("remaining=gap_covered"));
         }
 
         [Fact]

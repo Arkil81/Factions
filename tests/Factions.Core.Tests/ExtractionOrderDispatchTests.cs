@@ -95,6 +95,8 @@ namespace Factions.Core.Tests
             WorldModel world = TestSupport.World();
             world.UtcNow = new DateTime(2026, 9, 27, 12, 0, 0, DateTimeKind.Utc);
             world.Tuning = TestSupport.Tuning();
+            // One trip per deposit: the walk's tokens and hull choices below are read against it.
+            world.Tuning.MineMaxMinersPerDeposit = 1;
             world.PrefabCatalogue = new Catalogue();
             st = new FactionState { Tag = tag, IsPlayerFaction = player };
 
@@ -398,9 +400,9 @@ namespace Factions.Core.Tests
             Assert.Single(log, l => l.StartsWith("EXTRACTION_PLAN N hub=Depot ore=Ore:Ice ", StringComparison.Ordinal));
             string scan = Assert.Single(log, l => l.StartsWith("N MINE_ORDER_SCAN order=Depot:Ore:Ice ", StringComparison.Ordinal));
             Assert.Contains("catchment=4 dispatched=1 [", scan);
-            Assert.Contains("Ice1:working", scan);
+            Assert.Contains("Ice1:full", scan);
             Assert.Contains("Ice2:cooldown_until=" + world.Graph.Nodes["Ice2"].MineCooldownUntilUtc.ToString("HH:mm:ss"), scan);
-            Assert.Contains("Ice3:working", scan);
+            Assert.Contains("Ice3:full", scan);
             Assert.Contains("Ice4:dispatched", scan);
             Assert.DoesNotContain("Rock", scan);
         }

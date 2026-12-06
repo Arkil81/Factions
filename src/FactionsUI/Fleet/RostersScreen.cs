@@ -403,6 +403,10 @@ internal sealed class RostersScreen : FactionsWindow
         if (have < want)
             text.Append(". ").Append(want - have).Append(" short: ships of these designs in no roster are taken first, then your yards build the rest.");
         else text.Append('.');
+        // Mine rosters: the server's check of each design against the deposits the roster works.
+        foreach (WireRosterSlot slot in r.Slots)
+            if (!string.IsNullOrEmpty(slot.FitText))
+                text.Append("\nWarning: ").Append(DesignName(s, slot.PrefabId)).Append(' ').Append(slot.FitText).Append('.');
         _detail.Text = text;
     }
 

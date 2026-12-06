@@ -55,6 +55,8 @@ internal sealed class RosterEditScreen : FactionsWindow
     private MyGuiControlButton _clear;
     private MyGuiControlCombobox _task;
     private MyGuiControlLabel _taskText;
+    /// <summary>Mine rosters: how the selected design suits the chosen station's deposits.</summary>
+    private MyGuiControlLabel _fitHint;
     private MyGuiControlCombobox _station;
     private MyGuiControlLabel _listHint;
     private MyGuiControlLabel _status;
@@ -206,6 +208,7 @@ internal sealed class RosterEditScreen : FactionsWindow
 
         row += 0.05f;
         _taskText = AddLabel(new Vector2(left, row), "", 0.65f);
+        _fitHint = AddLabel(new Vector2(left, row + 0.035f), "", 0.65f);
 
         float buttonTop = -topLeft.Y - 0.10f;
         _save = Button(new Vector2(left, buttonTop), new Vector2(0.16f, 0.04f), _rosterId == null ? "Make roster" : "Save",
@@ -382,6 +385,7 @@ internal sealed class RosterEditScreen : FactionsWindow
                 _message = component.LastCommandMessage;
             }
             RefreshButtons(component);
+            RefreshFit(component);
         }
         if (_status != null) _status.Text = _message ?? (Viewer.CommandBlocked ?? "");
         return base.Draw();
@@ -404,6 +408,35 @@ internal sealed class RosterEditScreen : FactionsWindow
             _save.Enabled = ready && _sentSerial < 0;
             Viewer.GateCommand(_save);
         }
+    }
+
+    /// <summary>For a Mine roster, the server's verdict on the selected design against the chosen
+    /// station's deposits, so a design that cannot fly them, or brings home part of a hold, is seen
+    /// before the roster is saved. Blank for any other task, or on a server that does not answer.</summary>
+    private void RefreshFit(RostersComponent component)
+    {
+        if (_fitHint == null) return;
+        string text = "";
+        long taskKey = _task == null ? -1 : _task.GetSelectedKey();
+        long stationKey = _station == null ? NoStationKey : _station.GetSelectedKey();
+        bool mine = taskKey >= 0 && taskKey < RosterTasks.All.Length
+                    && string.Equals(RosterTasks.All[taskKey].Duty, "Mine", StringComparison.Ordinal);
+        if (mine && _selectedDesign != null && stationKey >= 0 && stationKey < _stationList.Length
+            && RostersComponent.FitAvailable && component.HasSnapshot)
+        {
+            string design = RostersScreen.DesignName(component.Snapshot, _selectedDesign);
+            if (!component.TryGetFit(_stationList[stationKey].Id, _selectedDesign, out WireRosterFit? fit))
+                text = "Checking " + design + " against this station's deposits...";
+            else if (!fit.HasValue)
+                text = "This station has no deposits in reach to mine.";
+            else if (string.IsNullOrEmpty(fit.Value.Fit))
+                text = design + " can fly to all " + fit.Value.Deposits + (fit.Value.Deposits == 1 ? " deposit" : " deposits")
+                       + " in reach and lifts home "
+                       + (fit.Value.MedianLoadPercent >= 100 ? "a full hold." : "about " + fit.Value.MedianLoadPercent + "% of its hold.");
+            else
+                text = "Warning: " + design + " " + fit.Value.FitText + ".";
+        }
+        _fitHint.Text = text;
     }
 
     private void RefreshTaskText()

@@ -100,7 +100,7 @@ namespace Factions.Core.Tests
         /// counts a drill-deposit pair.</summary>
         private static double RigRate(FactionTuning t)
         {
-            double rest = (1 + Math.Max(0, t.MineOverburdenFraction)) * (1 + Math.Max(0, t.MineCooldownMultiplier));
+            double rest = 1 + Math.Max(0, t.MineOverburdenFraction);
             return 200 * t.MineDrillLitersPerScorePoint * t.MineDutyCycle / rest * 3600.0;
         }
 
@@ -160,17 +160,16 @@ namespace Factions.Core.Tests
         {
             FactionTuning t = TestSupport.Tuning();
             t.MineOverburdenFraction = 0;
-            t.MineCooldownMultiplier = 1.0;
-            // 100 L/s drill: 180,000 L/h on a richness-1 seam once the rest halves it, 90,000 at 0.5.
+            // 100 L/s drill: 360,000 L/h on a richness-1 seam, 180,000 at 0.5.
             var o = new StandingExtractionOrder
             {
-                TargetPerHour = 200000, LitersPerUnit = 1,
+                TargetPerHour = 400000, LitersPerUnit = 1,
                 UnpairedDepositFactors = new List<double> { 1.0, 1.0, 0.5 },
             };
             Assert.Equal(2, ExtractionCapacity.HullsToCover(o, 100, t));
             o.TargetPerHour = 100;
             Assert.Equal(1, ExtractionCapacity.HullsToCover(o, 100, t));
-            o.TargetPerHour = 360001;          // the third, poorer seam is what crosses it
+            o.TargetPerHour = 720001;          // the third, poorer seam is what crosses it
             Assert.Equal(3, ExtractionCapacity.HullsToCover(o, 100, t));
             o.TargetPerHour = 1e12;            // never more hulls than free seams
             Assert.Equal(3, ExtractionCapacity.HullsToCover(o, 100, t));
@@ -430,7 +429,7 @@ namespace Factions.Core.Tests
             t.EconomyIntervalSeconds = 10.0;
             t.MineSearchRadiusKm = 500.0;
             t.MineOverburdenFraction = 0.0;
-            t.MineCooldownMultiplier = 1.0;
+            t.MineMaxMinersPerDeposit = 1;
             SpatialNode hub = w.Graph.Add(new Vec3(0, 0, 0), 0.5, "Hub");
             hub.OwnerFactionTag = "NPC";
             hub.HoldStrength = 1.0;
@@ -482,7 +481,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void Planner_InFlightRate_IsTheDwellRateOverTheCooldownRest()
+        public void Planner_InFlightRate_IsTheDwellRate()
         {
             WorldModel w = IronWorld();
             var st = new FactionState { Tag = "NPC" };
@@ -504,7 +503,7 @@ namespace Factions.Core.Tests
 
             StandingExtractionOrder o = PlanIron(w, fleet);
 
-            Assert.Equal(3600, o.InFlightPerHour, 6);   // cooldown multiplier 1.0 halves it
+            Assert.Equal(7200, o.InFlightPerHour, 6);   // a deposit owes no rest, so nothing halves it
         }
 
         // ---- the Operations pass publishes both ---------------------------------------------------------

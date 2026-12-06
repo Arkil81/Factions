@@ -128,6 +128,11 @@ namespace Factions.Core
             if (_world.Graph.Nodes.TryGetValue(nodeId, out node)) node.MineCooldownUntilUtc = value;
         }
 
+        public void RequestMinePreemption(string depositId, string ownerTag)
+        {
+            MinePreemption.Request(_world, depositId, ownerTag);
+        }
+
         public double InfluenceControl(Vec3 position, string factionTag) { return _world.Influence.Control(position, factionTag); }
 
         public IEnumerable<KeyValuePair<string, double>> SnapshotDemandHistory(string nodeId)

@@ -1438,6 +1438,7 @@ namespace Factions
         {
             long t0 = Stopwatch.GetTimestamp();
             _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
+            _world.MinePreemptionOn = FeatureSwitch.IsOn(FeatureSwitch.MinePreemption);
             bool complete = _opsManager.TryAdvance(_states, _world, _tuning, deadline, _managerLog);
             _perfOps.Record(Stopwatch.GetTimestamp() - t0);
             FlushManagerLog();
@@ -2310,6 +2311,7 @@ namespace Factions
                     if (_operationsSweepDueUtc == null)
                         _operationsSweepDueUtc = _managerNextUtc[1] == DateTime.MinValue ? now : _managerNextUtc[1];
                     _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
+                    _world.MinePreemptionOn = FeatureSwitch.IsOn(FeatureSwitch.MinePreemption);
                     bool complete = _opsManager.TryAdvance(_states, _world, _tuning, deadline, _managerLog);
                     _perfOps.Record(Stopwatch.GetTimestamp() - t0);
                     if (!complete)
@@ -2525,6 +2527,7 @@ namespace Factions
             _departSlots.Clear();
             _world.FleetTrespassOn = FeatureSwitch.IsOn(FeatureSwitch.FleetTrespass);
             _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
+            _world.MinePreemptionOn = FeatureSwitch.IsOn(FeatureSwitch.MinePreemption);
             _world.TransitStates = _states;
             PendingFleetResolver.ResolveArrivals(_states, _world, _tuning, rng, buf, _economy,
                 eid =>
@@ -4155,7 +4158,7 @@ namespace Factions
         {
             if (_world == null) return new RosterCommands.Result { Ok = false, Text = "Factions runtime not ready." };
             if (owner == null) return new RosterCommands.Result { Ok = false, Text = "Your faction is not registered with Factions yet." };
-            RosterCommands.Result result = RosterCommands.Run(owner, _world, _tuning, tokens, start);
+            RosterCommands.Result result = RosterCommands.Run(owner, _world, _tuning, tokens, start, _states);
             if (result.Changed)
             {
                 Flush();
@@ -4684,6 +4687,7 @@ namespace Factions
 
             var owned = new List<SpatialNode>(_world.Graph.OwnedBy(owner.Tag));
             _world.ForeignMiningOn = FeatureSwitch.IsOn(FeatureSwitch.ForeignMining);
+            _world.MinePreemptionOn = FeatureSwitch.IsOn(FeatureSwitch.MinePreemption);
             List<SpatialNode> foreign = OperationsManager.ForeignMineableNodes(_states, owner, _world, _tuning);
             foreach (SpatialNode node in owned)
             {

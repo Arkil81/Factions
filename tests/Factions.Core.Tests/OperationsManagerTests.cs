@@ -204,6 +204,15 @@ namespace Factions.Core.Tests
             return Tick(world, st, TestSupport.Tuning());
         }
 
+        /// <summary>Shipped tuning at one Mine trip per deposit, for the cases about which deposit or
+        /// hull a trip takes rather than how many trips a deposit holds.</summary>
+        private static FactionTuning OneTripPerDeposit()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            t.MineMaxMinersPerDeposit = 1;
+            return t;
+        }
+
         /// <summary>Same tick with an explicit tuning, for the cases whose subject IS a tuning value.
         /// <paramref name="world"/>'s own Tuning is repointed too, so the reads that go through the
         /// world (node richness, yield tables) cannot disagree with the one being passed in.</summary>
@@ -2469,7 +2478,7 @@ namespace Factions.Core.Tests
             AddMineNode(world, "FarGold",  new Vec3(200, 0, 0), 1.0, "F", "Gold");
             ConsumeOre(world, "Need", "Ore:Gold");
 
-            Tick(world, st);
+            Tick(world, st, OneTripPerDeposit());
 
             Assert.Equal("FarGold", MineSourceFor(st, "Need"));
         }
@@ -2488,7 +2497,7 @@ namespace Factions.Core.Tests
             AddMineNode(world, "FarIron",  new Vec3(200, 0, 0),     1.0, "F", "Iron");
             ConsumeOre(world, "Need", "Ore:Iron");
 
-            Tick(world, st);
+            Tick(world, st, OneTripPerDeposit());
 
             Assert.Equal("FarIron", MineSourceFor(st, "Need"));
         }
@@ -2591,32 +2600,31 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void Mine_CooldownGates_SameNodeNotReMinedWithinCooldownWindow()
+        public void Mine_AResolvedDwell_LeavesTheDepositFreeForTheNextTrip()
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
 
             var ore = AddOreFieldNode(world, "OreField1", new Vec3(0, 0, 0));
-            StockMineShip(ore, count: 2); // don't let a ship shortage mask the cooldown gate
+            StockMineShip(ore, count: 2);
+            AddNode(world, "Dest");
+            var mgr = new OperationsManager();
+            var log = new List<string>();
 
-            var need = AddNode(world, "Need");
-            ConsumeOre(world, "Need", "Ore:Iron"); // an open-ended order across both ticks
-
-            Tick(world, st);
-            Assert.Single(st.PendingFleets.Where(f => f.Kind == ActionKind.Mine));
-
-            // Cooldown is written at dwell resolution, not at dispatch time -- advance past the
-            // dwell and resolve it so OreField1's MineCooldownUntilUtc is actually set.
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, tuning, st, "OreField1", "Dest", null, log, out _));
             PendingFleetAction firstMine = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
             world.UtcNow = firstMine.EstimatedArrivalUtc.AddSeconds(1);
-            PendingFleetResolver.ResolveArrivals(new List<FactionState> { st }, world, TestSupport.Tuning(), new SeededRandom(1), new List<string>());
+            PendingFleetResolver.ResolveArrivals(new List<FactionState> { st }, world, tuning, new SeededRandom(1), log);
+            Assert.Contains(log, l => l.Contains("MINE_EXTRACTED"));
 
-            // OreField1 is the only eligible source in the world, and it was just mined, so a
-            // second attempt must skip it while its deposit is on cooldown.
-            ConsumeOre(world, "Need", "Ore:Iron");
-            Tick(world, st);
-
-            Assert.Single(st.PendingFleets.Where(f => f.Kind == ActionKind.Mine)); // the resolved fleet stays in flight toward its Service leg; no new one replaced it
+            // The first trip's dwell is over and it is flying home: the deposit owes no rest and its
+            // one slot is free again.
+            MineDispatchOutcome outcome;
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, tuning, st, "OreField1", "Dest", null, log, out outcome));
+            Assert.Equal(MineDispatchOutcome.Dispatched, outcome);
+            Assert.Equal(2, st.PendingFleets.Count(f => f.Kind == ActionKind.Mine));
         }
 
         [Fact]
@@ -3074,25 +3082,22 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void FireMineTrip_RejectsOnCooldown()
+        public void FireMineTrip_RejectsAFullDeposit()
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 2;
             var ore = AddOreFieldNode(world, "OreField1", new Vec3(0, 0, 0));
-            StockMineShip(ore, count: 2); // don't let a ship shortage mask the cooldown gate
+            StockMineShip(ore, count: 3); // don't let a ship shortage mask the cap
             AddNode(world, "Dest");
             var log = new List<string>();
             var mgr = new OperationsManager();
 
-            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out _));
-
-            // Cooldown is only set at dwell resolution -- advance past it and resolve before the
-            // deposit is actually gated.
-            PendingFleetAction mine = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
-            world.UtcNow = mine.EstimatedArrivalUtc.AddSeconds(1);
-            PendingFleetResolver.ResolveArrivals(new List<FactionState> { st }, world, TestSupport.Tuning(), new SeededRandom(1), log);
-
-            Assert.Equal(PlayerMineResult.OnCooldown, mgr.FireMineTrip(world, TestSupport.Tuning(), st, "OreField1", "Dest", null, log, out _));
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, tuning, st, "OreField1", "Dest", null, log, out _));
+            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, tuning, st, "OreField1", "Dest", null, log, out _));
+            Assert.Equal(PlayerMineResult.DepositFull, mgr.FireMineTrip(world, tuning, st, "OreField1", "Dest", null, log, out _));
+            Assert.Equal(2, st.PendingFleets.Count(f => f.Kind == ActionKind.Mine));
         }
 
         [Fact]
@@ -3200,7 +3205,7 @@ namespace Factions.Core.Tests
             AddNode(world, "Need");
             ConsumeOre(world, "Need", "Ore:Iron");
 
-            List<string> log = Tick(world, st);
+            List<string> log = Tick(world, st, OneTripPerDeposit());
 
             PendingFleetAction mine = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
             Assert.Equal("FarAlt", mine.OriginNodeId);
@@ -3464,54 +3469,54 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void MineAutoOrder_SkipsCatchmentNodeStillOnItsOwnCooldown_ButFillsOtherOpenSlots()
+        public void MineAutoOrder_SkipsADepositOnItsBootstrapCooldown_ButFillsTheOthers()
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
             AddNode(world, "Hub");
             var ore1 = AddOreFieldNode(world, "Ore1", new Vec3(0, 0, 0));
             var ore2 = AddOreFieldNode(world, "Ore2", new Vec3(0, 0, 0));
             StockMineShip(ore1, count: 2);
             StockMineShip(ore2, count: 2);
+            ore1.MineCooldownUntilUtc = world.UtcNow.AddSeconds(tuning.MineBootstrapCooldownSeconds);
 
-            var mgr = new OperationsManager();
             var log = new List<string>();
-            Assert.Equal(PlayerMineResult.Ok, mgr.FireMineTrip(world, TestSupport.Tuning(), st, "Ore1", "Hub", null, log, out _));
-
-            // Resolve Ore1's dwell so its own MineCooldownUntilUtc is actually set before the scan
-            // runs -- cooldown is written at resolution, not dispatch. The fleet stays in flight
-            // (queued Service leg to Hub), so it still counts toward catchment concurrency too.
-            PendingFleetAction earlier = st.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
-            world.UtcNow = earlier.EstimatedArrivalUtc.AddSeconds(1);
-            PendingFleetResolver.ResolveArrivals(new List<FactionState> { st }, world, TestSupport.Tuning(), new SeededRandom(1), log);
-
             StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow);
-            mgr.Tick(new List<FactionState> { st }, world, TestSupport.Tuning(), log);
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, log);
 
             var mines = st.PendingFleets.Where(f => f.Kind == ActionKind.Mine).ToList();
-            Assert.Equal(2, mines.Count); // Ore1's earlier dispatch, plus exactly one new one from Ore2
-            Assert.Single(mines.Where(f => f.OriginNodeId == "Ore1"));
-            Assert.Single(mines.Where(f => f.OriginNodeId == "Ore2"));
+            Assert.Single(mines);
+            Assert.Equal("Ore2", mines[0].OriginNodeId);
+            Assert.Contains(log, l => l.Contains("MINE_AUTO_SCAN") && l.Contains("Ore1:cooldown_until="));
         }
 
         [Fact]
-        public void MineAutoOrder_DoesNotExceedCatchmentSize_WhenFleetsAlreadyInFlight()
+        public void MineAutoOrder_DoesNotExceedTheDepositsSlots_WhenFleetsAlreadyWorkThem()
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
             AddNode(world, "Hub");
             StockMineShip(AddOreFieldNode(world, "Ore1", new Vec3(0, 0, 0)));
             StockMineShip(AddOreFieldNode(world, "Ore2", new Vec3(0, 0, 0)));
 
-            // Two fleets already in flight toward the hub (e.g. from a prior scan) -- catchment size
-            // is 2, so no open slots should remain regardless of either node's own cooldown state.
-            st.PendingFleets.Add(new PendingFleetAction { Kind = ActionKind.Mine, TargetNodeId = "Hub", FleetId = "seed1" });
-            st.PendingFleets.Add(new PendingFleetAction { Kind = ActionKind.Mine, TargetNodeId = "Hub", FleetId = "seed2" });
+            // A trip already dwelling at each deposit: with one slot per deposit, none is free.
+            st.PendingFleets.Add(new PendingFleetAction { Kind = ActionKind.Mine, TargetNodeId = "Ore1", CurrentStopKind = FleetStopKind.Mine, FleetId = "seed1" });
+            st.PendingFleets.Add(new PendingFleetAction { Kind = ActionKind.Mine, TargetNodeId = "Ore2", CurrentStopKind = FleetStopKind.Mine, FleetId = "seed2" });
 
             StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow);
-            Tick(world, st);
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, new List<string>());
 
             Assert.Equal(2, st.PendingFleets.Count(f => f.Kind == ActionKind.Mine)); // still just the two seeded fleets
+
+            // Raise the cap and the same deposits take one more trip each.
+            tuning.MineMaxMinersPerDeposit = 2;
+            st.StandingOrders[0].NextScanUtc = world.UtcNow;
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, new List<string>());
+            Assert.Equal(4, st.PendingFleets.Count(f => f.Kind == ActionKind.Mine));
         }
 
         [Fact]
@@ -3604,23 +3609,24 @@ namespace Factions.Core.Tests
         // reads as available to the next order in the same tick.
 
         [Fact]
-        public void StandingMine_TwoHubsSharingADeposit_DoNotBothFireAtIt()
+        public void StandingMine_TwoHubsSharingADeposit_ShareItsSlots()
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 2;
             AddNode(world, "HubA");
             AddNode(world, "HubB");
             StockMineShip(AddOreFieldNode(world, "Ore1", new Vec3(0, 0, 0)), count: 4);
 
-            // Different hubs, so their catchment budgets are independent -- the ONLY thing stopping
-            // both from firing at the one shared deposit is the claim set. MineCooldownUntilUtc is
-            // written at dwell resolution, not dispatch, so it cannot serialize them within a tick.
+            // Different hubs, so neither order's own slot count limits the other: the deposit's cap,
+            // counted over every trip there including this pass's, is what stops the second order.
             StandingOrderFixtures.AddMineOrder(st, "HubA", 60, world.UtcNow, priority: 9);
             StandingOrderFixtures.AddMineOrder(st, "HubB", 60, world.UtcNow, priority: 0);
 
-            Tick(world, st);
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, new List<string>());
 
-            Assert.Single(st.PendingFleets.Where(f => f.Kind == ActionKind.Mine));
+            Assert.Equal(2, st.PendingFleets.Count(f => f.Kind == ActionKind.Mine));
         }
 
         [Fact]
@@ -3628,6 +3634,8 @@ namespace Factions.Core.Tests
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
             AddNode(world, "HubA");
             AddNode(world, "HubB");
             StockMineShip(AddOreFieldNode(world, "Ore1", new Vec3(0, 0, 0)), count: 4);
@@ -3635,13 +3643,14 @@ namespace Factions.Core.Tests
             StandingOrder high = StandingOrderFixtures.AddMineOrder(st, "HubA", 60, world.UtcNow, priority: 9);
             StandingOrder low  = StandingOrderFixtures.AddMineOrder(st, "HubB", 60, world.UtcNow, priority: 0);
 
-            List<string> log = Tick(world, st);
+            var log = new List<string>();
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, log);
 
             Assert.Contains(log, l => l.Contains("MINE_AUTO_SCAN") && l.Contains("order=" + high.Id) && l.Contains("Ore1:dispatched"));
             // Named distinctly rather than reading as a cooldown or a silent skip -- a contested
             // catchment has to be diagnosable from the log.
             Assert.Contains(log, l => l.Contains("MINE_AUTO_SCAN") && l.Contains("order=" + low.Id)
-                && l.Contains("Ore1:claimed_by_" + high.Id));
+                && l.Contains("Ore1:full"));
         }
 
         [Fact]
@@ -3649,6 +3658,8 @@ namespace Factions.Core.Tests
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
             // Two hubs beyond MineSearchRadiusKm (500) of each other, each with its own deposit, so
             // the catchments are genuinely disjoint and nothing is contested.
             AddNodeAt(world, "HubA", new Vec3(0, 0, 0));
@@ -3659,7 +3670,8 @@ namespace Factions.Core.Tests
             StandingOrder high = StandingOrderFixtures.AddMineOrder(st, "HubA", 60, world.UtcNow, priority: 9);
             StandingOrder low  = StandingOrderFixtures.AddMineOrder(st, "HubB", 60, world.UtcNow, priority: 0);
 
-            List<string> log = Tick(world, st);
+            var log = new List<string>();
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, log);
 
             // Rank orders the pass and settles contention; it is not a permission gate. A low-ranked
             // order that competes with nobody runs exactly as it would have on its own.
@@ -3669,10 +3681,12 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void StandingMine_TwoOrdersSharingAHub_ShareThatHubsOpenSlotBudget()
+        public void StandingMine_TwoOrdersSharingAHub_ShareItsDepositsSlots()
         {
             var world = MakeWorld();
             var st = MakeState();
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
             AddNode(world, "Hub");
             StockMineShip(AddOreFieldNode(world, "Ore1", new Vec3(0, 0, 0)), count: 4);
             StockMineShip(AddOreFieldNode(world, "Ore2", new Vec3(0, 0, 0)), count: 4);
@@ -3680,12 +3694,10 @@ namespace Factions.Core.Tests
             StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow, priority: 9);
             StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow, priority: 0);
 
-            Tick(world, st);
+            new OperationsManager().Tick(new List<FactionState> { st }, world, tuning, new List<string>());
 
-            // "Never more simultaneous fleets than there are distinct deposits" is a property of the
-            // HUB, not of one order, so two orders on it get two fleets between them -- not two each.
-            // The hub's pre-pass in-flight baseline is captured once and this pass's dispatches added
-            // to it, which is what makes the count identical under the live and staged contexts.
+            // The slots belong to the deposits, not to an order: two orders over the same two
+            // one-slot deposits get two fleets between them, not two each.
             Assert.Equal(2, st.PendingFleets.Count(f => f.Kind == ActionKind.Mine));
         }
 
@@ -3716,22 +3728,28 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void StandingMine_ClaimTokenNamesTheOrderThatTookIt_NotItsRank()
+        public void StandingMine_ADepositFullOfAnotherFactionsTrips_IsFullForThisOne()
         {
             var world = MakeWorld();
+            world.MinePreemptionOn = false;
             var st = MakeState();
-            AddNode(world, "HubA");
-            AddNode(world, "HubB");
+            var other = new FactionState { Tag = "G" };
+            var tuning = TestSupport.Tuning();
+            tuning.MineMaxMinersPerDeposit = 1;
+            AddNode(world, "Hub");
             StockMineShip(AddOreFieldNode(world, "Ore1", new Vec3(0, 0, 0)), count: 4);
+            other.PendingFleets.Add(new PendingFleetAction
+            {
+                Kind = ActionKind.Mine, ActorTag = "G", TargetNodeId = "Ore1", CurrentStopKind = FleetStopKind.Mine,
+                FleetId = "foreign1",
+            });
 
-            // Equal rank: the winner is decided by the age/id tie-break, so a token claiming it was
-            // outranked would be untrue.
-            StandingOrder first  = StandingOrderFixtures.AddMineOrder(st, "HubA", 60, world.UtcNow);
-            StandingOrder second = StandingOrderFixtures.AddMineOrder(st, "HubB", 60, world.UtcNow);
+            StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow);
+            var log = new List<string>();
+            new OperationsManager().Tick(new List<FactionState> { st, other }, world, tuning, log);
 
-            List<string> log = Tick(world, st);
-
-            Assert.Contains(log, l => l.Contains("order=" + second.Id) && l.Contains("Ore1:claimed_by_" + first.Id));
+            Assert.DoesNotContain(st.PendingFleets, f => f.Kind == ActionKind.Mine);
+            Assert.Contains(log, l => l.Contains("MINE_AUTO_SCAN") && l.Contains("Ore1:full"));
         }
 
         [Fact]

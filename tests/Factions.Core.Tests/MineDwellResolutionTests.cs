@@ -42,7 +42,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void MineDwell_Resolves_SplitsByWeight_LoadsCargo_AndSetsCooldownDeadline()
+        public void MineDwell_Resolves_SplitsByWeight_LoadsCargo_AndLeavesNoRest()
         {
             var world = MakeWorld();
             SpatialNode source = AddNode(world, "Ore1");
@@ -76,7 +76,7 @@ namespace Factions.Core.Tests
             // Cargo carries it forward toward the queued Service delivery leg.
             Assert.False(source.Inventory.ContainsKey("Ore:Iron") && source.Inventory["Ore:Iron"] != 0);
             Assert.Equal(world.UtcNow, source.LastMinedUtc);
-            Assert.Equal(world.UtcNow.AddSeconds(1200), source.MineCooldownUntilUtc); // 120s dwell * 10x multiplier
+            Assert.True(source.MineCooldownUntilUtc <= world.UtcNow);   // a deposit owes no rest, whatever the old multiplier says
 
             PendingFleetAction fleet = st.PendingFleets[0];
             Assert.Equal(FleetStopKind.Service, fleet.CurrentStopKind); // advanced past the Mine leg

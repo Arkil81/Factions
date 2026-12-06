@@ -16,7 +16,13 @@ namespace Factions.Core.Tests
     /// before the split (integrate/npc-extraction @ 7489a379) and asserted line for line, under
     /// both the synchronous tick and the staged cycle. Three delivery ETAs were re-recorded when ring
     /// legs moved to cruise speed (FAC-509): a delivery leg departs from the ring point its dwell
-    /// ended on, which moved; nothing else in the transcript did.</summary>
+    /// ended on, which moved; nothing else in the transcript did.
+    ///
+    /// <para>Re-recorded when deposits stopped resting after a dwell and took a capped number of
+    /// trips instead (FAC-614), run at a cap of one trip per deposit: a taken deposit reads
+    /// <c>full</c> where it read <c>working</c> or <c>claimed_by_</c>, <c>open=</c> counts free
+    /// deposit slots, and the third pass works D1 and D3 again because their dwells left no
+    /// rest.</para></summary>
     public sealed class PlayerMineOrderRegressionTests
     {
         private sealed class Catalogue : IPrefabCatalogue
@@ -72,6 +78,7 @@ namespace Factions.Core.Tests
             WorldModel world = TestSupport.World();
             world.UtcNow = new DateTime(2026, 9, 27, 12, 0, 0, DateTimeKind.Utc);
             world.Tuning = TestSupport.Tuning();
+            world.Tuning.MineMaxMinersPerDeposit = 1;
             var cat = new Catalogue();
             cat.Drill["Slow"] = 1;   cat.Cargo["Slow"] = 20_000;
             cat.Drill["Fast"] = 100; cat.Cargo["Fast"] = 50_000;
@@ -205,8 +212,8 @@ namespace Factions.Core.Tests
             "-- pass 1 @12:00:00",
             "P MINE_DISPATCHED D1 -> HubA via_pickup=Yard target=50000L dwell=8s eta_pickup=12:00:11 prefab=Fast drillRate=1256.6",
             "P MINE_DISPATCHED D3 -> HubA via_pickup=Yard target=50000L dwell=8s eta_pickup=12:00:35 prefab=Fast drillRate=1256.6",
-            "P MINE_AUTO_SCAN order=SO-001 hub=HubA rank=2 catchment=4 inflight=1 open=3 dispatched=2 [D1:dispatched D3:dispatched D2:cooldown_until=12:04:00 D4:working]",
-            "P MINE_AUTO_SCAN order=SO-002 hub=HubB rank=1 catchment=4 inflight=0 open=4 dispatched=0 [D1:claimed_by_SO-001 D2:cooldown_until=12:04:00 D4:working D3:claimed_by_SO-001]",
+            "P MINE_AUTO_SCAN order=SO-001 hub=HubA rank=2 catchment=4 inflight=1 open=3 dispatched=2 [D1:dispatched D3:dispatched D2:cooldown_until=12:04:00 D4:full]",
+            "P MINE_AUTO_SCAN order=SO-002 hub=HubB rank=1 catchment=4 inflight=0 open=1 dispatched=0 [D1:full D2:cooldown_until=12:04:00 D4:full D3:full]",
             "fleet Doc HubB->D4 Navigation target=0L w=- eta=12:00:24.380 cargo=- resolved=False [Mine@D4/30000L/79.578s/Ore:Iron=0.5+Ore:Stone=0.5 Service@HubA]",
             "fleet Fast Yard->D1 Navigation target=0L w=- eta=12:00:11.050 cargo=- resolved=False [Mine@D1/50000L/7.958s/Ore:Iron=0.5+Ore:Stone=0.5 Service@HubA]",
             "fleet Fast Yard->D3 Navigation target=0L w=- eta=12:00:35.180 cargo=- resolved=False [Mine@D3/50000L/7.958s/Ore:Ice=0.5+Ore:Stone=0.5 Service@HubA]",
@@ -219,8 +226,7 @@ namespace Factions.Core.Tests
             "node HubB ships=[] inv=[] cool=00:00:00",
             "node Yard ships=[] inv=[] cool=00:00:00",
             "-- pass 2 @12:03:00",
-            "P MINE_AUTO_SCAN order=SO-001 hub=HubA rank=2 catchment=4 inflight=3 open=1 dispatched=0 [D1:working D3:working D2:cooldown_until=12:04:00 D4:working]",
-            "P MINE_AUTO_SCAN order=SO-002 hub=HubB rank=1 catchment=4 inflight=0 open=4 dispatched=0 [D1:working D2:cooldown_until=12:04:00 D4:working D3:working]",
+            "P MINE_AUTO_SCAN order=SO-001 hub=HubA rank=2 catchment=4 inflight=3 open=1 dispatched=0 [D1:full D3:full D2:cooldown_until=12:04:00 D4:full]",
             "fleet Doc D4->D4 Mine target=30000L w=Ore:Iron=0.5+Ore:Stone=0.5 eta=12:04:19.577 cargo=- resolved=False [Service@HubA]",
             "fleet Fast D1->D1 Mine target=50000L w=Ore:Iron=0.5+Ore:Stone=0.5 eta=12:03:07.957 cargo=- resolved=False [Service@HubA]",
             "fleet Fast D3->D3 Mine target=50000L w=Ore:Ice=0.5+Ore:Stone=0.5 eta=12:03:07.957 cargo=- resolved=False [Service@HubA]",
@@ -233,21 +239,27 @@ namespace Factions.Core.Tests
             "node HubB ships=[] inv=[] cool=00:00:00",
             "node Yard ships=[] inv=[] cool=00:00:00",
             "-- pass 3 @12:06:00",
-            "P MINE_DISPATCHED D2 -> HubA via_pickup=D1 target=20000L dwell=442s eta_pickup=12:06:05 prefab=Slow drillRate=12.6",
-            "P MINE_AUTO_SCAN order=SO-001 hub=HubA rank=2 catchment=4 inflight=3 open=1 dispatched=1 [D1:cooldown_until=12:06:07 D3:cooldown_until=12:06:07 D2:dispatched remaining=no_open_slots]",
-            "P MINE_AUTO_SCAN order=SO-002 hub=HubB rank=1 catchment=4 inflight=0 open=4 dispatched=0 [D1:cooldown_until=12:06:07 D2:claimed_by_SO-001 D4:cooldown_until=12:07:19 D3:invalid_weights]",
+            "P MINE_DISPATCHED D1 -> HubA target=20000L dwell=318s prefab=Slow drillRate=12.6",
+            "P MINE_DISPATCHED D3 -> HubA via_pickup=D1 target=20000L dwell=318s eta_pickup=12:06:39 prefab=Slow drillRate=12.6",
+            "P MINE_DISPATCH_BLOCKED src=D2 dest=HubA reason=no_ship_anywhere -- Ship:Mine demand staged",
+            "P MINE_DISPATCH_BLOCKED src=D4 dest=HubA reason=no_ship_anywhere -- Ship:Mine demand staged",
+            "P MINE_AUTO_SCAN order=SO-001 hub=HubA rank=2 catchment=4 inflight=3 open=4 dispatched=2 [D1:dispatched D3:dispatched D2:no_ship_demand_staged D4:no_ship_demand_staged]",
+            "P MINE_AUTO_SCAN order=SO-002 hub=HubB rank=1 catchment=4 inflight=0 open=2 dispatched=0 [D1:full D2:no_ship_demand_staged D4:no_ship_demand_staged D3:full]",
             "fleet Doc D4->HubA Service target=0L w=- eta=12:06:22.923 cargo=Ore:Ironx15000,Ore:Stonex15000 resolved=False []",
             "fleet Fast D1->HubA Service target=0L w=- eta=12:06:09.088 cargo=Ore:Ironx25000,Ore:Stonex25000 resolved=False []",
             "fleet Fast D3->HubA Service target=0L w=- eta=12:06:41.422 cargo=Ore:Icex67567,Ore:Stonex25000 resolved=False []",
-            "fleet Slow D1->D2 Navigation target=0L w=- eta=12:06:05.461 cargo=- resolved=False [Mine@D2/20000L/442.098s/Ore:Iron=0.25+Ore:Nickel=0.25+Ore:Stone=0.5 Service@HubA]",
-            "node D1 ships=[Slowx1] inv=[] cool=12:06:07",
+            "fleet Slow D1->D1 Mine target=20000L w=Ore:Iron=0.5+Ore:Stone=0.5 eta=12:11:18.310 cargo=- resolved=False [Service@HubA]",
+            "fleet Slow D1->D3 Navigation target=0L w=- eta=12:06:39.980 cargo=- resolved=False [Mine@D3/20000L/318.31s/Ore:Ice=0.5+Ore:Stone=0.5 Service@HubA]",
+            "node D1 ships=[] inv=[] cool=00:00:00",
             "node D2 ships=[] inv=[] cool=12:04:00",
-            "node D3 ships=[] inv=[] cool=12:06:07",
-            "node D4 ships=[] inv=[] cool=12:07:19",
+            "node D3 ships=[] inv=[] cool=00:00:00",
+            "node D4 ships=[] inv=[] cool=00:00:00",
             "node D5 ships=[] inv=[] cool=00:00:00",
             "node HubA ships=[] inv=[] cool=00:00:00",
             "node HubB ships=[] inv=[] cool=00:00:00",
             "node Yard ships=[] inv=[] cool=00:00:00",
+            "demand Ship:Mine at=D2 qty=0",
+            "demand Ship:Mine at=D4 qty=0",
         };
 
         private static void RunStagedSweep(OperationsManager manager, IList<FactionState> states, WorldModel world,

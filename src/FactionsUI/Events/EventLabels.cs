@@ -46,6 +46,10 @@ internal static class EventLabels
                 return "Ship built";
             case EventsWorld.EventKind.MineResolved:
                 return "Ore delivered";
+            case EventsWorld.EventKind.MineRefused:
+                return e.Amount == EventsWorld.MineRefusedUnaffordableAmount ? "! Mining fee unaffordable" : "Mining refused";
+            case EventsWorld.EventKind.MinePreempted:
+                return e.ViewerIsActor ? "Mining cut short" : "Deposit reclaimed";
             case EventsWorld.EventKind.FleetDispatched:
                 return e.ViewerIsActor ? "Attack dispatched" : "! Attack incoming";
             case EventsWorld.EventKind.HaulResolved:

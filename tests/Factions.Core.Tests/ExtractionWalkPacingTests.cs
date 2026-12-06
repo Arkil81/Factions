@@ -106,6 +106,7 @@ namespace Factions.Core.Tests
             FactionTuning tuning = TestSupport.Tuning();
             tuning.ExtractionMineAttemptsPerStep = budget;
             tuning.MineSearchRadiusKm = radiusKm;
+            tuning.MineMaxMinersPerDeposit = 3;   // the digests below were recorded at 3; the default moved to 10
             FactionState st;
             WorldModel world = ExtractionWalkPerfTests.IgslShaped(tuning, out st, nodes: 120, seed: 11, drillNodeCount: 8);
             var states = new List<FactionState> { st };
@@ -158,10 +159,14 @@ namespace Factions.Core.Tests
         /// own, which is what separates a per-destination index from a shared one. On a mismatch the
         /// first lines are printed; a deliberate behaviour change recaptures the digest. The 250 km digest
         /// was recaptured when ring legs moved to cruise speed (FAC-509): one delivery ETA, N012->N010,
-        /// moved 5.1 s with the ring point its dwell ended on; the line count is unchanged.</summary>
+        /// moved 5.1 s with the ring point its dwell ended on; the line count is unchanged. Both were
+        /// recaptured when deposits stopped resting after a dwell and took up to
+        /// <see cref="FactionTuning.MineMaxMinersPerDeposit"/> trips at once (FAC-614), at a cap of 3,
+        /// which the fixture pins so the digest does not follow the tuning default; the paced and
+        /// staged runs still match the synchronous one.</summary>
         [Theory]
-        [InlineData(500.0, "caef28c048346d285af4768793d1a4b2505425e43a2b2acc8ea54fdc13694331", 823)]
-        [InlineData(250.0, "ef29b9ba6cf25c67b9c431be8aa475a6e07a439171f8977677dbae7a9c84d57e", 820)]
+        [InlineData(500.0, "0a3b9c93d373b0565806e8d53ae2af84ef20392b4ed2e6f58298f0e27fa046af", 802)]
+        [InlineData(250.0, "9b8539633d9a7ee36651a4346227cd0d4c046f13b66b5da3fc8c2873ef6dec11", 804)]
         public void TheSynchronousTick_WritesTheTranscriptTheCodeBeforeThePassIndexesWrote(double radiusKm,
             string Before, int BeforeLines)
         {

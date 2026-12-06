@@ -99,6 +99,63 @@ namespace Factions.Core
             return result;
         }
 
+        /// <summary>A roster trip's composition when its demand has a size. Each ore in
+        /// <paramref name="wantedWeights"/> (already restricted to what <paramref name="node"/> yields,
+        /// summing to 1) takes its share of <paramref name="targetLiters"/>, but no more than the
+        /// <paramref name="budgetUnits"/> still uncovered for it; the litres left over take the
+        /// deposit's natural mix (<see cref="ComputeTargetWeights"/> with no request). Returns weights
+        /// summing to 1.
+        ///
+        /// <para>So a 500-unit gap costs a sliver of one hold instead of steering the whole load,
+        /// and a trip's dwell follows the blended mix. Returns <paramref name="wantedWeights"/>
+        /// unchanged when every wanted share fits its budget, and the natural mix alone when no budget
+        /// is left. An ore with no volume data takes its whole share: it mints nothing either way.</para></summary>
+        public static Dictionary<string, double> ComposeWithinBudget(SpatialNode node, FactionTuning tuning,
+            Dictionary<string, double> wantedWeights, IDictionary<string, double> budgetUnits, double targetLiters,
+            Func<string, double> litersPerUnit, IItemRegistry registry = null)
+        {
+            if (wantedWeights == null || wantedWeights.Count == 0 || budgetUnits == null || targetLiters <= 0)
+                return wantedWeights;
+
+            var liters = new Dictionary<string, double>(StringComparer.Ordinal);
+            double wantedLiters = 0;
+            bool capped = false;
+            foreach (KeyValuePair<string, double> kv in wantedWeights)
+            {
+                if (kv.Value <= 0) continue;
+                double share = kv.Value * targetLiters;
+                double lpu = litersPerUnit != null ? litersPerUnit(kv.Key) : 0;
+                double left;
+                if (lpu > 0 && budgetUnits.TryGetValue(kv.Key, out left))
+                {
+                    double room = Math.Max(0, left) * lpu;
+                    if (room < share) { share = room; capped = true; }
+                }
+                if (share <= 0) continue;
+                liters[kv.Key] = share;
+                wantedLiters += share;
+            }
+            if (!capped) return wantedWeights;
+
+            double rest = targetLiters - wantedLiters;
+            if (rest > 0)
+            {
+                Dictionary<string, double> natural = ComputeTargetWeights(node, tuning, null, registry);
+                if (natural.Count == 0) return wantedWeights;
+                foreach (KeyValuePair<string, double> kv in natural)
+                {
+                    double cur;
+                    liters.TryGetValue(kv.Key, out cur);
+                    liters[kv.Key] = cur + kv.Value * rest;
+                }
+            }
+
+            var result = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, double> kv in liters)
+                if (kv.Value > 0) result[kv.Key] = kv.Value / targetLiters;
+            return result;
+        }
+
         /// <summary>The composition-weighted average of each targeted ore's own
         /// <see cref="NodeContent.FreeMintScaleFor"/> -- how well this node serves the specific basket
         /// being asked for, before the node's own Richness/HoldStrength/control factors apply.

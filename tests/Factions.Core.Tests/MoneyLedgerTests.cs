@@ -113,6 +113,85 @@ namespace Factions.Core.Tests
             Assert.All(ledger, e => Assert.Equal(T0.AddHours(9).Hour, e.HourUtc.Hour));
         }
 
+        /// <summary>EXP-shaped traffic: about 45 buckets an hour, nearly all of them trade with one
+        /// counterparty at one node. At the shipped cap, 25 hours of it still sum exactly over the
+        /// 24 h the Money view totals, money in and money out alike.</summary>
+        [Fact]
+        public void ABusyFactionsLedger_KeepsEveryAmountOfTheLast24Hours_AtTheShippedCap()
+        {
+            var tuning = new FactionTuning();
+            var ledger = new List<MoneyEntry>();
+            DateTime now = T0;
+            long inside = 0, insideIn = 0, insideOut = 0;
+            DateTime from = T0.AddHours(30).AddHours(-24);
+            for (int h = 0; h <= 30; h++)
+            {
+                now = T0.AddHours(h);
+                for (int i = 0; i < 45; i++)
+                {
+                    MoneyCause cause = i < 30 ? MoneyCause.TradeSettlement : i < 40 ? MoneyCause.Procurement : MoneyCause.BankPurchase;
+                    long amount = (i % 7 == 3 ? -1 : 1) * (1000 + i * 13 + h);
+                    if (cause == MoneyCause.Procurement) amount = -Math.Abs(amount);
+                    MoneyLedger.Add(ledger, new MoneyEntry
+                    {
+                        HourUtc = now, Cause = cause, Amount = amount,
+                        NodeId = "N" + (i % 9), OtherTag = cause == MoneyCause.BankPurchase ? null : "T" + i,
+                    }, tuning.MoneyLedgerCap, tuning.MoneyLedgerHours, now);
+                    if (MoneyLedger.HourOf(now).AddHours(1) > from)
+                    {
+                        inside += amount;
+                        if (amount > 0) insideIn += amount; else insideOut -= amount;
+                    }
+                }
+            }
+
+            List<MoneyEntry> window = ledger.Where(e => e.HourUtc.AddHours(1) > from).ToList();
+            Assert.True(ledger.Count <= tuning.MoneyLedgerCap);
+            Assert.Equal(inside, window.Sum(e => e.Amount));
+            Assert.Equal(insideIn, window.Where(e => e.Amount > 0).Sum(e => e.Amount));
+            Assert.Equal(insideOut, -window.Where(e => e.Amount < 0).Sum(e => e.Amount));
+            // The open hour keeps its places and counterparties.
+            Assert.Equal(45, ledger.Count(e => e.HourUtc == MoneyLedger.HourOf(now)));
+        }
+
+        [Fact]
+        public void AnHourIsCompactedToOneRowPerCauseAndDirection_OnlyWhenTheCapIsReached()
+        {
+            var ledger = new List<MoneyEntry>();
+            MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = T0, Cause = MoneyCause.TradeSettlement, Amount = 100, NodeId = "N1", OtherTag = "A" }, 4, 48, T0);
+            MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = T0, Cause = MoneyCause.TradeSettlement, Amount = 50, NodeId = "N2", OtherTag = "B" }, 4, 48, T0);
+            MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = T0, Cause = MoneyCause.TradeSettlement, Amount = -40, NodeId = "N3", OtherTag = "C" }, 4, 48, T0);
+            DateTime next = T0.AddHours(1);
+            MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = next, Cause = MoneyCause.Upkeep, Amount = -5 }, 4, 48, next);
+            Assert.Equal(4, ledger.Count);
+            Assert.Equal(3, ledger.Count(e => e.NodeId != null));
+
+            MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = next, Cause = MoneyCause.StoreSale, Amount = 7, NodeId = "N1" }, 4, 48, next);
+
+            List<MoneyEntry> first = ledger.Where(e => e.HourUtc == MoneyLedger.HourOf(T0)).ToList();
+            Assert.Equal(2, first.Count);
+            Assert.All(first, e => { Assert.Null(e.NodeId); Assert.Null(e.OtherTag); });
+            Assert.Equal(150, first.Single(e => e.Amount > 0).Amount);
+            Assert.Equal(2, first.Single(e => e.Amount > 0).Count);
+            Assert.Equal(-40, first.Single(e => e.Amount < 0).Amount);
+            Assert.Contains(ledger, e => e.Cause == MoneyCause.StoreSale && e.NodeId == "N1");
+        }
+
+        [Fact]
+        public void OnceEveryClosedHourIsCompact_TheOldestRowsGo()
+        {
+            var ledger = new List<MoneyEntry>();
+            for (int h = 0; h < 6; h++)
+            {
+                DateTime now = T0.AddHours(h);
+                MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = now, Cause = MoneyCause.Upkeep, Amount = -1, NodeId = "N1" }, 4, 48, now);
+                MoneyLedger.Add(ledger, new MoneyEntry { HourUtc = now, Cause = MoneyCause.Upkeep, Amount = -1, NodeId = "N2" }, 4, 48, now);
+            }
+            Assert.Equal(4, ledger.Count);
+            Assert.Equal(new[] { 13, 14, 15, 15 }, ledger.Select(e => e.HourUtc.Hour).ToArray());
+            Assert.Equal(2, ledger.Count(e => e.NodeId != null));
+        }
+
         [Fact]
         public void TheLedger_SurvivesABrainFileRoundTrip_AndAnEmptyOneIsOmitted()
         {

@@ -1033,6 +1033,10 @@ namespace Factions.Core
             if (world.FleetTrespassOn)
                 ResolveTrespassCatches(states, world, tuning, rng, log, prices, itemVolumes, encountered);
 
+            // An owner's claim on its own deposit, before arrivals are collected, so a cut dwell
+            // resolves in this pass.
+            MinePreemption.Apply(states, world, log);
+
             // Collect arriving and active-patrol references
             var arriving = new List<(int si, int fi, ActionKind kind)>();
             var activePatrols = new List<(int si, int fi)>();
@@ -4635,8 +4639,8 @@ namespace Factions.Core
             // mission destination in their own right, so they fall out of the per-ActionKind effect
             // switch below exactly like Pickup/Navigation stops do. This is where the volume-targeted
             // extraction actually happens: ratio-scaled (mid-dwell interception), split across
-            // fleet.MineWeights, and where this node's real MineCooldownUntilUtc is set from the
-            // dwell's own actual duration (see FactionTuning.MineCooldownMultiplier).
+            // fleet.MineWeights. The deposit does not rest afterwards; concurrency is bounded at
+            // dispatch by FactionTuning.MineMaxMinersPerDeposit.
             if (fleet.CurrentStopKind == FleetStopKind.Mine)
             {
                 SpatialNode mineNode;
@@ -4659,8 +4663,7 @@ namespace Factions.Core
                     bool foreignDeposit = ForeignMining.IsForeign(mineNode, fleet.ActorTag);
                     FactionState depositOwner = foreignDeposit ? ForeignMining.StateOf(states, mineNode.OwnerFactionTag) : null;
                     string refusal = foreignDeposit
-                        ? ForeignMining.ExtractionRefusal(world.ForeignMiningOn, owner, depositOwner, mineNode,
-                            world.UtcNow, tuning)
+                        ? ForeignMining.ExtractionRefusal(world.ForeignMiningOn, owner, depositOwner, tuning)
                         : null;
                     double feeRate = refusal == null && foreignDeposit
                         ? ForeignMining.FeeRate(depositOwner, fleet.ActorTag, tuning) : 0;
@@ -4676,7 +4679,8 @@ namespace Factions.Core
                             if (mintedQty > 0) planned.Add(new KeyValuePair<string, long>(kv.Key, mintedQty));
                         }
 
-                    // A miner extracts no more than it can pay for above its insolvency floor.
+                    // A miner extracts no more than it can pay for above its insolvency floor; one that
+                    // cannot pay for a single unit is refused, so the deposit does not rest for it.
                     long feeHeadroom = long.MaxValue;
                     if (feeRate > 0)
                     {
@@ -4691,8 +4695,14 @@ namespace Factions.Core
                             else
                             {
                                 double scale = (double)feeHeadroom / plannedFee;
+                                bool anyLeft = false;
                                 for (int pi = 0; pi < planned.Count; pi++)
-                                    planned[pi] = new KeyValuePair<string, long>(planned[pi].Key, (long)(planned[pi].Value * scale));
+                                {
+                                    long cut = (long)(planned[pi].Value * scale);
+                                    planned[pi] = new KeyValuePair<string, long>(planned[pi].Key, cut);
+                                    if (cut > 0) anyLeft = true;
+                                }
+                                if (!anyLeft) { refusal = "unaffordable"; planned.Clear(); }
                             }
                         }
                     }
@@ -4718,14 +4728,14 @@ namespace Factions.Core
                     double dwellSeconds = (fleet.EstimatedArrivalUtc - fleet.DepartedUtc).TotalSeconds;
                     if (refusal != null)
                     {
-                        // Nothing came out of the ground, so the deposit does not rest for it.
                         log.Add("MINE_EXTRACT_REFUSED " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
                                 + " owner=" + mineNode.OwnerFactionTag + " reason=" + refusal);
+                        world.RecordEvent(FactionEventKind.MineRefused, fleet.ActorTag, null, mineNode.Id,
+                            ForeignMining.RefusalCode(refusal));
                     }
                     else
                     {
                         mineNode.LastMinedUtc = world.UtcNow;
-                        mineNode.MineCooldownUntilUtc = world.UtcNow.AddSeconds(dwellSeconds * tuning.MineCooldownMultiplier);
 
                         log.Add("MINE_EXTRACTED " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
                                 + " dwell=" + dwellSeconds.ToString("0", CultureInfo.InvariantCulture) + "s "
@@ -5347,8 +5357,10 @@ namespace Factions.Core
                             ExtractionFlow.CreditMined(mineDest, world.UtcNow, tuning, kv.Key, qty);
                         }
                     }
-                    world.RecordEvent(FactionEventKind.MineResolved, fleet.ActorTag, null,
-                                      fleet.TargetNodeId, delivered, ratio);
+                    // A run that brought nothing home is not a delivery; a refusal already said why.
+                    if (delivered > 0)
+                        world.RecordEvent(FactionEventKind.MineResolved, fleet.ActorTag, null,
+                                          fleet.TargetNodeId, delivered, ratio);
                     log.Add("MINE_RESOLVED " + fleet.LogId + " " + fleet.ActorTag
                             + " -> " + fleet.TargetNodeId + " delivered=" + delivered);
                     break;

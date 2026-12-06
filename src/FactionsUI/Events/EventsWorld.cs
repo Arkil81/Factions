@@ -97,6 +97,23 @@ internal sealed class EventsWorld
         return e.Kind == EventKind.NodeLost && e.Amount == NodeLostToAttackAmount;
     }
 
+    /// <summary>Why a <see cref="EventKind.MineRefused"/> trip extracted nothing, from its
+    /// <see cref="FactionEventRow.Amount"/>. Mirrors the server's
+    /// <c>Factions.Core.FactionEvent.MineRefused*</c> codes; values must match.</summary>
+    internal const long MineRefusedUnaffordableAmount = 2;
+
+    internal static string MineRefusalReason(FactionEventRow e)
+    {
+        switch (e.Amount)
+        {
+            case 1: return "the deposit was mined by someone else first and has not recovered";
+            case MineRefusedUnaffordableAmount: return "we could not afford the owner's mining fee";
+            case 3: return "the owner bars us from its ground";
+            case 4: return "mining other factions' deposits is switched off on this server";
+            default: return null;
+        }
+    }
+
     /// <summary>Mirror of the server's <c>Factions.Core.FactionEventKind</c>. Kept as its own copy
     /// so the client project stays free of a reference to Core, exactly as the map mirrors
     /// <c>NodeKind</c>. Values must match; never renumber.</summary>
@@ -125,5 +142,7 @@ internal sealed class EventsWorld
         RaidEngaged = 20,
         PlayerAggression = 21,
         StationRefitReady = 22,
+        MineRefused = 23,
+        MinePreempted = 24,
     }
 }

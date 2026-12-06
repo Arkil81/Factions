@@ -537,18 +537,13 @@ namespace Factions.Core
         /// "traffic touched this node" is the point, independent of what actually got delivered).</summary>
         public DateTime LastHaulArrivedUtc;
         /// <summary>Sim-clock of the last Mine dwell that resolved at THIS node (set at dwell
-        /// resolution, not dispatch). Pure telemetry — cooldown gating reads
-        /// <see cref="MineCooldownUntilUtc"/> instead, not this timestamp plus a shared constant.</summary>
+        /// resolution, not dispatch). Pure telemetry.</summary>
         public DateTime LastMinedUtc;
-        /// <summary>Absolute deadline before which this node cannot be mined again. A real trip sets
-        /// it at Mine dwell resolution (<c>FleetResolution.PendingFleetResolver</c>'s Mine pre-check
-        /// block) to <c>now + dwellSeconds * FactionTuning.MineCooldownMultiplier</c> -- so a longer
-        /// dwell (more volume extracted) earns a proportionally longer cooldown instead of every
-        /// dispatch, large or small, incurring the same flat penalty.
-        /// <para>The one other writer is <see cref="OperationsManager"/>'s bootstrap Mine mint, which
-        /// has no dwell to scale and stamps
+        /// <summary>Absolute deadline before which this node cannot be mined again. Its one writer
+        /// is <see cref="OperationsManager"/>'s bootstrap Mine mint, which stamps
         /// <see cref="FactionTuning.MineBootstrapCooldownSeconds"/> -- the only thing rate-limiting
-        /// that fallback. Nothing else in Operations writes it.</para></summary>
+        /// that fallback. A real dwell does not stamp it: concurrency is bounded by
+        /// <see cref="FactionTuning.MineMaxMinersPerDeposit"/> instead.</summary>
         public DateTime MineCooldownUntilUtc;
 
         // ---- item inventory (Phase 3) -----------------------------------------------------------
@@ -3442,7 +3437,7 @@ namespace Factions.Core
         public int PresenceReinforceMaxHops = 3; // graph-hops out from the node a member stands at that also accrue presence-as-Reinforce; 0 = the presence node alone (inline default: missing JSON key must not zero it)
         public double PresenceReinforceHopFalloff = 0.5; // accrual-rate multiplier per hop (hop 1 = 0.5x, hop 2 = 0.25x, hop 3 = 0.125x); purely additive vs the current TuneVersion, so no bump needed
         public double PlayerAggressionEventGapSeconds = 600; // quiet seconds after which a player's damage to a station files a new PlayerAggression event rather than continuing the last attack (inline default; purely additive vs the current TuneVersion, so no bump needed)
-        public int MoneyLedgerCap = 200; // per-faction FactionState.MoneyLedger bucket count -- a bound on a persisted collection, not a balance knob (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
+        public int MoneyLedgerCap = 600; // per-faction FactionState.MoneyLedger row count -- a bound on a persisted collection, not a balance knob; past hours are merged to one row per cause and direction before any row is dropped (MoneyLedger.Trim). Reaches existing servers through the TuneVersion 62 gate
         public int MoneyLedgerHours = 48; // hours of FactionState.MoneyLedger kept; older buckets drop first (inline default; purely additive vs the current TuneVersion, so no bump needed)
         public int RecentEventCap = 60; // per-faction FactionState.RecentEvents ring size -- what the Events tab can show and what a brain file carries (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         public int StandingOrderCap = 32;  // per-faction FactionState.StandingOrders list size -- a player-authored list, so the cap is a bound on a persisted collection, not a gameplay balance knob (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
@@ -3499,6 +3494,7 @@ namespace Factions.Core
         public double NestResponseEscalation = 0.5;   // a NEW field, so no TuneVersion bump
         public double NestResponseWindowHours = 24.0; // how long a response counts toward escalation (a NEW field)
         public double RosterMineOtherStationWeight = 0.25;  // share of the faction's other stations' ore gaps in a Mine roster's ore mix (a NEW field)
+        public double RosterMineFitMinLoad = 0.8;  // a Mine roster design whose median lift-limited load over the catchment is below this share of its hold is flagged partial_load (a NEW field)
         public double RosterMinePeriodSeconds = 60.0;  // ceiling on how often a Mine roster's derived standing order rescans (a NEW field)
         public int NestResponseCap = 64;  // per-faction FactionState.NestResponses size -- a bound on a persisted collection (a NEW field)
         /// <summary>A player attacking a node is measured as the summed DPS of the armed player ships the
@@ -4398,9 +4394,9 @@ namespace Factions.Core
         ///
         /// <para>There is no successor and no equivalent knob, because a trip's mint is not a formula
         /// to scale: <c>FleetResolution</c> mints <c>MineTargetLiters</c> split by weight, and
-        /// <c>OperationsManager.ClampTargetLiters</c> fills the drill ship's hold. Mining throughput moves via
+        /// <c>OperationsManager.MineTargetLitersFor</c> fills the drill ship's hold, up to what it can lift home. Mining throughput moves via
         /// <see cref="MineRateMultiplier"/> (trips per hour) and
-        /// <see cref="MineCooldownMultiplier"/> (node availability), not trip size.</para>
+        /// <see cref="MineMaxMinersPerDeposit"/> (concurrent trips per deposit), not trip size.</para>
         ///
         /// <para>Kept only so a stale key in an existing tuning.json is silently ignored rather than
         /// erroring, matching <see cref="MineCooldownSeconds"/> and
@@ -4413,16 +4409,18 @@ namespace Factions.Core
         /// also naturally scales with drill speed (a slower drill spends proportionally longer on both
         /// gathering and stripping), and with target volume (more asked for -&gt; more overburden too).</summary>
         public double MineOverburdenFraction;
-        /// <summary>Multiplier applied to a Mine dwell's REAL elapsed duration (gather + overburden)
-        /// to produce that node's next <see cref="SpatialNode.MineCooldownUntilUtc"/> -- e.g. 1.0
-        /// means an hour spent mining earns a one-hour cooldown on that node. Replaces the old flat
-        /// <see cref="MineCooldownSeconds"/> gate so a huge haul and a token top-up no longer incur
-        /// the identical cooldown penalty -- cooldown now scales with how much was actually extracted.
-        ///
-        /// <para>At 1.0 a node rests exactly as long as it was worked, so a deposit is available
-        /// half the wall-clock time a single miner can occupy it. Values above 1.0 make the rest
-        /// longer than the dwell.</para></summary>
+        /// <summary>Superseded -- read by nothing. A deposit no longer rests after a dwell: it takes
+        /// up to <see cref="MineMaxMinersPerDeposit"/> concurrent trips instead, and nothing in Core
+        /// models an ore reserve for a rest to regenerate. Kept only so a stale key in an existing
+        /// tuning.json is silently ignored rather than erroring, matching
+        /// <see cref="MineCooldownSeconds"/>.</summary>
         public double MineCooldownMultiplier = 1.0;
+        /// <summary>How many Mine trips may work one deposit at once, counted across every faction:
+        /// trips dwelling there and trips flying there to dwell. Enforced at dispatch, for a
+        /// player's roster and an NPC extraction order alike; the planner pairs up to this many
+        /// drills with a deposit. 1 is one trip per deposit with no rest between trips. Values below
+        /// 1 read as 1.</summary>
+        public int MineMaxMinersPerDeposit = 10;
         /// <summary>Extraction fee, as a fraction of the extracted ore's base value, that a deposit's
         /// owner charges a faction it stands at <see cref="HostileRelationThreshold"/> toward
         /// (<see cref="ForeignMining.FeeRate"/>). Below that standing the deposit is closed.</summary>

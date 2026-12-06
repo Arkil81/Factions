@@ -40,6 +40,7 @@ public class RostersComponent : MySessionComponentBase
         Instance = this;
         UplinkComponent.RegisterHandler(WireMessageKind.RostersSnapshot, OnSnapshot);
         UplinkComponent.RegisterHandler(WireMessageKind.RosterCommandResult, OnCommandResult);
+        UplinkComponent.RegisterHandler(WireMessageKind.RosterFitResult, OnFitResult);
     }
 
     protected override void UnloadData()
@@ -58,6 +59,79 @@ public class RostersComponent : MySessionComponentBase
             UplinkComponent uplink = UplinkComponent.Instance;
             return uplink != null && uplink.HasFeature(WireFeatures.Rosters);
         }
+    }
+
+    // ---- Design fit (the roster editor's warning line) -----------------------------------------
+
+    /// <summary>How long an answer, or an unanswered request, stands before the editor asks again.</summary>
+    private const double FitSeconds = 60.0;
+    private readonly Dictionary<string, KeyValuePair<DateTime, WireRosterFit?>> _fits =
+        new Dictionary<string, KeyValuePair<DateTime, WireRosterFit?>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _fitAsked = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+    /// <summary>True when the server answers the roster editor's fit questions.</summary>
+    internal static bool FitAvailable
+    {
+        get
+        {
+            UplinkComponent uplink = UplinkComponent.Instance;
+            return uplink != null && uplink.HasFeature(WireFeatures.RosterFit);
+        }
+    }
+
+    private static string FitKey(string homeNodeId, string prefabId) { return homeNodeId + "|" + prefabId; }
+
+    /// <summary>The server's verdict for <paramref name="prefabId"/> in a Mine roster homed at
+    /// <paramref name="homeNodeId"/>. False while none has arrived; then asks for it, at most once a
+    /// <see cref="FitSeconds"/> per pair. True with a null verdict when the station has no deposits in
+    /// reach.</summary>
+    internal bool TryGetFit(string homeNodeId, string prefabId, out WireRosterFit? fit)
+    {
+        fit = null;
+        if (string.IsNullOrEmpty(homeNodeId) || string.IsNullOrEmpty(prefabId) || !FitAvailable) return false;
+        string key = FitKey(homeNodeId, prefabId);
+        DateTime now = DateTime.UtcNow;
+        KeyValuePair<DateTime, WireRosterFit?> known;
+        bool have = _fits.TryGetValue(key, out known);
+        if (have) fit = known.Value;
+        if (have && (now - known.Key).TotalSeconds < FitSeconds) return true;
+        DateTime asked;
+        if (!_fitAsked.TryGetValue(key, out asked) || (now - asked).TotalSeconds >= FitSeconds)
+        {
+            _fitAsked[key] = now;
+            try
+            {
+                MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId,
+                    FactionsWire.WriteRosterFitRequest(homeNodeId, new[] { prefabId }), true);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("roster fit request failed: " + ex);
+            }
+        }
+        return have;
+    }
+
+    private void OnFitResult(byte[] data)
+    {
+        if (!FactionsWire.TryReadRosterFitResult(data, out string home, out WireRosterFit[] fits))
+        {
+            Plugin.Log("ROSTER_FIT_RESULT unreadable");
+            return;
+        }
+        DateTime now = DateTime.UtcNow;
+        var answered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (WireRosterFit f in fits)
+        {
+            _fits[FitKey(home, f.PrefabId)] = new KeyValuePair<DateTime, WireRosterFit?>(now, f);
+            answered.Add(f.PrefabId);
+        }
+        // A station with no deposits in reach answers with no rows: record that for what was asked.
+        if (fits.Length == 0)
+            foreach (KeyValuePair<string, DateTime> asked in new List<KeyValuePair<string, DateTime>>(_fitAsked))
+                if (asked.Key.StartsWith(home + "|", StringComparison.Ordinal) && !_fits.ContainsKey(asked.Key))
+                    _fits[asked.Key] = new KeyValuePair<DateTime, WireRosterFit?>(now, null);
+        if (_fits.Count > 1024) { _fits.Clear(); _fitAsked.Clear(); }
     }
 
     /// <summary>Subscribe or unsubscribe. Idempotent; the screen calls it every frame it is up.</summary>

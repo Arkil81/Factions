@@ -62,10 +62,11 @@ namespace Factions.Core
 
         /// <summary>How many hulls drilling at <paramref name="drillLitersPerSecond"/> (the build
         /// pick's rate, before richness) close a <see cref="ExtractionBound.HullBound"/> order's
-        /// missing rate. Each new hull works the next unpaired free deposit, richest first, and adds
-        /// the planner's per-pair rate: <c>drill × richness ÷ ((1 + overburden)(1 + cooldown)) × 3600</c>.
+        /// missing rate. Each new hull works the next unpaired free deposit slot, richest first, and
+        /// adds the planner's per-pair rate: <c>drill × richness ÷ (1 + overburden) × 3600</c>.
         /// Rounded up by construction — the hull that crosses the missing rate counts — and never more
-        /// than there are unpaired deposits: one trip per deposit, so a hull beyond that has no seam.
+        /// than there are unpaired slots (<see cref="FactionTuning.MineMaxMinersPerDeposit"/> per
+        /// deposit), so a hull beyond that has no seam.
         ///
         /// <para>0 when nothing is missing or no deposit is unpaired. 1 when the rate is unknown
         /// (no pick): one hull is what the dispatch fallback would have asked for.</para></summary>
@@ -78,8 +79,7 @@ namespace Factions.Core
             if (seams == null || seams.Count == 0) return 0;
             if (drillLitersPerSecond <= 0) return 1;
 
-            double rest = (1.0 + Math.Max(0, tuning.MineOverburdenFraction))
-                        * (1.0 + Math.Max(0, tuning.MineCooldownMultiplier));
+            double rest = 1.0 + Math.Max(0, tuning.MineOverburdenFraction);
             double covered = 0;
             int hulls = 0;
             while (hulls < seams.Count && covered < missingLiters)

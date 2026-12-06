@@ -709,6 +709,15 @@ namespace Factions.Wire
         /// <summary>Server -> client. The viewer's faction ledger and personal book, with the faction's
         /// treasury and debt. Full state, never a delta: both are capped server-side.</summary>
         MoneySnapshot = 278,
+
+        // ---- Roster design fit. Only meaningful once WireFeatures.RosterFit is granted. ----
+
+        /// <summary>Client -> server. How a few designs suit a Mine roster homed at one station: the
+        /// roster editor asks for the design the player has selected.</summary>
+        RosterFitRequest = 279,
+
+        /// <summary>Server -> client. The answer to a <see cref="RosterFitRequest"/>.</summary>
+        RosterFitResult = 280,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1239,6 +1248,9 @@ namespace Factions.Wire
         /// <summary>The Events tab's Money view: where the viewer's faction money and their own went
         /// (FAC-609). Read-only.</summary>
         Money = 1L << 34,
+        /// <summary>The roster editor's fit line: whether a design can fly a Mine roster's deposits and
+        /// lift home its hold (FAC-614). Read-only; relayable for the reason Rosters is.</summary>
+        RosterFit = 1L << 35,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:

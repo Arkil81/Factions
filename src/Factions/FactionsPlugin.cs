@@ -795,6 +795,8 @@ namespace Factions
                           | Factions.Wire.WireFeatures.FleetDoctrine
                           // The Rosters window: relayable for the reason the Fleet window is.
                           | Factions.Wire.WireFeatures.Rosters
+                          // The roster editor's fit line: read-only, relayable for the same reason.
+                          | Factions.Wire.WireFeatures.RosterFit
                           // The Tactics window off it: read-only, relayable for the same reason.
                           | Factions.Wire.WireFeatures.Tactics
                           | Factions.Wire.WireFeatures.PlayerShelf
@@ -2098,6 +2100,7 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Build
                           | Factions.Wire.WireFeatures.FleetDoctrine
                           | Factions.Wire.WireFeatures.Rosters
+                          | Factions.Wire.WireFeatures.RosterFit
                           | Factions.Wire.WireFeatures.Tactics
                           | Factions.Wire.WireFeatures.PlayerShelf
                           | Factions.Wire.WireFeatures.BlockPause

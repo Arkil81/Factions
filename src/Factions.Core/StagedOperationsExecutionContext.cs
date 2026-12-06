@@ -87,6 +87,7 @@ namespace Factions.Core
         }
 
         public void SetMineCooldownUntilUtc(string nodeId, DateTime value) { _effects.SetMineCooldownUntilUtc(nodeId, value); }
+        public void RequestMinePreemption(string depositId, string ownerTag) { _effects.RequestMinePreemption(depositId, ownerTag); }
 
         public IEnumerable<KeyValuePair<string, double>> SnapshotDemandHistory(string nodeId) { return _effects.SnapshotDemandHistory(nodeId); }
         public double GetDemandHistoryValue(string nodeId, string itemKey) { return _effects.GetDemandHistoryValue(nodeId, itemKey); }

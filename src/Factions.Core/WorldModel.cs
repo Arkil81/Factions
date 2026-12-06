@@ -3565,6 +3565,16 @@ namespace Factions.Core
         /// Operations and arrivals pass; on by default, so the sim and fixtures run with it.</summary>
         public bool ForeignMiningOn = true;
 
+        /// <summary>Whether a deposit's owner may cut a foreign Mine trip short to take its slot
+        /// (<see cref="MinePreemption"/>). Set by the host from its runtime switch beside
+        /// <see cref="ForeignMiningOn"/>; on by default, so the sim and fixtures run with it.</summary>
+        public bool MinePreemptionOn = true;
+
+        /// <summary>Preemptions asked for by Operations and not yet carried out by the next fleet
+        /// resolution pass (<see cref="MinePreemption"/>): deposit id and the owner's tag. Not
+        /// persisted; a restart drops the requests and the owner's next scan asks again.</summary>
+        public readonly List<KeyValuePair<string, string>> PendingMinePreemptions = new List<KeyValuePair<string, string>>();
+
         /// <summary>The faction roster route pricing reads relations and personalities from
         /// (<see cref="TransitRisk"/>). Set by the host beside <see cref="FleetTrespassOn"/>; null leaves
         /// every route unpriced. Not persisted.</summary>

@@ -14,7 +14,8 @@ namespace Factions.Core.Tests
         {
             Assert.Equal(new[] { FeatureSwitch.PhysicsPerWorld, FeatureSwitch.StationVoxels, FeatureSwitch.StationLoot,
                                  FeatureSwitch.FleetTrespass, FeatureSwitch.LearnedCeiling, FeatureSwitch.NexusLeftoverPilot,
-                                 FeatureSwitch.ForeignMining, FeatureSwitch.PlayerThreat, FeatureSwitch.SiteRaids },
+                                 FeatureSwitch.ForeignMining, FeatureSwitch.PlayerThreat, FeatureSwitch.SiteRaids,
+                                 FeatureSwitch.MinePreemption },
                          FeatureSwitch.Known);
             Assert.False(FeatureSwitch.IsOn(FeatureSwitch.PhysicsPerWorld));
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.StationVoxels));
@@ -25,6 +26,7 @@ namespace Factions.Core.Tests
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.ForeignMining));
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.PlayerThreat));
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.SiteRaids));
+            Assert.True(FeatureSwitch.IsOn(FeatureSwitch.MinePreemption));
             Assert.False(FeatureSwitch.Set("rock-shell", true));
             Assert.False(FeatureSwitch.Set("zone-fire", true));
         }

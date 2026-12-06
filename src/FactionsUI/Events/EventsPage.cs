@@ -955,6 +955,8 @@ internal sealed class EventsPage
             case EventsWorld.EventKind.GiftResolved:
             case EventsWorld.EventKind.ConvoyEscaped:
             case EventsWorld.EventKind.MineResolved:
+            case EventsWorld.EventKind.MineRefused:
+            case EventsWorld.EventKind.MinePreempted:
                 return CategoryTrade;
             case EventsWorld.EventKind.ShipBuilt:
             case EventsWorld.EventKind.BuildQueued:
@@ -1048,6 +1050,16 @@ internal sealed class EventsPage
                 return "A shipyard finished a ship " + place + ".";
             case EventsWorld.EventKind.MineResolved:
                 return "A mining run delivered its load " + place + ".";
+            case EventsWorld.EventKind.MineRefused:
+            {
+                string why = EventsWorld.MineRefusalReason(e);
+                return "A mining run was turned away " + place + " and brought nothing home"
+                       + (why == null ? "." : ": " + why + ".");
+            }
+            case EventsWorld.EventKind.MinePreempted:
+                return e.ViewerIsActor
+                    ? other + " needed its deposit " + place + ", so our mining run left early with what it had loaded."
+                    : "We took back a mining slot " + place + " from " + other + "; their run left early with what it had loaded.";
             case EventsWorld.EventKind.FleetDispatched:
                 return e.ViewerIsActor
                     ? "We sent an attack towards " + other + " " + place + "."

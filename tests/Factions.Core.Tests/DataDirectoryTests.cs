@@ -335,7 +335,7 @@ namespace Factions.Core.Tests
             string dir = null;
             try
             {
-                Assert.Equal(@"C:\Torch\awl-shared\Factions", PeekIn("{ \"TuneVersion\": 60 }",
+                Assert.Equal(@"C:\Torch\awl-shared\Factions", PeekIn("{ \"TuneVersion\": 62 }",
                     "{ \"DataDirectory\": \"C:\\\\Torch\\\\awl-shared\\\\Factions\" }", out dir));
             }
             finally { Remove(dir); }
@@ -366,7 +366,7 @@ namespace Factions.Core.Tests
             string dir = null;
             try
             {
-                string peeked = PeekIn("{ \"TuneVersion\": 60 }", "{ \"TuneVersion\": 60 }", out dir);
+                string peeked = PeekIn("{ \"TuneVersion\": 62 }", "{ \"TuneVersion\": 62 }", out dir);
                 Assert.Equal("", peeked);
                 Assert.Equal(InstanceDir, DataDirectory.Resolve(peeked, InstanceDir));
             }

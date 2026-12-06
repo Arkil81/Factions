@@ -63,16 +63,20 @@ namespace Factions.Core
         DateTime GetLastMinedUtc(string nodeId);
         void SetLastMinedUtc(string nodeId, DateTime value);
 
-        /// <summary>Absolute deadline before which a node cannot be mined again. Written by the
-        /// unstaged <c>FleetResolution</c> pass at Mine dwell resolution, and within an Operations
-        /// cycle by the bootstrap Mine mint (<c>MINE_BOOTSTRAP</c>), which has no dwell to scale a
-        /// cooldown from and stamps <see cref="FactionTuning.MineBootstrapCooldownSeconds"/>.</summary>
+        /// <summary>Absolute deadline before which a node cannot be mined again. Written only by the
+        /// bootstrap Mine mint (<c>MINE_BOOTSTRAP</c>), which stamps
+        /// <see cref="FactionTuning.MineBootstrapCooldownSeconds"/>.</summary>
         DateTime GetMineCooldownUntilUtc(string nodeId);
 
         /// <summary>Stamps the deadline above. Staged for the duration of an Operations cycle
         /// exactly as <see cref="SetLastMinedUtc"/> is, so a bootstrap mint's cooldown publishes
         /// together with the inventory that justifies it, or neither does.</summary>
         void SetMineCooldownUntilUtc(string nodeId, DateTime value);
+
+        /// <summary>Asks for one foreign trip dwelling at <paramref name="depositId"/> to be cut short
+        /// because its owner <paramref name="ownerTag"/> just sent a trip there over the cap
+        /// (<see cref="MinePreemption"/>). Staged like a fleet: a discarded cycle asks for nothing.</summary>
+        void RequestMinePreemption(string depositId, string ownerTag);
 
         /// <summary>Faction influence/control fraction (0..1) at an arbitrary position — the
         /// Operations-context counterpart of <see cref="IProductionExecutionContext.InfluenceControl"/>,

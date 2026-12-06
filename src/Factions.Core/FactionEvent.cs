@@ -90,6 +90,18 @@ namespace Factions.Core
         /// itself happens on the game thread, so this reports an obligation rather than a finished
         /// grid. <see cref="FactionEvent.NodeId"/> is the node being rebuilt.</summary>
         StationRefitReady = 22,
+
+        /// <summary>A Mine trip reached a foreign deposit and extracted nothing.
+        /// <see cref="FactionEvent.NodeId"/> is the deposit and <see cref="FactionEvent.Amount"/> the
+        /// reason, one of the <c>MineRefused*</c> codes on <see cref="FactionEvent"/>. Filed to the
+        /// miner only: a deposit owner whose ground turns away a broke miner is not told.</summary>
+        MineRefused = 23,
+
+        /// <summary>A deposit's owner took the slot of a foreign Mine trip dwelling there, and the trip
+        /// left early with what it had loaded (<see cref="MinePreemption"/>). Actor is the miner,
+        /// <see cref="FactionEvent.OtherTag"/> the owner, <see cref="FactionEvent.NodeId"/> the
+        /// deposit. Filed to both.</summary>
+        MinePreempted = 24,
     }
 
     /// <summary>
@@ -106,6 +118,18 @@ namespace Factions.Core
         /// attack took to nothing: the node's contest window was still open when it was lost.
         /// 0 means the hold decayed with nobody attacking. The client mirrors this value.</summary>
         public const long NodeLostToAttack = 1;
+
+        /// <summary><see cref="Amount"/> of a <see cref="FactionEventKind.MineRefused"/>. The client
+        /// mirrors these values; append only. This first value, the deposit resting after another
+        /// trip, is no longer emitted: a deposit does not rest.</summary>
+        public const long MineRefusedDepleted = 1;
+        /// <summary>The miner could not pay the owner's fee on even one unit above its insolvency
+        /// floor.</summary>
+        public const long MineRefusedUnaffordable = 2;
+        /// <summary>The owner bars the miner: hostile or embargoed, either way round.</summary>
+        public const long MineRefusedClosed = 3;
+        /// <summary>Foreign mining is switched off on this server.</summary>
+        public const long MineRefusedSwitchedOff = 4;
 
         public DateTime Utc;
         public FactionEventKind Kind;

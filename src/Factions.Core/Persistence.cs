@@ -1716,6 +1716,9 @@ namespace Factions.Core
             // server, and it is coarser than a planet node's first sample, so the paced survey would
             // never run there however the C# default reads.
             target.SurveyTargetShare = defaults.SurveyTargetShare;
+            // TuneVersion 61: the per-deposit Mine cap went from 3 to 10 after its first deploy had
+            // persisted 3 (a deposit is a sampled region some 30 km across, not a shaft).
+            target.MineMaxMinersPerDeposit = defaults.MineMaxMinersPerDeposit;
             // The pacing knobs for the same reason, and because SurveyProbesPerTick -- the rate
             // these replace -- is persisted by every live server and would otherwise keep
             // describing a duration the estate long ago outgrew.
@@ -1806,11 +1809,6 @@ namespace Factions.Core
             // coefficient. FAC-228 retired it: the rate now comes from MineDrillLitersPerScorePoint
             // and MineDutyCycle, both new keys no build has ever persisted, so they reach an existing
             // server from the shipped defaults without a gate.
-            // Node rest time, through the gate because every live host persisted 10.0: a dwell earned
-            // ten times its own length in lockout, which is what kept deposits idle between trips.
-            // MineRateMultiplier, the other half of this balance change, is a new key no build has
-            // ever written, so its inline initialiser reaches an existing server unaided.
-            target.MineCooldownMultiplier = defaults.MineCooldownMultiplier;
             // The world density ceiling every feature's 0..1 Density scales against. It has to
             // come through the gate for the same reason as the scheduler knobs above: the host
             // rewrites tuning.json every load, so a value persisted by an earlier build outlives
@@ -1883,6 +1881,9 @@ namespace Factions.Core
             if (defaults.PersonalityRosters != null && target.PersonalityRosters != null
                 && defaults.PersonalityRosters.TryGetValue("factorum", out factorum))
                 target.PersonalityRosters["factorum"] = factorum;
+            // Every live server persisted 200, which held a busy faction's ledger for a few hours
+            // under a Money view that totals 24.
+            target.MoneyLedgerCap = defaults.MoneyLedgerCap;
         }
 
         /// <summary>Strips the Ingot free-mint channel from a persisted tuning: the yield-table rows

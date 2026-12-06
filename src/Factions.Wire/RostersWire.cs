@@ -12,6 +12,12 @@ namespace Factions.Wire
         public string PrefabId;
         public int Count;
         public int Have;
+        /// <summary>Mine rosters: comma-joined fit warnings for this design against the roster's
+        /// catchment (<c>cannot_reach</c>, <c>partial_reach</c>, <c>partial_load</c>); empty when it
+        /// fits or the roster is not a Mine roster. Appended at the roster record's end.</summary>
+        public string Fit;
+        /// <summary>The same warnings as the player reads them.</summary>
+        public string FitText;
     }
 
     /// <summary>One squadron roster.</summary>
@@ -82,6 +88,21 @@ namespace Factions.Wire
         public WireRosterStation[] Stations;
         /// <summary>Label and origin of each entry in <see cref="Designs"/>. Appended at the message end.</summary>
         public WireRosterDesign[] DesignInfo;
+    }
+
+    /// <summary>How one design suits a Mine roster's catchment (FAC-614).</summary>
+    public struct WireRosterFit
+    {
+        public string PrefabId;
+        /// <summary>Catchment deposits, and how many the design can fly to and back from.</summary>
+        public int Deposits;
+        public int Reachable;
+        /// <summary>Median share of its hold the design lifts home, in percent (0-100).</summary>
+        public int MedianLoadPercent;
+        /// <summary>Comma-joined warning codes; empty when the design fits.</summary>
+        public string Fit;
+        /// <summary>The warnings as the player reads them; empty when the design fits.</summary>
+        public string FitText;
     }
 
     public struct WireRosterCommandResult
@@ -171,6 +192,13 @@ namespace Factions.Wire
                         w.Write(RosterCap(x.Slots[j].PrefabId));
                         w.Write(x.Slots[j].Count);
                         w.Write(x.Slots[j].Have);
+                    }
+                    // Appended: one fit pair per slot, after the slots, so an older reader stops before it.
+                    w.Write(slots);
+                    for (int j = 0; j < slots; j++)
+                    {
+                        w.Write(RosterCap(x.Slots[j].Fit));
+                        w.Write(RosterCap(x.Slots[j].FitText));
                     }
                     WireFrame.End(w, row);
                 }
@@ -275,6 +303,14 @@ namespace Factions.Wire
                         e.Slots = new WireRosterSlot[slots];
                         for (int j = 0; j < slots; j++)
                             e.Slots[j] = new WireRosterSlot { PrefabId = r.ReadString(), Count = r.ReadInt32(), Have = r.ReadInt32() };
+                        // Zero from a server that predates the fit fields: the record ends there.
+                        int fits = r.ReadInt32();
+                        if (fits == slots)
+                            for (int j = 0; j < slots; j++)
+                            {
+                                e.Slots[j].Fit = r.ReadString();
+                                e.Slots[j].FitText = r.ReadString();
+                            }
                         r.Leave();
                         x.Rosters[i] = e;
                     }
@@ -390,6 +426,105 @@ namespace Factions.Wire
                     res.Ok = r.ReadBoolean();
                     res.Text = r.ReadString();
                     res.RosterId = r.ReadString();
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Bound on designs in one fit request or result.</summary>
+        public const int MaxRosterFitDesigns = 16;
+
+        public static byte[] WriteRosterFitRequest(string homeNodeId, IList<string> prefabIds)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.RosterFitRequest);
+                w.Write(RosterCap(homeNodeId));
+                int n = prefabIds == null ? 0 : Math.Min(prefabIds.Count, MaxRosterFitDesigns);
+                w.Write(n);
+                for (int i = 0; i < n; i++) w.Write(RosterCap(prefabIds[i]));
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadRosterFitRequest(byte[] data, out string homeNodeId, out string[] prefabIds)
+        {
+            homeNodeId = null;
+            prefabIds = null;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.RosterFitRequest) return false;
+                    string home = r.ReadString();
+                    int n = r.ReadInt32();
+                    if (n < 0 || n > MaxRosterFitDesigns) return false;
+                    var ids = new string[n];
+                    for (int i = 0; i < n; i++) ids[i] = r.ReadString();
+                    homeNodeId = home;
+                    prefabIds = ids;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static byte[] WriteRosterFitResult(string homeNodeId, IList<WireRosterFit> fits)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.RosterFitResult);
+                w.Write(RosterCap(homeNodeId));
+                int n = fits == null ? 0 : Math.Min(fits.Count, MaxRosterFitDesigns);
+                w.Write(n);
+                for (int i = 0; i < n; i++)
+                {
+                    int row = WireFrame.Begin(w);
+                    WireRosterFit f = fits[i];
+                    w.Write(RosterCap(f.PrefabId));
+                    w.Write(f.Deposits);
+                    w.Write(f.Reachable);
+                    w.Write(f.MedianLoadPercent);
+                    w.Write(RosterCap(f.Fit));
+                    w.Write(RosterCap(f.FitText));
+                    WireFrame.End(w, row);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadRosterFitResult(byte[] data, out string homeNodeId, out WireRosterFit[] fits)
+        {
+            homeNodeId = null;
+            fits = null;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.RosterFitResult) return false;
+                    string home = r.ReadString();
+                    int n = r.ReadInt32();
+                    if (n < 0 || n > MaxRosterFitDesigns) return false;
+                    var list = new WireRosterFit[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        r.Enter();
+                        list[i] = new WireRosterFit
+                        {
+                            PrefabId = r.ReadString(), Deposits = r.ReadInt32(), Reachable = r.ReadInt32(),
+                            MedianLoadPercent = r.ReadInt32(), Fit = r.ReadString(), FitText = r.ReadString(),
+                        };
+                        r.Leave();
+                    }
+                    homeNodeId = home;
+                    fits = list;
                     return true;
                 }
             }

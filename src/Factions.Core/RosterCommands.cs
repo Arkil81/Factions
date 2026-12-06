@@ -50,8 +50,24 @@ namespace Factions.Core
 
         /// <summary>Runs the verb at <paramref name="tokens"/>[<paramref name="start"/>] for
         /// <paramref name="owner"/>.</summary>
+        /// <summary>Runs one roster verb. <paramref name="roster"/>, every faction's state, lets an
+        /// added or edited Mine roster be checked against foreign deposits too
+        /// (<see cref="RosterMineFit"/>); without it only the owner's own ground is.</summary>
         public static Result Run(FactionState owner, WorldModel world, FactionTuning tuning,
-                                 IList<string> tokens, int start)
+                                 IList<string> tokens, int start, IList<FactionState> roster = null)
+        {
+            Result result = RunVerb(owner, world, tuning, tokens, start);
+            if (result.Ok && result.Changed && result.RosterId != null)
+            {
+                string warnings = RosterMineFit.Describe(
+                    RosterMineFit.Evaluate(owner, FindRoster(owner, result.RosterId), roster, world, tuning));
+                if (warnings.Length > 0) result.Text = result.Text + "\n" + warnings;
+            }
+            return result;
+        }
+
+        private static Result RunVerb(FactionState owner, WorldModel world, FactionTuning tuning,
+                                      IList<string> tokens, int start)
         {
             if (owner == null || world == null) return Result.Fail("Factions runtime not ready.");
             if (!owner.IsPlayerFaction) return Result.Fail("Squadron rosters are for player factions.");

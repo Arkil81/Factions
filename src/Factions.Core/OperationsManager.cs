@@ -73,7 +73,13 @@ namespace Factions.Core
         Ok, SourceNotFound, SourceNotOwned, SourceNotMineable, DestNotFound, DestNotOwned, OnCooldown, InvalidOreWeights,
         /// <summary>The source belongs to a faction that does not let this one mine it
         /// (<see cref="ForeignMining.IsOpenTo"/>): hostile or embargoed, either way round.</summary>
-        SourceClosed
+        SourceClosed,
+        /// <summary>The deposit already holds <see cref="FactionTuning.MineMaxMinersPerDeposit"/>
+        /// trips, counted across every faction.</summary>
+        DepositFull,
+        /// <summary>The source is another faction's and this one has no treasury above its
+        /// insolvency floor to pay the extraction fee with.</summary>
+        SourceUnaffordable
     }
 
     /// <summary>Real outcome of a <see cref="OperationsManager.DispatchMine"/> attempt, once
@@ -284,11 +290,48 @@ namespace Factions.Core
             public readonly Dictionary<(string NodeId, string ItemKey), long> InFlightMineUnits
                 = new Dictionary<(string, string), long>();
 
-            /// <summary>Deposits a Mine trip is dwelling at or flying to dwell at -- from prior
-            /// cycles (seeded by <see cref="IndexInFlightMine"/>) and from this pass's own
-            /// dispatches. A deposit's cooldown is written only when its dwell RESOLVES, so without
-            /// this set a deposit mid-dwell reads as free and a second trip stacks on it.</summary>
-            public readonly HashSet<string> WorkedMineSources = new HashSet<string>(StringComparer.Ordinal);
+            /// <summary>Mine trips dwelling at or flying to dwell at each deposit, counted across every
+            /// faction: seeded by <see cref="IndexInFlightMine"/> from every roster faction's pending
+            /// fleets and extended by this pass's own dispatches. What
+            /// <see cref="FactionTuning.MineMaxMinersPerDeposit"/> is checked against.</summary>
+            public readonly Dictionary<string, int> MineTripsAtDeposit = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            /// <summary>The share of <see cref="MineTripsAtDeposit"/> that is this faction's own.</summary>
+            public readonly Dictionary<string, int> OwnMineTripsAtDeposit = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            /// <summary>Preemptions this pass has requested per deposit, so an owner asks for no more
+            /// cuts than there are foreign trips to cut.</summary>
+            public readonly Dictionary<string, int> PreemptionsRequested = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            public int MineTripsAt(string depositId) { return CountIn(MineTripsAtDeposit, depositId); }
+
+            /// <summary>Trips at <paramref name="depositId"/> that another faction sent, less the cuts
+            /// this pass already asked for.</summary>
+            public int UnclaimedForeignTripsAt(string depositId)
+            {
+                return CountIn(MineTripsAtDeposit, depositId) - CountIn(OwnMineTripsAtDeposit, depositId)
+                       - CountIn(PreemptionsRequested, depositId);
+            }
+
+            public void AddMineTrip(string depositId, bool own)
+            {
+                if (depositId == null) return;
+                Increment(MineTripsAtDeposit, depositId);
+                if (own) Increment(OwnMineTripsAtDeposit, depositId);
+            }
+
+            private static int CountIn(Dictionary<string, int> counts, string key)
+            {
+                int n;
+                return key != null && counts.TryGetValue(key, out n) ? n : 0;
+            }
+
+            internal static void Increment(Dictionary<string, int> counts, string key)
+            {
+                int n;
+                counts.TryGetValue(key, out n);
+                counts[key] = n + 1;
+            }
 
             public long InFlightMineFor(string nodeId, string itemKey)
             {
@@ -1002,7 +1045,8 @@ namespace Factions.Core
         /// <summary>Seeds <paramref name="context"/>'s Mine in-flight index from
         /// <paramref name="st"/>'s unresolved Mine fleets: what each will deliver where
         /// (<see cref="FactionTickContext.InFlightMineUnits"/>) and which deposit each is working or
-        /// flying to work (<see cref="FactionTickContext.WorkedMineSources"/>). Called once per
+        /// flying to work (<see cref="FactionTickContext.MineTripsAtDeposit"/>, which also counts every
+        /// other roster faction's trips, since the per-deposit cap is world-wide). Called once per
         /// faction pass, before any dispatch, by both <see cref="TickOneFaction"/> and the staged
         /// cycle, for the same reason as <see cref="IndexInFlightHaulPairs(FactionState, HashSet{ValueTuple{string, string}})"/>.
         ///
@@ -1013,6 +1057,18 @@ namespace Factions.Core
         /// on a later cycle; it is not anticipated here.</para></summary>
         private void IndexInFlightMine(FactionState st, FactionTickContext context)
         {
+            if (_roster != null)
+                foreach (FactionState other in _roster)
+                {
+                    if (other == null || ReferenceEquals(other, st)
+                        || string.Equals(other.Tag, st.Tag, StringComparison.OrdinalIgnoreCase)) continue;
+                    foreach (PendingFleetAction f in other.PendingFleets)
+                    {
+                        if (f.Resolved || f.Intercepted || f.Kind != ActionKind.Mine) continue;
+                        context.AddMineTrip(MineDepositOf(f), false);
+                    }
+                }
+
             foreach (PendingFleetAction f in st.PendingFleets)
             {
                 if (f.Resolved || f.Intercepted || f.Kind != ActionKind.Mine) continue;
@@ -1039,7 +1095,7 @@ namespace Factions.Core
                             dwellSeconds = stop.DurationSeconds;
                             break;
                         }
-                if (worked != null) context.WorkedMineSources.Add(worked);
+                if (worked != null) context.AddMineTrip(worked, true);
 
                 string dest = DeliveryNodeOf(f);
                 if (dest == null) continue;
@@ -1053,6 +1109,17 @@ namespace Factions.Core
                     context.AddMineRate(dest, weights, targetLiters, dwellSeconds);
                 }
             }
+        }
+
+        /// <summary>The deposit a Mine fleet is dwelling at, or the next one it will dwell at; null
+        /// once its dwells are done.</summary>
+        internal static string MineDepositOf(PendingFleetAction f)
+        {
+            if (f.CurrentStopKind == FleetStopKind.Mine) return f.TargetNodeId;
+            if (f.RemainingStops != null)
+                foreach (FleetStop stop in f.RemainingStops)
+                    if (stop.Kind == FleetStopKind.Mine) return stop.NodeId;
+            return null;
         }
 
         /// <summary>A dwell's target volume in units per item -- <paramref name="targetLiters"/> split
@@ -1078,7 +1145,7 @@ namespace Factions.Core
             Dictionary<string, double> weights, double targetLiters, double dwellSeconds)
         {
             if (context == null) return;
-            context.WorkedMineSources.Add(sourceNodeId);
+            context.AddMineTrip(sourceNodeId, true);
             foreach (KeyValuePair<string, long> kv in MineUnitsByItem(weights, targetLiters))
                 context.RecordDispatchedThisCycle(destNodeId, kv.Key, kv.Value);
             context.AddMineRate(destNodeId, weights, targetLiters, dwellSeconds);
@@ -3991,7 +4058,8 @@ namespace Factions.Core
         private MineDispatchOutcome DispatchMine(FactionState st, SpatialNode sourceNode, SpatialNode destNode,
             Dictionary<string, double> targetWeights, double requestedTotalLiters, List<SpatialNode> ownedNodes,
             IOperationsExecutionContext ctx, WorldModel world, FactionTuning tuning, FactionTickContext context,
-            bool allowBootstrap, string orderTag = null, List<SpatialNode> hullNodes = null)
+            bool allowBootstrap, string orderTag = null, List<SpatialNode> hullNodes = null,
+            Dictionary<string, double> gapBudget = null)
         {
             if (targetWeights == null || targetWeights.Count == 0) return MineDispatchOutcome.NoShipAvailable;
             string factionTag = st.Tag;
@@ -4042,7 +4110,7 @@ namespace Factions.Core
                 if (consumed <= 0)
                     consumed = ctx.ConsumeShip(sourceNode.Id, ActionKind.Mine, cat, 1, out prefabId, route);
                 if (consumed > 0)
-                    return DispatchMineDirect(factionTag, sourceNode, destNode, targetWeights, requestedTotalLiters, prefabId, ownedNodes, ctx, world, tuning, context, orderTag);
+                    return DispatchMineDirect(factionTag, sourceNode, destNode, targetWeights, requestedTotalLiters, prefabId, ownedNodes, ctx, world, tuning, context, orderTag, gapBudget);
             }
 
             if (alt.NodeId == null)
@@ -4074,7 +4142,7 @@ namespace Factions.Core
             SpatialNode altNode;
             if (!world.Graph.Nodes.TryGetValue(alt.NodeId, out altNode)) return MineDispatchOutcome.NoShipAvailable;
 
-            return DispatchMineViaPickup(st, sourceNode, destNode, altNode, alt.Hull.PrefabId, targetWeights, requestedTotalLiters, ownedNodes, route, ctx, world, tuning, context, orderTag);
+            return DispatchMineViaPickup(st, sourceNode, destNode, altNode, alt.Hull.PrefabId, targetWeights, requestedTotalLiters, ownedNodes, route, ctx, world, tuning, context, orderTag, gapBudget);
         }
 
         /// <summary>Computes the dwell duration (gather + overburden) for a target volume at
@@ -4104,16 +4172,27 @@ namespace Factions.Core
         private MineDispatchOutcome DispatchMineDirect(string factionTag, SpatialNode sourceNode, SpatialNode destNode,
             Dictionary<string, double> targetWeights, double requestedTotalLiters, string prefabId,
             List<SpatialNode> ownedNodes, IOperationsExecutionContext ctx, WorldModel world,
-            FactionTuning tuning, FactionTickContext context, string orderTag = null)
+            FactionTuning tuning, FactionTickContext context, string orderTag = null,
+            Dictionary<string, double> gapBudget = null)
         {
             prefabId = prefabId ?? "";
             long cargoCapacityLiters = world.PrefabCatalogue != null && prefabId.Length > 0
                 ? world.PrefabCatalogue.CargoLiters(prefabId) : 0;
-            double totalTargetLiters = ClampTargetLiters(requestedTotalLiters, cargoCapacityLiters);
+            double totalTargetLiters = MineTargetLitersFor(requestedTotalLiters, cargoCapacityLiters, prefabId,
+                sourceNode, destNode, targetWeights, world, tuning);
+            ComposeWithinGapBudget(ref targetWeights, ref totalTargetLiters, gapBudget, requestedTotalLiters,
+                cargoCapacityLiters, prefabId, sourceNode, destNode, world, tuning);
 
             double effectiveLitersPerSecond;
             double dwellSeconds = ComputeMineDwellSeconds(sourceNode, totalTargetLiters, targetWeights,
                 prefabId, world, tuning, out effectiveLitersPerSecond);
+            if (totalTargetLiters < 1)
+            {
+                ctx.ReturnShip(sourceNode.Id, prefabId, 1);
+                StageMineFallback(context, factionTag, sourceNode, destNode, ownedNodes, world, tuning);
+                LogMineBlockedOnChange(ctx, factionTag, sourceNode.Id, destNode.Id, "lift_zero prefab=" + prefabId);
+                return MineDispatchOutcome.NoShipAvailable;
+            }
             if (effectiveLitersPerSecond <= 0)
             {
                 ctx.ReturnShip(sourceNode.Id, prefabId, 1);
@@ -4149,9 +4228,11 @@ namespace Factions.Core
             };
             ctx.AppendPendingFleet(mine);
             RecordMineDispatch(context, sourceNode.Id, destNode.Id, targetWeights, totalTargetLiters, dwellSeconds);
+            SpendGapBudget(gapBudget, targetWeights, totalTargetLiters);
 
             ctx.AddLog(mine.LogId + " " + factionTag + " MINE_DISPATCHED " + sourceNode.Id + " -> " + destNode.Id
                     + " target=" + totalTargetLiters.ToString("0") + "L"
+                    + FormatHoldSuffix(totalTargetLiters, cargoCapacityLiters)
                     + " dwell=" + dwellSeconds.ToString("0") + "s"
                     + (prefabId.Length > 0 ? " prefab=" + prefabId : "")
                     + " drillRate=" + FormatDrillRate(world.PrefabCatalogue, prefabId, tuning)
@@ -4167,7 +4248,8 @@ namespace Factions.Core
             SpatialNode altNode, string chosenPrefabId, Dictionary<string, double> targetWeights, double requestedTotalLiters,
             List<SpatialNode> ownedNodes, ShipPool.RouteEnvironment deliveryRoute,
             IOperationsExecutionContext ctx, WorldModel world, FactionTuning tuning, FactionTickContext context,
-            string orderTag = null)
+            string orderTag = null,
+            Dictionary<string, double> gapBudget = null)
         {
             string factionTag = st.Tag;
             ShipPool.RouteEnvironment pickupRoute = GetRoute(context, altNode, sourceNode, world, tuning);
@@ -4201,11 +4283,21 @@ namespace Factions.Core
 
             long cargoCapacityLiters = world.PrefabCatalogue != null && prefabId.Length > 0
                 ? world.PrefabCatalogue.CargoLiters(prefabId) : 0;
-            double totalTargetLiters = ClampTargetLiters(requestedTotalLiters, cargoCapacityLiters);
+            double totalTargetLiters = MineTargetLitersFor(requestedTotalLiters, cargoCapacityLiters, prefabId,
+                sourceNode, destNode, targetWeights, world, tuning);
+            ComposeWithinGapBudget(ref targetWeights, ref totalTargetLiters, gapBudget, requestedTotalLiters,
+                cargoCapacityLiters, prefabId, sourceNode, destNode, world, tuning);
 
             double effectiveLitersPerSecond;
             double dwellSeconds = ComputeMineDwellSeconds(sourceNode, totalTargetLiters, targetWeights,
                 prefabId, world, tuning, out effectiveLitersPerSecond);
+            if (totalTargetLiters < 1)
+            {
+                ctx.ReturnShip(altNode.Id, prefabId, 1);
+                StageMineFallback(context, factionTag, sourceNode, destNode, ownedNodes, world, tuning);
+                LogMineBlockedOnChange(ctx, factionTag, sourceNode.Id, destNode.Id, "lift_zero prefab=" + prefabId);
+                return MineDispatchOutcome.NoShipAvailable;
+            }
             if (effectiveLitersPerSecond <= 0)
             {
                 ctx.ReturnShip(altNode.Id, prefabId, 1);
@@ -4247,10 +4339,12 @@ namespace Factions.Core
             mine = PlanTransitAndLeg(mine, ctx, world, tuning, sourceNode.Id, destNode.Id, false);
             ctx.AppendPendingFleet(mine);
             RecordMineDispatch(context, sourceNode.Id, destNode.Id, targetWeights, totalTargetLiters, dwellSeconds);
+            SpendGapBudget(gapBudget, targetWeights, totalTargetLiters);
 
             ctx.AddLog(mine.LogId + " " + factionTag + " MINE_DISPATCHED " + sourceNode.Id + " -> " + destNode.Id
                     + " via_pickup=" + altNode.Id
                     + " target=" + totalTargetLiters.ToString("0") + "L"
+                    + FormatHoldSuffix(totalTargetLiters, cargoCapacityLiters)
                     + " dwell=" + dwellSeconds.ToString("0") + "s"
                     + " eta_pickup=" + arrivalAtSource.ToString("HH:mm:ss")
                     + (prefabId.Length > 0 ? " prefab=" + prefabId : "")
@@ -4270,6 +4364,100 @@ namespace Factions.Core
                 return cargoCapacityLiters > 0 ? cargoCapacityLiters : 1;
             return cargoCapacityLiters > 0 && requestedTotalLiters > cargoCapacityLiters
                 ? cargoCapacityLiters : requestedTotalLiters;
+        }
+
+        /// <summary>The most litres of <paramref name="weights"/>'s mix <paramref name="prefabId"/> can
+        /// lift on the loaded leg from <paramref name="sourceNode"/> to <paramref name="destNode"/>
+        /// (<see cref="PendingFleetResolver.LoadedLiftKg"/>), the same ceiling the Mine stop's
+        /// <c>LoadCargo</c> trims to. +Infinity when the hull is unscanned or either catalogue is
+        /// missing, so the hold alone sizes the trip.</summary>
+        private double LiftLimitedLiters(string prefabId, SpatialNode sourceNode, SpatialNode destNode,
+            Dictionary<string, double> weights, WorldModel world, FactionTuning tuning)
+        {
+            return LiftLimitedLiters(prefabId, sourceNode, destNode, weights, world, tuning, _masses, _volumes);
+        }
+
+        /// <summary><see cref="LiftLimitedLiters(string, SpatialNode, SpatialNode, Dictionary{string, double}, WorldModel, FactionTuning)"/>
+        /// with the catalogues named, for a caller outside a pass (<see cref="RosterMineFit"/>).</summary>
+        public static double LiftLimitedLiters(string prefabId, SpatialNode sourceNode, SpatialNode destNode,
+            Dictionary<string, double> weights, WorldModel world, FactionTuning tuning,
+            IItemMassCatalogue masses, IItemVolumeCatalogue volumes)
+        {
+            if (masses == null || volumes == null || string.IsNullOrEmpty(prefabId) || weights == null
+                || sourceNode == null || destNode == null)
+                return double.PositiveInfinity;
+            double liftKg = PendingFleetResolver.LoadedLiftKg(world, tuning, prefabId,
+                sourceNode.Position, destNode.Position);
+            if (double.IsPositiveInfinity(liftKg)) return liftKg;
+            // Kilograms the Mine stop mints per target litre: it mints target x weight / (L per unit) of each ore.
+            double kgPerTargetLiter = 0;
+            foreach (var kv in weights)
+            {
+                if (kv.Value <= 0) continue;
+                double litersPerUnit = volumes.VolumeLitersPerUnit(kv.Key);
+                if (litersPerUnit <= 0) continue;
+                double kgPerUnit = masses.MassKgPerUnit(kv.Key);
+                if (kgPerUnit <= 0) continue;
+                kgPerTargetLiter += kv.Value * kgPerUnit / litersPerUnit;
+            }
+            if (kgPerTargetLiter <= 0) return double.PositiveInfinity;
+            return liftKg > 0 ? liftKg / kgPerTargetLiter : 0;
+        }
+
+        /// <summary>The trip's target: the hold (<see cref="ClampTargetLiters"/>), cut to what the hull
+        /// can lift home (<see cref="LiftLimitedLiters"/>), so the dwell is sized for ore that goes
+        /// aboard.</summary>
+        private double MineTargetLitersFor(double requestedTotalLiters, long cargoCapacityLiters, string prefabId,
+            SpatialNode sourceNode, SpatialNode destNode, Dictionary<string, double> weights,
+            WorldModel world, FactionTuning tuning)
+        {
+            double target = ClampTargetLiters(requestedTotalLiters, cargoCapacityLiters);
+            double lift = LiftLimitedLiters(prefabId, sourceNode, destNode, weights, world, tuning);
+            return lift < target ? Math.Floor(lift) : target;
+        }
+
+        /// <summary>For a roster trip (<paramref name="gapBudget"/> non-null): carries each wanted ore
+        /// only up to what is still uncovered and fills the rest of the load with the deposit's
+        /// natural mix (<see cref="MineTargeting.ComposeWithinBudget"/>), then re-sizes the target for
+        /// the blended mix, which may be lighter or heavier than the wanted one. A null budget leaves
+        /// both untouched.</summary>
+        private void ComposeWithinGapBudget(ref Dictionary<string, double> targetWeights, ref double totalTargetLiters,
+            Dictionary<string, double> gapBudget, double requestedTotalLiters, long cargoCapacityLiters, string prefabId,
+            SpatialNode sourceNode, SpatialNode destNode, WorldModel world, FactionTuning tuning)
+        {
+            if (gapBudget == null || totalTargetLiters < 1) return;
+            Dictionary<string, double> composed = MineTargeting.ComposeWithinBudget(sourceNode, tuning, targetWeights,
+                gapBudget, totalTargetLiters, VolumeLitersPerUnitOf, world.Registry);
+            if (composed == null || composed.Count == 0) return;
+            targetWeights = composed;
+            totalTargetLiters = MineTargetLitersFor(requestedTotalLiters, cargoCapacityLiters, prefabId,
+                sourceNode, destNode, targetWeights, world, tuning);
+        }
+
+        private double VolumeLitersPerUnitOf(string itemKey)
+        {
+            return _volumes != null ? _volumes.VolumeLitersPerUnit(itemKey) : 0;
+        }
+
+        /// <summary>Takes what a dispatched trip will carry of each budgeted ore off
+        /// <paramref name="gapBudget"/>, so the next trip in the same scan sees only the gap still
+        /// uncovered.</summary>
+        private void SpendGapBudget(Dictionary<string, double> gapBudget, Dictionary<string, double> weights,
+            double targetLiters)
+        {
+            if (gapBudget == null || weights == null || targetLiters <= 0) return;
+            foreach (KeyValuePair<string, long> kv in MineUnitsByItem(weights, targetLiters))
+            {
+                double left;
+                if (gapBudget.TryGetValue(kv.Key, out left)) gapBudget[kv.Key] = left - kv.Value;
+            }
+        }
+
+        /// <summary>The <c>MINE_DISPATCHED</c> suffix naming the hold when the target is below it.</summary>
+        private static string FormatHoldSuffix(double totalTargetLiters, long cargoCapacityLiters)
+        {
+            return cargoCapacityLiters > 0 && totalTargetLiters < cargoCapacityLiters
+                ? " hold=" + cargoCapacityLiters.ToString(CultureInfo.InvariantCulture) + "L" : "";
         }
 
         // ---- standing-order Mine dispatch: player orders, NPC extraction orders, one-shot ---------
@@ -4333,14 +4521,18 @@ namespace Factions.Core
         /// standing-order scan, evaluating many candidates against the same owned-node set) should pass
         /// it to avoid rebuilding it per candidate. Validates: node exists -&gt; owned by
         /// <paramref name="st"/> (both ends, after resolution) -&gt; source is mineable and the
-        /// requested ores (or its natural mix) actually intersect what it yields -&gt; off cooldown
-        /// (<see cref="SpatialNode.MineCooldownUntilUtc"/> -- belongs to the node being mined, its
-        /// deposit regenerating; says nothing about the destination) -&gt; calls the existing
-        /// <see cref="DispatchMine"/> unchanged.</summary>
+        /// requested ores (or its natural mix) actually intersect what it yields -&gt; a foreign source's
+        /// fee is payable at all -&gt; off the bootstrap cooldown
+        /// (<see cref="SpatialNode.MineCooldownUntilUtc"/>) -&gt; a slot free under
+        /// <see cref="FactionTuning.MineMaxMinersPerDeposit"/>, unless <paramref name="overCap"/> -&gt;
+        /// calls <see cref="DispatchMine"/>. <paramref name="gapBudget"/>, for a roster trip, caps
+        /// each wanted ore at the gap still uncovered (<see cref="MineTargeting.ComposeWithinBudget"/>)
+        /// and is debited by what the trip will carry.</summary>
         private PlayerMineResult TryFireMine(FactionState st, string sourceNodeId, string destNodeId,
             Dictionary<string, double> requestedWeights, List<SpatialNode> ownedNodes, IOperationsExecutionContext ctx,
             WorldModel world, FactionTuning tuning, FactionTickContext context, out MineDispatchOutcome dispatchOutcome,
-            bool allowBootstrap = false, string orderTag = null, List<SpatialNode> hullNodes = null)
+            bool allowBootstrap = false, string orderTag = null, List<SpatialNode> hullNodes = null,
+            bool overCap = false, Dictionary<string, double> gapBudget = null)
         {
             dispatchOutcome = MineDispatchOutcome.NoShipAvailable;
 
@@ -4354,6 +4546,9 @@ namespace Factions.Core
                     ? ForeignMining.StateOf(_roster, sourceNode.OwnerFactionTag) : null;
                 if (sourceOwner == null) return PlayerMineResult.SourceNotOwned;
                 if (!ForeignMining.IsOpenTo(sourceOwner, st, tuning)) return PlayerMineResult.SourceClosed;
+                // A trip that could not pay for one unit would hold a capped slot for a full dwell
+                // and come home empty; the Mine stop still trims a trip that can pay for part.
+                if (world.GetTreasury(st.Tag) - tuning.InsolvencyFloor <= 0) return PlayerMineResult.SourceUnaffordable;
             }
             if (!NodeContent.IsMineable(sourceNode))
                 return PlayerMineResult.SourceNotMineable;
@@ -4366,6 +4561,11 @@ namespace Factions.Core
 
             if (ctx.UtcNow < ctx.GetMineCooldownUntilUtc(sourceNode.Id))
                 return PlayerMineResult.OnCooldown;
+
+            // overCap: the deposit's owner taking a slot from a foreign trip (MinePreemption).
+            if (!overCap && context != null
+                && context.MineTripsAt(sourceNode.Id) >= ExtractionPlanner.MaxMinersPerDeposit(tuning))
+                return PlayerMineResult.DepositFull;
 
             if (string.IsNullOrEmpty(destNodeId))
                 destNodeId = ResolveMineDestination(st.Tag, targetWeights, sourceNodeId, ctx, context);
@@ -4389,7 +4589,7 @@ namespace Factions.Core
             // standing Mine order must never be able to conjure ore out of a fleet it does not have.
             // Nor from someone else's deposit: the mint has no Mine stop to charge a fee at.
             dispatchOutcome = DispatchMine(st, sourceNode, destNode, targetWeights, 0, ownedNodes, ctx, world, tuning, context,
-                allowBootstrap && !st.IsPlayerFaction && !foreignSource, orderTag, hullNodes);
+                allowBootstrap && !st.IsPlayerFaction && !foreignSource, orderTag, hullNodes, gapBudget);
             return PlayerMineResult.Ok;
         }
 
@@ -4433,6 +4633,8 @@ namespace Factions.Core
             if (roster != null) _roster = roster;
             var ctx = new LiveOperationsExecutionContext(world, state, log);
             var context = new FactionTickContext();
+            // The deposit's slots, counted across every faction, as an order's scan sees them.
+            IndexInFlightMine(state, context);
             PlayerMineResult result = TryFireMine(state, sourceNodeId, destNodeId, requestedWeights, null, ctx, world, tuning, context, out dispatchOutcome);
             if (result == PlayerMineResult.Ok) PublishFallbacks(tuning, context, ctx);
             return result;
@@ -4514,6 +4716,15 @@ namespace Factions.Core
             if (cmp != 0) return cmp;
             cmp = a.Distance.CompareTo(b.Distance);
             return cmp != 0 ? cmp : string.CompareOrdinal(a.Node.Id, b.Node.Id);
+        }
+
+        /// <summary>The catchment a standing Mine order anchored at <paramref name="hub"/> walks, in
+        /// natural-mix order: the same membership the scan uses (<see cref="FindMineCatchment"/>).</summary>
+        public static List<SpatialNode> MineCatchment(SpatialNode hub, List<SpatialNode> ownedNodes, FactionTuning tuning,
+            IItemRegistry registry = null, List<SpatialNode> foreignNodes = null)
+        {
+            if (hub == null || ownedNodes == null) return new List<SpatialNode>();
+            return FindMineCatchment(hub, ownedNodes, tuning, null, registry, false, foreignNodes);
         }
 
         /// <summary>Whether <paramref name="hub"/> could anchor a standing Mine order at all — that
@@ -4634,44 +4845,24 @@ namespace Factions.Core
         }
 
         /// <summary>Accounting shared by every standing Mine order scanned in one faction pass.
-        /// Two things need it, and neither is visible through the normal reads:
         ///
-        /// <para><b>Claimed sources.</b> A real trip writes <see cref="SpatialNode.MineCooldownUntilUtc"/>
-        /// at Mine DWELL RESOLUTION, not at dispatch (see that field's doc comment; the bootstrap
-        /// mint's own stamp never applies here, since a standing order cannot bootstrap), so a
-        /// deposit this pass just dispatched against still reads as available. Without this set,
-        /// two orders whose catchments overlap would both fire at the same deposit in the same tick.
-        /// The order that actually dispatched claims it; a later one is told which.
-        ///
-        /// <para>Only a REAL dispatch claims. A <see cref="PlayerMineResult.Ok"/> that staged a
-        /// <c>Ship:Mine</c> demand instead of flying has taken nothing: the staged thing is a demand
-        /// at a shipyard, keyed in the <see cref="DemandRegister"/> by
-        /// <c>(faction, kind, node, dest)</c>, so a later order restaging it is a refresh rather than
-        /// a second trip. Claiming on that flavour let an order that could never fly hold a whole
-        /// shared catchment against every peer indefinitely (FAC-046, found live: one order claimed
-        /// 10 of 11 deposits on every scan for 90 minutes while dispatching none of them).</para></para>
-        ///
-        /// <para><b>Dispatches per hub.</b> Two orders sharing a hub must share that hub's catchment
-        /// budget — "never more simultaneous FLEETS than there are distinct deposits" — so this
-        /// counts real dispatches only, for the same reason the claim set does. The count cannot
-        /// simply be re-read per order:
+        /// <para><b>Dispatches per hub</b>, for the <c>inflight=</c> figure on the scan line. The
+        /// count cannot simply be re-read per order:
         /// <see cref="CountInFlightMineFleetsToward"/> reads <see cref="FactionState.PendingFleets"/>,
         /// which the LIVE context appends to immediately and the STAGED context does not
-        /// (<see cref="IOperationsExecutionContext.AppendPendingFleet"/> is write-only there). Adding
-        /// this pass's own dispatches to a fresh read would therefore double-count under the live
-        /// context and be correct under the staged one. So the hub's pre-pass in-flight count is
-        /// captured ONCE, on first touch -- before this pass can have dispatched anything toward it,
-        /// under either context -- and this pass's dispatches are added to that fixed baseline.</para></summary>
+        /// (<see cref="IOperationsExecutionContext.AppendPendingFleet"/> is write-only there). So the
+        /// hub's pre-pass in-flight count is captured ONCE, on first touch, and this pass's dispatches
+        /// are added to that fixed baseline.</para>
+        ///
+        /// <para>Deposit slots are not kept here: <see cref="FactionTickContext.MineTripsAtDeposit"/>
+        /// counts every trip at a deposit, this pass's included, so two orders sharing a deposit
+        /// share its <see cref="FactionTuning.MineMaxMinersPerDeposit"/> slots. A staged
+        /// <c>Ship:Mine</c> demand takes no slot: it is a demand at a shipyard, keyed in the
+        /// <see cref="DemandRegister"/> by <c>(faction, kind, node, dest)</c>, so a later order
+        /// restaging it is a refresh rather than a second trip (FAC-046).</para>
+        /// </summary>
         private sealed class StandingMineScanPass
         {
-            /// <summary>Source node id -&gt; the id of the order whose dispatch took it this pass.</summary>
-            private readonly Dictionary<string, string> _claimedSources =
-                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-
-            internal bool TryGetClaimant(string sourceNodeId, out string orderId)
-            {
-                return _claimedSources.TryGetValue(sourceNodeId, out orderId);
-            }
             private readonly Dictionary<string, int> _baselineByHub = new Dictionary<string, int>(StringComparer.Ordinal);
             private readonly Dictionary<string, int> _dispatchedByHub = new Dictionary<string, int>(StringComparer.Ordinal);
 
@@ -4691,9 +4882,8 @@ namespace Factions.Core
                 return baseline + dispatched;
             }
 
-            internal void RecordDispatch(string hubNodeId, string sourceNodeId, string orderId)
+            internal void RecordDispatch(string hubNodeId)
             {
-                _claimedSources[sourceNodeId] = orderId;
                 int dispatched;
                 _dispatchedByHub.TryGetValue(hubNodeId, out dispatched);
                 _dispatchedByHub[hubNodeId] = dispatched + 1;
@@ -4831,8 +5021,9 @@ namespace Factions.Core
                 return;
             }
 
+            List<SpatialNode> foreignNodes = pass.ForeignNodes(_roster, st, world, tuning);
             List<SpatialNode> catchment = FindMineCatchment(hub, ownedNodes, tuning, order.OreWeights, world.Registry,
-                false, pass.ForeignNodes(_roster, st, world, tuning));
+                false, foreignNodes);
             int inFlight = pass.InFlightToward(st, hubNodeId);
             var walk = new MineCatchmentWalk
             {
@@ -4840,8 +5031,16 @@ namespace Factions.Core
                 HubNodeId = hubNodeId,
                 Weights = order.OreWeights,
                 NaturalMixWhereUnwanted = order.NaturalMixWhereUnwanted,
-                OpenSlots = catchment.Count - inFlight,
+                OpenSlots = FreeSlots(st, catchment, context, world, tuning),
             };
+            // A roster's ore mix carries the gap in ore units: trips take wanted ore only up to what
+            // is still uncovered, and once it is covered the walk ranks deposits by natural mix.
+            if (order.NaturalMixWhereUnwanted && order.OreWeights != null && order.OreWeights.Count > 0)
+            {
+                walk.GapBudget = new Dictionary<string, double>(order.OreWeights, StringComparer.Ordinal);
+                walk.NaturalCatchment = FindMineCatchment(hub, ownedNodes, tuning, null, world.Registry, false, foreignNodes);
+                if (walk.NaturalCatchment.Count != catchment.Count) walk.NaturalCatchment = null;
+            }
             int openAtStart = walk.OpenSlots;
             WalkMineCatchment(st, catchment, walk, pass, ownedNodes, ctx, world, tuning, context);
             int dispatched = walk.Dispatched;
@@ -4861,13 +5060,30 @@ namespace Factions.Core
             order.NextScanUtc = ComputeNextScanUtc(catchment, world.UtcNow, order.PeriodSeconds, ctx);
         }
 
+        /// <summary>Trips a player order may still start across <paramref name="catchment"/>: each
+        /// deposit's free slots under <see cref="FactionTuning.MineMaxMinersPerDeposit"/>, plus, on the
+        /// faction's own deposits, the foreign trips it may cut short (<see cref="MinePreemption"/>).</summary>
+        private static int FreeSlots(FactionState st, List<SpatialNode> catchment, FactionTickContext context,
+            WorldModel world, FactionTuning tuning)
+        {
+            int cap = ExtractionPlanner.MaxMinersPerDeposit(tuning);
+            int free = 0;
+            foreach (SpatialNode d in catchment)
+            {
+                free += Math.Max(0, cap - context.MineTripsAt(d.Id));
+                if (world.MinePreemptionOn && !ForeignMining.IsForeign(d, st.Tag))
+                    free += Math.Max(0, context.UnclaimedForeignTripsAt(d.Id));
+            }
+            return free;
+        }
+
         /// <summary>One order's walk over its hub's catchment, and what it has done so far. The
         /// fields above <see cref="Dispatched"/> are the order's limits; a player standing order sets
         /// only <see cref="OpenSlots"/>, which reproduces the walk exactly as it ran before NPC
         /// extraction orders shared it.</summary>
         private sealed class MineCatchmentWalk
         {
-            /// <summary>Recorded as the claimant of every deposit this order's trips take.</summary>
+            /// <summary>The order this walk belongs to.</summary>
             public string OrderId;
             public string HubNodeId;
             /// <summary>Composition requested of each deposit; null for its natural mix.</summary>
@@ -4875,6 +5091,16 @@ namespace Factions.Core
             /// <summary>A deposit that yields none of <see cref="Weights"/> is mined for its natural mix
             /// instead of being refused (<see cref="StandingOrder.NaturalMixWhereUnwanted"/>).</summary>
             public bool NaturalMixWhereUnwanted;
+            /// <summary>A roster's ore gap, in ore units, still uncovered by this walk's trips; null for
+            /// an order without one. Each trip is composed against it and debits it
+            /// (<see cref="MineTargeting.ComposeWithinBudget"/>).</summary>
+            public Dictionary<string, double> GapBudget;
+            /// <summary>The same deposits as the catchment, ranked by natural mix: walked instead once
+            /// <see cref="GapBudget"/> is covered. Null to keep the catchment's order.</summary>
+            public List<SpatialNode> NaturalCatchment;
+            public bool GapCovered;
+            /// <summary>Set once a trip found no idle drill; no later round is started.</summary>
+            public bool SawNoShip;
             /// <summary>Trips (and staged demands) this order may still spend; decremented on every
             /// <see cref="PlayerMineResult.Ok"/>. <see cref="int.MaxValue"/>: no slot cap.</summary>
             public int OpenSlots = int.MaxValue;
@@ -4905,99 +5131,139 @@ namespace Factions.Core
             }
         }
 
-        /// <summary>Walks <paramref name="catchment"/> in order, firing one Mine trip per free deposit
+        /// <summary>Walks <paramref name="catchment"/> in rounds, firing Mine trips
         /// (<see cref="TryFireMine"/>, full hold) until <paramref name="walk"/>'s limits close. Shared
-        /// by a player's standing order and an NPC's extraction order. Per candidate, in this order:
-        /// the slot cap; the rate cap (extraction orders); a deposit another order took this pass
-        /// (<paramref name="pass"/>); a deposit a trip is already working
-        /// (<see cref="FactionTickContext.WorkedMineSources"/>); then the trip itself.
+        /// by a player's standing order and an NPC's extraction order.
         ///
-        /// <para>Cost: one <see cref="TryFireMine"/> per candidate, which is O(1) for a cooling
-        /// deposit and one pass over the nodes holding a drill
-        /// (<see cref="StandingMineScanPass.MineHullNodes"/>, <see cref="FindMineAlternateShipNode"/>)
-        /// for a dispatch or a fallback. No fleet scan: every in-flight read is a dictionary lookup
-        /// into indexes built once per pass.</para>
+        /// <para><b>Rounds.</b> Round <c>r</c> of <see cref="FactionTuning.MineMaxMinersPerDeposit"/>
+        /// visits each deposit holding fewer than <c>r</c> trips (every faction's, from
+        /// <see cref="FactionTickContext.MineTripsAtDeposit"/>), so trips spread over the catchment
+        /// before they stack on one deposit. In the last round the faction's own full deposits that
+        /// hold a foreign trip are taken over the cap and the foreign trip is cut short
+        /// (<see cref="MinePreemption"/>), while the switch is on. No round starts after a trip found
+        /// no idle drill.</para>
+        ///
+        /// <para>Per candidate, in this order: the rate cap (extraction orders); a full deposit; the
+        /// order's own slot count; then the trip itself. The first round names every candidate on the scan
+        /// line; later rounds name only the trips they attempted.</para>
         ///
         /// <para><b>Resumable.</b> With <paramref name="attemptBudget"/> above zero the walk stops
         /// before its next <see cref="TryFireMine"/> once it has made that many in this call and
         /// returns false; calling it again with the same <paramref name="walk"/> continues at
         /// <see cref="MineCatchmentWalk.Next"/>. The staged cycle paces a long walk across steps this
-        /// way (<see cref="FactionTuning.ExtractionMineAttemptsPerStep"/>); the candidates, and every
-        /// decision about them, are the ones a single call makes. Returns true once the walk is
-        /// over.</para></summary>
+        /// way (<see cref="FactionTuning.ExtractionMineAttemptsPerStep"/>). Returns true once the walk
+        /// is over.</para></summary>
         private bool WalkMineCatchment(FactionState st, List<SpatialNode> catchment, MineCatchmentWalk walk,
             StandingMineScanPass pass, List<SpatialNode> ownedNodes, IOperationsExecutionContext ctx,
             WorldModel world, FactionTuning tuning, FactionTickContext context, int attemptBudget = 0)
         {
             List<SpatialNode> hullNodes = pass.MineHullNodes(ctx, ownedNodes, world.PrefabCatalogue);
+            int cap = ExtractionPlanner.MaxMinersPerDeposit(tuning);
+            int count = catchment.Count;
+            int total = count * cap;
             int attemptsThisCall = 0;
-            for (; walk.Next < catchment.Count; walk.Next++)
+            for (; walk.Next < total; walk.Next++)
             {
-                SpatialNode candidate = catchment[walk.Next];
-                if (walk.OpenSlots <= 0)
+                int round = walk.Next / count + 1;
+                bool firstRound = round == 1;
+                if (!firstRound && walk.Next % count == 0 && walk.SawNoShip)
                 {
-                    walk.Token("remaining=no_open_slots");
+                    walk.Token("remaining=no_idle_drill");
                     break;
                 }
+                if (walk.GapBudget != null && !walk.GapCovered && !AnyLeft(walk.GapBudget))
+                {
+                    walk.GapCovered = true;
+                    walk.Token("remaining=gap_covered");
+                }
+                List<SpatialNode> order = walk.GapCovered && walk.NaturalCatchment != null ? walk.NaturalCatchment : catchment;
+                SpatialNode candidate = order[walk.Next % count];
                 if (walk.RateOreKey != null
                     && context.MineRateToward(walk.HubNodeId, walk.RateOreKey) >= walk.TargetLitersPerHour)
                 {
                     walk.Token("remaining=target_met");
                     break;
                 }
-                // Already taken this pass by an order ranked above this one. Not an error and not a
-                // cooldown -- naming it distinctly is what makes a contested catchment diagnosable
-                // from the log instead of looking like a deposit that silently never fires.
-                string claimant;
-                if (pass.TryGetClaimant(candidate.Id, out claimant))
+                int trips = context.MineTripsAt(candidate.Id);
+                bool overCap = false;
+                if (trips >= round)
                 {
-                    // Names the winner rather than asserting it outranked this order: at equal rank
-                    // the tie-break is age then id, so "higher" would be untrue as often as not.
-                    walk.Token(candidate.Id + ":claimed_by_" + claimant);
-                    continue;
+                    overCap = round == cap && trips >= cap && world.MinePreemptionOn
+                              && !ForeignMining.IsForeign(candidate, st.Tag)
+                              && context.UnclaimedForeignTripsAt(candidate.Id) > 0;
+                    if (!overCap)
+                    {
+                        if (firstRound && trips >= cap) walk.Token(candidate.Id + ":full");
+                        continue;
+                    }
                 }
-                // A trip from an earlier scan (or another order this pass) is dwelling here or flying
-                // here to dwell. For a player order it already counts in the hub's in-flight count
-                // when it is bound for this hub, so skipping the deposit spends no slot: the slot goes
-                // to the next deposit instead of stacking a second trip on this one before its
-                // cooldown is written.
-                if (context.WorkedMineSources.Contains(candidate.Id))
+                if (walk.OpenSlots <= 0)
                 {
-                    walk.Token(candidate.Id + ":working");
-                    continue;
+                    walk.Token("remaining=no_open_slots");
+                    break;
                 }
                 // Checked here, after the free skips and before the trip, so a resumed call re-reads
                 // the caps above for this same candidate; nothing between the two calls moves them.
                 if (attemptBudget > 0 && attemptsThisCall >= attemptBudget) return false;
                 attemptsThisCall++;
                 walk.Attempts++;
-                // The walk doesn't distinguish dispatch tiers -- a player order's adaptive rescan and an
-                // extraction order's next pass both retry a deposit that found no hull.
                 MineDispatchOutcome outcome;
-                Dictionary<string, double> weights = walk.Weights;
+                Dictionary<string, double> weights = walk.GapBudget != null
+                    ? (walk.GapCovered ? null : Positive(walk.GapBudget))
+                    : walk.Weights;
                 if (walk.NaturalMixWhereUnwanted && weights != null
                     && MineTargeting.ComputeTargetWeights(candidate, tuning, weights, world.Registry).Count == 0)
                     weights = null;
                 PlayerMineResult result = TryFireMine(st, candidate.Id, walk.HubNodeId, weights, ownedNodes,
-                    ctx, world, tuning, context, out outcome, walk.AllowBootstrap, walk.OrderTag, hullNodes);
+                    ctx, world, tuning, context, out outcome, walk.AllowBootstrap, walk.OrderTag, hullNodes,
+                    overCap, walk.GapBudget);
                 // An Ok spends this order's own slot whether or not anything flew -- a staged
                 // Ship:Mine demand is this order's attempt on that deposit, and retrying it in the
-                // same pass would achieve nothing. The pass-wide claim is narrower: see
-                // StandingMineScanPass.
+                // same pass would achieve nothing.
                 if (result == PlayerMineResult.Ok) walk.OpenSlots--;
-                if (result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.Dispatched)
-                    pass.RecordDispatch(walk.HubNodeId, candidate.Id, walk.OrderId);
-
-                walk.Token(candidate.Id + ":" + ScanCandidateToken(result, outcome, candidate.Id, ctx));
-                if (result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.Dispatched) walk.Dispatched++;
-                if (walk.StopOnNoShip && result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.NoShipAvailable)
+                bool dispatched = result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.Dispatched;
+                if (dispatched) pass.RecordDispatch(walk.HubNodeId);
+                if (dispatched && overCap)
                 {
-                    walk.Token("remaining=no_idle_drill");
-                    break;
+                    ctx.RequestMinePreemption(candidate.Id, st.Tag);
+                    FactionTickContext.Increment(context.PreemptionsRequested, candidate.Id);
+                }
+
+                walk.Token(candidate.Id + ":" + (dispatched && overCap ? "preempting"
+                    : ScanCandidateToken(result, outcome, candidate.Id, ctx)));
+                if (dispatched) walk.Dispatched++;
+                if (result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.NoShipAvailable)
+                {
+                    walk.SawNoShip = true;
+                    if (walk.StopOnNoShip)
+                    {
+                        walk.Token("remaining=no_idle_drill");
+                        break;
+                    }
                 }
             }
-            walk.Next = catchment.Count;
+            walk.Next = total;
             return true;
+        }
+
+        private static bool AnyLeft(Dictionary<string, double> budget)
+        {
+            foreach (double v in budget.Values) if (v > 0) return true;
+            return false;
+        }
+
+        /// <summary>The entries of <paramref name="budget"/> still above zero, as request weights;
+        /// null when none is.</summary>
+        private static Dictionary<string, double> Positive(Dictionary<string, double> budget)
+        {
+            Dictionary<string, double> result = null;
+            foreach (KeyValuePair<string, double> kv in budget)
+            {
+                if (kv.Value <= 0) continue;
+                if (result == null) result = new Dictionary<string, double>(StringComparer.Ordinal);
+                result[kv.Key] = kv.Value;
+            }
+            return result;
         }
 
         /// <summary>One summary token per catchment candidate for the MINE_AUTO_SCAN line. The
@@ -5016,6 +5282,8 @@ namespace Factions.Core
             if (result == PlayerMineResult.OnCooldown)
                 return "cooldown_until=" + ctx.GetMineCooldownUntilUtc(candidateId).ToString("HH:mm:ss");
             if (result == PlayerMineResult.InvalidOreWeights) return "invalid_weights";
+            if (result == PlayerMineResult.DepositFull) return "full";
+            if (result == PlayerMineResult.SourceUnaffordable) return "unaffordable";
             return result.ToString().ToLowerInvariant();
         }
 

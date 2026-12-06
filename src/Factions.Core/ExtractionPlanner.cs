@@ -15,8 +15,8 @@ namespace Factions.Core
         /// <summary>Free deposits remain but there are not enough idle drills to work them: a hull
         /// problem, answered by building drill ships.</summary>
         HullBound,
-        /// <summary>Every catchment deposit of the ore is being worked or cooling down (or there is
-        /// none): a ground problem, answered by working more deposits.</summary>
+        /// <summary>Every slot on every catchment deposit of the ore is taken (or there is no
+        /// deposit): a ground problem, answered by working more deposits.</summary>
         DepositBound,
     }
 
@@ -55,8 +55,8 @@ namespace Factions.Core
         /// up to the gap. Zero for a paused order or one with no gap.</summary>
         public double DeliverablePerHour;
         /// <summary>What the Mine trips already bound for the hub with this ore add, sustained: each
-        /// trip's target volume over its dwell (<see cref="ExtractionFleetIndex.InFlightLitersPerHour"/>)
-        /// ÷ <c>(1 + MineCooldownMultiplier)</c>, the same per-pair rate
+        /// trip's target volume over its dwell (<see cref="ExtractionFleetIndex.InFlightLitersPerHour"/>),
+        /// the same per-pair rate
         /// <see cref="DeliverablePerHour"/> is summed in. Read by capacity growth
         /// (<see cref="ExtractionCapacity.MissingPerHour"/>), not by the bound.</summary>
         public double InFlightPerHour;
@@ -119,9 +119,24 @@ namespace Factions.Core
         /// <c>OperationsManager</c> resolves a dwell from.</summary>
         public readonly List<double> IdleDrillLitersPerSecond = new List<double>();
 
-        /// <summary>Deposits a Mine fleet is dwelling at or flying to right now. A deposit takes
-        /// one trip at a time, so these are not free whatever their cooldown says.</summary>
-        public readonly HashSet<string> WorkedDepositIds = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>This faction's Mine fleets dwelling at or flying to each deposit right now. A
+        /// deposit takes <see cref="FactionTuning.MineMaxMinersPerDeposit"/> trips at once, so these
+        /// are slots already spent.</summary>
+        public readonly Dictionary<string, int> WorkedDepositCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        /// <summary>This faction's trips working or bound for <paramref name="depositId"/>.</summary>
+        public int WorkedCount(string depositId)
+        {
+            int n;
+            return depositId != null && WorkedDepositCounts.TryGetValue(depositId, out n) ? n : 0;
+        }
+
+        public void AddWorked(string depositId)
+        {
+            int n;
+            WorkedDepositCounts.TryGetValue(depositId, out n);
+            WorkedDepositCounts[depositId] = n + 1;
+        }
 
         /// <summary>Units already on their way to a node, keyed
         /// <c>ExtractionPlanner.OrderKey(node, item)</c>: the cargo aboard every unresolved Mine and
@@ -133,7 +148,7 @@ namespace Factions.Core
         /// <summary>Extraction rate, litres per hour, of every Mine trip still to finish its dwell,
         /// keyed <c>ExtractionPlanner.OrderKey(delivery node, ore)</c>: target volume × weight over
         /// the dwell, the measure <c>OperationsManager</c>'s order walk closes against. The dwell
-        /// already carries the overburden; the cooldown is the planner's to apply.</summary>
+        /// already carries the overburden.</summary>
         public readonly Dictionary<string, double> InFlightLitersPerHour = new Dictionary<string, double>(StringComparer.Ordinal);
 
         /// <summary>Litres per hour of <paramref name="itemKey"/> the Mine trips bound for
@@ -184,11 +199,14 @@ namespace Factions.Core
                     // The dwell leg's target is the deposit; a Tier-2 dispatch still flying to it
                     // carries the deposit as a queued Mine stop instead.
                     if (f.CurrentStopKind == FleetStopKind.Mine && !string.IsNullOrEmpty(f.TargetNodeId))
-                        index.WorkedDepositIds.Add(f.TargetNodeId);
-                    if (f.RemainingStops != null)
+                        index.AddWorked(f.TargetNodeId);
+                    else if (f.RemainingStops != null)
                         foreach (FleetStop stop in f.RemainingStops)
                             if (stop.Kind == FleetStopKind.Mine && !string.IsNullOrEmpty(stop.NodeId))
-                                index.WorkedDepositIds.Add(stop.NodeId);
+                            {
+                                index.AddWorked(stop.NodeId);
+                                break;
+                            }
                 }
 
             if (st != null)
@@ -400,11 +418,11 @@ namespace Factions.Core
     /// </list>
     ///
     /// <para><b>Bound.</b> Open orders with a positive gap are taken largest gap first. Each walks
-    /// its free deposits (not cooling down, not being worked, not taken by an earlier order this
-    /// pass), richest first, pairing each with the fastest idle drill left in the faction pool, and
-    /// adds that pair's sustained rate — drill rate × <see cref="MineTargeting.NodeRichnessFactor"/>
-    /// ÷ <c>((1 + MineOverburdenFraction)(1 + MineCooldownMultiplier))</c>, since a deposit rests as
-    /// long as it was worked — until the gap is covered. Covered: <see cref="ExtractionBound.None"/>.
+    /// its free deposit slots -- <see cref="FactionTuning.MineMaxMinersPerDeposit"/> per deposit,
+    /// less this faction's trips already working it and the slots an earlier order took this pass --
+    /// richest first, pairing each with the fastest idle drill left in the faction pool, and adds
+    /// that pair's sustained rate — drill rate × <see cref="MineTargeting.NodeRichnessFactor"/>
+    /// ÷ <c>(1 + MineOverburdenFraction)</c> — until the gap is covered. Covered: <see cref="ExtractionBound.None"/>.
     /// Drills ran out with free deposits left: <see cref="ExtractionBound.HullBound"/>. Free
     /// deposits ran out (or there were none): <see cref="ExtractionBound.DepositBound"/>.</para>
     ///
@@ -618,7 +636,6 @@ namespace Factions.Core
 
             double stockHours = tuning.ExtractionStockHours > 0 ? tuning.ExtractionStockHours : 0;
             double resumeFraction = tuning.ExtractionResumeFraction;
-            double cooldownRest = 1.0 + Math.Max(0, tuning.MineCooldownMultiplier);
 
             foreach (HubOre h in hubOres.Values)
             {
@@ -657,7 +674,7 @@ namespace Factions.Core
 
                 double lpu = LitersPerUnit(inputs, h.Ore);
                 double inFlight = inputs.Fleet != null
-                    ? inputs.Fleet.InFlightRateTo(h.Hub.Id, h.Ore) / cooldownRest / lpu
+                    ? inputs.Fleet.InFlightRateTo(h.Hub.Id, h.Ore) / lpu
                     : 0;
 
                 orders.Add(new StandingExtractionOrder
@@ -687,6 +704,12 @@ namespace Factions.Core
             return orders;
         }
 
+        /// <summary><see cref="FactionTuning.MineMaxMinersPerDeposit"/>, read as at least 1.</summary>
+        public static int MaxMinersPerDeposit(FactionTuning tuning)
+        {
+            return tuning != null && tuning.MineMaxMinersPerDeposit > 1 ? tuning.MineMaxMinersPerDeposit : 1;
+        }
+
         /// <summary>Sets <see cref="StandingExtractionOrder.Bound"/> and
         /// <see cref="StandingExtractionOrder.DeliverablePerHour"/> on every open order with a gap.
         /// See the class summary.</summary>
@@ -702,24 +725,28 @@ namespace Factions.Core
             List<double> pool = fleet != null ? fleet.IdleDrillLitersPerSecond : null;
             int poolCount = pool != null ? pool.Count : 0;
             int next = 0;
-            var taken = new HashSet<string>(StringComparer.Ordinal);
-            double rest = (1.0 + Math.Max(0, tuning.MineOverburdenFraction))
-                        * (1.0 + Math.Max(0, tuning.MineCooldownMultiplier));
+            var taken = new Dictionary<string, int>(StringComparer.Ordinal);
+            int cap = MaxMinersPerDeposit(tuning);
+            double rest = 1.0 + Math.Max(0, tuning.MineOverburdenFraction);
 
             foreach (StandingExtractionOrder o in wanting)
             {
                 HubOre h = hubOres[o.Key];
                 var weights = new Dictionary<string, double>(StringComparer.Ordinal) { { o.OreKey, 1.0 } };
 
+                // One entry per free slot: a deposit with two slots left appears twice, so the walk
+                // below pairs up to MineMaxMinersPerDeposit drills with it.
                 var free = new List<KeyValuePair<SpatialNode, double>>();
                 foreach (SpatialNode d in h.Deposits)
                 {
-                    if (taken.Contains(d.Id)) continue;
                     if (d.MineCooldownUntilUtc > now) continue;
-                    if (fleet != null && fleet.WorkedDepositIds.Contains(d.Id)) continue;
+                    int takenHere;
+                    taken.TryGetValue(d.Id, out takenHere);
+                    int slots = cap - takenHere - (fleet != null ? fleet.WorkedCount(d.Id) : 0);
+                    if (slots <= 0) continue;
                     double factor = MineTargeting.NodeRichnessFactor(d, tuning, weights, world.Registry);
                     if (factor <= 0) continue;
-                    free.Add(new KeyValuePair<SpatialNode, double>(d, factor));
+                    for (int s = 0; s < slots; s++) free.Add(new KeyValuePair<SpatialNode, double>(d, factor));
                 }
                 free.Sort(CompareByFactorDescending);
 
@@ -729,7 +756,9 @@ namespace Factions.Core
                 {
                     double litersPerHour = pool[next] * free[used].Value / rest * 3600.0;
                     deliverable += litersPerHour / o.LitersPerUnit;
-                    taken.Add(free[used].Key.Id);
+                    int takenHere;
+                    taken.TryGetValue(free[used].Key.Id, out takenHere);
+                    taken[free[used].Key.Id] = takenHere + 1;
                     used++;
                     next++;
                 }
