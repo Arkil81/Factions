@@ -51,6 +51,11 @@ public class BlockPrediction : MySessionComponentBase
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static bool _faulted;
 
+    /// <summary>True while SE applies the server's reply for blocks this client already showed. SE
+    /// plays its place sound there; the click already played it, so <see cref="PlaceSoundPatch"/>
+    /// drops the second one.</summary>
+    internal static bool MutePlaceSound;
+
     private sealed class Ghost
     {
         public uint RenderId = uint.MaxValue;
@@ -162,7 +167,26 @@ public class BlockPrediction : MySessionComponentBase
                 MyCubeGrid.MyBlockLocation loc = locations.First(l => l.EntityId == p.EntityId);
                 p.Tag = CreateGhost(grid, loc, colorMaskHsv, skinId, firstStage);
             }
-            MyGuiAudio.PlaySound(MyGuiSounds.HudMouseClick);
+            MyGuiAudio.PlaySound(MyGuiSounds.HudPlaceBlock);
+        }
+        catch (Exception ex)
+        {
+            Fault(ex);
+        }
+    }
+
+    /// <summary>Before SE applies the server's broadcast: mutes SE's place sound when the blocks are
+    /// this player's and were already shown, so the place sound plays once, on the click.</summary>
+    internal static void BeforeBuilt(MyCubeGrid grid, HashSet<MyCubeGrid.MyBlockLocation> locations, long ownerId)
+    {
+        MutePlaceSound = false;
+        if (Ledger.Count == 0 || grid == null || locations == null) return;
+        try
+        {
+            if (ownerId != MySession.Static.LocalPlayerId) return;
+            var ids = new HashSet<long>();
+            foreach (MyCubeGrid.MyBlockLocation loc in locations) ids.Add(loc.EntityId);
+            MutePlaceSound = Ledger.AnyPending(grid.EntityId, ids);
         }
         catch (Exception ex)
         {
@@ -350,9 +374,23 @@ internal static class BlockPredictionPatches
     [HarmonyPatch(typeof(MyCubeGrid), nameof(MyCubeGrid.BuildBlocksClient))]
     internal static class Built
     {
+        private static void Prefix(MyCubeGrid __instance, HashSet<MyCubeGrid.MyBlockLocation> locations, long ownerId)
+        {
+            BlockPrediction.BeforeBuilt(__instance, locations, ownerId);
+        }
+
         private static void Postfix(MyCubeGrid __instance, HashSet<MyCubeGrid.MyBlockLocation> locations)
         {
+            BlockPrediction.MutePlaceSound = false;
             BlockPrediction.OnBuilt(__instance, locations);
+        }
+
+        /// <summary>Runs on a throw too, so the mute can never outlive the call.</summary>
+        [HarmonyFinalizer]
+        private static Exception Finalizer(Exception __exception)
+        {
+            BlockPrediction.MutePlaceSound = false;
+            return __exception;
         }
     }
 
@@ -363,5 +401,18 @@ internal static class BlockPredictionPatches
         {
             BlockPrediction.OnRefused(__instance);
         }
+    }
+}
+
+/// <summary>Drops SE's place sound while <see cref="BlockPrediction.MutePlaceSound"/> is set. Its own
+/// group: if it does not go on, prediction still works and the place sound plays twice.</summary>
+[HarmonyPatch(typeof(MyGuiAudio), nameof(MyGuiAudio.PlaySound), new[] { typeof(MyGuiSounds) })]
+internal static class PlaceSoundPatch
+{
+    private static bool Prefix(MyGuiSounds sound, ref IMySourceVoice __result)
+    {
+        if (!BlockPrediction.MutePlaceSound || sound != MyGuiSounds.HudPlaceBlock) return true;
+        __result = null;
+        return false;
     }
 }

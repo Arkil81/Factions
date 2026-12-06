@@ -34,6 +34,19 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void A_reply_for_a_shown_block_is_recognised_and_others_are_not()
+        {
+            var l = new PendingBlocks();
+            l.Admit(Grid, Req(Block(1, 0)), 0, Holding(5), Admitted);
+            Assert.True(l.AnyPending(Grid, new HashSet<long> { 1 }));
+            Assert.True(l.AnyPending(Grid, new HashSet<long> { 9, 1 }));
+            Assert.False(l.AnyPending(Grid, new HashSet<long> { 9 }));
+            Assert.False(l.AnyPending(Other, new HashSet<long> { 1 }));
+            l.OnBuilt(Grid, new HashSet<long> { 1 }, _ended);
+            Assert.False(l.AnyPending(Grid, new HashSet<long> { 1 }));
+        }
+
+        [Fact]
         public void Symmetry_pair_needs_both_components()
         {
             var l = new PendingBlocks();

@@ -219,6 +219,15 @@ internal sealed class PendingBlocks
         return n;
     }
 
+    /// <summary>Whether any of <paramref name="ids"/> is a pending block on <paramref name="gridId"/>:
+    /// the server's reply is for blocks this client already showed.</summary>
+    public bool AnyPending(long gridId, ICollection<long> ids)
+    {
+        foreach (PendingBlock p in _items)
+            if (p.GridId == gridId && ids.Contains(p.EntityId)) return true;
+        return false;
+    }
+
     public bool IsPending(long gridId, BlockCell cell)
     {
         foreach (PendingBlock p in _items)
