@@ -1692,7 +1692,7 @@ namespace Factions.Core.Tests
 
             world.AccrueIncome(new[] { new FactionState { Tag = "F" } });
 
-            Assert.Equal(880, world.GetTreasury("F"));
+            Assert.Equal(890, world.GetTreasury("F")); // 1000 - repay(100 + 10 interest); interest is not also charged in cash
             Assert.Equal(0, world.GetDebt("F"));
             Assert.Contains(world.SnapshotDebtEvents(), e => e.Type == "interest" && e.FactionTag == "F" && e.Amount == -10);
             Assert.Contains(world.SnapshotDebtEvents(), e => e.Type == "repay" && e.FactionTag == "F" && e.Amount == -110);

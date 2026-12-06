@@ -77,7 +77,7 @@ namespace Factions.Wire
             {
                 case 0: return "A balance change the server did not label. If you see this often, report it.";
                 case 1: return "Every developed station costs upkeep each income pass.";
-                case 2: return "Interest on the faction's outstanding debt, charged each income pass.";
+                case 2: return "Interest on the faction's outstanding debt. It is added to the debt each income pass and paid off with it.";
                 case 3: return "Money above the safety floor goes to paying down debt first.";
                 case 4: return "The central bank takes a share of large treasuries to keep the money supply stable.";
                 case 5: return "The central bank granted the faction money.";

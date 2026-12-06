@@ -302,14 +302,14 @@ namespace Factions.Core
             long upkeepCost = Tuning.UpkeepPerSource * stationCount;
             AddTreasury(tag, -upkeepCost, MoneyCause.Upkeep);
 
-            // Interest accrual on outstanding debt
+            // Interest compounds into the debt; the treasury pays it only through repayment below.
+            // netFlow still counts it, so a debtor plans against what the debt costs it.
             long debt = GetDebt(tag);
             long interestThisPass = 0;
             if (debt > 0 && Tuning.DebtInterestRate > 0)
             {
                 interestThisPass = Math.Max(1L, (long)(debt * Tuning.DebtInterestRate));
                 debt += interestThisPass;
-                AddTreasury(tag, -interestThisPass, MoneyCause.DebtInterest);
                 _debt[tag] = debt;
                 AppendDebtEvent(tag, "interest", -interestThisPass, GetTreasury(tag), debt,
                     "Interest accrued on outstanding debt.");

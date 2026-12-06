@@ -164,9 +164,34 @@ namespace Factions.Core.Tests
             MoneyLedger.Drain(states, w, 200, 48);
 
             Assert.Equal(w.GetTreasury("A") - before, Sum(states[0]));
-            Assert.Contains(states[0].MoneyLedger, e => e.Cause == MoneyCause.DebtInterest && e.Amount < 0);
-            Assert.Contains(states[0].MoneyLedger, e => e.Cause == MoneyCause.DebtRepayment && e.Amount < 0);
+            Assert.DoesNotContain(states[0].MoneyLedger, e => e.Cause == MoneyCause.DebtInterest);
+            Assert.Contains(states[0].MoneyLedger, e => e.Cause == MoneyCause.DebtRepayment && e.Amount == -10100);
             Assert.DoesNotContain(states[0].MoneyLedger, e => e.Cause == MoneyCause.Unattributed);
+        }
+
+        [Fact]
+        public void IncomePass_InterestCompoundsIntoTheDebt_AndLeavesTheTreasuryAlone()
+        {
+            WorldModel w = TestSupport.World();
+            w.UtcNow = T0;
+            SpatialNode n = w.Graph.Add(new Vec3(0, 0, 0), 0.5, "N1");
+            n.OwnerFactionTag = "A";
+            w.Tuning.DebtInterestRate = 0.01;
+            w.Tuning.InsolvencyFloor = 0;
+            w.Tuning.CentralBankMaxAdjustmentFractionPerTick = 0;
+            w.Tuning.CentralBankGrantAmount = 0;
+            w.Tuning.CentralBankSupportTreasuryBuffer = 0;
+            w.Tuning.CentralBankSupportRunwayTicks = 0;
+            w.SetTreasury("A", 0);
+            w.SetDebt("A", 10000);
+            List<FactionState> states = States("A");
+
+            w.AccrueIncome(states);
+            MoneyLedger.Drain(states, w, 200, 48);
+
+            Assert.Equal(10100, w.GetDebt("A"));
+            Assert.Equal(0, w.GetTreasury("A"));
+            Assert.DoesNotContain(states[0].MoneyLedger, e => e.Cause == MoneyCause.DebtInterest);
         }
 
         // ---- Personal book ----------------------------------------------------------------------
