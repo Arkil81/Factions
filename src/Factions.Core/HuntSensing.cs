@@ -86,9 +86,11 @@ namespace Factions.Core
         /// <see cref="Detected(FactionState, IList{FactionState}, List{HuntPrey}, HashSet{string}, WorldModel, FactionTuning)"/>
         /// with the range test swapped for a region when <paramref name="region"/> is not
         /// <see cref="NodeRegion.None"/>: a terror campaign's prey (FAC-617 slice 4c) is the carriers
-        /// <see cref="InRegion"/> of its objective, wherever the hunter's own nodes are. The owner gate,
-        /// the claim and the sensor test are the same. <see cref="NodeRegion.None"/> is the opportunist's
-        /// pass.
+        /// <see cref="InRegion"/> of its objective, wherever the hunter's own nodes are. The owner gate
+        /// and the claim are the same; the sensor test is not applied, because the campaign watches the
+        /// region it terrorises. An antagonist owns no node there, so its own sensors would leave every
+        /// target in the region unseen. <see cref="NodeRegion.None"/> is the opportunist's pass, which
+        /// keeps the sensor test.
         /// </summary>
         public static List<HuntPrey> Detected(FactionState hunter, IList<FactionState> states, List<HuntPrey> carriers,
                                               HashSet<string> claims, WorldModel world, FactionTuning t, NodeRegion region)
@@ -121,6 +123,7 @@ namespace Factions.Core
                     for (int k = 0; k < owned.Count && !inRange; k++)
                         if (owned[k].DistanceSquaredTo(c.PosKm) <= rangeSq) inRange = true;
                 if (!inRange) continue;
+                if (regional) { seen.Add(c); continue; }
 
                 if (sensors == null)
                 {

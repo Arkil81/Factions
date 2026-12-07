@@ -589,7 +589,7 @@ namespace Factions
         }
 
         /// <summary>Removes seated characters; returns how many.</summary>
-        private static int StripCharacters(List<MyObjectBuilder_CubeBlock> blocks)
+        internal static int StripCharacters(List<MyObjectBuilder_CubeBlock> blocks)
         {
             int removed = 0;
             foreach (MyObjectBuilder_CubeBlock b in blocks)

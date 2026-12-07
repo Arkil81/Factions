@@ -1184,6 +1184,13 @@ namespace Factions.Core.Tests
                 TradeBudgetTreasuryFraction = 0.25,
                 TradeBudgetFloor = 60,
                 TradeBudgetOverrideMask = 2,    // treasury set, the other two on the world default
+                RefiningMargin = 0.35,
+                AssemblyMargin = 0.6,
+                MarginOverrideMask = 2,
+                MarginDefault = 0.25,
+                CutthroatMarginThreshold = 0.5,
+                ForeignDepositsBanned = true,
+                ForeignFeeLimit = 0.8,
             };
         }
 
@@ -1373,6 +1380,13 @@ namespace Factions.Core.Tests
             Assert.Equal(0.25, read.TradeBudgetTreasuryFraction);
             Assert.Equal(60, read.TradeBudgetFloor);
             Assert.Equal(2, read.TradeBudgetOverrideMask);
+            Assert.Equal(0.35, read.RefiningMargin);
+            Assert.Equal(0.6, read.AssemblyMargin);
+            Assert.Equal(2, read.MarginOverrideMask);
+            Assert.Equal(0.25, read.MarginDefault);
+            Assert.Equal(0.5, read.CutthroatMarginThreshold);
+            Assert.True(read.ForeignDepositsBanned);
+            Assert.Equal(0.8, read.ForeignFeeLimit);
 
             // The hold block sits immediately before it and must be undisturbed.
             Assert.True(read.HoldOptIn);

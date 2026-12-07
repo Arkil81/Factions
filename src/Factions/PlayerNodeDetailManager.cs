@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Factions.Core;
 using Factions.Wire;
 using Sandbox.Game.World;
@@ -275,6 +276,15 @@ namespace Factions
                 (byte)((owner.TradeIncomeFractionOverride.HasValue ? 1 : 0)
                      | (owner.TradeWealthFractionOverride.HasValue ? 2 : 0)
                      | (owner.TradeBudgetFloorOverride.HasValue ? 4 : 0));
+            detail.RefiningMargin = ProcessingMargins.MarginFor(owner, MarginStage.Refining, t);
+            detail.AssemblyMargin = ProcessingMargins.MarginFor(owner, MarginStage.Assembly, t);
+            detail.MarginOverrideMask =
+                (byte)((owner.RefiningMarginOverride.HasValue ? 1 : 0)
+                     | (owner.AssemblyMarginOverride.HasValue ? 2 : 0));
+            detail.MarginDefault = t.ProcessingMarginDefault;
+            detail.CutthroatMarginThreshold = t.CutthroatMarginThreshold;
+            detail.ForeignDepositsBanned = owner.ForeignDepositsBanned;
+            detail.ForeignFeeLimit = owner.ForeignFeeToValueLimit ?? 0;
             // Only worth computing when something would act on it, and the projection is a graph
             // walk per call. An opted-out faction reports zero partners, which is the truth.
             if (owner.TradeBuyOptIn || owner.TradeSellOptIn)
@@ -982,6 +992,10 @@ namespace Factions
                     return _runtime.SetTradeOptInForPlayer(owner, target, value != 0);
                 case WireNodeCommand.TradeBudget:
                     return RunTradeBudget(owner, target, value);
+                case WireNodeCommand.Margin:
+                    return RunMargin(owner, target, value);
+                case WireNodeCommand.ForeignMining:
+                    return RunForeignMining(owner, target, value);
                 case WireNodeCommand.Recruit:
                     return _runtime.RecruitWorkersForPlayer(owner, nodeId, value);
                 case WireNodeCommand.Found:
@@ -1016,6 +1030,47 @@ namespace Factions
             bool isFloor = string.Equals(knob, "floor", StringComparison.OrdinalIgnoreCase);
             double? resolved = clear ? (double?)null : (isFloor ? value : value / 100.0);
             return _runtime.SetTradeBudgetForPlayer(owner, knob, resolved);
+        }
+
+        /// <summary>One processing margin, as whole percent 0..100; -1 clears it to the world's
+        /// default. Answers in one line for the window's status row.</summary>
+        private string RunMargin(FactionState owner, string stage, int value)
+        {
+            string k = (stage ?? "").ToLowerInvariant();
+            if (k != "refining" && k != "assembly") return "Pick refining or assembly.";
+            if (value > 100) return "A margin is a percentage from 0 to 100.";
+            double? resolved = value < 0 ? (double?)null : value / 100.0;
+            string result = _runtime.SetMarginForPlayer(owner, k, resolved);
+            if (result == null || !result.StartsWith("[", StringComparison.Ordinal)) return result;
+            string name = k == "refining" ? "Refining" : "Assembly";
+            return resolved.HasValue
+                ? name + " margin set to " + value + "%."
+                : name + " margin follows the world default.";
+        }
+
+        /// <summary>The foreign-deposit ban (value 1/0) or fee-to-value limit (hundredths; -1 none).
+        /// Answers in one line for the window's status row.</summary>
+        private string RunForeignMining(FactionState owner, string rule, int value)
+        {
+            string k = (rule ?? "").ToLowerInvariant();
+            string result;
+            if (k == "ban")
+            {
+                result = _runtime.SetForeignDepositBanForPlayer(owner, value != 0);
+                if (result == null || !result.StartsWith("[", StringComparison.Ordinal)) return result;
+                return value != 0 ? "Your miners keep to your own deposits." : "Your miners may use other factions' deposits.";
+            }
+            if (k == "limit")
+            {
+                double? limit = value < 0 ? (double?)null : value / 100.0;
+                if (limit.HasValue && limit.Value <= 0) return "Use a limit above 0, or none.";
+                result = _runtime.SetForeignFeeLimitForPlayer(owner, limit);
+                if (result == null || !result.StartsWith("[", StringComparison.Ordinal)) return result;
+                return limit.HasValue
+                    ? "Fee limit set to " + limit.Value.ToString("0.0#", CultureInfo.InvariantCulture) + " x the ore's value."
+                    : "No fee limit.";
+            }
+            return "Pick ban or limit.";
         }
 
         /// <summary>One reinforce budget knob, arriving as whole percent for the two fractions and

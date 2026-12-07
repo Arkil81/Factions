@@ -1658,6 +1658,10 @@ namespace Factions.Core
         /// once the dwell resolves. Persisted.</summary>
         public Dictionary<string, double> MineWeights;
         public double MineTargetLiters;
+        /// <summary>When a Mine trip was dispatched, for its hull-hour yield at delivery
+        /// (<see cref="MineYield"/>). In memory only: a trip reloaded after a restart reads the default
+        /// and contributes no sample.</summary>
+        public DateTime MineTripStartedUtc;
         /// <summary>On a Mine dwell whose deposit sits in gravity, the planet's up axis at the
         /// deposit: the ring <see cref="MineWander"/> flies lies in the tangent plane it defines.
         /// Null in deep space and on every other leg. Set when the dwell starts. Persisted.</summary>
@@ -2667,6 +2671,28 @@ namespace Factions.Core
         public double? TradeIncomeFractionOverride;
         public long? TradeBudgetFloorOverride;
         public double? TradeWealthFractionOverride;
+
+        /// <summary>A player faction's refining margin, set by its leader; null reads
+        /// <see cref="FactionTuning.ProcessingMarginDefault"/>. See <see cref="ProcessingMargins"/>.</summary>
+        public double? RefiningMarginOverride;
+        /// <summary>A player faction's assembly margin, set by its leader; null reads the default.</summary>
+        public double? AssemblyMarginOverride;
+        /// <summary>An NPC faction's pricing-policy margin, both stages; null until its first
+        /// review seeds it at its anchor (<see cref="ProcessingMargins.Review"/>).</summary>
+        public double? PolicyMargin;
+        /// <summary>When the NPC pricing policy is next reviewed.</summary>
+        public DateTime MarginReviewUtc;
+        /// <summary>Processed units this faction sold to other factions since its last review.</summary>
+        public long ProcessedUnitsSoldSinceReview;
+        /// <summary>Leader switch: the faction's miners never target another faction's deposit.</summary>
+        public bool ForeignDepositsBanned;
+        /// <summary>Leader limit: a foreign deposit whose fee exceeds this fraction of the ore's value
+        /// at the destination is skipped. Null is no limit. See <see cref="ForeignTripPolicy"/>.</summary>
+        public double? ForeignFeeToValueLimit;
+        /// <summary>What this faction's Mine trips to its own deposits deliver per hull-hour, a moving
+        /// average over deliveries (<see cref="MineYield"/>); 0 until one is measured. Derived and not
+        /// persisted: it rebuilds from live trips after a restart.</summary>
+        public double MineYieldPerHullHour;
 
         /// <summary>This faction's trade income-fraction, its own if set, the world's otherwise.</summary>
         public double TradeIncomeFraction(FactionTuning t)
@@ -5110,6 +5136,32 @@ namespace Factions.Core
         public bool StationOreOrderPriority = true;
         public double TradeRelationBoost;      // standing gain per trade for the INITIATOR
         public double TradeRelationBoostRecipient; // small warmth the receiving faction gains per trade arrival
+
+        /// <summary>Margin a seller charges on processed goods when it has set none: a player
+        /// faction's leader default, and the anchor of an NPC pricing policy. See
+        /// <see cref="ProcessingMargins"/>.</summary>
+        public double ProcessingMarginDefault = 0.25;
+        /// <summary>How far an NPC faction's policy anchor moves per unit of
+        /// <c>Aggression - Mercantilism</c>.</summary>
+        public double MarginPolicyTraitWeight = 0.15;
+        /// <summary>Hours between an NPC faction's pricing reviews; 0 stops the policy.</summary>
+        public double MarginPolicyReviewHours = 8.0;
+        /// <summary>Each review's interval is jittered by up to this many hours either way.</summary>
+        public double MarginPolicyJitterHours = 2.0;
+        /// <summary>Share of the gap to the anchor a review closes.</summary>
+        public double MarginPolicyReversion = 0.3;
+        /// <summary>Largest random step a review takes, either way.</summary>
+        public double MarginPolicyStep = 0.08;
+        /// <summary>Step for being short of money (up) or selling nothing (down).</summary>
+        public double MarginPolicyTrend = 0.05;
+        /// <summary>Margin above which a sale costs the seller standing with the buyer.</summary>
+        public double CutthroatMarginThreshold = 0.5;
+        /// <summary>Standing a buyer loses toward the seller per sale at a 100% margin; linear down
+        /// to nothing at <see cref="CutthroatMarginThreshold"/>. Five trade warmths
+        /// (<see cref="TradeRelationBoost"/>), a twelfth of a raid.</summary>
+        public double CutthroatRelationHit = 0.004;
+        /// <summary>Weight of each new delivery in <see cref="FactionState.MineYieldPerHullHour"/>.</summary>
+        public double MineYieldEmaWeight = 0.2;
         public double TradeReachThreshold;     // min influence projected at a neighbour's source to trade
 
         /// <summary>Minimum destination scarcity (IPriceOracle.ScarcityMultiplier) an item must have to be
@@ -6733,7 +6785,7 @@ namespace Factions.Core
         /// and only the level moves: at 0.025 a fruit costs about 12 ice, roughly half its price.
         /// Applied when the host resolves Farm recipes, so it reaches <c>production_model.json</c>
         /// and the simulator with them. A new key, so it needs no <c>TuneVersion</c> gate.</summary>
-        public double FarmIceScale = 0.025;
+        public double FarmIceScale = 0.21;
 
         /// <summary>Maximum level to which a Habitat can be upgraded. A level is the beds, kitchen and
         /// medical room it installs, and houses <see cref="HabitatBedsPerLevel"/> workers. A new key,

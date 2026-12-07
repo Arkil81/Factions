@@ -373,7 +373,7 @@ namespace Factions.Core
                     long claimsStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     cycle.InFlightHaulPairs = new HashSet<(string NodeId, string ItemKey)>();
                     IndexInFlightHaulPairs(cycle.State, cycle.InFlightHaulPairs);
-                    IndexInFlightMine(cycle.State, cycle.Context);
+                    IndexInFlightMine(cycle.State, cycle.Context, world, tuning);
                     cycle.InFlightHaulQuantities = null;
                     _lastTelemetry.ClaimIndexTicks += System.Diagnostics.Stopwatch.GetTimestamp() - claimsStart;
 

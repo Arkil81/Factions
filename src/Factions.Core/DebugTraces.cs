@@ -122,7 +122,9 @@ namespace Factions.Core
         public static bool StoreBar;
 
         /// <summary>EXTRACTION_PLAN — one line per standing extraction order the NPC planner
-        /// authors, with the flow terms behind it (<c>ExtractionPlanner.AppendTrace</c>). Off by
+        /// authors, with the flow terms behind it (<c>ExtractionPlanner.AppendTrace</c>). Also
+        /// MINE_YIELD per own-deposit Mine delivery (the hull-hour average it moved) and
+        /// MINE_TRIP_COST per NPC foreign trip that flies (the cost-to-value it passed at). Off by
         /// default: it is one line per (hub, ore) per faction per plan.</summary>
         public static bool Extraction;
 

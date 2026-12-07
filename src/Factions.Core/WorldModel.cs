@@ -310,6 +310,16 @@ namespace Factions.Core
                 if (!string.IsNullOrEmpty(keys[i])) set.Add(keys[i]);
         }
 
+        /// <summary>The fuel keys <paramref name="factionTag"/>'s reserve pass posts for; empty
+        /// before its first production cycle.</summary>
+        public IEnumerable<string> FuelReserveKeys(string factionTag)
+        {
+            HashSet<string> set;
+            if (string.IsNullOrEmpty(factionTag) || !_fuelReserveKeys.TryGetValue(factionTag, out set))
+                return new string[0];
+            return set;
+        }
+
         /// <summary>Whether <paramref name="factionTag"/>'s reserve pass posts for
         /// <paramref name="key"/>.</summary>
         public bool IsFuelReserveKey(string factionTag, string key)

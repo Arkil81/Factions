@@ -66,9 +66,12 @@ namespace Factions
         ///
         /// <para>Combat outcome notices, node spawn, crew orders, design queries, dock supply, ship assets, restoration and wing commands are served by the caller's own
         /// server instead (<see cref="AgentLocalFeatures"/>): a fight's viewers are the players near
-        /// it, the respawn is handled where the caller is connected, and the seat is there.</para></summary>
+        /// it, the respawn is handled where the caller is connected, and the seat is there.</para>
+        ///
+        /// <para>Blueprint publish is withheld outright: its upload is chunked to the server that holds
+        /// the catalogue, and no agent forwards it.</para></summary>
         public const WireFeatures RemoteWithheldFeatures =
-            AgentLocalFeatures | WireFeatures.FeatureRock;
+            AgentLocalFeatures | WireFeatures.FeatureRock | WireFeatures.BlueprintPublish;
 
         /// <summary>Client request kinds an agent may replay to the authority after it restarts.
         /// Every one is a subscription — sending it twice yields a fresh snapshot and nothing else.

@@ -111,6 +111,55 @@ namespace Factions.Core
             return prices;
         }
 
+        /// <summary>Lowers the price of each single-input recipe's input to the most its products
+        /// fetch per unit of that input, where the input is priced above that. The mirror of
+        /// <see cref="ResolveExactPrices"/>' rule that an output never costs more than its inputs: an
+        /// input never costs more than what it converts to. Inputs already at or below that value,
+        /// and recipes whose input or output is unpriced, are left as they are. Returns how many
+        /// prices it lowered.
+        ///
+        /// <para>Callers pass only the recipes whose product price was set from outside the
+        /// derivation, which is what can leave an input above its products: gas, overwritten with
+        /// SE's shelf price after it was derived from ice.</para></summary>
+        public static int CapInputsAtOutputValue(
+            IEnumerable<ConversionRecipe> recipes,
+            IDictionary<string, long> prices)
+        {
+            if (recipes == null || prices == null) return 0;
+
+            var best = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+            foreach (ConversionRecipe recipe in recipes)
+            {
+                if (recipe == null || recipe.Inputs == null || recipe.Inputs.Length != 1) continue;
+                RecipeItem input = recipe.Inputs[0];
+                string inputKey = ExactKey(input.TypeId, input.SubTypeId);
+                if (string.IsNullOrEmpty(inputKey) || input.Amount <= 0) continue;
+
+                string outputKey;
+                double outputAmount;
+                if (!TryGetSingleOutput(recipe, out outputKey, out outputAmount)) continue;
+                long outputPrice;
+                if (!prices.TryGetValue(outputKey, out outputPrice) || outputPrice <= 0) continue;
+
+                double perUnitInput = outputAmount * outputPrice / input.Amount;
+                double existing;
+                if (!best.TryGetValue(inputKey, out existing) || perUnitInput > existing)
+                    best[inputKey] = perUnitInput;
+            }
+
+            int lowered = 0;
+            foreach (KeyValuePair<string, double> kv in best)
+            {
+                long current;
+                if (!prices.TryGetValue(kv.Key, out current)) continue;
+                long cap = Math.Max(1L, (long)Math.Round(kv.Value, MidpointRounding.AwayFromZero));
+                if (current <= cap) continue;
+                prices[kv.Key] = cap;
+                lowered++;
+            }
+            return lowered;
+        }
+
         public static Dictionary<string, long> CollapseToSubtypePrices(
             IDictionary<string, long> exactPrices)
         {

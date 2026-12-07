@@ -70,6 +70,11 @@ Most commands print help when given `help`, for example `!factions station queue
 | `!factions station trade` | any member | Shows your faction's convoy trade setting. |
 | `!factions station trade [buy\|sell\|both\|off] [on\|off]` | leader | Turns convoy trade with NPC factions on or off. |
 | `!factions station tradebudget …` | leader | Sets how much the faction may spend on trade. |
+| `!factions station margin` | any member | Shows what your nodes charge on top of base value for refining (ingots) and assembly (components and other goods). The station window's **Trade...** window sets the same, and the foreign-deposit rules below. |
+| `!factions station margin (refining\|assembly) (0-100\|default)` | leader | Sets that margin, in percent. Above 50%, every sale lowers the buyer's standing toward you. |
+| `!factions station foreign` | any member | Shows whether your miners use other factions' deposits. |
+| `!factions station foreign ban (on\|off)` | leader | Keeps your miners on your own deposits. |
+| `!factions station foreign limit (ratio\|off)` | leader | Skips a foreign deposit whose fee is more than this times the ore's value where it is delivered; 1 means never pay more than the ore is worth. Ice for a station short of fuel ignores the limit. |
 | `!factions station banksell` | any member | Shows what the central bank may buy from you. |
 | `!factions station banksell [sell\|target\|keep] [item\|all] [n]` | leader | Sets it: surplus only, above a target, or nothing. |
 | `!factions store` | any member | Shows your ship shop. |

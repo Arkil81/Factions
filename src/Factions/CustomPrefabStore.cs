@@ -47,6 +47,16 @@ namespace Factions
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Family;
             /// <summary>Version number within <see cref="Family"/>, from 2; 0 for an original.</summary>
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Version;
+            /// <summary>The workshop item a design published from a blueprint came from; 0 for a
+            /// scan, or a blueprint that was not a workshop item.</summary>
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong WorkshopId;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string WorkshopTitle;
+            /// <summary>The workshop item's author, when it is not the player who published it.</summary>
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public ulong AuthorSteamId;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string AuthorName;
+            /// <summary>False when <see cref="AuthorSteamId"/> is the client's word because the
+            /// server's own workshop lookup did not answer.</summary>
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool AuthorUnverified;
         }
 
         /// <summary>The kind a manifest entry declares, defaulting an absent value to "Ship".</summary>
@@ -135,6 +145,39 @@ namespace Factions
                 Log.Warn(ex, "CustomPrefabStore: failed to write the livery of '" + prefabId + "'.");
                 return false;
             }
+        }
+
+        /// <summary>Records where a design published from a blueprint came from, and writes the
+        /// manifest. False when the store does not hold it or the write failed.</summary>
+        public bool SetSource(string prefabId, DesignSource source)
+        {
+            ManifestEntry entry = _manifest.Find(e => string.Equals(e.PrefabId, prefabId, StringComparison.OrdinalIgnoreCase));
+            if (entry == null || source == null) return false;
+            entry.WorkshopId = source.WorkshopId;
+            entry.WorkshopTitle = string.IsNullOrEmpty(source.WorkshopTitle) ? null : source.WorkshopTitle;
+            entry.AuthorSteamId = source.AuthorSteamId;
+            entry.AuthorName = string.IsNullOrEmpty(source.AuthorName) ? null : source.AuthorName;
+            entry.AuthorUnverified = source.AuthorSteamId != 0 && !source.AuthorVerified;
+            try { WriteManifest(); return true; }
+            catch (Exception ex)
+            {
+                Log.Warn(ex, "CustomPrefabStore: failed to write the source of '" + prefabId + "'.");
+                return false;
+            }
+        }
+
+        /// <summary>The workshop source and author recorded for <paramref name="prefabId"/>; null when
+        /// it is not a capture or carries none.</summary>
+        public DesignSource SourceOf(string prefabId)
+        {
+            if (string.IsNullOrEmpty(prefabId)) return null;
+            ManifestEntry m = _manifest.Find(e => string.Equals(e.PrefabId, prefabId, StringComparison.OrdinalIgnoreCase));
+            if (m == null || (m.WorkshopId == 0 && m.AuthorSteamId == 0)) return null;
+            return new DesignSource
+            {
+                WorkshopId = m.WorkshopId, WorkshopTitle = m.WorkshopTitle,
+                AuthorSteamId = m.AuthorSteamId, AuthorName = m.AuthorName, AuthorVerified = !m.AuthorUnverified,
+            };
         }
 
         private static string UniversalAsNull(string factionHint)
@@ -326,5 +369,18 @@ namespace Factions
         {
             return !string.IsNullOrEmpty(prefabId) && _grids.ContainsKey(prefabId);
         }
+    }
+
+    /// <summary>Where a design published from a blueprint came from (FAC-438): its workshop item, and
+    /// that item's author when the author is not the player who published it.</summary>
+    public sealed class DesignSource
+    {
+        public ulong WorkshopId;
+        public string WorkshopTitle;
+        /// <summary>0 when the publishing player is the author, or the blueprint was not a workshop item.</summary>
+        public ulong AuthorSteamId;
+        public string AuthorName;
+        /// <summary>True when the server's own workshop lookup named the author.</summary>
+        public bool AuthorVerified;
     }
 }

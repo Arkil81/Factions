@@ -205,6 +205,10 @@ namespace Factions.Core
                         continue;
                     c.PartnerRank = rank;
                     cNearest.PartnerRank = rank;
+                    double margin = ProcessingMargins.MarginFor(ForeignMining.StateOf(states, sellers[rank]),
+                        row.ItemKey, world, tuning);
+                    c.Margin = margin;
+                    cNearest.Margin = margin;
                     if (best.NodeId == null || c.IsBetterThan(best)) best = c;
                     if (nearestOverall.NodeId == null || cNearest.IsBetterThan(nearestOverall)) nearestOverall = cNearest;
                 }
@@ -530,6 +534,9 @@ namespace Factions.Core
             /// <summary>The owner's position in the buyer's open-partner list; 0 in the sell
             /// direction, where the owner is the actor itself.</summary>
             public int PartnerRank;
+            /// <summary>The owner's processing margin on this item (<see cref="ProcessingMargins"/>);
+            /// 0 in the sell direction and for unprocessed goods.</summary>
+            public double Margin;
 
             /// <summary>The ranking, in order:
             /// <list type="number">
@@ -540,6 +547,8 @@ namespace Factions.Core
             /// far-off giant does not beat a near node that is already enough. Not margin per
             /// distance: that ratio mixes units, and would still send a hull after a sliver that
             /// happens to sit next door.</item>
+            /// <item><b>Margin</b>, lower first: the same item at a lower landed price. Between
+            /// partners only; one owner's nodes share its margin.</item>
             /// <item><b>Distance</b>, nearer first — among nodes that cover the same amount, the
             /// cheaper trip.</item>
             /// <item><b>Partner rank</b> (<see cref="FactionState.TradePriority"/> order). The
@@ -551,6 +560,7 @@ namespace Factions.Core
             public bool IsBetterThan(SourceCandidate other)
             {
                 if (Quantity != other.Quantity) return Quantity > other.Quantity;
+                if (Margin != other.Margin) return Margin < other.Margin;
                 if (Distance != other.Distance) return Distance < other.Distance;
                 if (PartnerRank != other.PartnerRank) return PartnerRank < other.PartnerRank;
                 return string.CompareOrdinal(NodeId, other.NodeId) < 0;

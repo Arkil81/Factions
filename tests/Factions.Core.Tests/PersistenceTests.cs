@@ -1122,10 +1122,10 @@ namespace Factions.Core.Tests
         public void AMineCapPersistedByAnOlderBuild_IsMigratedToTen()
         {
             FactionTuning t = TestSupport.TuningWithOverride("{ \"TuneVersion\": 60, \"MineMaxMinersPerDeposit\": 3 }");
-            Assert.Equal(62, t.TuneVersion);
+            Assert.Equal(63, t.TuneVersion);
             Assert.Equal(10, t.MineMaxMinersPerDeposit);
 
-            FactionTuning kept = TestSupport.TuningWithOverride("{ \"TuneVersion\": 62, \"MineMaxMinersPerDeposit\": 4 }");
+            FactionTuning kept = TestSupport.TuningWithOverride("{ \"TuneVersion\": 63, \"MineMaxMinersPerDeposit\": 4 }");
             Assert.Equal(4, kept.MineMaxMinersPerDeposit);
         }
 
@@ -1135,7 +1135,7 @@ namespace Factions.Core.Tests
             FactionTuning t = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 41, \"CentralBankGrantAmount\": 250000 }");
 
-            Assert.Equal(62, t.TuneVersion);
+            Assert.Equal(63, t.TuneVersion);
             Assert.Equal(1000000L, t.CentralBankGrantAmount);
         }
 
@@ -1147,12 +1147,12 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 54, \"FuelDrawMode\": 1, \"FuelImportPremium\": 1.5 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(FuelDrawModes.Draw, migrated.FuelDrawMode);
             Assert.Equal(0.0, migrated.FuelImportPremium, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"FuelDrawMode\": 1, \"FuelImportPremium\": 1.5 }");
+                "{ \"TuneVersion\": 63, \"FuelDrawMode\": 1, \"FuelImportPremium\": 1.5 }");
             Assert.Equal(FuelDrawModes.Measure, kept.FuelDrawMode);
             Assert.Equal(1.5, kept.FuelImportPremium, 9);
         }
@@ -1164,11 +1164,11 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 55, \"HaulSmallHullSearchNodes\": 4 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(8, migrated.HaulSmallHullSearchNodes);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"HaulSmallHullSearchNodes\": 4 }");
+                "{ \"TuneVersion\": 63, \"HaulSmallHullSearchNodes\": 4 }");
             Assert.Equal(4, kept.HaulSmallHullSearchNodes);
         }
 
@@ -1186,7 +1186,7 @@ namespace Factions.Core.Tests
             Assert.Equal(250000000L, migrated.SiteRaidMinValue);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"SiteRaidCooldownMinutes\": 60.0, \"SiteRaidGraceMinutes\": 60.0, \"SiteRaidOwnerGapMinutes\": 60.0 }");
+                "{ \"TuneVersion\": 63, \"SiteRaidCooldownMinutes\": 60.0, \"SiteRaidGraceMinutes\": 60.0, \"SiteRaidOwnerGapMinutes\": 60.0 }");
             Assert.Equal(60.0, kept.SiteRaidCooldownMinutes, 9);
             Assert.Equal(60.0, kept.SiteRaidGraceMinutes, 9);
             Assert.Equal(60.0, kept.SiteRaidOwnerGapMinutes, 9);
@@ -1200,12 +1200,28 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 61, \"MoneyLedgerCap\": 200 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(600, migrated.MoneyLedgerCap);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"MoneyLedgerCap\": 200 }");
+                "{ \"TuneVersion\": 63, \"MoneyLedgerCap\": 200 }");
             Assert.Equal(200, kept.MoneyLedgerCap);
+        }
+
+        /// <summary>TuneVersion 63: every live server persisted a 0.025 farm ice scale, set when ice
+        /// was booked at 50; it becomes 0.21 now that ice is booked at 6, and an override at the
+        /// current version is kept.</summary>
+        [Fact]
+        public void AFarmIceScalePersistedAt0025_IsMigratedTo021_AndACurrentOverrideIsKept()
+        {
+            FactionTuning migrated = TestSupport.TuningWithOverride(
+                "{ \"TuneVersion\": 62, \"FarmIceScale\": 0.025 }");
+            Assert.Equal(63, migrated.TuneVersion);
+            Assert.Equal(0.21, migrated.FarmIceScale, 9);
+
+            FactionTuning kept = TestSupport.TuningWithOverride(
+                "{ \"TuneVersion\": 63, \"FarmIceScale\": 0.025 }");
+            Assert.Equal(0.025, kept.FarmIceScale, 9);
         }
 
         /// <summary>The negative control for the test above: at an EQUAL TuneVersion nothing migrates,
@@ -1215,7 +1231,7 @@ namespace Factions.Core.Tests
         public void AnOperatorGrantOverrideSurvivesWhenTheVersionHasNotMoved()
         {
             FactionTuning t = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"CentralBankGrantAmount\": 250000 }");
+                "{ \"TuneVersion\": 63, \"CentralBankGrantAmount\": 250000 }");
 
             Assert.Equal(250000L, t.CentralBankGrantAmount);
         }
@@ -1228,11 +1244,11 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 45, \"GuardCommitRatio\": 1.2 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(0.9, migrated.GuardCommitRatio, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"GuardCommitRatio\": 1.0 }");
+                "{ \"TuneVersion\": 63, \"GuardCommitRatio\": 1.0 }");
             Assert.Equal(1.0, kept.GuardCommitRatio, 9);
         }
 
@@ -1246,11 +1262,11 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 46, \"GuardWealthFractionPerWindow\": 0.0 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(0.001, migrated.GuardWealthFractionPerWindow, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"GuardWealthFractionPerWindow\": 0.0 }");
+                "{ \"TuneVersion\": 63, \"GuardWealthFractionPerWindow\": 0.0 }");
             Assert.Equal(0.0, kept.GuardWealthFractionPerWindow, 9);
         }
 
@@ -1268,11 +1284,11 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 47, \"ShipActivityCreditCap\": 3.0 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(10.0, migrated.ShipActivityCreditCap, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"ShipActivityCreditCap\": 3.0 }");
+                "{ \"TuneVersion\": 63, \"ShipActivityCreditCap\": 3.0 }");
             Assert.Equal(3.0, kept.ShipActivityCreditCap, 9);
         }
 
@@ -1288,11 +1304,11 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 48, \"ShipActivityHalfLifeSeconds\": 3600.0 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(900.0, migrated.ShipActivityHalfLifeSeconds, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"ShipActivityHalfLifeSeconds\": 3600.0 }");
+                "{ \"TuneVersion\": 63, \"ShipActivityHalfLifeSeconds\": 3600.0 }");
             Assert.Equal(3600.0, kept.ShipActivityHalfLifeSeconds, 9);
         }
 
@@ -1309,11 +1325,11 @@ namespace Factions.Core.Tests
         {
             FactionTuning migrated = TestSupport.TuningWithOverride(
                 "{ \"TuneVersion\": 49, \"ShipActivityHoldPerHour\": 0.30 }");
-            Assert.Equal(62, migrated.TuneVersion);
+            Assert.Equal(63, migrated.TuneVersion);
             Assert.Equal(1.20, migrated.ShipActivityHoldPerHour, 9);
 
             FactionTuning kept = TestSupport.TuningWithOverride(
-                "{ \"TuneVersion\": 62, \"ShipActivityHoldPerHour\": 0.30 }");
+                "{ \"TuneVersion\": 63, \"ShipActivityHoldPerHour\": 0.30 }");
             Assert.Equal(0.30, kept.ShipActivityHoldPerHour, 9);
         }
 
@@ -1344,7 +1360,7 @@ namespace Factions.Core.Tests
             // ApplyVersionedContractDefaults over whatever the live tuning.json holds.
             FactionTuning tuning = TestSupport.Tuning();
 
-            Assert.Equal(62, tuning.TuneVersion);
+            Assert.Equal(63, tuning.TuneVersion);
             Assert.Equal(15, tuning.MaxRefineryUpgrades);
             // The seven brain-action cooldowns the test server ran at. Pinned here because they are
             // the whole content of the 36 -> 37 bump: a value drifting back to hours is the failure

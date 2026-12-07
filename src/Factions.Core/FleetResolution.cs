@@ -2432,7 +2432,7 @@ namespace Factions.Core
                     double raidStrength = raid.ForcedRatio.HasValue ? Math.Max(0.0, Math.Min(1.0, raid.ForcedRatio.Value)) : 1.0;
                     ResolveConvoyEncounter(raidRef, (si, fi), node, raidStrength, "", " (window)",
                                            states, world, tuning, rng, log, prices);
-                    if (IsHuntOn(raid, fleet)) AfterHuntEncounter(raidRef, (si, fi), states, world, tuning);
+                    if (IsHuntOn(raid, fleet)) AfterHuntEncounter(raidRef, (si, fi), states, world, tuning, log);
                     fleet = owner.PendingFleets[fi];
                     if (fleet.Intercepted) return;   // lost to the pirate; the cleanup pass removes it
                 }
@@ -4359,6 +4359,10 @@ namespace Factions.Core
             long unitPrice = prices != null ? prices.BasePrice(itemKey) : 0;
             if (unitPrice <= 0 && knownKind) unitPrice = tuning.FallbackFor(kind);
             if (unitPrice <= 0) return 0;   // unpriced: no way to pay for it, so don't take it
+            // The seller's processing margin, on processed goods only.
+            MarginStage marginStage = knownKind ? ProcessingMargins.StageOf(kind) : MarginStage.None;
+            double sellerMargin = ProcessingMargins.MarginFor(sellerState, marginStage, tuning);
+            unitPrice = ProcessingMargins.Apply(unitPrice, sellerMargin);
 
             // This convoy's own procurement hold is its to collect: consent and the sellable excess
             // count it back in, and every other convoy's hold stays out.
@@ -4433,6 +4437,11 @@ namespace Factions.Core
             long spent = ItemCredits.For(itemKey, loaded, unitPrice);
             world.Spend(buyerTag, spent, MoneyCause.Procurement, null, sellerTag);
             world.Earn(sellerTag, spent, MoneyCause.Procurement, null, buyerTag);
+            if (marginStage != MarginStage.None && loaded > 0)
+            {
+                ProcessingMargins.RecordProcessedSale(sellerState, loaded);
+                ProcessingMargins.ChargeCutthroat(buyerState, sellerTag, sellerMargin, tuning);
+            }
             fleet.CargoValue = spent;
             if (tradeInboundBudget != null)
                 tradeInboundBudget.Record(buyerTag, nowUtc, spent, tuning.SpendBudgetWindowSeconds);
@@ -4705,13 +4714,24 @@ namespace Factions.Core
                             if (mintedQty > 0) planned.Add(new KeyValuePair<string, long>(kv.Key, mintedQty));
                         }
 
+                    // The fee is the owner's price: base value times the owner's scarcity of each ore at
+                    // the deposit, read before extraction moves the node's stock.
+                    Dictionary<string, double> ownerScarcity = null;
+                    if (feeRate > 0)
+                    {
+                        ownerScarcity = new Dictionary<string, double>(StringComparer.Ordinal);
+                        foreach (var p in planned) ownerScarcity[p.Key] = ForeignTripPolicy.OwnerScarcity(mineNode, p.Key, world);
+                    }
+
                     // A miner extracts no more than it can pay for above its insolvency floor; one that
                     // cannot pay for a single unit is refused, so the deposit does not rest for it.
                     long feeHeadroom = long.MaxValue;
                     if (feeRate > 0)
                     {
                         long plannedValue = 0;
-                        foreach (var p in planned) plannedValue += ItemCredits.For(p.Key, p.Value, OreUnitPrice(p.Key, world, tuning, prices));
+                        foreach (var p in planned)
+                            plannedValue += (long)(ItemCredits.For(p.Key, p.Value, OreUnitPrice(p.Key, world, tuning, prices))
+                                                   * ownerScarcity[p.Key]);
                         long plannedFee = ForeignMining.Fee(plannedValue, feeRate);
                         long headroom = world.GetTreasury(fleet.ActorTag) - tuning.InsolvencyFloor;
                         feeHeadroom = headroom > 0 ? headroom : 0;
@@ -4735,6 +4755,7 @@ namespace Factions.Core
 
                     var minedSummary = new System.Text.StringBuilder();
                     long loadedValue = 0;
+                    long ownerValue = 0;
                     foreach (var p in planned)
                     {
                         string subTypeId = p.Key;
@@ -4747,7 +4768,13 @@ namespace Factions.Core
                         // What the hold could not take stays in the ground, not in the owner's stock.
                         if (foreignDeposit && loaded < mintedQty)
                             world.AddNodeInventory(mineNode.Id, subTypeId, -(mintedQty - loaded));
-                        if (feeRate > 0) loadedValue += ItemCredits.For(subTypeId, loaded, OreUnitPrice(subTypeId, world, tuning, prices));
+                        if (feeRate > 0)
+                        {
+                            long baseValue = ItemCredits.For(subTypeId, loaded, OreUnitPrice(subTypeId, world, tuning, prices));
+                            loadedValue += baseValue;
+                            double sOwner;
+                            ownerValue += (long)(baseValue * (ownerScarcity.TryGetValue(subTypeId, out sOwner) ? sOwner : 1.0));
+                        }
                         minedSummary.Append(subTypeId).Append("x").Append(loaded).Append(' ');
                     }
 
@@ -4769,7 +4796,7 @@ namespace Factions.Core
 
                         if (foreignDeposit)
                         {
-                            long fee = ForeignMining.Fee(loadedValue, feeRate);
+                            long fee = ForeignMining.Fee(ownerValue, feeRate);
                             if (fee > feeHeadroom) fee = feeHeadroom;
                             if (fee > 0)
                             {
@@ -4779,6 +4806,7 @@ namespace Factions.Core
                             log.Add("MINE_FEE " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
                                     + " owner=" + mineNode.OwnerFactionTag
                                     + " value=" + loadedValue.ToString(CultureInfo.InvariantCulture)
+                                    + " owner_value=" + ownerValue.ToString(CultureInfo.InvariantCulture)
                                     + " rate=" + feeRate.ToString("0.###", CultureInfo.InvariantCulture)
                                     + " fee=" + fee.ToString(CultureInfo.InvariantCulture));
                         }
@@ -4992,6 +5020,7 @@ namespace Factions.Core
                             // doesn't sell, because the recipient is out of budget or already
                             // oversupplied on it, rides back home in the hold.
                             var items = new List<(string key, long qty, long unitPrice, double scarcity)>();
+                            bool sellsToOther = !string.Equals(fleet.ActorTag, fleet.TargetTag, StringComparison.OrdinalIgnoreCase);
                             foreach (var kv in fleet.Cargo)
                             {
                                 long qty = (long)(kv.Value * ratio);
@@ -5000,6 +5029,10 @@ namespace Factions.Core
                                 bool known = world.TryGetInventoryItemKind(kv.Key, out ik);
                                 long unitPrice = prices != null ? prices.BasePrice(kv.Key) : 0;
                                 if (unitPrice <= 0 && known) unitPrice = tuning.FallbackFor(ik);
+                                // The seller's processing margin, on processed goods sold to
+                                // another faction; a faction moving goods to itself pays none.
+                                unitPrice = ProcessingMargins.Apply(unitPrice,
+                                    known && sellsToOther ? ProcessingMargins.MarginFor(actorState, ProcessingMargins.StageOf(ik), tuning) : 0);
                                 // Per inventory key. Asking by kind let a node's cheap bulk answer
                                 // for the one item it holds none of: a shipyard sitting on 107,094
                                 // stone/iron/silicon ingots read as oversupplied in Ingot and
@@ -5026,6 +5059,8 @@ namespace Factions.Core
                             }
 
                             var returned = new Dictionary<string, long>();
+                            long processedSold = 0;
+                            double processedMargin = 0;
                             // A refused counterparty stops the loop before its first item, so every
                             // item rides home through the same path an unsold remainder takes.
                             bool stopped = refusal != null;
@@ -5084,6 +5119,13 @@ namespace Factions.Core
                                         // counterparty with its own budget took these units, which
                                         // is what makes this shelf worth keeping stocked.
                                         world.RecordUnitsSold(fleet.OriginNodeId, it.key, sellQty);
+                                        MarginStage stage = sellsToOther ? ProcessingMargins.StageOf(it.key, world) : MarginStage.None;
+                                        if (stage != MarginStage.None)
+                                        {
+                                            processedSold += sellQty;
+                                            double m = ProcessingMargins.MarginFor(actorState, stage, tuning);
+                                            if (m > processedMargin) processedMargin = m;
+                                        }
                                         world.Earn(fleet.ActorTag, value, MoneyCause.TradeSettlement, fleet.TargetNodeId, fleet.TargetTag);
                                         // Buyer side now tracked as a real expense too (symmetric with
                                         // the seller's Earn above) so a faction's own trade-purchase
@@ -5106,6 +5148,16 @@ namespace Factions.Core
 
                             if (settledTotal > 0 && tradeInboundBudget != null)
                                 tradeInboundBudget.Record(fleet.TargetTag, world.UtcNow, settledTotal, tuning.SpendBudgetWindowSeconds);
+
+                            if (processedSold > 0)
+                            {
+                                ProcessingMargins.RecordProcessedSale(actorState, processedSold);
+                                double hit = ProcessingMargins.ChargeCutthroat(recipientState, fleet.ActorTag, processedMargin, tuning);
+                                if (hit > 0)
+                                    log.Add("TRADE_CUTTHROAT " + fleet.LogId + " " + fleet.TargetTag + " <- " + fleet.ActorTag
+                                            + " margin=" + ProcessingMargins.Pct(processedMargin)
+                                            + " hit=" + hit.ToString("0.0000", CultureInfo.InvariantCulture));
+                            }
 
                             bool hasReturnLeg = fleet.RemainingStops != null && fleet.RemainingStops.Count > 0;
                             if (hasReturnLeg)
@@ -5373,6 +5425,21 @@ namespace Factions.Core
                     {
                         SpatialNode mineDest;
                         world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out mineDest);
+                        // A trip from the faction's own deposit measures what its hull time is worth.
+                        SpatialNode dwellSite;
+                        if (fleet.MineTripStartedUtc != default(DateTime) && fleet.ReturnNodeId != null
+                            && world.Graph.Nodes.TryGetValue(fleet.ReturnNodeId, out dwellSite)
+                            && string.Equals(dwellSite.OwnerFactionTag, fleet.ActorTag, StringComparison.OrdinalIgnoreCase))
+                        {
+                            double yieldValue = MineYield.ValueAt(mineDest, fleet.Cargo, ratio, world, tuning);
+                            double yieldHours = (world.UtcNow - fleet.MineTripStartedUtc).TotalHours;
+                            MineYield.Record(owner, yieldValue, yieldHours, tuning);
+                            if (DebugTraces.Extraction)
+                                log.Add("MINE_YIELD " + fleet.LogId + " " + fleet.ActorTag
+                                        + " value=" + yieldValue.ToString("0", CultureInfo.InvariantCulture)
+                                        + " hours=" + yieldHours.ToString("0.000", CultureInfo.InvariantCulture)
+                                        + " yield_per_hour=" + owner.MineYieldPerHullHour.ToString("0", CultureInfo.InvariantCulture));
+                        }
                         foreach (var kv in fleet.Cargo)
                         {
                             long qty = (long)(kv.Value * ratio);

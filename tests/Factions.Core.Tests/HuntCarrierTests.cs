@@ -306,6 +306,41 @@ namespace Factions.Core.Tests
             Assert.Single(world.Incidents, i => i.Victim == Owner && i.Attacker == Hunter);
         }
 
+        // A robbery decided when the window ends is the hunt's one ending: the hunter leaves its hold
+        // for home, so neither the robbed ship flying on nor one whose hull was lost reads
+        // as HUNT_LOST on a later pass.
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(1.0)]
+        public void ARobberyAfterTheWindow_IsTheHuntsOnlyEnding(double hullLossChance)
+        {
+            WorldModel world = World();
+            world.Tuning.ConvoyWeakHullLossChance = hullLossChance;
+            world.Tuning.ConvoyWeakHullLossChanceFriendly = hullLossChance;
+            FactionState st, owner;
+            List<FactionState> states = AtTheMeeting(world, out st, out owner);
+            world.SetTreasury(Owner, 1000);
+            var log = new List<string>();
+
+            PendingFleetResolver.ResolveArrivals(states, world, world.Tuning, new SeededRandom(1), log);
+            world.UtcNow = T0.AddSeconds(world.Tuning.InterceptWindowSeconds + 1);
+            PendingFleetResolver.ResolveArrivals(states, world, world.Tuning, new SeededRandom(1), log);
+
+            Assert.Contains(log, l => l.Contains("RAID_LOOTS"));
+            PendingFleetAction after = st.PendingFleets.Single(f => f.FleetId == "H1");
+            Assert.False(HuntPolicy.IsLiveHunt(after));
+            Assert.Equal(PendingFleetResolver.HuntRobbedRetreat, after.RetreatReason);
+
+            for (int s = 1; s <= 12; s++)
+            {
+                world.UtcNow = T0.AddSeconds(world.Tuning.InterceptWindowSeconds + 1 + s * 10);
+                PendingFleetResolver.ResolveArrivals(states, world, world.Tuning, new SeededRandom(s), log);
+            }
+            Assert.Single(log, l => l.StartsWith("HUNT_CAUGHT SPRT prey=fleet:P1"));
+            Assert.DoesNotContain(log, l => l.StartsWith("HUNT_LOST"));
+            Assert.DoesNotContain(log, l => l.StartsWith("HUNT_TOLL_PAID"));
+        }
+
         [Fact]
         public void AMaterialisedCarrier_IsLeftToTheGrids()
         {

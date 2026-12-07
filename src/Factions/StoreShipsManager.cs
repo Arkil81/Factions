@@ -237,6 +237,11 @@ namespace Factions
                 d.Origin = WireDesignOrigin.PlayerDesign;
                 MyIdentity identity = identityId != 0 ? MySession.Static.Players.TryGetIdentity(identityId) : null;
                 d.OriginName = identity != null ? identity.DisplayName ?? "" : "";
+                // A design published from someone else's workshop blueprint names its author (FAC-438).
+                DesignSource source = captured.SourceOf(prefabId);
+                if (source != null && source.AuthorSteamId != 0)
+                    d.OriginName = (string.IsNullOrEmpty(source.AuthorName) ? "Steam user " + source.AuthorSteamId : source.AuthorName)
+                                   + " (workshop)";
                 d.DesignerFactionTag = factionTag ?? "";
                 d.DesignedUtcTicks = capturedUtc.Ticks;
             }

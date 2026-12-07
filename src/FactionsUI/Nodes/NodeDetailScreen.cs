@@ -575,8 +575,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
         + "components are a bill this station collects, like a ship build.";
 
     private const string TradeTip =
-        "Let Factions buy what your stations are short of and sell what they have spare, and "
-        + "set what that may spend.";
+        "Let Factions buy what your stations are short of and sell what they have spare, set what "
+        + "that may spend, what your nodes charge on top of value, and whether your miners use other "
+        + "factions' deposits.";
 
     private const string WantTip =
         "How many of the selected item this station keeps: it asks for the shortfall and holds the "

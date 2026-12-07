@@ -245,8 +245,21 @@ namespace Factions
                 BuyBudgetFor(node),
                 _tuning == null || _tuning.OffersNeedWeighted,
                 _tuning == null || _tuning.StationOreOrderPriority,
-                out budgetTrimmed, out noHeadroom, out offList);
+                out budgetTrimmed, out noHeadroom, out offList, null, OfferMarginFor(node));
             return noDemand;
+        }
+
+        /// <summary>The station owner's processing margin per offered key; null when the owner is
+        /// unknown, which charges none.</summary>
+        private Func<string, double> OfferMarginFor(SpatialNode node)
+        {
+            if (_stateLookup == null || _world == null || _tuning == null || string.IsNullOrEmpty(node.OwnerFactionTag))
+                return null;
+            FactionState owner = _stateLookup(node.OwnerFactionTag);
+            if (owner == null) return null;
+            WorldModel world = _world;
+            FactionTuning tuning = _tuning;
+            return key => ProcessingMargins.MarginFor(owner, key, world, tuning);
         }
 
         /// <summary>Credits this station's owner could commit across all of its buy orders this
@@ -318,7 +331,7 @@ namespace Factions
                 budget,
                 _tuning == null || _tuning.OffersNeedWeighted,
                 _tuning == null || _tuning.StationOreOrderPriority,
-                out budgetTrimmed, out noHeadroom, out offList, refusals);
+                out budgetTrimmed, out noHeadroom, out offList, refusals, OfferMarginFor(node));
 
             WriteRows(station, nodeId, _listings, out offers, out orders, out oreOrders);
 

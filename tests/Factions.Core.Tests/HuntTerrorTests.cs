@@ -71,6 +71,33 @@ namespace Factions.Core.Tests
             Assert.Equal(DateTime.MinValue, objective.LastDispatchUtc);
         }
 
+        // The hunter owns no node near the region, so no sensor of its own reaches the target there.
+        // The terror campaign still hunts it; the opportunist, which has only its sensors, does not.
+        [Fact]
+        public void ATerrorCampaign_HuntsInARegionBeyondItsSensors_WhereTheOpportunistSeesNothing()
+        {
+            WorldModel world = World();
+            world.Graph.Nodes["SENSOR"].OwnerFactionTag = Owner;
+            FactionState st, owner;
+            List<FactionState> states = States(world, out st, out owner, inRegion: true, outside: false);
+            AddTerror(st);
+            var log = new List<string>();
+
+            new FleetManager().Tick(states, world, world.Tuning, log);
+
+            PendingFleetAction hunt = Assert.Single(st.PendingFleets, f => f.IsHunting);
+            Assert.Equal("P1", hunt.HuntPreyFleetId);
+            Assert.Equal(FocusId, hunt.HuntFocusId);
+
+            world = World();
+            world.Graph.Nodes["SENSOR"].OwnerFactionTag = Owner;
+            states = States(world, out st, out owner, inRegion: true, outside: false);
+            log.Clear();
+            new FleetManager().Tick(states, world, world.Tuning, log);
+            Assert.DoesNotContain(st.PendingFleets, f => f.IsHunting);
+            Assert.DoesNotContain(log, l => l.StartsWith("HUNT_"));
+        }
+
         [Fact]
         public void InRegion_ReadsAPositionByItsNearestNode_WithinRange()
         {

@@ -107,6 +107,9 @@ namespace Factions.Core
         /// <param name="offList">How many candidates reached a row only because the faction demands
         /// them — absent from <paramref name="orderKeys"/>, or in the fallback not held by the node.
         /// Structurally 0 if demand stops nominating candidates.</param>
+        /// <param name="offerMargin">The owner's processing margin per offered key
+        /// (<see cref="ProcessingMargins"/>); null charges none. Offers only: an order is never
+        /// margined, which keeps a same-node round trip at a loss (FAC-161).</param>
         /// <param name="orePriority">Emit ore rows ahead of every other buy row. Ordering only:
         /// rows no longer compete for a shared pot, so this decides what a player reads first in the
         /// store list, not who gets funded. See <see cref="IsOrePriority"/>.</param>
@@ -126,7 +129,8 @@ namespace Factions.Core
             out int budgetTrimmed,
             out int noHeadroom,
             out int offList,
-            IList<StationBudgetRefusal> refusals = null)
+            IList<StationBudgetRefusal> refusals = null,
+            Func<string, double> offerMargin = null)
         {
             noDemand = 0;
             budgetTrimmed = 0;
@@ -134,7 +138,7 @@ namespace Factions.Core
             offList = 0;
             if (node == null || into == null || policy == null || prices == null) return;
 
-            AppendOffers(node, oracle, prices, policy, into, offersNeedWeighted);
+            AppendOffers(node, oracle, prices, policy, into, offersNeedWeighted, offerMargin);
             StoreOnlyStock.AppendOffers(node, prices, policy, into, MinBasePrice);
 
             // Candidates are the faction type's OrdersList plus every key the faction demands where
@@ -197,7 +201,8 @@ namespace Factions.Core
 
         private static void AppendOffers(
             SpatialNode node, IPriceOracle oracle, IItemPriceCatalogue prices,
-            IStationListingPolicy policy, List<StationListing> into, bool needWeighted)
+            IStationListingPolicy policy, List<StationListing> into, bool needWeighted,
+            Func<string, double> offerMargin)
         {
             foreach (KeyValuePair<string, long> kv in node.Inventory)
             {
@@ -223,8 +228,10 @@ namespace Factions.Core
                 {
                     InvKey    = invKey,
                     Side      = StationListingSide.Offer,
-                    UnitPrice = PriceOf(basePrice, RowScarcity.ForOffer(oracle, node.Id, invKey, kv.Value,
+                    UnitPrice = ProcessingMargins.Apply(
+                                    PriceOf(basePrice, RowScarcity.ForOffer(oracle, node.Id, invKey, kv.Value,
                                                     amount * ItemCredits.UnitsPerPricedUnit(invKey))),
+                                    offerMargin != null ? offerMargin(invKey) : 0),
                     Quantity  = amount,
                 });
             }

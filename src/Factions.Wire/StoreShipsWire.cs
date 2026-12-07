@@ -397,10 +397,22 @@ namespace Factions.Wire
 
         public static byte[] WriteBlueprintChunk(WireBlueprintChunk c)
         {
+            return WriteChunk(WireMessageKind.StoreShipBlueprintChunk, c);
+        }
+
+        /// <summary>One chunk of a blueprint the client is publishing (FAC-438): the same shape as a
+        /// store blueprint's chunk, under its own kind.</summary>
+        public static byte[] WriteBlueprintPublishChunk(WireBlueprintChunk c)
+        {
+            return WriteChunk(WireMessageKind.BlueprintPublishChunk, c);
+        }
+
+        private static byte[] WriteChunk(WireMessageKind chunkKind, WireBlueprintChunk c)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
-                WriteHeader(w, WireMessageKind.StoreShipBlueprintChunk);
+                WriteHeader(w, chunkKind);
                 w.Write(c.Hash ?? "");
                 w.Write(c.Index);
                 w.Write(c.Count);
@@ -413,6 +425,16 @@ namespace Factions.Wire
 
         public static bool TryReadBlueprintChunk(byte[] data, out WireBlueprintChunk c)
         {
+            return TryReadChunk(data, WireMessageKind.StoreShipBlueprintChunk, out c);
+        }
+
+        public static bool TryReadBlueprintPublishChunk(byte[] data, out WireBlueprintChunk c)
+        {
+            return TryReadChunk(data, WireMessageKind.BlueprintPublishChunk, out c);
+        }
+
+        private static bool TryReadChunk(byte[] data, WireMessageKind chunkKind, out WireBlueprintChunk c)
+        {
             c = new WireBlueprintChunk();
             try
             {
@@ -420,7 +442,7 @@ namespace Factions.Wire
                 using (var r = new WireReader(ms))
                 {
                     WireMessageKind kind;
-                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.StoreShipBlueprintChunk) return false;
+                    if (!ReadHeader(r, out kind) || kind != chunkKind) return false;
                     var x = new WireBlueprintChunk();
                     x.Hash = r.ReadString();
                     if (x.Hash.Length == 0 || x.Hash.Length > MaxBlueprintHashLength) return false;

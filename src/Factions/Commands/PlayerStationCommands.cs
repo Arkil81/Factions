@@ -340,6 +340,80 @@ namespace Factions.Commands
             Context.Respond(runtime.SetReinforceOptInForPlayer(owner, arg1, rank));
         }
 
+        [Command("factions station margin", "Show or set what your nodes charge for refining and assembly: !factions station margin [refining|assembly] [0-100|default]")]
+        [Permission(MyPromoteLevel.None)]
+        public void Margin(string stage = null, string value = null)
+        {
+            FactionState owner;
+            string error;
+            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
+            FactionRuntime runtime = FactionsPlugin.Instance?.Runtime;
+            if (runtime == null) { Context.Respond("Factions plugin not ready."); return; }
+
+            if (string.IsNullOrEmpty(stage)) { Context.Respond(runtime.DescribeMargins(owner)); return; }
+            if (string.IsNullOrEmpty(value))
+            {
+                Context.Respond("Give a percentage, or 'default'. !factions station margin " + stage + " <0-100|default>");
+                return;
+            }
+            if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
+
+            double? parsed = null;
+            if (!string.Equals(value, "default", StringComparison.OrdinalIgnoreCase))
+            {
+                double pct;
+                if (!double.TryParse(value.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out pct))
+                {
+                    Context.Respond("The margin must be a percentage from 0 to 100, or 'default'.");
+                    return;
+                }
+                parsed = pct / 100.0;
+            }
+            Context.Respond(runtime.SetMarginForPlayer(owner, stage, parsed));
+        }
+
+        [Command("factions station foreign", "Show or set whether your miners use other factions' deposits: !factions station foreign [ban on|off] [limit <ratio>|off]")]
+        [Permission(MyPromoteLevel.None)]
+        public void Foreign(string knob = null, string value = null)
+        {
+            FactionState owner;
+            string error;
+            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
+            FactionRuntime runtime = FactionsPlugin.Instance?.Runtime;
+            if (runtime == null) { Context.Respond("Factions plugin not ready."); return; }
+
+            if (string.IsNullOrEmpty(knob)) { Context.Respond(runtime.DescribeForeignMiningPolicy(owner)); return; }
+            string k = knob.ToLowerInvariant();
+            if (k != "ban" && k != "limit")
+            {
+                Context.Respond("Unknown setting '" + knob + "'. One of: ban on|off, limit <ratio>|off.");
+                return;
+            }
+            if (string.IsNullOrEmpty(value))
+            {
+                Context.Respond(k == "ban" ? "!factions station foreign ban on|off"
+                    : "!factions station foreign limit <ratio>|off -- 1 skips a deposit whose fee is more than the ore is worth.");
+                return;
+            }
+            if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
+
+            string v = value.ToLowerInvariant();
+            if (k == "ban")
+            {
+                if (v != "on" && v != "off") { Context.Respond("!factions station foreign ban on|off"); return; }
+                Context.Respond(runtime.SetForeignDepositBanForPlayer(owner, v == "on"));
+                return;
+            }
+            if (v == "off" || v == "default") { Context.Respond(runtime.SetForeignFeeLimitForPlayer(owner, null)); return; }
+            double ratio;
+            if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out ratio))
+            {
+                Context.Respond("The limit is a number, e.g. 1 for 'never pay more than the ore is worth', or 'off'.");
+                return;
+            }
+            Context.Respond(runtime.SetForeignFeeLimitForPlayer(owner, ratio));
+        }
+
         [Command("factions station budget", "Show or set how much of your treasury upkeep may take: !factions station budget [income|treasury|floor] [value|default]")]
         [Permission(MyPromoteLevel.None)]
         public void Budget(string knob = null, string value = null)

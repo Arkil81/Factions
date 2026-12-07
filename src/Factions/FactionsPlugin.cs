@@ -164,6 +164,7 @@ namespace Factions
         private DockSupplyManager _dockSupplyManager;
         private RestorationService _restorationService;
         private PlayerStationRefitManager _playerStationRefitManager;
+        private PlayerBlueprintPublishManager _playerBlueprintPublishManager;
         private PlayerEventsManager  _playerEventsManager;
         private PlayerMoneyManager   _playerMoneyManager;
         private PlayerRockManager    _playerRockManager;
@@ -775,6 +776,10 @@ namespace Factions
                           // server's, and the agent answers the terminal and the scan itself
                           // (AgentTerminalSurfaces).
                           | Factions.Wire.WireFeatures.StationRefit
+                          // Publishing a blueprint from the F10 window. Granted here and not on the
+                          // agent path, and stripped from a relayed client: the upload is chunked
+                          // straight to the catalogue's server, and no relay carries it.
+                          | Factions.Wire.WireFeatures.BlueprintPublish
                           // Granted here and nowhere else, for the same reason: the scan dialogs'
                           // design question names a hull or a terminal in the caller's sector.
                           | Factions.Wire.WireFeatures.DesignVersions
@@ -868,6 +873,7 @@ namespace Factions
                     () => _runtime != null ? _runtime.CapturedPrefabs : null,
                     _uplinkManager);
                 _playerStationRefitManager = new PlayerStationRefitManager(_runtime, _uplinkManager);
+                _playerBlueprintPublishManager = new PlayerBlueprintPublishManager(_runtime, _uplinkManager);
                 _playerDesignVersionManager = new PlayerDesignVersionManager(_runtime, _uplinkManager);
                 _playerEventsManager = new PlayerEventsManager(_runtime, _uplinkManager);
                 PlayerMoney.Open(InstanceDir);
@@ -3748,6 +3754,9 @@ namespace Factions
             try { _playerStationRefitManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player station refit manager shutdown failed."); }
             _playerStationRefitManager = null;
+            try { _playerBlueprintPublishManager?.Close(); }
+            catch (Exception ex) { Log.Warn(ex, "Player blueprint publish manager shutdown failed."); }
+            _playerBlueprintPublishManager = null;
             _dockSupplyManager = null;
             _restorationService = null;
             try { _playerShipAssetsManager?.Close(); }

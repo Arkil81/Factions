@@ -179,9 +179,29 @@ namespace Factions
             }
 
             List<ConversionRecipe> recipes = ScanPhysicalItemRecipes();
-            if (extraRecipes != null) recipes.AddRange(PricedInStoreUnits(extraRecipes));
+            List<ConversionRecipe> storeUnitExtras = extraRecipes != null
+                ? new List<ConversionRecipe>(PricedInStoreUnits(extraRecipes)) : null;
+            if (storeUnitExtras != null) recipes.AddRange(storeUnitExtras);
             var exactPrices = ItemPriceResolver.ResolveExactPrices(recipes, directExactSeeds);
-            ApplySeGasStorePrices(exactPrices);
+            HashSet<string> shelfPriced = ApplySeGasStorePrices(exactPrices);
+            // The override lowers gas below the ice it is made from. Ice is capped at what its
+            // shelf-priced gas fetches, then everything derived from ice is resolved again so it
+            // follows: irrigation water is the case today.
+            if (storeUnitExtras != null && shelfPriced.Count > 0)
+            {
+                var fromShelf = new List<ConversionRecipe>();
+                foreach (ConversionRecipe r in storeUnitExtras)
+                    if (r != null && r.Outputs != null && r.Outputs.Length == 1
+                        && shelfPriced.Contains(ItemPriceResolver.ExactKey(r.Outputs[0].TypeId, r.Outputs[0].SubTypeId)))
+                        fromShelf.Add(r);
+                if (ItemPriceResolver.CapInputsAtOutputValue(fromShelf, exactPrices) > 0)
+                {
+                    exactPrices = ItemPriceResolver.ResolveExactPrices(recipes, exactPrices);
+                    // The cap rounds to whole credits, so re-deriving gas from it can land a credit
+                    // under the shelf; the shelf price stands.
+                    ApplySeGasStorePrices(exactPrices);
+                }
+            }
 
             int recipeResolved = 0;
             foreach (KeyValuePair<string, long> kv in exactPrices)
@@ -331,10 +351,11 @@ namespace Factions
         ///
         /// <para>Lowest across the faction types that can sell it, so the price matches the cheapest
         /// vanilla station a player could walk to instead. A gas no faction type sells — water — has
-        /// no SE price and keeps the derived one.</para></summary>
-        private static void ApplySeGasStorePrices(IDictionary<string, long> exactPrices)
+        /// no SE price and keeps the derived one. Returns the keys it set.</para></summary>
+        private static HashSet<string> ApplySeGasStorePrices(IDictionary<string, long> exactPrices)
         {
-            if (MyDefinitionManager.Static == null) return;
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (MyDefinitionManager.Static == null) return set;
 
             long hydrogen = 0, oxygen = 0;
             foreach (MyFactionTypeDefinition def in MyDefinitionManager.Static.GetAllDefinitions<MyFactionTypeDefinition>())
@@ -348,8 +369,15 @@ namespace Factions
                     oxygen = def.MinimumOxygenPrice;
             }
 
-            if (hydrogen > 0) exactPrices[ItemPriceResolver.ExactKey(GasPropertiesTypeId, "Hydrogen")] = hydrogen;
-            if (oxygen > 0) exactPrices[ItemPriceResolver.ExactKey(GasPropertiesTypeId, "Oxygen")] = oxygen;
+            if (hydrogen > 0) Shelf(exactPrices, set, ItemPriceResolver.ExactKey(GasPropertiesTypeId, "Hydrogen"), hydrogen);
+            if (oxygen > 0) Shelf(exactPrices, set, ItemPriceResolver.ExactKey(GasPropertiesTypeId, "Oxygen"), oxygen);
+            return set;
+        }
+
+        private static void Shelf(IDictionary<string, long> exactPrices, HashSet<string> set, string key, long price)
+        {
+            exactPrices[key] = price;
+            set.Add(key);
         }
 
         /// <summary>TypeId every gas carries. Gas has no <c>MyPhysicalItemDefinition</c>, so this is

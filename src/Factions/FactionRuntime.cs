@@ -1812,6 +1812,8 @@ namespace Factions
                             p = _personalities["default"];
                         Diplomacy.Drift(st, p, _world, _tuning);
                         Diplomacy.AccrueFatigue(st, _world, _tuning);
+                        string marginLine = ProcessingMargins.Review(st, p, _world, _tuning);
+                        if (marginLine != null) _log.Write(marginLine);
                         // MilitaryPosture erodes slowly when not reinforced by a fresh Muster dispatch —
                         // a floor a faction settles toward, not a one-way ratchet toward permanent posture 1.0.
                         if (_tuning.MilitaryPostureDecayPerHour > 0 && st.MilitaryPosture > 0)
@@ -2413,6 +2415,8 @@ namespace Factions
                         p = _personalities["default"];
                     Diplomacy.Drift(st, p, _world, _tuning);
                     Diplomacy.AccrueFatigue(st, _world, _tuning);
+                    string marginLine = ProcessingMargins.Review(st, p, _world, _tuning);
+                    if (marginLine != null) _log.Write(marginLine);
                     if (_tuning.MilitaryPostureDecayPerHour > 0 && st.MilitaryPosture > 0)
                         st.MilitaryPosture = Math.Max(0.0, st.MilitaryPosture
                             - _tuning.MilitaryPostureDecayPerHour * (globalPassIntervalSeconds / 3600.0));
@@ -3378,6 +3382,81 @@ namespace Factions
             _log.Write("TRADE_BUDGET_BY_PLAYER " + owner.Tag + " " + k + "="
                        + (value.HasValue ? value.Value.ToString("0.###", CultureInfo.InvariantCulture) : "default"));
             return DescribeTradeBudget(owner);
+        }
+
+        /// <summary>Sets a player faction's refining or assembly margin as a fraction 0..1, or clears
+        /// it back to the world default when <paramref name="value"/> is null. See
+        /// <see cref="ProcessingMargins"/>.</summary>
+        public string SetMarginForPlayer(FactionState owner, string stage, double? value)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            if (value.HasValue && (value.Value < 0 || value.Value > 1))
+                return "A margin is a percentage from 0 to 100.";
+            string k = (stage ?? "").ToLowerInvariant();
+            if (k == "refining") owner.RefiningMarginOverride = value;
+            else if (k == "assembly") owner.AssemblyMarginOverride = value;
+            else return "Unknown stage '" + stage + "'. One of: refining (ingots), assembly (components and other goods).";
+            Flush();
+            _log.Write("MARGIN_BY_PLAYER " + owner.Tag + " " + k + "="
+                       + (value.HasValue ? ProcessingMargins.Pct(value.Value) : "default"));
+            return DescribeMargins(owner);
+        }
+
+        /// <summary>A faction's two processing margins and what a cutthroat one costs.</summary>
+        public string DescribeMargins(FactionState owner)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            var sb = new StringBuilder();
+            sb.AppendLine("[" + owner.Tag + "] processing margins, charged on top of base value when your nodes sell:");
+            sb.AppendLine("  refining  " + ProcessingMargins.Pct(ProcessingMargins.MarginFor(owner, MarginStage.Refining, _tuning))
+                          + (owner.RefiningMarginOverride.HasValue ? "  (yours)" : "  (world default)") + "  ingots");
+            sb.AppendLine("  assembly  " + ProcessingMargins.Pct(ProcessingMargins.MarginFor(owner, MarginStage.Assembly, _tuning))
+                          + (owner.AssemblyMarginOverride.HasValue ? "  (yours)" : "  (world default)") + "  components and other goods");
+            sb.Append("Above " + ProcessingMargins.Pct(_tuning.CutthroatMarginThreshold)
+                      + " every sale lowers the buyer's standing toward you.");
+            return sb.ToString();
+        }
+
+        /// <summary>Sets the leader's foreign-deposit ban.</summary>
+        public string SetForeignDepositBanForPlayer(FactionState owner, bool banned)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            owner.ForeignDepositsBanned = banned;
+            Flush();
+            _log.Write("FOREIGN_MINING_BY_PLAYER " + owner.Tag + " ban=" + (banned ? "on" : "off"));
+            return DescribeForeignMiningPolicy(owner);
+        }
+
+        /// <summary>Sets the leader's fee-to-value limit; null clears it.</summary>
+        public string SetForeignFeeLimitForPlayer(FactionState owner, double? limit)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            if (limit.HasValue && limit.Value < 0) return "The limit cannot be negative.";
+            owner.ForeignFeeToValueLimit = limit;
+            Flush();
+            _log.Write("FOREIGN_MINING_BY_PLAYER " + owner.Tag + " limit="
+                       + (limit.HasValue ? limit.Value.ToString("0.###", CultureInfo.InvariantCulture) : "off"));
+            return DescribeForeignMiningPolicy(owner);
+        }
+
+        /// <summary>The faction's rules for mining other factions' deposits.</summary>
+        public string DescribeForeignMiningPolicy(FactionState owner)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            var sb = new StringBuilder();
+            sb.AppendLine("[" + owner.Tag + "] mining other factions' deposits:");
+            sb.AppendLine("  ban    " + (owner.ForeignDepositsBanned ? "on: your miners stay on your own deposits" : "off"));
+            sb.AppendLine("  limit  " + (owner.ForeignFeeToValueLimit.HasValue
+                ? owner.ForeignFeeToValueLimit.Value.ToString("0.##", CultureInfo.InvariantCulture)
+                  + ": skip a deposit whose fee is more than this times the ore's value where it is delivered"
+                : "off"));
+            sb.Append("Ice for a station short of fuel ignores the limit, never the ban.");
+            return sb.ToString();
         }
 
         /// <summary>The faction's three trade spend knobs, each marked as its own or the world's.</summary>
@@ -5248,10 +5327,12 @@ namespace Factions
         /// <summary>The registration half of a station scan, from grids already checked and with the
         /// root grid first: the trading-post rules, the measured site, the catalogue entry, the
         /// recipe, the store, <c>STATION_SCANNED</c>, and the adoption of <paramref name="adoptNodeId"/>
-        /// when the scan was of its standing station. A Nexus agent's scan arrives here too.</summary>
+        /// when the scan was of its standing station. A Nexus agent's scan arrives here too, and so does
+        /// a blueprint publish, with <paramref name="declaredSite"/> in place of the measured one.</summary>
         private string RegisterStationCapture(FactionState owner, long identityId, MyObjectBuilder_CubeGrid[] builders,
                                               int totalBlocks, Vec3 posKm, CaptureTarget target,
-                                              SePrefabCatalogue catalogue, string adoptNodeId)
+                                              SePrefabCatalogue catalogue, string adoptNodeId,
+                                              string declaredSite = null)
         {
             string prefabId = target.PrefabId;
             bool global = target.OwnerTag == null;
@@ -5278,7 +5359,8 @@ namespace Factions
             IPlanetCatalogue planets = _world != null && _world.Planets != null ? _world.Planets : _planets;
             // The three-way classification collapsed by the same helper the refit gate compares on,
             // so an orbital scan is offered at every non-surface node rather than at none.
-            string site = StationPrefabSite.For(StationSiting.Classify(planets, posKm));
+            // A blueprint stands nowhere, so its publisher names the site instead (FAC-438).
+            string site = declaredSite ?? StationPrefabSite.For(StationSiting.Classify(planets, posKm));
 
             string mismatch = DescribeVersionMismatch(catalogue, target, true, site);
             if (mismatch != null) return mismatch;

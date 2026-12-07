@@ -718,6 +718,20 @@ namespace Factions.Wire
 
         /// <summary>Server -> client. The answer to a <see cref="RosterFitRequest"/>.</summary>
         RosterFitResult = 280,
+
+        // ---- Blueprint publish. Only meaningful once WireFeatures.BlueprintPublish is granted. ----
+
+        /// <summary>Client -> server. A blueprint from the F10 window is about to be published: its
+        /// name, scope, declared site and workshop entry, and the size of the chunks that follow
+        /// (<see cref="WireBlueprintPublish"/>).</summary>
+        BlueprintPublishBegin = 281,
+
+        /// <summary>Client -> server. One <see cref="WireBlueprintChunk"/> of the blueprint announced
+        /// by <see cref="BlueprintPublishBegin"/>.</summary>
+        BlueprintPublishChunk = 282,
+
+        /// <summary>Server -> client. The answer to a publish, once it is registered or refused.</summary>
+        BlueprintPublishResult = 283,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1251,6 +1265,11 @@ namespace Factions.Wire
         /// <summary>The roster editor's fit line: whether a design can fly a Mine roster's deposits and
         /// lift home its hold (FAC-614). Read-only; relayable for the reason Rosters is.</summary>
         RosterFit = 1L << 35,
+        /// <summary>The blueprint window's Publish to Factions button: a ship or station design
+        /// registered from a blueprint rather than a grid standing in the world (FAC-438). Granted by
+        /// the authority to its own players only; the upload is the catalogue's, and a relayed client
+        /// would push it through an agent.</summary>
+        BlueprintPublish = 1L << 36,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:
@@ -2361,6 +2380,21 @@ namespace Factions.Wire
         public double TradeBudgetTreasuryFraction;
         public long TradeBudgetFloor;
         public byte TradeBudgetOverrideMask;
+        /// <summary>The faction's processing margins as they RESOLVE -- what its nodes charge on top
+        /// of base value for ingots (refining) and for components and other goods (assembly) -- and
+        /// which it set itself: bit 0 refining, bit 1 assembly. Fractions, 0.25 = 25%.</summary>
+        public double RefiningMargin;
+        public double AssemblyMargin;
+        public byte MarginOverrideMask;
+        /// <summary>The world's default margin, and the margin above which each sale lowers the
+        /// buyer's standing toward the seller. Both 0 from a server that predates margins, which is
+        /// how the window knows to hide the section.</summary>
+        public double MarginDefault;
+        public double CutthroatMarginThreshold;
+        /// <summary>The leader's rules for mining other factions' deposits: the ban, and the fee-to-
+        /// value limit (0 = none).</summary>
+        public bool ForeignDepositsBanned;
+        public double ForeignFeeLimit;
 
         /// <summary>The node's repair queue in served order, folded
         /// (<see cref="WireNodeRepair.Count"/>). Null or empty when no hull is in repair here.</summary>
@@ -2554,6 +2588,14 @@ namespace Factions.Wire
         /// <summary>Take (value 1) or leave (value 0) the name the theme suggested when this station
         /// became the faction's.</summary>
         NameSuggestion = 18,
+        /// <summary>Set one of the faction's two processing margins. Faction-wide. Uses the stage in
+        /// the target ("refining" or "assembly") and the value as WHOLE PERCENT, 0 to 100; -1 clears
+        /// it back to the world's default.</summary>
+        Margin = 19,
+        /// <summary>Set the faction's rules for other factions' deposits. Faction-wide. Target "ban"
+        /// with value 1 or 0; target "limit" with the fee-to-value limit in HUNDREDTHS (80 = 0.8), or
+        /// -1 for no limit.</summary>
+        ForeignMining = 20,
     }
 
     /// <summary>What happens to a station's name when the faction acquires it; mirrors the server's
@@ -4834,6 +4876,15 @@ namespace Factions.Wire
                 w.Write(detail.NamingTheme ?? "");
                 w.Write(detail.RenamePolicy);
                 w.Write(detail.SuggestedName ?? "");
+                // Margins and foreign-deposit rules. Appended at the message end: an older reader
+                // stops before them, and a newer reader of an older writer reads zeros.
+                w.Write(detail.RefiningMargin);
+                w.Write(detail.AssemblyMargin);
+                w.Write(detail.MarginOverrideMask);
+                w.Write(detail.MarginDefault);
+                w.Write(detail.CutthroatMarginThreshold);
+                w.Write(detail.ForeignDepositsBanned);
+                w.Write(detail.ForeignFeeLimit);
 
                 return ms.ToArray();
             }
@@ -5180,6 +5231,13 @@ namespace Factions.Wire
                     read.NamingTheme = r.ReadString();
                     read.RenamePolicy = r.ReadByte();
                     read.SuggestedName = r.ReadString();
+                    read.RefiningMargin = r.ReadDouble();
+                    read.AssemblyMargin = r.ReadDouble();
+                    read.MarginOverrideMask = r.ReadByte();
+                    read.MarginDefault = r.ReadDouble();
+                    read.CutthroatMarginThreshold = r.ReadDouble();
+                    read.ForeignDepositsBanned = r.ReadBoolean();
+                    read.ForeignFeeLimit = r.ReadDouble();
 
                     detail = read;
                     return true;

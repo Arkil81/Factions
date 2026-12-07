@@ -11,8 +11,10 @@ namespace Factions.Core
     /// <see cref="WorldModel.ForeignMiningOn"/> holds. An unowned node, or one whose owner has no
     /// state in the roster, has nobody to pay and stays closed.</para>
     ///
-    /// <para><b>What is paid.</b> A fraction of the extracted ore's base value, charged at the Mine
-    /// stop on what was actually loaded and paid to the owner. The fraction is the owner's price:
+    /// <para><b>What is paid.</b> A fraction of the extracted ore's value to the owner -- its base
+    /// value times the owner's scarcity of it at the deposit
+    /// (<see cref="ForeignTripPolicy.OwnerScarcity"/>) -- charged at the Mine stop on what was actually
+    /// loaded and paid to the owner. The fraction is the owner's rate:
     /// it falls on a straight line from <see cref="FactionTuning.ForeignMineFeeAtHostile"/> at
     /// <see cref="FactionTuning.HostileRelationThreshold"/> to
     /// <see cref="FactionTuning.ForeignMineFeeAtAlly"/> at

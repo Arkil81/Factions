@@ -58,6 +58,20 @@ internal sealed class StationTradeScreen : FactionsWindow
     private MyGuiControlButton _treasuryUp;
     private MyGuiControlButton _treasuryDown;
     private MyGuiControlButton _budgetDefault;
+    private MyGuiControlLabel _refiningLabel;
+    private MyGuiControlLabel _assemblyLabel;
+    private MyGuiControlLabel _cutthroatLabel;
+    private MyGuiControlButton _refiningDown;
+    private MyGuiControlButton _refiningUp;
+    private MyGuiControlButton _assemblyDown;
+    private MyGuiControlButton _assemblyUp;
+    private MyGuiControlButton _marginDefault;
+    private MyGuiControlLabel _foreignBanLabel;
+    private MyGuiControlCheckbox _foreignBanBox;
+    private MyGuiControlLabel _feeLimitLabel;
+    private MyGuiControlButton _feeLimitDown;
+    private MyGuiControlButton _feeLimitUp;
+    private MyGuiControlButton _feeLimitOff;
 
     private int _drawnRevision = -1;
 
@@ -133,7 +147,7 @@ internal sealed class StationTradeScreen : FactionsWindow
         Controls.Add(_heading);
 
         _detail = new MyGuiControlMultilineText(
-            new Vector2(left, top + 0.05f), new Vector2(0.84f, 0.34f), null, "Blue", 0.8f,
+            new Vector2(left, top + 0.05f), new Vector2(0.84f, 0.22f), null, "Blue", 0.8f,
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
@@ -143,20 +157,19 @@ internal sealed class StationTradeScreen : FactionsWindow
         // Tickboxes rather than flipping buttons: these are two independent on/off states, and a
         // button reading "Stop buying" states the current setting only by implication -- with two
         // side by side that is easy to misread.
-        float row = top + 0.42f;
+        float row = top + 0.29f;
         _buyLabel = AddLabel(new Vector2(left, row + 0.004f), "Buy what we are short of");
         _buyBox = AddCheckbox(new Vector2(left + 0.30f, row),
             "Send your own trade fleets out to acquire what your stations are short of, and let "
             + "neighbouring factions see that shortage so they can supply it. Spends the faction "
             + "treasury.", OnBuyChanged);
 
-        row += 0.045f;
-        _sellLabel = AddLabel(new Vector2(left, row + 0.004f), "Sell what we have spare");
-        _sellBox = AddCheckbox(new Vector2(left + 0.30f, row),
+        _sellLabel = AddLabel(new Vector2(left + 0.42f, row + 0.004f), "Sell what we have spare");
+        _sellBox = AddCheckbox(new Vector2(left + 0.72f, row),
             "Send surplus out to a faction that has asked for it. Earns credits and costs you the "
             + "goods.", OnSellChanged);
 
-        row += 0.055f;
+        row += 0.05f;
         _incomeUp = AddActionButton(new Vector2(left, row), buttonSize, "Income +5%",
             "Raise the share of recent income trade may spend per window.", OnIncomeUpClicked);
         _incomeDown = AddActionButton(new Vector2(left + gap, row), buttonSize, "Income -5%",
@@ -167,10 +180,45 @@ internal sealed class StationTradeScreen : FactionsWindow
         _treasuryDown = AddActionButton(new Vector2(left + gap * 3, row), buttonSize, "Treasury -1%",
             "Lower it.", OnTreasuryDownClicked);
 
-        row += 0.06f;
+        row += 0.05f;
         _budgetDefault = AddActionButton(new Vector2(left, row), buttonSize, "Use world default",
             "Clear your own budget settings and follow the world's. This is also the only way back "
             + "to a default finer than one percent.", OnBudgetDefaultClicked);
+
+        // What the faction charges when its nodes sell processed goods, on top of base value.
+        Vector2 small = new Vector2(0.09f, 0.04f);
+        row += 0.06f;
+        _refiningLabel = AddLabel(new Vector2(left, row + 0.008f), "Refining");
+        _refiningDown = AddActionButton(new Vector2(left + 0.21f, row), small, "-5%",
+            "Charge less on top of base value for ingots your nodes sell.", OnRefiningDownClicked);
+        _refiningUp = AddActionButton(new Vector2(left + 0.31f, row), small, "+5%",
+            "Charge more for ingots.", OnRefiningUpClicked);
+        _assemblyLabel = AddLabel(new Vector2(left + 0.42f, row + 0.008f), "Assembly");
+        _assemblyDown = AddActionButton(new Vector2(left + 0.63f, row), small, "-5%",
+            "Charge less on top of base value for components and other goods your nodes sell.",
+            OnAssemblyDownClicked);
+        _assemblyUp = AddActionButton(new Vector2(left + 0.73f, row), small, "+5%",
+            "Charge more for components and other goods.", OnAssemblyUpClicked);
+
+        row += 0.05f;
+        _marginDefault = AddActionButton(new Vector2(left, row), buttonSize, "Default margins",
+            "Clear both margins and charge the world's default.", OnMarginDefaultClicked);
+        _cutthroatLabel = AddLabel(new Vector2(left + 0.18f, row + 0.008f), "");
+
+        // The miners' rules for other factions' deposits.
+        row += 0.06f;
+        _foreignBanLabel = AddLabel(new Vector2(left, row + 0.004f), "Only mine our own deposits");
+        _foreignBanBox = AddCheckbox(new Vector2(left + 0.30f, row),
+            "Keep your miners off other factions' deposits, even ice for a station short of fuel.",
+            OnForeignBanChanged);
+        _feeLimitLabel = AddLabel(new Vector2(left + 0.42f, row + 0.008f), "Fee limit");
+        _feeLimitDown = AddActionButton(new Vector2(left + 0.58f, row), new Vector2(0.07f, 0.04f), "-0.1",
+            "Pay a lower mining fee at most, as a share of what the ore is worth where it is delivered.",
+            OnFeeLimitDownClicked);
+        _feeLimitUp = AddActionButton(new Vector2(left + 0.66f, row), new Vector2(0.07f, 0.04f), "+0.1",
+            "Allow a higher mining fee.", OnFeeLimitUpClicked);
+        _feeLimitOff = AddActionButton(new Vector2(left + 0.74f, row), new Vector2(0.09f, 0.04f), "No limit",
+            "Pay whatever fee the deposit's owner asks.", OnFeeLimitOffClicked);
 
         _status = NewStatusLabel(left);
         Controls.Add(_status);
@@ -335,10 +383,58 @@ internal sealed class StationTradeScreen : FactionsWindow
         sb.AppendLine("This bounds what you spend SENDING trade fleets. The goods themselves are paid "
                       + "for at the stop. Your treasury is the hard limit whatever the budget says. "
                       + "The floor is set with !factions station tradebudget floor <credits>.");
+        bool hasMargins = detail.MarginDefault > 0;
+        if (hasMargins)
+        {
+            sb.AppendLine();
+            sb.AppendLine("Margins - what your nodes charge on top of base value when they sell: refining on "
+                          + "ingots, assembly on components and other goods. Charged to trade convoys, to "
+                          + "factions that pick goods up from you, and on your store prices. Ore and gas carry none.");
+            sb.AppendLine("Other factions' deposits - a fee limit of 1.0 means your miners never pay more than "
+                          + "the ore is worth where they deliver it. Ice for a station short of fuel ignores the limit.");
+        }
         _detail.Text = sb;
 
         SetChecked(detail.TradeBuyOptIn, detail.TradeSellOptIn);
         SetEnabled(true);
+        RefreshMargins(detail, hasMargins);
+    }
+
+    /// <summary>The margin and foreign-deposit rows. Hidden against a server that predates them,
+    /// which sends a zero default.</summary>
+    private void RefreshMargins(WireNodeDetail detail, bool shown)
+    {
+        foreach (MyGuiControlBase c in new MyGuiControlBase[]
+                 {
+                     _refiningLabel, _assemblyLabel, _cutthroatLabel, _refiningDown, _refiningUp, _assemblyDown,
+                     _assemblyUp, _marginDefault, _foreignBanLabel, _foreignBanBox, _feeLimitLabel, _feeLimitDown,
+                     _feeLimitUp, _feeLimitOff,
+                 })
+            if (c != null) c.Visible = shown;
+        if (!shown) return;
+
+        _refiningLabel.Text = "Refining " + Whole(detail.RefiningMargin) + ((detail.MarginOverrideMask & 1) != 0 ? "" : " (default)");
+        _assemblyLabel.Text = "Assembly " + Whole(detail.AssemblyMargin) + ((detail.MarginOverrideMask & 2) != 0 ? "" : " (default)");
+        bool cutthroat = detail.RefiningMargin > detail.CutthroatMarginThreshold
+                         || detail.AssemblyMargin > detail.CutthroatMarginThreshold;
+        _cutthroatLabel.Text = cutthroat
+            ? "Above " + Whole(detail.CutthroatMarginThreshold) + ": every sale lowers the buyer's standing toward you."
+            : "Above " + Whole(detail.CutthroatMarginThreshold) + ", buyers' standing toward you drops.";
+        _feeLimitLabel.Text = detail.ForeignFeeLimit > 0
+            ? "Fee limit " + detail.ForeignFeeLimit.ToString("0.0#", CultureInfo.InvariantCulture)
+            : "Fee limit: none";
+
+        _syncing = true;
+        try { _foreignBanBox.IsChecked = detail.ForeignDepositsBanned; }
+        finally { _syncing = false; }
+        _feeLimitDown.Enabled = !detail.ForeignDepositsBanned && (detail.ForeignFeeLimit <= 0 || detail.ForeignFeeLimit > 0.1001);
+        _feeLimitUp.Enabled = !detail.ForeignDepositsBanned;
+        _feeLimitOff.Enabled = !detail.ForeignDepositsBanned && detail.ForeignFeeLimit > 0;
+    }
+
+    private static string Whole(double fraction)
+    {
+        return ((int)Math.Round(fraction * 100.0)).ToString(CultureInfo.InvariantCulture) + "%";
     }
 
     /// <summary>Writes both boxes from the snapshot without either write reading as a click.</summary>
@@ -362,6 +458,13 @@ internal sealed class StationTradeScreen : FactionsWindow
         if (_treasuryUp != null) _treasuryUp.Enabled = owned;
         if (_treasuryDown != null) _treasuryDown.Enabled = owned;
         if (_budgetDefault != null) _budgetDefault.Enabled = owned;
+        foreach (MyGuiControlBase c in new MyGuiControlBase[]
+                 {
+                     _refiningDown, _refiningUp, _assemblyDown, _assemblyUp, _marginDefault, _foreignBanBox,
+                     _feeLimitDown, _feeLimitUp, _feeLimitOff,
+                 })
+            if (c != null) c.Enabled = owned;
+        if (!owned) RefreshMargins(new WireNodeDetail(), false);
     }
 
     private static string Percent(double fraction)
@@ -420,6 +523,54 @@ internal sealed class StationTradeScreen : FactionsWindow
         Send(WireNodeCommand.TradeBudget, "income", -1);
         Send(WireNodeCommand.TradeBudget, "treasury", -1);
         Send(WireNodeCommand.TradeBudget, "floor", -1);
+    }
+
+    private void OnRefiningDownClicked(MyGuiControlButton button) { NudgeMargin("refining", -5); }
+    private void OnRefiningUpClicked(MyGuiControlButton button) { NudgeMargin("refining", 5); }
+    private void OnAssemblyDownClicked(MyGuiControlButton button) { NudgeMargin("assembly", -5); }
+    private void OnAssemblyUpClicked(MyGuiControlButton button) { NudgeMargin("assembly", 5); }
+
+    /// <summary>Nudges one margin by whole percent off the value shown, held to 0..100: -1 is the
+    /// wire's "use the default" sentinel and must not be reached by arithmetic.</summary>
+    private void NudgeMargin(string stage, int deltaPercent)
+    {
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        if (component == null) return;
+        double current = string.Equals(stage, "refining", StringComparison.Ordinal)
+            ? component.Detail.RefiningMargin
+            : component.Detail.AssemblyMargin;
+        int percent = (int)Math.Round(current * 100.0) + deltaPercent;
+        if (percent < 0) percent = 0;
+        if (percent > 100) percent = 100;
+        Send(WireNodeCommand.Margin, stage, percent);
+    }
+
+    private void OnMarginDefaultClicked(MyGuiControlButton button)
+    {
+        Send(WireNodeCommand.Margin, "refining", -1);
+        Send(WireNodeCommand.Margin, "assembly", -1);
+    }
+
+    private void OnForeignBanChanged(MyGuiControlCheckbox box)
+    {
+        if (_syncing || box == null) return;
+        Send(WireNodeCommand.ForeignMining, "ban", box.IsChecked ? 1 : 0);
+    }
+
+    private void OnFeeLimitDownClicked(MyGuiControlButton button) { NudgeFeeLimit(-10); }
+    private void OnFeeLimitUpClicked(MyGuiControlButton button) { NudgeFeeLimit(10); }
+    private void OnFeeLimitOffClicked(MyGuiControlButton button) { Send(WireNodeCommand.ForeignMining, "limit", -1); }
+
+    /// <summary>Nudges the fee limit in tenths. From no limit, either button starts at 1.0, which
+    /// is "never pay more than the ore is worth"; the floor is 0.1.</summary>
+    private void NudgeFeeLimit(int deltaHundredths)
+    {
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        if (component == null) return;
+        double current = component.Detail.ForeignFeeLimit;
+        int hundredths = current > 0 ? (int)Math.Round(current * 100.0) + deltaHundredths : 100;
+        if (hundredths < 10) hundredths = 10;
+        Send(WireNodeCommand.ForeignMining, "limit", hundredths);
     }
 
     private void Send(WireNodeCommand command, string target, int value)

@@ -17,6 +17,8 @@ namespace Factions.Core
         public const string HuntLostMissed = "missed";
         /// <summary>The <see cref="PendingFleetAction.RetreatReason"/> of a hunter that was paid off.</summary>
         public const string HuntTollRetreat = "toll";
+        /// <summary>The <see cref="PendingFleetAction.RetreatReason"/> of a hunter that robbed its prey.</summary>
+        public const string HuntRobbedRetreat = "robbed";
 
         /// <summary>The <see cref="FightRecord.RegionKey"/> a hunt's fights are filed under.</summary>
         public static string HuntRegionKey(string preyFleetId)
@@ -228,7 +230,7 @@ namespace Factions.Core
             }
             double strength = h.ForcedRatio.HasValue ? Math.Max(0.0, Math.Min(1.0, h.ForcedRatio.Value)) : 1.0;
             ResolveConvoyEncounter(hunterRef, preyRef, null, strength, "", "", states, world, tuning, rng, log, prices);
-            AfterHuntEncounter(hunterRef, preyRef, states, world, tuning);
+            AfterHuntEncounter(hunterRef, preyRef, states, world, tuning, log);
             // No window: the hold ends now and the hunter flies home.
             PendingFleetAction after = hs.PendingFleets[hunterRef.fi];
             if (!after.Intercepted && after.CurrentStopKind == FleetStopKind.Intercept)
@@ -241,9 +243,11 @@ namespace Factions.Core
         /// <summary>After a hunt's convoy encounter: a hunter still standing robbed the carrier, so the
         /// fight is filed to both sides under the prey (<c>hunt:&lt;id&gt;</c>, the victim's copy feeding
         /// its <see cref="FightLedger.RecentAttackers"/>) and an incident against the prey's owner. A
-        /// repelled hunter was filed by the repel itself. No war is declared either way.</summary>
+        /// repelled hunter was filed by the repel itself. No war is declared either way. The robbery
+        /// ends the hunt: the hunter leaves its hold for home, so no later pass reads the robbed
+        /// cargo ship flying on, or gone, as a second ending.</summary>
         private static void AfterHuntEncounter((int si, int fi) hunterRef, (int si, int fi) preyRef,
-            IList<FactionState> states, WorldModel world, FactionTuning tuning)
+            IList<FactionState> states, WorldModel world, FactionTuning tuning, IList<string> log)
         {
             PendingFleetAction h = states[hunterRef.si].PendingFleets[hunterRef.fi];
             if (h.Intercepted || !h.IsHunting) return;
@@ -252,6 +256,7 @@ namespace Factions.Core
                 (long)TotalDps(EffectiveBands(prey, world.PrefabCatalogue)), world.UtcNow, tuning.FightHistoryCap,
                 HuntRegionKey(h.HuntPreyFleetId));
             world.RecordHuntIncident(h.ActorTag, h.HuntPreyTag);
+            BreakOffAttack(states[hunterRef.si], hunterRef.fi, world, tuning, HuntRobbedRetreat, log);
         }
 
         /// <summary>

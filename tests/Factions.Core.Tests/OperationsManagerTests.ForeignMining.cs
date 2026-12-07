@@ -126,6 +126,35 @@ namespace Factions.Core.Tests
             Assert.Empty(miner.PendingFleets);
         }
 
+        private sealed class DepositScarcity : IPriceOracle
+        {
+            private readonly double _s;
+            public DepositScarcity(double s) { _s = s; }
+            public double ScarcityMultiplier(string nodeId, string inventoryKey) { return nodeId == "Deposit" ? _s : 1.0; }
+            public bool TryGetReferenceStock(string nodeId, string inventoryKey, out long reference) { reference = 0; return false; }
+            public bool TryGetMeasuredTargetStock(string nodeId, string inventoryKey, out long target) { target = 0; return false; }
+        }
+
+        [Fact]
+        public void ForeignExtraction_ChargesTheOwnersPrice_WhenTheOwnerIsShortOfTheOre()
+        {
+            WorldModel world; FactionState miner, owner;
+            List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
+            world.PriceOracle = new DepositScarcity(2.0);
+            var log = new List<string>();
+            MineDispatchOutcome outcome;
+            Assert.Equal(PlayerMineResult.Ok, TriggerForeign(world, miner, roster, log, out outcome));
+
+            ResolveThroughDwell(world, roster, miner, log);
+
+            PendingFleetAction mine = miner.PendingFleets.Single(f => f.Kind == ActionKind.Mine);
+            long value = mine.Cargo.Values.Sum() * 10;
+            long fee = ForeignMining.Fee(value * 2, ForeignMining.FeeRate(owner, "F", world.Tuning));
+            Assert.Equal(fee, world.GetTreasury("OWN"));
+            Assert.Contains(log, l => l.Contains("MINE_FEE") && l.Contains(" value=" + value + " ")
+                && l.Contains("owner_value=" + (value * 2) + " ") && l.EndsWith("fee=" + fee));
+        }
+
         [Fact]
         public void ForeignExtraction_PaysTheOwnerItsShareOfWhatWasLoaded()
         {
@@ -187,6 +216,58 @@ namespace Factions.Core.Tests
 
             Assert.Equal(PlayerMineResult.SourceUnaffordable, TriggerForeign(world, miner, roster, log, out outcome));
             Assert.DoesNotContain(miner.PendingFleets, f => f.Kind == ActionKind.Mine);
+        }
+
+        /// <summary>The fee a trip already in flight will owe is spoken for: with one credit above the
+        /// floor, the first trip flies and the second is refused at dispatch rather than at the deposit.</summary>
+        [Fact]
+        public void ASecondForeignTrip_IsNotDispatched_WhenTheFirstTripsFeeLeavesNothingAboveTheFloor()
+        {
+            WorldModel world; FactionState miner, owner;
+            List<FactionState> roster = ForeignDepositWorld(out world, out miner, out owner);
+            StockMineShip(world.Graph.Nodes["Base"], count: 2);
+            world.SetTreasury("F", world.Tuning.InsolvencyFloor + 1);
+            MineDispatchOutcome outcome;
+
+            Assert.Equal(PlayerMineResult.Ok, TriggerForeign(world, miner, roster, new List<string>(), out outcome));
+            Assert.Equal(MineDispatchOutcome.Dispatched, outcome);
+            FleetStop stop = miner.PendingFleets.Single(f => f.Kind == ActionKind.Mine)
+                .RemainingStops.First(x => x.Kind == FleetStopKind.Mine);
+            long fee = ForeignTripPolicy.TripFee(ForeignMining.FeeRate(owner, "F", world.Tuning), stop.MineWeights,
+                stop.MineTargetLiters, world.Graph.Nodes["Deposit"], world, world.Tuning);
+            Assert.True(fee > 1, "the first trip owes " + fee);
+
+            Assert.Equal(PlayerMineResult.SourceUnaffordable,
+                TriggerForeign(world, miner, roster, new List<string>(), out outcome));
+            Assert.Single(miner.PendingFleets, f => f.Kind == ActionKind.Mine);
+        }
+
+        /// <summary>One scan sending several foreign trips counts each dispatch's fee against the next:
+        /// with one credit above the floor and three hulls, one trip flies and the rest are refused.</summary>
+        [Fact]
+        public void OneScan_DoesNotSpendTheSameCreditsOnEveryForeignTrip()
+        {
+            var world = MakeWorld();
+            world.Tuning = TestSupport.Tuning();
+            var st = MakeState("F");
+            st.IsPlayerFaction = true;
+            var owner = MakeState("OWN");
+            var roster = new List<FactionState> { st, owner };
+
+            SpatialNode hub = AddNodeAt(world, "Hub", new Vec3(0, 0, 0));
+            StockMineShip(hub, count: 3);
+            AddOreFieldNode(world, "ForOre1", new Vec3(10, 0, 0), tag: "OWN");
+            AddOreFieldNode(world, "ForOre2", new Vec3(12, 0, 0), tag: "OWN");
+            AddOreFieldNode(world, "ForOre3", new Vec3(14, 0, 0), tag: "OWN");
+            StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow);
+            world.SetTreasury("F", world.Tuning.InsolvencyFloor + 1);
+
+            var log = new List<string>();
+            new OperationsManager(itemVolumes: MineTestVolumes).Tick(roster, world, world.Tuning, log);
+
+            Assert.Single(st.PendingFleets, f => f.Kind == ActionKind.Mine);
+            string scan = Assert.Single(log, l => l.Contains("MINE_AUTO_SCAN"));
+            Assert.Contains(":unaffordable", scan);
         }
 
         [Fact]

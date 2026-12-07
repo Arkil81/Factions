@@ -34,7 +34,9 @@ namespace Factions.Core.Tests
             return n;
         }
 
-        private static FactionState MakeState(string tag) => new FactionState { Tag = tag, RngSeed = 1 };
+        /// <summary>Seller margin 0: these tests pin settlement mechanics (budgets, floors,
+        /// refusals) at base price. The margin itself is <see cref="ProcessingMarginsTests"/>.</summary>
+        private static FactionState MakeState(string tag) => new FactionState { Tag = tag, RngSeed = 1, PolicyMargin = 0 };
 
         private static PendingFleetAction MakeTradeFleet(string actor, string targetTag, string targetNodeId,
             string originNodeId, DateTime now, Dictionary<string, long> cargo)
@@ -682,6 +684,88 @@ namespace Factions.Core.Tests
             Assert.Contains("settled=100", line);
             Assert.DoesNotContain("refused_", line);
             Assert.DoesNotContain("unpriced=", line);
+        }
+
+        // ---- FAC-620: the seller's processing margin at settlement --------------------------------
+
+        private static string SettleOneConvoy(double sellerMargin, string actor, string target,
+            Dictionary<string, long> cargo, out FactionState buyer)
+        {
+            WorldModel w = MakeWorld();
+            AddNode(w, "A1", "A", new Vec3(0, 0, 0));
+            AddNode(w, "A2", "A", new Vec3(5, 0, 0));
+            AddNode(w, "B1", "B", new Vec3(10, 0, 0));
+            var stA = MakeState("A");
+            stA.PolicyMargin = sellerMargin;
+            var stB = MakeState("B");
+            w.SetTreasury("A", 10_000_000);
+            w.SetTreasury("B", 10_000_000);
+            stA.PendingFleets.Add(MakeTradeFleet(actor, target, target == "A" ? "A2" : "B1", "A1", w.UtcNow, cargo));
+            var states = new List<FactionState> { stA, stB };
+            var log = new List<string>();
+            PendingFleetResolver.ResolveArrivals(states, w, w.Tuning, new SeededRandom(1), log);
+            buyer = target == "A" ? stA : stB;
+            return string.Join("\n", log);
+        }
+
+        [Fact]
+        public void Trade_ProcessedGood_SettlesAtTheSellersMargin()
+        {
+            FactionState buyer;
+            // SteelPlate at the ProcessedGood fallback of 10: 10 units at 10 x 1.25 = 130 (12.5 rounds up).
+            string line = SettleOneConvoy(0.25, "A", "B", new Dictionary<string, long> { { "SteelPlate", 10 } }, out buyer);
+            Assert.Contains("settled=130", line);
+        }
+
+        [Fact]
+        public void Trade_Ore_CarriesNoMargin()
+        {
+            FactionState buyer;
+            string atZero = SettleOneConvoy(0.0, "A", "B", new Dictionary<string, long> { { "Ore:Iron", 1000 } }, out buyer);
+            string atFull = SettleOneConvoy(1.0, "A", "B", new Dictionary<string, long> { { "Ore:Iron", 1000 } }, out buyer);
+            string settled = System.Text.RegularExpressions.Regex.Match(atZero, @"settled=\d+").Value;
+            Assert.NotEqual("", settled);
+            Assert.Contains(settled, atFull);
+        }
+
+        [Fact]
+        public void Trade_ToItsOwnNode_ChargesNoMargin()
+        {
+            FactionState buyer;
+            string line = SettleOneConvoy(1.0, "A", "A", new Dictionary<string, long> { { "SteelPlate", 10 } }, out buyer);
+            Assert.Contains("settled=100", line);
+            Assert.DoesNotContain("TRADE_CUTTHROAT", line);
+        }
+
+        [Fact]
+        public void Trade_AboveTheCutthroatThreshold_CostsTheBuyerStanding_AndAtItCostsNothing()
+        {
+            FactionState atThreshold, atFull;
+            string calm = SettleOneConvoy(0.5, "A", "B", new Dictionary<string, long> { { "SteelPlate", 10 } }, out atThreshold);
+            string cut = SettleOneConvoy(1.0, "A", "B", new Dictionary<string, long> { { "SteelPlate", 10 } }, out atFull);
+
+            Assert.DoesNotContain("TRADE_CUTTHROAT", calm);
+            Assert.Contains("TRADE_CUTTHROAT", cut);
+            Assert.Contains("margin=100%", cut);
+            // The only difference between the two runs is the cutthroat hit at 100%.
+            double drop = atThreshold.EarnedRelationTo("A") - atFull.EarnedRelationTo("A");
+            Assert.Equal(0.004, drop, 6);
+        }
+
+        [Fact]
+        public void Trade_SellingProcessedGoods_CountsTowardTheSellersReview()
+        {
+            WorldModel w = MakeWorld();
+            AddNode(w, "A1", "A", new Vec3(0, 0, 0));
+            AddNode(w, "B1", "B", new Vec3(10, 0, 0));
+            var stA = MakeState("A");
+            var stB = MakeState("B");
+            w.SetTreasury("B", 10_000_000);
+            stA.PendingFleets.Add(MakeTradeFleet("A", "B", "B1", "A1", w.UtcNow,
+                new Dictionary<string, long> { { "SteelPlate", 10 }, { "Ore:Iron", 500 } }));
+            PendingFleetResolver.ResolveArrivals(new List<FactionState> { stA, stB }, w, w.Tuning,
+                new SeededRandom(1), new List<string>());
+            Assert.Equal(10, stA.ProcessedUnitsSoldSinceReview);
         }
     }
 }

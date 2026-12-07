@@ -1556,6 +1556,14 @@ namespace Factions.Core
         public double? TradeIncomeFractionOverride { get; set; } // null = use world tuning
         public long? TradeBudgetFloorOverride { get; set; }      // null = use world tuning
         public double? TradeWealthFractionOverride { get; set; } // null = use world tuning
+        public double? RefiningMarginOverride { get; set; } // player leader's refining margin; null = world default
+        public double? AssemblyMarginOverride { get; set; } // player leader's assembly margin; null = world default
+        public double? PolicyMargin { get; set; }          // NPC pricing-policy margin; null until first seeded
+        public DateTime? MarginReviewUtc { get; set; }     // next NPC pricing review (omitted when unset)
+        public long? ProcessedUnitsSoldSinceReview { get; set; } // omitted when 0
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public bool? ForeignDepositsBanned { get; set; }   // true only when the leader banned foreign deposits
+        public double? ForeignFeeToValueLimit { get; set; } // leader's fee-to-value limit; null = none
         public Dictionary<string, MineAutoOrderDoc> MineAutoOrders { get; set; } // LEGACY read-only: hubNodeId -> standing auto-mine order, migrated into StandingOrders on load and never written again
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<StandingOrderDoc> StandingOrders { get; set; } // Magnate-tier standing orders, ranked (omitted when empty)
@@ -1955,6 +1963,9 @@ namespace Factions.Core
             // Every live server persisted 200, which held a busy faction's ledger for a few hours
             // under a Money view that totals 24.
             target.MoneyLedgerCap = defaults.MoneyLedgerCap;
+            // Every live server persisted 0.025, set when ice was booked at 50 credits; at the 6 it
+            // is booked at now (the gas it makes) a crop's ice is again about half its price at 0.21.
+            target.FarmIceScale = defaults.FarmIceScale;
         }
 
         /// <summary>Strips the Ingot free-mint channel from a persisted tuning: the yield-table rows
@@ -3149,6 +3160,13 @@ namespace Factions.Core
                 TradeIncomeFractionOverride = s.TradeIncomeFractionOverride,
                 TradeBudgetFloorOverride = s.TradeBudgetFloorOverride,
                 TradeWealthFractionOverride = s.TradeWealthFractionOverride,
+                RefiningMarginOverride = s.RefiningMarginOverride,
+                AssemblyMarginOverride = s.AssemblyMarginOverride,
+                PolicyMargin = s.PolicyMargin,
+                MarginReviewUtc = s.MarginReviewUtc == default(DateTime) ? (DateTime?)null : s.MarginReviewUtc,
+                ProcessedUnitsSoldSinceReview = s.ProcessedUnitsSoldSinceReview > 0 ? (long?)s.ProcessedUnitsSoldSinceReview : null,
+                ForeignDepositsBanned = s.ForeignDepositsBanned ? (bool?)true : null,
+                ForeignFeeToValueLimit = s.ForeignFeeToValueLimit,
                 StandingOrders = standingOrders,
                 Hulls = HullDoc.From(s.Hulls),
                 NextHullSerial = s.NextHullSerial > 1 ? s.NextHullSerial : 0,
@@ -3791,6 +3809,14 @@ namespace Factions.Core
             s.TradeIncomeFractionOverride = d.TradeIncomeFractionOverride;
             s.TradeBudgetFloorOverride = d.TradeBudgetFloorOverride;
             s.TradeWealthFractionOverride = d.TradeWealthFractionOverride;
+            s.RefiningMarginOverride = d.RefiningMarginOverride;
+            s.AssemblyMarginOverride = d.AssemblyMarginOverride;
+            s.PolicyMargin = d.PolicyMargin;
+            s.MarginReviewUtc = d.MarginReviewUtc.HasValue
+                ? DateTime.SpecifyKind(d.MarginReviewUtc.Value, DateTimeKind.Utc) : default(DateTime);
+            s.ProcessedUnitsSoldSinceReview = d.ProcessedUnitsSoldSinceReview ?? 0;
+            s.ForeignDepositsBanned = d.ForeignDepositsBanned ?? false;
+            s.ForeignFeeToValueLimit = d.ForeignFeeToValueLimit;
 
             if (d.Relations != null)
                 foreach (var kv in d.Relations) s.Relations[kv.Key] = kv.Value;
