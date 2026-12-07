@@ -127,6 +127,74 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void DesignStats_RoundTrip()
+        {
+            var s = new WireRosters
+            {
+                Ok = true, Reason = "", Rosters = new WireRoster[0], Hulls = new WireHull[0], Designs = new[] { "Hauler" },
+                Stations = new WireRosterStation[0],
+                DesignInfo = new[]
+                {
+                    new WireRosterDesign
+                    {
+                        PrefabId = "Hauler", Label = "Mule", Own = false, HasStats = true,
+                        Stats = new WireBuildPrefab
+                        {
+                            Roles = new[] { "Trade", "Mine" }, GridSize = "Large", Propulsion = "atmo+hydro",
+                            CargoLiters = 120000, Dps = 12.5, DrillYieldScore = 3.25, BomUnits = 3400, CanFlyFromHere = true,
+                        },
+                    },
+                    new WireRosterDesign { PrefabId = "Bare", Label = "Bare", HasStats = false },
+                },
+            };
+            WireRosters back;
+            Assert.True(FactionsWire.TryReadRosters(FactionsWire.WriteRosters(s), out back));
+            Assert.Equal(2, back.DesignInfo.Length);
+            WireRosterDesign d = back.DesignInfo[0];
+            Assert.True(d.HasStats);
+            Assert.Equal("Hauler", d.Stats.PrefabId);
+            Assert.Equal("Mule", d.Stats.Label);
+            Assert.Equal(new[] { "Trade", "Mine" }, d.Stats.Roles);
+            Assert.Equal("Large", d.Stats.GridSize);
+            Assert.Equal("atmo+hydro", d.Stats.Propulsion);
+            Assert.Equal(120000, d.Stats.CargoLiters);
+            Assert.Equal(12.5, d.Stats.Dps);
+            Assert.Equal(3.25, d.Stats.DrillYieldScore);
+            Assert.Equal(3400, d.Stats.BomUnits);
+            Assert.True(d.Stats.CanFlyFromHere);
+            Assert.False(back.DesignInfo[1].HasStats);
+            Assert.Equal("Bare", back.DesignInfo[1].Label);
+        }
+
+        /// <summary>A design record as a server before the stats wrote it — PrefabId, Label, Own and
+        /// nothing after — reads with no stats rather than failing.</summary>
+        [Fact]
+        public void ADesignRecordWithoutStats_ReadsAsNoStats()
+        {
+            var s = new WireRosters
+            {
+                Ok = true, Reason = "", Rosters = new WireRoster[0], Hulls = new WireHull[0], Designs = new[] { "Drill" },
+                Stations = new WireRosterStation[0],
+                DesignInfo = new[] { new WireRosterDesign { PrefabId = "Drill", Label = "Rock Biter", Own = true, HasStats = false } },
+            };
+            byte[] full = FactionsWire.WriteRosters(s);
+            // The design record is the payload's last: "Drill" (6) + "Rock Biter" (11) + Own (1) + HasStats (1).
+            const int body = 19;
+            int lengthAt = full.Length - body - 1;
+            Assert.Equal(body, full[lengthAt]);
+            byte[] old = new byte[full.Length - 1];
+            System.Array.Copy(full, old, old.Length);
+            old[lengthAt] = body - 1;
+
+            WireRosters back;
+            Assert.True(FactionsWire.TryReadRosters(old, out back));
+            WireRosterDesign d = Assert.Single(back.DesignInfo);
+            Assert.Equal("Rock Biter", d.Label);
+            Assert.True(d.Own);
+            Assert.False(d.HasStats);
+        }
+
+        [Fact]
         public void AWrongKind_IsRefused()
         {
             WireRosters s;

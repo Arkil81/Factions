@@ -28,8 +28,10 @@ internal sealed class RosterEditScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.9f);
 
-    private const int Columns = 6;
-    private const int ColStar = 0, ColDesign = 1, ColBuilt = 2, ColFree = 3, ColPer = 4, ColTotal = 5;
+    private const int ColStar = 0, ColDesign = 1, ColBuilt = 2, ColPer = 3, ColStats = 4;
+    private const int Columns = ColStats + HullStatCells.Count;
+    /// <summary>Below SE's 0.8 table default: eleven columns share the window's width.</summary>
+    private const float DesignTextScale = 0.65f;
     private const long NoStationKey = -1;
 
     internal static RosterEditScreen Instance { get; private set; }
@@ -149,7 +151,7 @@ internal sealed class RosterEditScreen : FactionsWindow
         row += 0.055f;
         AddLabel(new Vector2(left, row + 0.008f), "Designs");
         _filter = AddTextbox(new Vector2(left + 0.09f, row), new Vector2(0.25f, 0.04f), "RosterDesignFilter", 40,
-            "Show only designs whose name contains this text.");
+            "Show only designs whose name, role, size or thrust contains this text.");
         _filter.TextChanged += _ => RebuildDesigns();
         _showAll = new MyGuiControlCheckbox(
             position: new Vector2(left + 0.36f, row),
@@ -173,14 +175,19 @@ internal sealed class RosterEditScreen : FactionsWindow
             ColumnsCount = Columns,
             VisibleRowsCount = 9,
         };
-        _designs.SetCustomColumnWidths(new float[Columns] { 0.05f, 0.45f, 0.11f, 0.13f, 0.14f, 0.12f });
+        TableRows.SetTextScale(_designs, DesignTextScale);
+        _designs.SetCustomColumnWidths(new float[Columns]
+            { 0.03f, 0.22f, 0.09f, 0.09f, 0.14f, 0.05f, 0.10f, 0.08f, 0.07f, 0.05f, 0.08f });
         _designs.SetColumnName(ColStar, new StringBuilder("*"));
         _designs.SetColumnName(ColDesign, new StringBuilder("Design"));
-        _designs.SetColumnName(ColBuilt, new StringBuilder("Built"));
-        _designs.SetColumnName(ColFree, new StringBuilder("In no roster"));
-        _designs.SetColumnName(ColPer, new StringBuilder("Per squadron"));
-        _designs.SetColumnName(ColTotal, new StringBuilder("Total"));
+        _designs.SetColumnName(ColBuilt, new StringBuilder("Built (free)"));
+        _designs.SetColumnName(ColPer, new StringBuilder("Per (total)"));
+        for (int i = 0; i < HullStatCells.Count; i++)
+            _designs.SetColumnName(ColStats + i, new StringBuilder(HullStatCells.Titles[i]));
+        for (int i = 0; i < Columns; i++) _designs.SetColumnComparison(i, HullStatCells.Compare);
         _designs.ItemSelected += (t, a) => _selectedDesign = t.SelectedRow?.UserData as string;
+        // A header click has already sorted, and sorting drops the selection.
+        _designs.ColumnClicked += (t, c) => ReselectDesign();
         _designs.ItemDoubleClicked += (t, a) =>
         {
             _selectedDesign = t.SelectedRow?.UserData as string;
@@ -465,6 +472,8 @@ internal sealed class RosterEditScreen : FactionsWindow
         internal int Built;
         internal int Free;
         internal int Per;
+        internal bool HasStats;
+        internal WireBuildPrefab Stats;
     }
 
     private void RebuildDesigns()
@@ -486,10 +495,11 @@ internal sealed class RosterEditScreen : FactionsWindow
         var rows = new List<DesignRow>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         if (s.DesignInfo != null && s.DesignInfo.Length > 0)
-            foreach (WireRosterDesign d in s.DesignInfo) AddRow(rows, seen, d.PrefabId, d.Label, d.Own, built, free);
+            foreach (WireRosterDesign d in s.DesignInfo) AddRow(rows, seen, d, built, free);
         else if (s.Designs != null)
-            foreach (string id in s.Designs) AddRow(rows, seen, id, null, false, built, free);
-        foreach (KeyValuePair<string, int> slot in _slots) AddRow(rows, seen, slot.Key, null, false, built, free);
+            foreach (string id in s.Designs) AddRow(rows, seen, new WireRosterDesign { PrefabId = id }, built, free);
+        foreach (KeyValuePair<string, int> slot in _slots)
+            AddRow(rows, seen, new WireRosterDesign { PrefabId = slot.Key }, built, free);
 
         bool anyShort = false;
         foreach (DesignRow r in rows) if (r.Starred || r.Own || r.Per > 0) { anyShort = true; break; }
@@ -507,29 +517,40 @@ internal sealed class RosterEditScreen : FactionsWindow
         TableRows.PreservingScroll(_designs, () =>
         {
             _designs.Clear();
-            int selectedIndex = -1, index = 0;
+            int selectedIndex = -1;
             foreach (DesignRow r in rows)
             {
                 if (!showAll && !r.Starred && !r.Own && r.Per == 0) { hidden++; continue; }
-                if (filter.Length > 0 && r.Name.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0
-                    && r.PrefabId.IndexOf(filter, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                if (!MatchesFilter(r, filter)) continue;
                 var row = new MyGuiControlTable.Row(r.PrefabId);
-                row.AddCell(new MyGuiControlTable.Cell(r.Starred ? "*" : "", null, r.Starred ? "Starred" : null));
-                row.AddCell(new MyGuiControlTable.Cell(r.Name, null,
-                    (r.Own ? "Your faction's design. " : "") + "Design id " + r.PrefabId));
-                row.AddCell(new MyGuiControlTable.Cell(r.Built.ToString(CultureInfo.InvariantCulture), null,
-                    r.Built + " of this design built and yours."));
-                row.AddCell(new MyGuiControlTable.Cell(r.Free.ToString(CultureInfo.InvariantCulture), null,
-                    r.Free + " in no roster: a roster that needs this design takes these first."));
+                row.AddCell(new MyGuiControlTable.Cell(r.Starred ? "*" : "", r.Starred ? "*" : "", r.Starred ? "Starred" : null));
+                bool stranded = r.HasStats && !r.Stats.CanFlyFromHere;
+                row.AddCell(new MyGuiControlTable.Cell(r.Name, r.Name,
+                    (r.Own ? "Your faction's design. " : "")
+                    + (stranded ? "None of your shipyards can launch this design. " : "")
+                    + "Design id " + r.PrefabId,
+                    stranded ? Palette.HullCannotLeave : (Color?)null));
+                row.AddCell(new MyGuiControlTable.Cell(
+                    r.Built.ToString(CultureInfo.InvariantCulture) + " (" + r.Free.ToString(CultureInfo.InvariantCulture) + ")",
+                    (double)r.Built,
+                    r.Built + " of this design built and yours; " + r.Free
+                    + " of them in no roster, which a roster that needs this design takes first."));
                 Color? chosen = r.Per > 0 ? Palette.Good : (Color?)null;
-                row.AddCell(new MyGuiControlTable.Cell(r.Per > 0 ? r.Per.ToString(CultureInfo.InvariantCulture) : "-", null,
-                    "How many of this design each squadron takes.", chosen));
-                row.AddCell(new MyGuiControlTable.Cell(r.Per > 0 ? (r.Per * squadrons).ToString(CultureInfo.InvariantCulture) : "", null,
-                    "Per squadron times squadrons: how many the roster keeps."));
+                row.AddCell(new MyGuiControlTable.Cell(
+                    r.Per > 0 ? r.Per.ToString(CultureInfo.InvariantCulture) + " (" + (r.Per * squadrons).ToString(CultureInfo.InvariantCulture) + ")" : "-",
+                    (double)r.Per,
+                    "How many of this design each squadron takes, and in brackets how many the roster keeps: "
+                    + "per squadron times squadrons.", chosen));
+                if (r.HasStats) HullStatCells.Add(row, r.Stats, null);
+                else HullStatCells.AddBlank(row);
                 _designs.Add(row);
-                if (string.Equals(r.PrefabId, _selectedDesign, StringComparison.Ordinal)) selectedIndex = index;
-                index++;
             }
+            // The column the player last clicked survives a rebuild; until one is clicked the
+            // order is starred, own, in this roster, then the rest.
+            _designs.Sort(switchSort: false);
+            for (int i = 0; i < _designs.RowsCount; i++)
+                if (string.Equals(_designs.GetRow(i).UserData as string, _selectedDesign, StringComparison.Ordinal))
+                    selectedIndex = i;
             if (selectedIndex >= 0) _designs.SelectedRowIndex = selectedIndex;
             else _selectedDesign = null;
         });
@@ -545,22 +566,57 @@ internal sealed class RosterEditScreen : FactionsWindow
         return r.Starred ? 0 : r.Own ? 1 : r.Per > 0 ? 2 : 3;
     }
 
-    private void AddRow(List<DesignRow> rows, HashSet<string> seen, string prefabId, string label, bool own,
+    private void AddRow(List<DesignRow> rows, HashSet<string> seen, WireRosterDesign design,
                         Dictionary<string, int> built, Dictionary<string, int> free)
     {
+        string prefabId = design.PrefabId;
         if (string.IsNullOrEmpty(prefabId) || !seen.Add(prefabId)) return;
         built.TryGetValue(prefabId, out int b);
         free.TryGetValue(prefabId, out int f);
         rows.Add(new DesignRow
         {
             PrefabId = prefabId,
-            Name = UiText.Design(label, prefabId),
-            Own = own,
+            Name = UiText.Design(design.Label, prefabId),
+            Own = design.Own,
             Starred = IsStarred(prefabId),
             Built = b,
             Free = f,
             Per = CountOf(prefabId),
+            HasStats = design.HasStats,
+            Stats = design.Stats,
         });
+    }
+
+    /// <summary>The filter matches a design's name or id, and its roles, size or thrust once the
+    /// server has sent them.</summary>
+    private static bool MatchesFilter(DesignRow r, string filter)
+    {
+        if (filter.Length == 0) return true;
+        if (Contains(r.Name, filter) || Contains(r.PrefabId, filter)) return true;
+        if (!r.HasStats) return false;
+        if (Contains(r.Stats.GridSize, filter) || Contains(HullStatCells.Thrust(r.Stats), filter)) return true;
+        if (r.Stats.Roles != null)
+            foreach (string role in r.Stats.Roles)
+                if (Contains(role, filter) || Contains(UiText.Role(role), filter)) return true;
+        return false;
+    }
+
+    private static bool Contains(string text, string filter)
+    {
+        return !string.IsNullOrEmpty(text) && text.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>Puts the table's selection back on <see cref="_selectedDesign"/> after a header-click sort.</summary>
+    private void ReselectDesign()
+    {
+        if (_designs == null) return;
+        for (int i = 0; i < _designs.RowsCount; i++)
+            if (string.Equals(_designs.GetRow(i).UserData as string, _selectedDesign, StringComparison.Ordinal))
+            {
+                _designs.SelectedRowIndex = i;
+                return;
+            }
+        _designs.SelectedRowIndex = null;
     }
 
     private static void Bump(Dictionary<string, int> counts, string key)

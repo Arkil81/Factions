@@ -157,6 +157,8 @@ namespace Factions
                     PrefabId = option.PrefabId ?? "",
                     Label = string.IsNullOrEmpty(option.Label) ? option.PrefabId ?? "" : option.Label,
                     Own = own,
+                    HasStats = true,
+                    Stats = DesignStats(option),
                 });
             }
             s.Designs = designs.ToArray();
@@ -309,6 +311,15 @@ namespace Factions
         {
             _streaming.Clear();
             _lastSent.Clear();
+        }
+
+        /// <summary>The Build dialog's row for <paramref name="option"/> without its bill, which the
+        /// roster editor does not show and which would repeat every component per design.</summary>
+        private static WireBuildPrefab DesignStats(BuildPrefabOption option)
+        {
+            WireBuildPrefab stats = PlayerFleetDoctrineManager.Describe(option);
+            stats.Bill = null;
+            return stats;
         }
     }
 }

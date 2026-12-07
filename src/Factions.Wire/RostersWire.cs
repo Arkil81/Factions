@@ -72,6 +72,13 @@ namespace Factions.Wire
         public string Label;
         /// <summary>A design captured from a member of this faction.</summary>
         public bool Own;
+        /// <summary>Whether <see cref="Stats"/> was sent. False from a server that predates it.
+        /// Appended at the record's end.</summary>
+        public bool HasStats;
+        /// <summary>The hull's numbers as the Build dialog shows them, read off the same
+        /// <c>BuildPrefabOption</c>. <see cref="WireBuildPrefab.Bill"/> is not sent;
+        /// <see cref="WireBuildPrefab.CanFlyFromHere"/> means at least one of the faction's yards.</summary>
+        public WireBuildPrefab Stats;
     }
 
     /// <summary>The faction's rosters and hulls, and the designs a roster may name.</summary>
@@ -245,10 +252,44 @@ namespace Factions.Wire
                     w.Write(RosterCap(d.PrefabId));
                     w.Write(RosterCap(d.Label));
                     w.Write(d.Own);
+                    // Appended: the hull's stats, so an older reader stops before them.
+                    w.Write(d.HasStats);
+                    if (d.HasStats) WriteDesignStats(w, d.Stats);
                     WireFrame.End(w, row);
                 }
                 return ms.ToArray();
             }
+        }
+
+        private static void WriteDesignStats(BinaryWriter w, WireBuildPrefab p)
+        {
+            int roles = p.Roles == null ? 0 : Math.Min(p.Roles.Length, MaxRolesPerBuildPrefab);
+            w.Write(roles);
+            for (int i = 0; i < roles; i++) w.Write(RosterCap(p.Roles[i]));
+            w.Write(RosterCap(p.GridSize));
+            w.Write(RosterCap(p.Propulsion));
+            w.Write(p.CargoLiters);
+            w.Write(p.Dps);
+            w.Write(p.DrillYieldScore);
+            w.Write(p.BomUnits);
+            w.Write(p.CanFlyFromHere);
+        }
+
+        private static bool TryReadDesignStats(WireReader r, string prefabId, string label, out WireBuildPrefab p)
+        {
+            p = new WireBuildPrefab { PrefabId = prefabId, Label = label };
+            int roles = r.ReadInt32();
+            if (roles < 0 || roles > MaxRolesPerBuildPrefab) return false;
+            p.Roles = new string[roles];
+            for (int i = 0; i < roles; i++) p.Roles[i] = r.ReadString();
+            p.GridSize = r.ReadString();
+            p.Propulsion = r.ReadString();
+            p.CargoLiters = r.ReadInt64();
+            p.Dps = r.ReadDouble();
+            p.DrillYieldScore = r.ReadDouble();
+            p.BomUnits = r.ReadInt64();
+            p.CanFlyFromHere = r.ReadBoolean();
+            return true;
         }
 
         private static void WritePicks(BinaryWriter w, string[] picks)
@@ -356,7 +397,11 @@ namespace Factions.Wire
                     for (int i = 0; i < infos; i++)
                     {
                         r.Enter();
-                        x.DesignInfo[i] = new WireRosterDesign { PrefabId = r.ReadString(), Label = r.ReadString(), Own = r.ReadBoolean() };
+                        var d = new WireRosterDesign { PrefabId = r.ReadString(), Label = r.ReadString(), Own = r.ReadBoolean() };
+                        // A record from a server that predates the stats ends here, and reads false.
+                        d.HasStats = r.ReadBoolean();
+                        if (d.HasStats && !TryReadDesignStats(r, d.PrefabId, d.Label, out d.Stats)) return false;
+                        x.DesignInfo[i] = d;
                         r.Leave();
                     }
                     s = x;

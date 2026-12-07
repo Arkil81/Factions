@@ -1,4 +1,6 @@
 using System;
+using System.Reflection;
+using HarmonyLib;
 using Sandbox.Graphics.GUI;
 
 namespace FactionsUI;
@@ -34,5 +36,27 @@ internal static class TableRows
         rebuild();
         if (table != null && table.ScrollBar != null && offset > 0f)
             table.ScrollBar.Value = offset;
+    }
+
+    private static readonly MethodInfo TextScaleSetter = AccessTools.PropertySetter(typeof(MyGuiControlTable), "TextScale");
+    private static bool _textScaleFailed;
+
+    /// <summary>Draws <paramref name="table"/>'s header and rows at <paramref name="scale"/> instead of
+    /// SE's 0.8. The setter is private, so it is reached by reflection; where it cannot be, the table
+    /// keeps the default and the failure is logged once. SE resets the scale only when the table's
+    /// visual style is set, which happens in its constructor, so call this after construction.</summary>
+    internal static void SetTextScale(MyGuiControlTable table, float scale)
+    {
+        if (table == null || _textScaleFailed) return;
+        try
+        {
+            if (TextScaleSetter == null) throw new MissingMethodException("MyGuiControlTable.TextScale setter");
+            TextScaleSetter.Invoke(table, new object[] { scale });
+        }
+        catch (Exception ex)
+        {
+            _textScaleFailed = true;
+            Plugin.Log("table text scale unavailable, using the default: " + ex.Message);
+        }
     }
 }

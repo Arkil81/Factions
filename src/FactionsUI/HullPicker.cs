@@ -79,14 +79,10 @@ internal sealed class HullPicker
         };
         _table.SetCustomColumnWidths(new float[Columns]
             { 0.25f, 0.16f, 0.06f, 0.13f, 0.10f, 0.07f, 0.07f, 0.09f, 0.07f });
-        string[] titles = { "Design", "Roles", "Size", "Thrust", "Cargo (L)", "Damage/s", "Drill", "Bill (units)", "Can fly" };
-        for (int i = 0; i < Columns; i++)
-        {
-            _table.SetColumnName(i, new StringBuilder(titles[i]));
-            // Every cell carries its raw value as UserData, so a numeric column sorts as a number
-            // rather than as its formatted text.
-            _table.SetColumnComparison(i, CompareCells);
-        }
+        _table.SetColumnName(0, new StringBuilder("Design"));
+        for (int i = 0; i < HullStatCells.Count; i++) _table.SetColumnName(1 + i, new StringBuilder(HullStatCells.Titles[i]));
+        _table.SetColumnName(Columns - 1, new StringBuilder("Can fly"));
+        for (int i = 0; i < Columns; i++) _table.SetColumnComparison(i, HullStatCells.Compare);
         _table.ItemSelected += OnRowSelected;
         // A header click has already sorted, and sorting drops the selection.
         _table.ColumnClicked += (t, c) => Reselect();
@@ -166,24 +162,11 @@ internal sealed class HullPicker
             {
                 List<string> roles = OfferedRoles(p);
                 string name = Factions.Wire.UiText.Design(p.Label, p.PrefabId);
-                string thrust = string.IsNullOrEmpty(p.Propulsion) ? "none" : p.Propulsion;
-                string size = (p.GridSize ?? "").Length > 0 ? p.GridSize.Substring(0, 1).ToUpperInvariant() : "?";
-                if (!Matches(filter, name, p.PrefabId, string.Join(" ", roles), thrust, p.GridSize)) continue;
+                if (!Matches(filter, name, p.PrefabId, string.Join(" ", roles), HullStatCells.Thrust(p), p.GridSize)) continue;
 
                 var row = new MyGuiControlTable.Row(p);
-                row.AddCell(TextCell(name, "Design id " + p.PrefabId));
-                string roleWords = string.Join(", ", roles.ConvertAll(Factions.Wire.UiText.Role).ToArray());
-                row.AddCell(TextCell(roleWords, roleWords));
-                row.AddCell(TextCell(size, p.GridSize ?? ""));
-                row.AddCell(TextCell(thrust, thrust));
-                row.AddCell(CountCell(p.CargoLiters, " L"));
-                row.AddCell(CountCell((long)Math.Round(p.Dps), " dps"));
-                row.AddCell(NumberCell(p.DrillYieldScore,
-                    p.DrillYieldScore > 0 ? p.DrillYieldScore.ToString("N1", CultureInfo.InvariantCulture) : "-",
-                    null));
-                string billSummary = Factions.Wire.CostText.BillSummary(p.Bill);
-                row.AddCell(NumberCell(p.BomUnits, Quantities.Count(p.BomUnits),
-                    Quantities.Exact(p.BomUnits) + " units" + (billSummary.Length > 0 ? " - " + billSummary : "")));
+                row.AddCell(HullStatCells.Text(name, "Design id " + p.PrefabId));
+                HullStatCells.Add(row, p, roles);
                 row.AddCell(new MyGuiControlTable.Cell(
                     p.CanFlyFromHere ? "yes" : "no", p.CanFlyFromHere ? 1.0 : 0.0, null,
                     p.CanFlyFromHere ? (Color?)null : Palette.HullCannotLeave));
@@ -246,35 +229,6 @@ internal sealed class HullPicker
         WireBuildPrefab prefab;
         _selectedId = TryGetSelected(out prefab) ? prefab.PrefabId : null;
         SelectionChanged?.Invoke();
-    }
-
-    // ---- Cells --------------------------------------------------------------------------------
-
-    /// <summary>Text plus the same text as its tooltip: a hull name or a thrust list can be wider
-    /// than its column, and the table clips rather than wraps.</summary>
-    private static MyGuiControlTable.Cell TextCell(string text, string tooltip)
-    {
-        return new MyGuiControlTable.Cell(text, text, tooltip);
-    }
-
-    private static MyGuiControlTable.Cell NumberCell(double value, string text, string tooltip)
-    {
-        return new MyGuiControlTable.Cell(text, value, tooltip);
-    }
-
-    /// <summary>k/M/G past four digits, because the columns hold about six characters; the exact
-    /// figure is the tooltip, and the raw value is what the column sorts on.</summary>
-    private static MyGuiControlTable.Cell CountCell(long value, string unit)
-    {
-        return NumberCell(value, Quantities.Count(value), Quantities.Exact(value) + unit);
-    }
-
-    private static int CompareCells(MyGuiControlTable.Cell a, MyGuiControlTable.Cell b)
-    {
-        object x = a != null ? a.UserData : null;
-        object y = b != null ? b.UserData : null;
-        if (x is double && y is double) return ((double)x).CompareTo((double)y);
-        return string.Compare(x as string ?? "", y as string ?? "", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool Matches(string filter, params string[] fields)
