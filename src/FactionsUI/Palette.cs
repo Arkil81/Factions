@@ -67,6 +67,10 @@ internal static class Palette
     /// <summary>Bank sales: an item sold only above a target.</summary>
     public static readonly Color BankTarget = new Color(240, 190, 60);
 
+    /// <summary>Events tab: a news broadcast's row. Distinct from the white event rows and from the
+    /// warm reds of anything wanting attention.</summary>
+    public static readonly Color NewsRow = new Color(120, 205, 235);
+
     /// <summary>Hull picker: a hull that could not leave the yard it would be built at.</summary>
     public static readonly Color HullCannotLeave = new Color(230, 90, 60);
 

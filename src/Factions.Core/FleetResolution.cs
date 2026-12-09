@@ -1550,9 +1550,9 @@ namespace Factions.Core
                 DefenderContext = TacticContext.Of(defenderBands, defenderFlat, attackerBands, 0, defMobility, atkMobility, tuning),
             };
             sides.Attacker = TacticChoice.For(atkState, atkMobility, sides.DefenderTag, sides.AttackerContext,
-                                              sides.Learning, world.UtcNow, out sides.AttackerPick);
+                                              sides.Learning, world.UtcNow, out sides.AttackerPick, world.Modifiers);
             sides.Defender = TacticChoice.For(defState, defMobility, sides.AttackerTag, sides.DefenderContext,
-                                              sides.Learning, world.UtcNow, out sides.DefenderPick);
+                                              sides.Learning, world.UtcNow, out sides.DefenderPick, world.Modifiers);
             if (atkFleet.Commanded.HasValue)
             {
                 sides.Attacker = atkFleet.Commanded.Value.ApplyTo(sides.Attacker);

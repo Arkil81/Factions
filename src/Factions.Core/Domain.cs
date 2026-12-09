@@ -1155,6 +1155,9 @@ namespace Factions.Core
         public DriveVector Weights = new DriveVector();
         public double Temperature = 0.5;     // softmax temperature: higher = more erratic
         public Traits Traits = new Traits();
+        /// <summary>The base profile this one was resolved from by <see cref="EffectivePersonality"/>;
+        /// null for a base profile. A resolved profile is a private copy and is never shared.</summary>
+        public Personality Basis { get; internal set; }
     }
 
     /// <summary>Per-faction "brain" state ÔÇö what would live in brains/&lt;tag&gt;.json.</summary>
@@ -2706,6 +2709,15 @@ namespace Factions.Core
         /// <summary>Leader limit: a foreign deposit whose fee exceeds this fraction of the ore's value
         /// at the destination is skipped. Null is no limit. See <see cref="ForeignTripPolicy"/>.</summary>
         public double? ForeignFeeToValueLimit;
+        /// <summary>Leader share: foreign mining fees may not exceed this share of earned income over
+        /// the budget window. Null reads <see cref="FactionTuning.ForeignFeeIncomeFraction"/>. See
+        /// <see cref="ForeignFeeBudget"/>.</summary>
+        public double? ForeignFeeIncomeFraction;
+        /// <summary>Leader limits, ore key to units held at the trip's destination: a foreign Mine trip
+        /// is skipped when ore at or over its limit makes up at least half of the planned load by
+        /// volume (<see cref="ForeignFeeBudget.Stockpiled"/>). Empty is off. Own deposits are never
+        /// gated by it.</summary>
+        public readonly Dictionary<string, long> ForeignStockpileLimits = new Dictionary<string, long>(StringComparer.Ordinal);
         /// <summary>What this faction's Mine trips to its own deposits deliver per hull-hour, a moving
         /// average over deliveries (<see cref="MineYield"/>); 0 until one is measured. Derived and not
         /// persisted: it rebuilds from live trips after a restart.</summary>
@@ -3528,7 +3540,7 @@ namespace Factions.Core
     }
 
     /// <summary>Global tuning knobs (costs / thresholds / budgets).</summary>
-    public sealed class FactionTuning
+    public sealed partial class FactionTuning
     {
         /// <summary>Version of the tuning defaults this data was loaded against. 0 = unversioned (stale). Increments on every defaults change.</summary>
         public int TuneVersion = 29;
@@ -4539,6 +4551,14 @@ namespace Factions.Core
         /// given up on, this is when it stops counting as evidence of throughput.</para></summary>
         public double ShipyardWorkingStallSeconds = 600.0;
 
+        /// <summary>The most hulls one player build request may queue: the Build dialog's quantity
+        /// and the count on <c>!factions station queue build</c>. A larger request is clamped to this,
+        /// and the reply says so. Each entry beyond the yard's working slots waits and collects
+        /// nothing (<see cref="SpatialNode.IsActiveBuild"/>), so the cap bounds the queue's length,
+        /// not anything it consumes. Below 1 reads as 1. Inline default: a missing JSON key must not
+        /// zero it.</summary>
+        public int MaxBuildsPerRequest = 50;
+
         // ---- free ore model (OreField / IceField / RareOreField nodes) -------------------------
         /// <summary>SubTypeId of the miner block used to derive cargo volume at session load.
         /// The host plugin resolves the SE block definition and writes <see cref="MinerCargoVolumeLiters"/>.</summary>
@@ -4618,6 +4638,14 @@ namespace Factions.Core
         /// thresholds are charged on a straight line between this and
         /// <see cref="ForeignMineFeeAtHostile"/>.</summary>
         public double ForeignMineFeeAtAlly = 0.1;
+        /// <summary>A player faction's foreign mining fees over the trailing
+        /// <see cref="ForeignFeeBudgetWindowHours"/> may not exceed this share of what it earned in
+        /// the same hours (<see cref="ForeignFeeBudget"/>). The leader's own share
+        /// (<see cref="FactionState.ForeignFeeIncomeFraction"/>) replaces it. NPC miners have no budget.</summary>
+        public double ForeignFeeIncomeFraction = 0.5;
+        /// <summary>The trailing window, in whole UTC hours including the current one, that
+        /// <see cref="ForeignFeeBudget"/> sums earned income and fees paid over.</summary>
+        public int ForeignFeeBudgetWindowHours = 6;
         /// <summary>Superseded -- no longer read anywhere. Originally calibrated a liters/second
         /// extraction rate derived from a drill block's real <c>CutOutRadius</c>/<c>Speed</c>
         /// (scanned at session load); dropped when decompiled SE source (`MyShipDrill.cs`) showed
@@ -8071,13 +8099,20 @@ namespace Factions.Core
         /// site, not the seam, so it reads ResourceValue if one is ever configured. Ingot was the last
         /// entry on it and was retired with the gravel mint (FAC-233); ProcessedGood, Hydrogen and
         /// Oxygen carry no scale either, so today every kind that mints is an ore kind.</para></summary>
-        public static long SourceItemYield(SpatialNode n, double control, FactionTuning t, ItemKind kind)
+        public static long SourceItemYield(SpatialNode n, double control, FactionTuning t, ItemKind kind,
+                                           WorldModifiers modifiers = null)
         {
-            return SourceItemYieldAtHold(n, n.HoldStrength, control, t, kind);
+            return SourceItemYieldAtHold(n, n.HoldStrength, control, t, kind, modifiers);
         }
 
-        /// <summary><see cref="SourceItemYield"/> at <paramref name="hold"/> instead of the node's own.</summary>
-        public static long SourceItemYieldAtHold(SpatialNode n, double hold, double control, FactionTuning t, ItemKind kind)
+        /// <summary><see cref="SourceItemYield"/> at <paramref name="hold"/> instead of the node's own.
+        ///
+        /// <para>The ore channels are scaled by the <see cref="ShockChannel.OreYield"/> factor
+        /// <paramref name="modifiers"/> holds for the node, its owner and its body
+        /// (docs/world-shocks.md, Modifiers). Null, or a table that reads identity, leaves the yield
+        /// exactly as it is without the shock engine.</para></summary>
+        public static long SourceItemYieldAtHold(SpatialNode n, double hold, double control, FactionTuning t, ItemKind kind,
+                                                 WorldModifiers modifiers = null)
         {
             double kindScale = NodeContent.FreeMintScaleFor(n, kind, t);
             if (kindScale <= 0) return 0;
@@ -8095,6 +8130,8 @@ namespace Factions.Core
                              * MathUtil.Clamp01(n.Richness)
                              * MathUtil.Clamp01(hold)
                              * MathUtil.Clamp01(control);
+                if (modifiers != null && !modifiers.IsIdentity)
+                    scale *= OreYieldFactor(n, modifiers);
                 return (long)((double)t.FreeMinerCargoVolumeLiters / t.FreeMiningRunIntervalTicks * scale);
             }
 
@@ -8105,6 +8142,15 @@ namespace Factions.Core
                              * MathUtil.Clamp01(hold)
                              * MathUtil.Clamp01(control);
             return (long)(t.ItemYieldFor(kind) * baseScale);
+        }
+
+        /// <summary>The <see cref="ShockChannel.OreYield"/> factor at <paramref name="n"/>: the node's own
+        /// scope, its owner's faction scope and its body's scope, stacked and clamped to the band.</summary>
+        public static double OreYieldFactor(SpatialNode n, WorldModifiers modifiers)
+        {
+            if (n == null || modifiers == null) return 1.0;
+            return modifiers.Combined(ShockChannel.OreYield, ShockScope.Node(n.Id),
+                                      ShockScope.Faction(n.OwnerFactionTag), ShockScope.Body(n.PlanetId));
         }
 
         /// <summary>Net item contribution per economy quantum. Only physical stations pay upkeep.</summary>
@@ -8412,6 +8458,10 @@ namespace Factions.Core
     {
         DateTime UtcNow { get; }
         SpatialGraph Graph { get; }
+        /// <summary>The temporary factors world shocks lay on the simulation (docs/world-shocks.md,
+        /// Modifiers). Read-only; <see cref="WorldModifiers.Identity"/> when no engine is attached, and
+        /// identity on every channel in dry mode.</summary>
+        WorldModifiers Modifiers { get; }
         /// <summary>True when the node stands in another NPC faction's domain, closed to this
         /// faction's Claim (<see cref="WorldModel.IsDomainClosedTo(SpatialNode, string)"/>).</summary>
         bool IsDomainClosedTo(SpatialNode node, string claimantTag);

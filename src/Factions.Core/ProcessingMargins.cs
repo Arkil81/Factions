@@ -119,6 +119,7 @@ namespace Factions.Core
             if (st == null || world == null || t == null || st.IsPlayerFaction) return null;
             if (t.MarginPolicyReviewHours <= 0) return null;
             DateTime now = world.UtcNow;
+            p = EffectivePersonality.Resolve(p, st.Tag, world.Modifiers);
             double anchor = Anchor(p, t);
 
             if (!st.PolicyMargin.HasValue || st.MarginReviewUtc == default(DateTime))

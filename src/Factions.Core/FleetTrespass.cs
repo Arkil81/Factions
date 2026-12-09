@@ -161,7 +161,7 @@ namespace Factions.Core
 
                     string subject = Subject(f);
                     double dwell = world.FleetTrespassDwell.Observe(subject, owner.Tag, now);
-                    Personality personality = Personalities.Get(owner.PersonalityId);
+                    Personality personality = EffectivePersonality.Resolve(owner.PersonalityId, owner.Tag, world.Modifiers);
                     double control = field.Control(pos, owner.Tag);
                     double relation = owner.RelationTo(s.Tag);
                     double shadowS = TrespassLadder.ShadowSeconds(personality.Traits.Aggression, control,

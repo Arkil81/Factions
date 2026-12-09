@@ -9,6 +9,8 @@ import RelationsMatrix from './components/RelationsMatrix'
 import BankOverview from './components/BankOverview'
 import PerfGlance from './components/PerfGlance'
 import PerfView from './components/PerfView'
+import NewsView from './components/NewsView'
+import ShocksView from './components/ShocksView'
 import { useWebSocket } from './hooks/useWebSocket'
 import type { DemandsEvent, LiveEvent } from './hooks/useWebSocket'
 import type { NodeDto, FleetDto, FactionDto, CampaignFocusDto, PerfSnapshot, PrefabCatalogue, OnlinePlayerDto } from './types/world'
@@ -19,12 +21,14 @@ import { openFleetDetail, returnFromFleetDetail } from './navigation/fleetNaviga
 import type { PanelSelection } from './navigation/fleetNavigation'
 import { useAuth } from './hooks/useAuth'
 
-type ViewMode = 'map' | 'relations' | 'bank' | 'perf'
+type ViewMode = 'map' | 'relations' | 'bank' | 'news' | 'shocks' | 'perf'
 
 const VIEW_LABELS: Record<ViewMode, string> = {
   map: '3D Map',
   relations: 'Relations',
   bank: 'Central Bank',
+  news: 'News',
+  shocks: 'Shocks',
   perf: 'Perf',
 }
 
@@ -434,7 +438,7 @@ export default function App() {
       <div className="map-wrap">
         <div className="header">
           <h1>Factions Operator Dashboard</h1>
-          {(['map', 'relations', 'bank', 'perf'] as ViewMode[]).map(v => (
+          {(['map', 'relations', 'bank', 'news', 'shocks', 'perf'] as ViewMode[]).map(v => (
             <button
               key={v}
               onClick={() => setViewMode(v)}
@@ -491,6 +495,10 @@ export default function App() {
         {viewMode === 'bank' && !world && (
           <div style={{ padding: 24, color: 'var(--text-2)' }}>Waiting for data...</div>
         )}
+
+        {viewMode === 'news' && <NewsView />}
+
+        {viewMode === 'shocks' && <ShocksView />}
 
         {viewMode === 'perf' && <PerfView perf={perf} />}
 

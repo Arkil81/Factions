@@ -233,7 +233,7 @@ namespace Factions.Core
                 if (ye.MineOnly) continue;   // effort-gated: only a Mine run yields it, never this pass
                 ItemKind kind;
                 if (!Enum.TryParse(ye.ItemKind, out kind)) continue;
-                long amount = Economy.SourceItemYield(n, control, Tuning, kind);
+                long amount = Economy.SourceItemYield(n, control, Tuning, kind, Modifiers);
                 if (amount <= 0) continue;
                 long toMint = (long)(amount * ye.Weight);
                 if (toMint <= 0) continue;

@@ -60,6 +60,9 @@
     <Compile Include="..\..\src\FactionsUI\Events\EventsSeen.cs" LinkBase="FactionsUI" />
     <!-- The Money view's client copy and the totals its detail panel prints (FAC-609). -->
     <Compile Include="..\..\src\FactionsUI\Events\MoneyWorld.cs" LinkBase="FactionsUI" />
+    <!-- The news wire's client rows. SE-free; how a broadcast is listed and described in the
+         Events tab is otherwise only observable on a live client. -->
+    <Compile Include="..\..\src\FactionsUI\Events\NewsWorld.cs" LinkBase="FactionsUI" />
     <!-- What a client window's status line says this frame, and the partial-trade and no-answer
          texts. SE-free; the failure it guards - a refusal overwritten by the idle line on the next
          frame - shows in game as a button that did nothing. -->
@@ -114,6 +117,12 @@
          see at all: otherwise only exercised by resolving real SE blueprint classes on a live
          server. -->
     <Compile Include="..\..\src\Factions\CapabilityRecipesConfig.cs" LinkBase="Factions" />
+    <!-- The news wire's server state. SE-free; who is owed a snapshot and which clients
+         read the wire decide who gets the broadcasts and who is spared the chat line. -->
+    <Compile Include="..\..\src\Factions\NewsWireFeed.cs" LinkBase="Factions" />
+    <!-- The player abandon's preview, reply and log line. SE-free; the chat verb, the bridge verb
+         and the station window all answer with it, and only a live server reaches it otherwise. -->
+    <Compile Include="..\..\src\Factions\NodeAbandonReport.cs" LinkBase="Factions" />
   </ItemGroup>
 
   <ItemGroup>

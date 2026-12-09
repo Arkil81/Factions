@@ -74,7 +74,7 @@ namespace Factions.Core
             if (_siteRaidTempo.TryGetValue(st.Tag, out last) && now - last < tuning.OffensiveTempo) return;
             _siteRaidTempo[st.Tag] = now;
 
-            Personality personality = Personalities.Get(st.PersonalityId);
+            Personality personality = EffectivePersonality.Resolve(st.PersonalityId, st.Tag, world.Modifiers);
             double aggression = personality != null ? personality.Traits.Aggression : 0.0;
             double windowSeconds = Math.Max(0.0, tuning.WarFatigueActWindowSeconds);
             double clockSeconds = now.Ticks / (double)TimeSpan.TicksPerSecond;

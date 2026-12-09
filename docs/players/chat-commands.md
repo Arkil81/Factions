@@ -32,6 +32,8 @@ Most commands print help when given `help`, for example `!factions station queue
 | `!factions station rename [nodeId] (name)` | any member | Renames a founded station (up to 40 characters). |
 | `!factions station found [nodeId] [keep\|theme]` | leader | Builds a station on a claimed node, in your faction's style. `keep` keeps the node's current name, `theme` takes one from your theme; neither follows your naming settings. |
 | `!factions station naming [theme (name)\|policy (ask\|always\|keep)]` | leader to change | Shows or sets your faction's naming theme and what happens to a taken station's name. |
+| `!factions station abandon (nodeId)` | any member | Says what giving the node up would do: which ships leave and what stays on it. Changes nothing. |
+| `!factions station abandon (nodeId) confirm` | leader | Gives the node up. It becomes unclaimed; its ships fly to your nearest other node; its stock, capabilities and queued builds stay on it. |
 | `!factions station develop [nodeId] (capability)` | leader | Adds a capability, or raises its level. |
 | `!factions station develop (capability) reserve` | leader | Lets production set components aside for that capability. |
 | `!factions station develop (capability) priority (n)` | leader | How that capability ranks against ship builds for parts. |
@@ -48,7 +50,7 @@ Most commands print help when given `help`, for example `!factions station queue
 |---|---|---|
 | `!factions station queue [nodeId]` | any member | Lists builds in the shipyard. |
 | `!factions station queue prefabs (role)` | any member | Lists ship designs for a role: `Trade`, `Raid`, `Patrol` or `Mine`. |
-| `!factions station queue build …` | leader | Starts a build. See `!factions station queue help`. |
+| `!factions station queue build [nodeId] (design) [count]` | leader | Starts a build, or `count` copies of one design (up to 50). See `!factions station queue help`. |
 | `!factions station queue cancel\|pause\|resume\|priority …` | leader | Manages builds. |
 | `!factions ship capture (own\|all) (name)` | any member | Captures the ship you are looking at as a design. |
 

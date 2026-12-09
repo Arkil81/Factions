@@ -192,6 +192,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private MyGuiControlButton _naming;
     private MyGuiControlButton _hold;
     private MyGuiControlButton _recruit;
+    private MyGuiControlButton _abandon;
 
     private int _drawnRevision = -1;
     private int _drawnViewer = -1;
@@ -547,6 +548,8 @@ internal sealed class NodeDetailScreen : FactionsWindow
             b => StationHoldScreen.Open(_nodeId));
         _recruit = AddActionButton(Slot(2, gap), row2, "Recruit...", RecruitTip,
             b => StationRecruitScreen.Open(_nodeId));
+        // Last in the bar and on its own: the one action here that gives something away.
+        _abandon = AddActionButton(Slot(3, gap), row2, "Abandon...", AbandonTip, OnAbandonClicked);
 
         Controls.Add(rules);
 
@@ -609,6 +612,12 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private const string RecruitTip =
         "Recruit workers into this station's Habitat. Workers are recruited on Tellus. They do "
         + "not yet change what the station produces.";
+
+    private const string AbandonTip =
+        "Give this node up. It goes to UNKN as a derelict anyone may claim; its ships fly to your "
+        + "nearest node, and its stock, capabilities and queued builds stay on it. You are asked first.";
+
+    private const string AbandonUnsupportedReason = "This server does not offer giving up a node yet.";
 
     private const string MineHereTip =
         "Mine from this station: edit its Mine roster, or make one. Its drills mine what your "
@@ -832,7 +841,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
 
     private MyGuiControlButton[] Buttons()
     {
-        return new[] { _shipyard, _mineHere, _develop, _refit, _trade, _hold, _recruit, _naming,
+        return new[] { _shipyard, _mineHere, _develop, _refit, _trade, _hold, _recruit, _abandon, _naming,
                        _wantMore, _take, _takeAll, _put, _putAll };
     }
 
@@ -1918,7 +1927,31 @@ internal sealed class NodeDetailScreen : FactionsWindow
         if (_mineHere != null)
             DisabledReason.Apply(_mineHere, detail.Owned && detail.HasStation && RostersComponent.Available, MineHereTip,
                 foreign ?? (!detail.HasStation ? NoStationReason : StatusText.NotOffered(linked, "rosters")));
+        // Leader-only like the purchases, and greyed against a server that sends no node count,
+        // which is one too old to know the command.
+        if (_abandon != null)
+            DisabledReason.Apply(_abandon, detail.Owned && leader == null && detail.OwnedNodes > 0, AbandonTip,
+                foreign ?? leader ?? (detail.OwnedNodes > 0 ? null : AbandonUnsupportedReason));
         RefreshStockActions(detail);
+    }
+
+    /// <summary>Asks first, in the words the chat preview uses, from what this window already holds;
+    /// the server re-checks ownership and authority on the confirm and its reply lands on the status
+    /// line.</summary>
+    private void OnAbandonClicked(MyGuiControlButton button)
+    {
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        if (component == null || !component.HasSnapshot || !component.Detail.Owned) return;
+        WireNodeDetail detail = component.Detail;
+        NodeAbandonFacts facts = NodeAbandonText.FromDetail(detail);
+        string nodeId = detail.Id;
+        Confirm.Ask("Abandon " + nodeId, ConfirmText.AbandonBody(facts), "Abandon", () =>
+        {
+            NodeDetailComponent now = NodeDetailComponent.Instance;
+            // The window may have moved to another node while the box was up.
+            if (now == null || !string.Equals(now.WatchedNodeId, nodeId, StringComparison.Ordinal)) return;
+            now.SendCommand(WireNodeCommand.Abandon, "confirm", 0);
+        });
     }
 
     private const string NoStationReason = "There is no station on this claim yet. Found one first.";

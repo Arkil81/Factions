@@ -318,20 +318,7 @@ namespace Factions.Core
             string hull = null;
             int hulls = 0;
             if (t.ResurgenceShips > 0 && combatHullPool != null)
-            {
-                IList<string> pool = combatHullPool(s.Tag);
-                if (pool != null)
-                    for (int i = 0; i < pool.Count && hull == null; i++)
-                        if (!string.IsNullOrEmpty(pool[i]) && ShipPool.IsCombatSuitable(world.PrefabCatalogue, pool[i]))
-                            hull = pool[i];
-                if (hull != null)
-                {
-                    int have;
-                    n.ShipStock.TryGetValue(hull, out have);
-                    n.ShipStock[hull] = have + t.ResurgenceShips;
-                    hulls = t.ResurgenceShips;
-                }
-            }
+                hull = HullGrant.Grant(n, combatHullPool(s.Tag), world.PrefabCatalogue, t.ResurgenceShips, out hulls);
 
             Emit(onEvent, ResurgenceEventKind.Resurged, s.Tag, n.Id, null,
                 "FACTION_RESURGED " + s.Tag + " node=" + n.Id

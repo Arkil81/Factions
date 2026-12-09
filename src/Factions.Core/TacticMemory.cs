@@ -301,15 +301,17 @@ namespace Factions.Core
 
         /// <summary>Thompson-samples a tactic for <paramref name="selfTag"/> against
         /// <paramref name="opponentTag"/> (null: an unowned defence, read through the fallback) in
-        /// <paramref name="context"/>. Reads the memory and never writes it.</summary>
-        public TacticPick Pick(string selfTag, string personalityId, string opponentTag, TacticContext context, DateTime nowUtc)
+        /// <paramref name="context"/>. Reads the memory and never writes it. <paramref name="mods"/> are the
+        /// world's shock modifiers; the exploration reads the faction's effective temperature.</summary>
+        public TacticPick Pick(string selfTag, string personalityId, string opponentTag, TacticContext context, DateTime nowUtc,
+                               WorldModifiers mods = null)
         {
             string key = context.Key;
             var a = new double[Actions];
             var b = new double[Actions];
             TacticBasis source = Evidence(opponentTag, key, nowUtc, a, b);
             DuelStance def = TacticChoice.DefaultFor(personalityId);
-            double explore = Exploration(personalityId);
+            double explore = Exploration(personalityId, selfTag, mods);
             var rng = new SeededRandom(Seed(selfTag, opponentTag, key, Updates));
 
             int best = Index(def.Arm, def.BreakOff);
@@ -524,7 +526,14 @@ namespace Factions.Core
         /// exploits.</summary>
         public static double Exploration(string personalityId)
         {
-            Personality p = Personalities.Get(personalityId);
+            return Exploration(personalityId, null, null);
+        }
+
+        /// <summary><see cref="Exploration(string)"/> of the profile <paramref name="tag"/> holds now, with
+        /// the shock modifiers in force (<see cref="EffectivePersonality"/>).</summary>
+        public static double Exploration(string personalityId, string tag, WorldModifiers mods)
+        {
+            Personality p = EffectivePersonality.Resolve(personalityId, tag, mods);
             double caution = p.Weights[Drive.Caution];
             double e = (p.Temperature / 0.5) / (caution > 0 ? caution : 1.0);
             return Math.Max(0.25, Math.Min(3.0, e));

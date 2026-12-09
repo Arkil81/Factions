@@ -110,7 +110,12 @@ namespace Factions.Core
         /// <para><paramref name="hoardStrain"/> is this pass's <see cref="HoardStrain.Evaluate"/>, computed
         /// once for the roster: the strain a hoarder draws is subtracted from this faction's standing toward
         /// it, as its own term beside the border bias (NPC pairs) or from the earned standing (actors with a
-        /// member record). Null applies none.</para></summary>
+        /// member record). Null applies none.</para>
+        ///
+        /// <para>A world shock's <see cref="ShockChannel.StandingBias"/> on the ordered pair (this faction
+        /// toward the other) is added in the same place and the same way: outside the border cap, never
+        /// written to the conduct ledger, gone when the shock ends (docs/world-shocks.md, Political). With
+        /// no shock armed and active it reads 0 and the drift is unchanged.</para></summary>
         public static void Drift(FactionState self, Personality p, IWorldView world, FactionTuning t,
                                  IDictionary<string, double> hoardStrain = null)
         {
@@ -121,12 +126,14 @@ namespace Factions.Core
             // kept as they are, not reset. What an NPC thinks OF the player is that NPC's own drift,
             // which runs with the NPC as `self` and is untouched.
             if (HoldsLeaderStance(self)) return;
+            p = EffectivePersonality.Resolve(p, self.Tag, world.Modifiers);
 
             // The one link between the two levels of the reputation model: what this faction's
             // members have personally done is SENSED here, beside border pressure, and never copied
             // into the stored relation. Absent for every NPC-vs-NPC pair, which is what makes that
             // half of the drift provably unchanged.
             IMemberStandingSource standing = world.MemberStanding ?? NullMemberStandingSource.Instance;
+            WorldModifiers shocks = world.Modifiers;
 
             var others = new HashSet<string>();
             foreach (SpatialNode n in world.Graph.Nodes.Values)
@@ -162,6 +169,11 @@ namespace Factions.Core
                 double aggregate;
                 double strain = 0;
                 if (hoardStrain != null) hoardStrain.TryGetValue(r, out strain);
+                if (shocks != null && !shocks.IsIdentity)
+                {
+                    double shockBias = shocks.Factor(ShockChannel.StandingBias, ShockScope.Pair(self.Tag, r));
+                    if (shockBias != 0) strain -= shockBias;
+                }
 
                 if (standing.TryGetAggregate(self.Tag, r, out aggregate))
                 {

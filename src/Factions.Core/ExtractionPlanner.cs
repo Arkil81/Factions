@@ -602,7 +602,7 @@ namespace Factions.Core
                         c = world.Influence != null ? world.Influence.ControlAt(m.Id, st.Tag) : 1.0;
                         control[m.Id] = c;
                     }
-                    long perPass = Economy.SourceItemYield(m, c, tuning, kind);
+                    long perPass = Economy.SourceItemYield(m, c, tuning, kind, world.Modifiers);
                     if (perPass > 0) owner.Passive += perPass * e.Weight * econPerHour;
                 }
             }

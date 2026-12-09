@@ -12,7 +12,11 @@ namespace Factions
         private void StepLifecycle(string conqueredPrefix)
         {
             FactionLifecycle.Step(_states, _world, _tuning,
-                tag => _log.Write(conqueredPrefix + " CONQUERED " + tag + " -> dormant"),
+                tag =>
+                {
+                    _log.Write(conqueredPrefix + " CONQUERED " + tag + " -> dormant");
+                    if (_newsDesk != null) _newsInputs.OnConquered(tag);
+                },
                 OnResurgence, ResurgenceHullPool);
             LogShipEvacuations();
         }
@@ -33,6 +37,7 @@ namespace Factions
         private void OnResurgence(ResurgenceEvent e)
         {
             _log.Write("t" + _simTick + " " + e.Line);
+            if (_newsDesk != null) _newsInputs.OnResurgence(e);
             if (e.NodeId == null
                 || (e.Kind != ResurgenceEventKind.TurnedPirate && e.Kind != ResurgenceEventKind.Mutinied)) return;
             FactionState owner = null;

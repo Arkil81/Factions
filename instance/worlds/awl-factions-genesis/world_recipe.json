@@ -1313,7 +1313,7 @@
           "DepositSizeDenominator": 8.0
         },
         {
-          "SubTypeId": "Deuterium",
+          "SubTypeId": "Deuterium1",
           "Share": 0.02,
           "BandDepthM": 8.0,
           "OverburdenM": 3.0,
@@ -1546,7 +1546,7 @@
           "DepositSizeDenominator": 8.0
         },
         {
-          "SubTypeId": "Deuterium",
+          "SubTypeId": "Deuterium1",
           "Share": 0.02,
           "BandDepthM": 8.0,
           "OverburdenM": 3.0,
@@ -1779,7 +1779,7 @@
           "DepositSizeDenominator": 8.0
         },
         {
-          "SubTypeId": "Deuterium",
+          "SubTypeId": "Deuterium1",
           "Share": 0.02,
           "BandDepthM": 8.0,
           "OverburdenM": 3.0,

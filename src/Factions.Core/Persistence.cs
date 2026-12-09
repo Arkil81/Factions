@@ -1569,6 +1569,10 @@ namespace Factions.Core
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public bool? ForeignDepositsBanned { get; set; }   // true only when the leader banned foreign deposits
         public double? ForeignFeeToValueLimit { get; set; } // leader's fee-to-value limit; null = none
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public double? ForeignFeeIncomeFraction { get; set; } // leader's foreign-fee share of earned income; null = world default
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, long> ForeignStockpileLimits { get; set; } // leader's ore stockpile limits for foreign trips; null when none
         public Dictionary<string, MineAutoOrderDoc> MineAutoOrders { get; set; } // LEGACY read-only: hubNodeId -> standing auto-mine order, migrated into StandingOrders on load and never written again
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<StandingOrderDoc> StandingOrders { get; set; } // Magnate-tier standing orders, ranked (omitted when empty)
@@ -2102,6 +2106,57 @@ namespace Factions.Core
                 if (doc != null) world.RestoreCollateralAnchor(doc.CollateralAnchor, doc.CollateralAnchorUtc);
             }
             catch { /* unanchored is a valid start */ }
+        }
+
+        public string NewsPath { get { return Path.Combine(_baseDir, "news.json"); } }
+
+        /// <summary>Writes the news desk's world-level state (<see cref="NewsDoc"/>), replacing the file
+        /// atomically. World-level, so it lives beside <c>central_bank_state.json</c> and in no brain.</summary>
+        public void SaveNews(NewsDoc doc)
+        {
+            if (doc == null) return;
+            Directory.CreateDirectory(_baseDir);
+            WriteReplacing(NewsPath, JsonConvert.SerializeObject(doc, S));
+        }
+
+        /// <summary>Reads <c>news.json</c>. A missing or unreadable file returns null, which a desk
+        /// loads as empty with a full bucket; a file from an older layout loads what it carries and
+        /// leaves the rest at defaults.</summary>
+        public NewsDoc LoadNews()
+        {
+            if (!File.Exists(NewsPath)) return null;
+            try
+            {
+                return JsonConvert.DeserializeObject<NewsDoc>(ReadShared(NewsPath));
+            }
+            catch (JsonException) { return null; }
+            catch (IOException) { return null; }
+        }
+
+        public string ShocksPath { get { return Path.Combine(_baseDir, "shocks.json"); } }
+
+        /// <summary>Writes the shock engine's world-level state (<see cref="ShocksDoc"/>), replacing the file
+        /// atomically. World-level, so it lives beside <c>central_bank_state.json</c> and <c>news.json</c>
+        /// and in no brain.</summary>
+        public void SaveShocks(ShocksDoc doc)
+        {
+            if (doc == null) return;
+            Directory.CreateDirectory(_baseDir);
+            WriteReplacing(ShocksPath, JsonConvert.SerializeObject(doc, S));
+        }
+
+        /// <summary>Reads <c>shocks.json</c>. A missing or unreadable file returns null, which the engine
+        /// loads as dry with an empty window; a file from an older layout loads what it carries and leaves
+        /// the rest at defaults.</summary>
+        public ShocksDoc LoadShocks()
+        {
+            if (!File.Exists(ShocksPath)) return null;
+            try
+            {
+                return JsonConvert.DeserializeObject<ShocksDoc>(ReadShared(ShocksPath));
+            }
+            catch (JsonException) { return null; }
+            catch (IOException) { return null; }
         }
 
         public FactionsConfig LoadConfig()
@@ -3174,6 +3229,9 @@ namespace Factions.Core
                 ProcessedUnitsSoldSinceReview = s.ProcessedUnitsSoldSinceReview > 0 ? (long?)s.ProcessedUnitsSoldSinceReview : null,
                 ForeignDepositsBanned = s.ForeignDepositsBanned ? (bool?)true : null,
                 ForeignFeeToValueLimit = s.ForeignFeeToValueLimit,
+                ForeignFeeIncomeFraction = s.ForeignFeeIncomeFraction,
+                ForeignStockpileLimits = s.ForeignStockpileLimits.Count > 0
+                    ? new Dictionary<string, long>(s.ForeignStockpileLimits, StringComparer.Ordinal) : null,
                 StandingOrders = standingOrders,
                 Hulls = HullDoc.From(s.Hulls),
                 NextHullSerial = s.NextHullSerial > 1 ? s.NextHullSerial : 0,
@@ -3825,6 +3883,11 @@ namespace Factions.Core
             s.ProcessedUnitsSoldSinceReview = d.ProcessedUnitsSoldSinceReview ?? 0;
             s.ForeignDepositsBanned = d.ForeignDepositsBanned ?? false;
             s.ForeignFeeToValueLimit = d.ForeignFeeToValueLimit;
+            s.ForeignFeeIncomeFraction = d.ForeignFeeIncomeFraction;
+            s.ForeignStockpileLimits.Clear();
+            if (d.ForeignStockpileLimits != null)
+                foreach (KeyValuePair<string, long> kv in d.ForeignStockpileLimits)
+                    if (!string.IsNullOrEmpty(kv.Key) && kv.Value >= 0) s.ForeignStockpileLimits[kv.Key] = kv.Value;
 
             if (d.Relations != null)
                 foreach (var kv in d.Relations) s.Relations[kv.Key] = kv.Value;

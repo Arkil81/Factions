@@ -28,6 +28,11 @@ namespace Factions.Sim
     ///             — dotnet run --project src/Factions.Sim -- knowledge [seed|brainsPath] [ticks] [factions] [gated] [probefleets] [birthright=<km>]
     ///               named arguments go AFTER the positional ones — they are matched by name, and
     ///               one sitting in a positional slot silently costs that slot its value
+    ///   news    : the news desk over the station-shell world plus the resurgent pirates; every broadcast
+    ///             with time, score and story key, then a summary -- news [seed] [ticks] [--trace]
+    ///   shocks  : the stagnation index over the news scenario's world, per simulated week and in total;
+    ///             --mode dry checks dry purity against the control; compare (default) reports armed against control
+    ///             -- shocks [seed] [weeks] [--mode off|dry|armed|compare] [--seeds n] [--trace] [skirmish]
     ///   convoy  : fleet convoy mechanic — pending fleets, transit, meetings (Patrol/Raid/Trade), resolution — ... -- convoy [seed]
     ///   doctrine: fleet doctrine — a player faction builds only the hull its line names, holds at its
     ///             target under pressure, and counts hulls in flight — ... -- doctrine [seed] [ticks]
@@ -93,6 +98,19 @@ namespace Factions.Sim
                 }
                 return RunKnowledge(ParseOr(args, 1, 1234), ParseOr(args, 2, 480), ParseOr(args, 3, 6), brainsPath);
             }
+            if (args.Length > 0 && args[0] == "news")
+            {
+                // news [seed] [ticks] [--trace] [skirmish] [trends] [tick=<minutes>]
+                bool trace = Array.IndexOf(args, "--trace") >= 0;
+                int tickMinutes = 5;
+                foreach (string a in args)
+                    if (a != null && a.StartsWith("tick=", StringComparison.Ordinal)) int.TryParse(a.Substring(5), out tickMinutes);
+                bool skirmish = Array.IndexOf(args, "skirmish") >= 0;
+                bool trends = Array.IndexOf(args, "trends") >= 0;
+                return NewsScenario.Run(ParseOr(args, 1, 1234), ParseOr(args, 2, 2016), trace, tickMinutes, skirmish, trends);
+            }
+            if (args.Length > 0 && args[0] == "shocks")
+                return ShocksScenario.Run(args);
             if (args.Length > 0 && args[0] == "convoy")
                 return RunConvoy(ParseOr(args, 1, 1234));
             if (args.Length > 1 && args[0] == "tactics" && args[1] == "learn")
@@ -129,7 +147,7 @@ namespace Factions.Sim
             return RunTextDemo(ParseOr(args, 0, 1234), ParseOr(args, 1, 24));
         }
 
-        private static int ParseOr(string[] a, int i, int def) { int v; return a.Length > i && int.TryParse(a[i], out v) ? v : def; }
+        internal static int ParseOr(string[] a, int i, int def) { int v; return a.Length > i && int.TryParse(a[i], out v) ? v : def; }
 
         private static double? ParseDoubleOrNull(string[] a, int i)
         {
@@ -550,6 +568,19 @@ namespace Factions.Sim
             if (!string.IsNullOrEmpty(brainsPath))
                 return RunKnowledgeOverBrains(brainsPath, ticks, tuning, world, brain, ps);
 
+            List<(FactionState st, Personality p)> factions = BuildStationShell(world, ps, seed, factionCount);
+
+            return RunKnowledgeLoop(tuning, world, brain, factions, ticks, seed, "synthetic");
+        }
+
+        /// <summary>
+        /// The station-only world a fresh init+scan produces: <paramref name="factionCount"/> factions
+        /// (2..12), each holding 3-5 scan-backed stations in an overlapping shell. Shared by
+        /// <c>knowledge</c> and <c>news</c>.
+        /// </summary>
+        internal static List<(FactionState st, Personality p)> BuildStationShell(
+            WorldModel world, Dictionary<string, Personality> ps, int seed, int factionCount)
+        {
             if (factionCount < 2) factionCount = 2;
             if (factionCount > 12) factionCount = 12;
             string[] persIds = { "mercantile", "settler", "raider", "factorum", "mercantile", "default" };
@@ -597,7 +628,7 @@ namespace Factions.Sim
                               ps[persId]));
             }
 
-            return RunKnowledgeLoop(tuning, world, brain, factions, ticks, seed, "synthetic");
+            return factions;
         }
 
         /// <summary>
@@ -985,7 +1016,7 @@ namespace Factions.Sim
         }
 
         /// <summary>Action kinds the live host dispatches as a fleet rather than applying instantly.</summary>
-        private static bool IsFleetAction(ActionKind kind)
+        internal static bool IsFleetAction(ActionKind kind)
         {
             return kind == ActionKind.Raid || kind == ActionKind.Retaliate
                 || kind == ActionKind.Patrol || kind == ActionKind.Guard
@@ -1910,7 +1941,7 @@ namespace Factions.Sim
         }
 
         // ---- shared --------------------------------------------------------------------------------
-        private static void Enact(WorldModel world, FactionTuning t, FactionState st, Decision d)
+        internal static void Enact(WorldModel world, FactionTuning t, FactionState st, Decision d)
         {
             FactionIntent intent = d.Intent;
             if (intent.Kind == ActionKind.Idle) return;

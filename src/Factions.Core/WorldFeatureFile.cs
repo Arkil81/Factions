@@ -59,7 +59,12 @@ namespace Factions.Core
                 else rejected.Add((f == null || string.IsNullOrEmpty(f.Name) ? "(unnamed)" : f.Name) + ": " + why);
             }
 
+            // A material authored under its voxel-material name rather than the ore item it mines
+            // would mint a key no item has; a file deployed before the rename still loads right.
+            int renamed = OreKeyRenames.CanonicaliseMaterials(valid);
+
             status = FileName + ": " + valid.Count + " feature(s) loaded"
+                   + (renamed > 0 ? ", " + renamed + " material(s) renamed to their ore item" : "")
                    + (rejected.Count > 0
                         ? ", " + rejected.Count + " REJECTED -- " + string.Join("; ", rejected.ToArray())
                         : ".");

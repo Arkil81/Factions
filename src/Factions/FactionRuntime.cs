@@ -85,6 +85,14 @@ namespace Factions
         private SensorOcclusion _sensorOcclusion;
         private readonly FactionTuning _tuning;    // shared with the plugin so seed/floor knobs agree (income, insolvency)
         private readonly Dictionary<string, Personality> _personalities = Personalities.All();
+
+        /// <summary>The profile <paramref name="st"/> decides with now: its base personality with the
+        /// shock modifiers in force (<see cref="EffectivePersonality"/>). The base itself when none
+        /// apply.</summary>
+        private Personality PersonalityFor(FactionState st)
+        {
+            return EffectivePersonality.Resolve(_personalities, st, _world != null ? _world.Modifiers : null);
+        }
         private readonly IEconomyGateway _economy; // null = dry-run (no SE credits minted)
         private readonly IPlanetCatalogue _planets; // null = NullPlanetCatalogue (no planet awareness)
 
@@ -809,6 +817,8 @@ namespace Factions
             _activeUtc = DateTime.UtcNow;
             _world.UtcNow = _activeUtc;
             _store.LoadCentralBankState(_world);
+            LoadNewsOnce();
+            LoadShocksOnce();
             _states = new List<FactionState>();
             var loadedDocs = new List<BrainDoc>();
             foreach (IndexEntry e in _store.LoadIndex())
@@ -823,6 +833,9 @@ namespace Factions
                 var mineMigrations = new List<string>();
                 StandingMineMigration.Convert(st, _world.Graph, _world.PrefabCatalogue, MineDesignOptions(st), mineMigrations);
                 foreach (string migration in mineMigrations) _log.Write(migration);
+                // Before ReclassifyNodes below, which re-derives each node's worth from its deposit.
+                string oreKeys = OreKeyRenames.Describe(st.Tag, OreKeyRenames.Apply(st, _world.Graph));
+                if (oreKeys != null) _log.Write(oreKeys);
                 int bankKept = FactionLifecycle.ExpandLegacyBankSellOptOut(st, BankBuyableKeys());
                 if (bankKept > 0)
                     _log.Write("BANK_KEEP_MIGRATED " + st.Tag + " kept=" + bankKept);
@@ -1248,6 +1261,7 @@ namespace Factions
             // neither participant's history afterwards. Draining on the global-pass cadence, as this
             // first did, left a window minutes wide on a day with 15 restarts in it.)
             // Costs a count check when there is nothing to file, which is the normal case.
+            CaptureNewsInputs();
             FactionEventLog.Drain(_states, _world, _tuning.RecentEventCap);
             MoneyLedger.Drain(_states, _world, _tuning.MoneyLedgerCap, _tuning.MoneyLedgerHours);
 
@@ -1599,11 +1613,10 @@ namespace Factions
                     continue;
 
                 long t0 = Stopwatch.GetTimestamp();
-                Personality p;
-                if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
-                    p = _personalities["default"];
+                Personality p = PersonalityFor(st);
                 var rng = new SeededRandom(unchecked(st.RngSeed + (int)now.Ticks));
                 Decision d = _brain.Think(st, p, _world, rng, _tuning);
+                ReportShockDecision(st, d);
                 long tThink = Stopwatch.GetTimestamp();
                 Enact(st, d, rng);
                 long tEnact = Stopwatch.GetTimestamp();
@@ -1852,9 +1865,7 @@ namespace Factions
                     foreach (FactionState st in _states)
                     {
                         if (FactionLifecycle.IsDormant(st, now)) continue;
-                        Personality p;
-                        if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
-                            p = _personalities["default"];
+                        Personality p = PersonalityFor(st);
                         Diplomacy.Drift(st, p, _world, _tuning, hoardStrain);
                         Diplomacy.AccrueFatigue(st, _world, _tuning);
                         string marginLine = ProcessingMargins.Review(st, p, _world, _tuning);
@@ -1969,6 +1980,8 @@ namespace Factions
                 default:
                 {
                     StepLifecycle("global-pass");
+                    StepShocks();
+                    StepNews();
                     long elapsed = Stopwatch.GetTimestamp() - p0;
                     _globalPassElapsedTicks += elapsed;
                     _invLifecycleTicks += elapsed;
@@ -2003,11 +2016,10 @@ namespace Factions
                 st.NextTickRealUtc = now.AddSeconds(GetFactionTickIntervalSeconds());
                 if (FactionLifecycle.IsDormant(st, now) || FactionLifecycle.IsAutonomyDisabled(st)) return true;
                 long t0 = Stopwatch.GetTimestamp();
-                Personality p;
-                if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
-                    p = _personalities["default"];
+                Personality p = PersonalityFor(st);
                 var rng = new SeededRandom(unchecked(st.RngSeed + (int)now.Ticks));
                 Decision d = _brain.Think(st, p, _world, rng, _tuning);
+                ReportShockDecision(st, d);
                 long tThink = Stopwatch.GetTimestamp();
                 Enact(st, d, rng);
                 long tEnact = Stopwatch.GetTimestamp();
@@ -2133,6 +2145,8 @@ namespace Factions
                     if (_flushFactionIndex < _states.Count) return false;
                     _store.SaveIndex(_flushIndex);
                     _store.SaveCentralBankState(_world);
+                    SaveNewsIfMoved();
+                    SaveShocksIfMoved();
                     _flushFactionIndex = 0;
                     _flushPhase = FlushPhase.ProductionThroughput;
                     return false;
@@ -2457,9 +2471,7 @@ namespace Factions
                 foreach (FactionState st in _states)
                 {
                     if (FactionLifecycle.IsDormant(st, now)) continue;
-                    Personality p;
-                    if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
-                        p = _personalities["default"];
+                    Personality p = PersonalityFor(st);
                     Diplomacy.Drift(st, p, _world, _tuning, hoardStrain);
                     Diplomacy.AccrueFatigue(st, _world, _tuning);
                     string marginLine = ProcessingMargins.Review(st, p, _world, _tuning);
@@ -2476,16 +2488,17 @@ namespace Factions
                 ResolveArrivals();
                 ApplyDiplomaticEvents();
                 StepLifecycle("step");
+                StepShocks();
+                StepNews();
                 _simTick++;
                 // Brain tick: all factions in this step
                 foreach (FactionState st in _states)
                 {
                     if (FactionLifecycle.IsDormant(st, now) || FactionLifecycle.IsAutonomyDisabled(st)) continue;
-                    Personality p;
-                    if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
-                        p = _personalities["default"];
+                    Personality p = PersonalityFor(st);
                     var rng = new SeededRandom(unchecked(st.RngSeed + (int)now.Ticks + i));
                     Decision d = _brain.Think(st, p, _world, rng, _tuning);
+                    ReportShockDecision(st, d);
                     Enact(st, d, rng);
                     if (_tuning.DebugLogBrainDecisions)
                         LogBrainDecision("step", st, d);
@@ -3507,6 +3520,41 @@ namespace Factions
             return DescribeForeignMiningPolicy(owner);
         }
 
+        /// <summary>Sets the leader's foreign-fee share of earned income; null returns it to the world
+        /// default. See <see cref="ForeignFeeBudget"/>.</summary>
+        public string SetForeignFeeFractionForPlayer(FactionState owner, double? fraction)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            if (fraction.HasValue && fraction.Value < 0) return "The budget cannot be negative.";
+            owner.ForeignFeeIncomeFraction = fraction;
+            Flush();
+            _log.Write("FOREIGN_MINING_BY_PLAYER " + owner.Tag + " budget="
+                       + (fraction.HasValue ? fraction.Value.ToString("0.###", CultureInfo.InvariantCulture) : "default"));
+            return DescribeForeignMiningPolicy(owner);
+        }
+
+        /// <summary>Sets or clears (null) the leader's stockpile limit for one ore. See
+        /// <see cref="ForeignFeeBudget.Stockpiled"/>.</summary>
+        public string SetForeignStockpileLimitForPlayer(FactionState owner, string item, long? units)
+        {
+            if (_world == null) return "Factions runtime not ready.";
+            if (owner == null) return "Your faction is not registered with Factions yet.";
+            if (string.IsNullOrEmpty(item)) return "Name an ore, e.g. Ice or Ore:Ice.";
+            if (units.HasValue && units.Value < 0) return "The limit cannot be negative.";
+            string key;
+            string candidate = item.IndexOf(':') < 0 ? "Ore:" + item : item;
+            if (CanonicaliseItemKey == null || !CanonicaliseItemKey(candidate, out key)
+                || !key.StartsWith("Ore:", StringComparison.OrdinalIgnoreCase))
+                return "'" + item + "' isn't an ore. Use the ore's name (Ice, Stone, Iron) or its key (Ore:Ice).";
+            if (units.HasValue) owner.ForeignStockpileLimits[key] = units.Value;
+            else owner.ForeignStockpileLimits.Remove(key);
+            Flush();
+            _log.Write("FOREIGN_MINING_BY_PLAYER " + owner.Tag + " stockpile " + key + "="
+                       + (units.HasValue ? units.Value.ToString(CultureInfo.InvariantCulture) : "off"));
+            return DescribeForeignMiningPolicy(owner);
+        }
+
         /// <summary>The faction's rules for mining other factions' deposits.</summary>
         public string DescribeForeignMiningPolicy(FactionState owner)
         {
@@ -3519,7 +3567,30 @@ namespace Factions
                 ? owner.ForeignFeeToValueLimit.Value.ToString("0.##", CultureInfo.InvariantCulture)
                   + ": skip a deposit whose fee is more than this times the ore's value where it is delivered"
                 : "off"));
-            sb.Append("Ice for a station short of fuel ignores the limit, never the ban.");
+            DateTime from = ForeignFeeBudget.WindowStart(_world.UtcNow, _tuning);
+            long earned = ForeignFeeBudget.EarnedSince(owner.MoneyLedger, from);
+            long paid = ForeignFeeBudget.FeesPaidSince(owner.MoneyLedger, from);
+            double fraction = ForeignFeeBudget.FractionFor(owner, _tuning);
+            sb.AppendLine("  budget " + ProcessingMargins.Pct(fraction)
+                          + (owner.ForeignFeeIncomeFraction.HasValue ? " (yours)" : " (world default)")
+                          + " of what you earned in the last " + _tuning.ForeignFeeBudgetWindowHours + " h: earned "
+                          + earned.ToString("N0", CultureInfo.InvariantCulture) + ", fees paid "
+                          + paid.ToString("N0", CultureInfo.InvariantCulture) + ", left "
+                          + Math.Max(0, (long)(fraction * earned) - paid).ToString("N0", CultureInfo.InvariantCulture)
+                          + " before trips already flying");
+            if (owner.ForeignStockpileLimits.Count == 0)
+                sb.AppendLine("  stockpile off");
+            else
+            {
+                var parts = new List<string>();
+                foreach (KeyValuePair<string, long> kv in owner.ForeignStockpileLimits)
+                    parts.Add(kv.Key + " " + kv.Value.ToString("N0", CultureInfo.InvariantCulture));
+                parts.Sort(StringComparer.Ordinal);
+                sb.AppendLine("  stockpile " + string.Join(", ", parts)
+                              + ": skip a deposit when most of the load is ore the station already holds this much of");
+            }
+            sb.Append("Earned income is trade, store, bank purchases and fees received, never grants or loans. "
+                      + "Ice for a station short of fuel ignores the limit, never the ban or the budget.");
             return sb.ToString();
         }
 
@@ -4031,8 +4102,13 @@ namespace Factions
         /// <summary>Player-facing build for `!factions station queue build &lt;nodeId&gt; &lt;prefabId&gt;`
         /// and the Build dialog — see <see cref="Commands.PlayerStationCommands"/>. Queues
         /// <paramref name="prefabId"/> at <paramref name="nodeId"/>. The player names a hull and no
-        /// role; what it answers is read off the hull (<see cref="ShipyardManager.QueueBuild"/>).</summary>
-        public string QueueBuildForPlayer(FactionState owner, string nodeId, string prefabId)
+        /// role; what it answers is read off the hull (<see cref="ShipyardManager.QueueBuild"/>).
+        ///
+        /// <para><paramref name="count"/> queues that many copies through
+        /// <see cref="ShipyardManager.QueueBuilds"/>: below 1 is 1, above
+        /// <see cref="FactionTuning.MaxBuildsPerRequest"/> is the cap, and one reply reports how many
+        /// went in. Provenance: FAC-642.</para></summary>
+        public string QueueBuildForPlayer(FactionState owner, string nodeId, string prefabId, int count = 1)
         {
             if (_world == null) return "Factions runtime not ready.";
             if (owner == null) return "Your faction is not registered with Factions yet.";
@@ -4054,10 +4130,43 @@ namespace Factions
                     return "'" + prefabId + "' is a faction-restricted capture, not usable by [" + owner.Tag + "].";
             }
 
+            int cap = MaxBuildsPerRequest;
+            int wanted = ShipyardManager.ClampBuildCount(count, cap);
             Dictionary<string, long> bom;
-            PlayerQueueResult result = _shipyardManager.QueueBuild(_world, _tuning, owner.Tag, nodeId, null, prefabId, out bom, _managerLog);
+            int queued;
+            PlayerQueueResult result = _shipyardManager.QueueBuilds(_world, _tuning, owner.Tag, nodeId, prefabId,
+                wanted, out queued, out bom, _managerLog);
+            string refusal = QueueRefusal(result, nodeId, prefabId);
+            if (queued == 0) return refusal;
+
+            Flush();
+            var sb = new StringBuilder();
+            if (queued == 1)
+                sb.AppendLine("Queued " + prefabId + " at " + nodeId + ". Needs:");
+            else
+                sb.AppendLine("Queued " + queued + " x " + prefabId + " at " + nodeId + ". Each needs:");
+            if (count > cap)
+                sb.AppendLine("Asked for " + count + "; one request queues at most " + cap + ".");
+            if (refusal != null)
+                sb.AppendLine("Stopped after " + queued + " of " + wanted + ": " + refusal);
+            foreach (var kv in bom) sb.AppendLine("  " + kv.Key + " x" + kv.Value);
+            if (queued > 1)
+                sb.AppendLine("They build in turn: one waiting for a free slot collects nothing and is "
+                    + "not abandoned for waiting.");
+            SpatialNode queuedAt;
+            if (_world.Graph.Nodes.TryGetValue(nodeId, out queuedAt) && queuedAt.ShipyardPaused)
+                sb.AppendLine("NOTE: this shipyard is PAUSED — the build won't collect anything until "
+                    + "!factions station queue resume.");
+            return sb.ToString();
+        }
+
+        /// <summary>The player sentence for a <see cref="ShipyardManager.QueueBuild"/> refusal, or null
+        /// for <see cref="PlayerQueueResult.Ok"/>.</summary>
+        private string QueueRefusal(PlayerQueueResult result, string nodeId, string prefabId)
+        {
             switch (result)
             {
+                case PlayerQueueResult.Ok:           return null;
                 case PlayerQueueResult.NodeNotFound: return "No node '" + nodeId + "'.";
                 case PlayerQueueResult.NotOwned:     return nodeId + " isn't owned by your faction.";
                 case PlayerQueueResult.NoShipyard:   return nodeId + " has no Shipyard capability installed.";
@@ -4067,17 +4176,31 @@ namespace Factions
                     return BannedRefusal(prefabId);
                 case PlayerQueueResult.OverPerformanceCeiling:
                     return "'" + prefabId + "' is over this server's performance ceiling for ship prefabs and cannot be built.";
+                default:
+                    return "Could not queue '" + prefabId + "' (" + result + ").";
             }
+        }
 
-            Flush();
-            var sb = new StringBuilder();
-            sb.AppendLine("Queued " + prefabId + " at " + nodeId + ". Needs:");
-            foreach (var kv in bom) sb.AppendLine("  " + kv.Key + " x" + kv.Value);
-            SpatialNode queuedAt;
-            if (_world.Graph.Nodes.TryGetValue(nodeId, out queuedAt) && queuedAt.ShipyardPaused)
-                sb.AppendLine("NOTE: this shipyard is PAUSED — the build won't collect anything until "
-                    + "!factions station queue resume.");
-            return sb.ToString();
+        /// <summary>The cap on one build request (<see cref="FactionTuning.MaxBuildsPerRequest"/>),
+        /// never below 1. Sent to the Build dialog so its quantity control stops there.</summary>
+        public int MaxBuildsPerRequest
+        {
+            get { return _tuning != null && _tuning.MaxBuildsPerRequest > 0 ? _tuning.MaxBuildsPerRequest : 1; }
+        }
+
+        /// <summary>Whether <paramref name="word"/> names a design <paramref name="owner"/> could
+        /// queue by name — the test <see cref="PlayerBuildArgs.Parse"/> uses to tell a design called
+        /// in digits from a count. Physical fit only; the queue re-checks everything.</summary>
+        public bool IsBuildableDesignForPlayer(FactionState owner, string word)
+        {
+            if (_world == null || owner == null || string.IsNullOrEmpty(word)) return false;
+            return ShipyardManager.FitsAnyPlayerRole(_world.PrefabCatalogue, ResolveDesignForPlayer(word, owner.Tag));
+        }
+
+        /// <summary>Whether <paramref name="word"/> is a node id in the graph.</summary>
+        public bool IsNodeId(string word)
+        {
+            return _world != null && !string.IsNullOrEmpty(word) && _world.Graph.Nodes.ContainsKey(word);
         }
 
         /// <summary>Player-facing prefab discovery for `!factions station queue prefabs &lt;role&gt;` —
@@ -6791,6 +6914,7 @@ namespace Factions
             // global-pass cadence, and a recorded event that waits that long is one a restart can
             // still destroy. Kept as a belt-and-braces call for the direct Step() path, which does
             // not go through OnUpdateFrame at all.
+            CaptureNewsInputs();
             FactionEventLog.Drain(_states, _world, _tuning.RecentEventCap);
             MoneyLedger.Drain(_states, _world, _tuning.MoneyLedgerCap, _tuning.MoneyLedgerHours);
             Diplomacy.ProcessProposals(_states, _world, _tuning,

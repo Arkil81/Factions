@@ -2164,8 +2164,8 @@ namespace Factions.Core
             return new DuelMatchup
             {
                 AttackerBands = attackerBands,
-                Attacker = TacticChoice.For(attacker, atkMobility, atkOpponent, atkCtx, true, world.UtcNow),
-                Defender = TacticChoice.For(defender, defMobility, defOpponent, defCtx, true, world.UtcNow),
+                Attacker = TacticChoice.For(attacker, atkMobility, atkOpponent, atkCtx, true, world.UtcNow, world.Modifiers),
+                Defender = TacticChoice.For(defender, defMobility, defOpponent, defCtx, true, world.UtcNow, world.Modifiers),
             };
         }
 

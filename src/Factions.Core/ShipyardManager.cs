@@ -1568,6 +1568,44 @@ namespace Factions.Core
             return PlayerQueueResult.Ok;
         }
 
+        /// <summary>How many hulls a player request for <paramref name="requested"/> actually queues:
+        /// below 1 (an older client sends none) is 1, and above <paramref name="cap"/>
+        /// (<see cref="FactionTuning.MaxBuildsPerRequest"/>) is the cap. A cap below 1 reads as 1.</summary>
+        public static int ClampBuildCount(int requested, int cap)
+        {
+            if (cap < 1) cap = 1;
+            if (requested < 1) return 1;
+            return requested > cap ? cap : requested;
+        }
+
+        /// <summary>A player's batch: <see cref="QueueBuild"/> called <paramref name="requestedCount"/>
+        /// times (clamped by <see cref="ClampBuildCount"/>), nothing else. Each entry is an ordinary
+        /// hand-queued build; the ones beyond the yard's working slots wait, absorb nothing and accrue
+        /// no stall time (<see cref="SpatialNode.IsActiveBuild"/>), so a batch cannot be abandoned
+        /// for waiting its turn.
+        ///
+        /// <para>Returns <see cref="PlayerQueueResult.Ok"/> when every entry was queued, otherwise the
+        /// refusal that stopped the loop; <paramref name="queued"/> says how many went in before it.
+        /// A refusal on the first entry queues nothing, exactly as a single request does.
+        /// <paramref name="bomOut"/> is one hull's bill.</para></summary>
+        public PlayerQueueResult QueueBuilds(WorldModel world, FactionTuning tuning, string factionTag,
+            string nodeId, string prefabId, int requestedCount, out int queued,
+            out Dictionary<string, long> bomOut, List<string> log)
+        {
+            queued = 0;
+            bomOut = null;
+            int count = ClampBuildCount(requestedCount, tuning == null ? 1 : tuning.MaxBuildsPerRequest);
+            for (int i = 0; i < count; i++)
+            {
+                Dictionary<string, long> bom;
+                PlayerQueueResult result = QueueBuild(world, tuning, factionTag, nodeId, null, prefabId, out bom, log);
+                if (result != PlayerQueueResult.Ok) return result;
+                if (bomOut == null) bomOut = bom;
+                queued++;
+            }
+            return PlayerQueueResult.Ok;
+        }
+
         /// <summary>
         /// What one design costs from another, per component: <c>max(0, target - current)</c> over
         /// the TARGET's keys alone. A component the current design uses and the target does not is

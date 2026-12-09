@@ -30,6 +30,10 @@ public class UplinkComponent : MySessionComponentBase
     public string ServerVersion { get; private set; }
     public WireFeatures Features { get; private set; }
 
+    /// <summary>Grants received this session. A feature that must tell the server something on every
+    /// new grant (the news wire's subscription) compares this with the count it last answered.</summary>
+    internal int GrantCount { get; private set; }
+
     public bool HasFeature(WireFeatures feature)
     {
         return Linked && (Features & feature) != 0;
@@ -211,6 +215,7 @@ public class UplinkComponent : MySessionComponentBase
                 // A server one protocol apart may grant a feature whose payload changed meaning
                 // between the two; this side does not use it.
                 Features = features & ~FactionsWire.WithheldFeatures(protocolVersion);
+                GrantCount++;
                 _watch.Granted();
                 Plugin.Log("UPLINK_GRANTED server=" + serverVersion + " protocol=" + protocolVersion + " features=" + Features);
                 Welcome();

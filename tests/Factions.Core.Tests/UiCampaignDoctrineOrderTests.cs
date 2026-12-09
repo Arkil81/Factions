@@ -212,7 +212,9 @@ namespace Factions.Core.Tests
 
             // The bills are appended after the list: one framed record per hull holding a count and
             // one framed (key, need, have) per line.
-            int block = 1 + 4 + 1 + (1 + "Comp:Construction".Length + 16) + 1 + (1 + "Comp:SteelPlate".Length + 16) + 1 + 4 + 4 * NewerTail;
+            // The per-request cap (FAC-642) trails the bills as one int, so it goes with them.
+            int block = 1 + 4 + 1 + (1 + "Comp:Construction".Length + 16) + 1 + (1 + "Comp:SteelPlate".Length + 16) + 1 + 4 + 4 * NewerTail
+                        + 4;
             byte[] old = new byte[data.Length - block];
             Array.Copy(data, old, old.Length);
             Assert.True(FactionsWire.TryReadBuildOptions(old, out nodeId, out roles, out read));

@@ -36,8 +36,9 @@ Your faction builds from a pool of designs. You can add your own ships to it:
 ### The shipyard
 
 The **Shipyard…** button in a station's window shows what is being built there, what parts are
-missing, and lets a leader start a new build, pause, cancel or reorder builds. The same can be done
-with `!factions station queue`.
+missing, and lets a leader start a new build, pause, cancel or reorder builds. **New build…** has a
+**Quantity** box to queue several ships of one design at once; they are built in turn as the shipyard has room. The
+same can be done with `!factions station queue`.
 
 ### Selling ships
 

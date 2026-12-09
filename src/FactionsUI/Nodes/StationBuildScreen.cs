@@ -11,10 +11,11 @@ using VRageMath;
 namespace FactionsUI.Nodes;
 
 /// <summary>
-/// The Build dialog: queue one hull at one shipyard, once.
+/// The Build dialog: queue one hull at one shipyard, once — or, with Quantity, that many copies of
+/// it.
 ///
 /// <para>Outside the rosters on purpose. Rosters say what the fleet is made of and keep it there;
-/// this queues a single hull and then it is done. A hand-built hull of a design a roster names counts
+/// this queues hulls and then it is done. A hand-built hull of a design a roster names counts
 /// toward that roster's design, and one no roster names is simply extra stock.</para>
 ///
 /// <para>The hull table (<see cref="HullPicker"/>) is filled from the server's own pick-list
@@ -37,6 +38,7 @@ internal sealed class StationBuildScreen : FactionsWindow
     private MyGuiControlLabel _hint;
     private MyGuiControlLabel _status;
     private MyGuiControlButton _queue;
+    private MyGuiControlTextbox _quantity;
 
     private int _drawnRevision = -1;
 
@@ -123,7 +125,7 @@ internal sealed class StationBuildScreen : FactionsWindow
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: buttonSize,
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            toolTip: "Queue one ship of this design at this shipyard.",
+            toolTip: "Queue this design at this shipyard, Quantity times.",
             text: new StringBuilder("Queue"),
             textScale: 0.7f,
             onButtonClick: OnQueueClicked)
@@ -142,6 +144,18 @@ internal sealed class StationBuildScreen : FactionsWindow
             textScale: 0.7f,
             onButtonClick: _ => CloseScreen());
         Controls.Add(cancel);
+
+        // Right of the two buttons rather than above them: the rows above are the hull table and
+        // its hint, whose offsets were confirmed in game.
+        AddLabel(new Vector2(left + 0.37f, buttonTop + 0.008f), "Quantity", 0.75f);
+        _quantity = new MyGuiControlTextbox(defaultText: "1")
+        {
+            Position = new Vector2(left + 0.47f, buttonTop),
+            OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            Size = new Vector2(0.08f, 0.04f),
+            Name = "StationBuildQuantity",
+        };
+        Controls.Add(_quantity);
 
         _status = AddLabel(new Vector2(left, -topLeft.Y - 0.05f), "Waiting for the server...", 0.7f);
 
@@ -241,7 +255,7 @@ internal sealed class StationBuildScreen : FactionsWindow
         string bill = Factions.Wire.CostText.BillSummary(prefab.Bill);
         _hint.Text = prefab.CanFlyFromHere
             ? (bill.Length > 0 ? bill + ". " : "")
-              + "Built once. To keep a design built, add a line to your doctrine: K menu > Assets > Fleet."
+              + "Each is built once; Quantity queues several. To keep a design built, add a line to your doctrine: K menu > Assets > Fleet."
             : "This design cannot fly out of this shipyard. It would be built and then stranded here.";
     }
 
@@ -271,23 +285,40 @@ internal sealed class StationBuildScreen : FactionsWindow
             return;
         }
 
+        int count;
+        if (!ConfirmText.TryParseWholeNumber(_quantity != null ? _quantity.Text : "1", out count))
+        {
+            _status.Text = "Quantity must be a positive whole number.";
+            return;
+        }
+        // Clamped here only when the server has said its cap; otherwise the server clamps and its
+        // reply says so.
+        int max = component.MaxPerRequest;
+        if (max > 0 && count > max)
+        {
+            count = max;
+            if (_quantity != null) _quantity.Text = count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         string prefabId = prefab.PrefabId;
-        Confirm.Ask("Build a ship",
+        Confirm.Ask(count > 1 ? "Build ships" : "Build a ship",
             ConfirmText.QueueBody(prefabId, StationLabel(), prefab.BomUnits, prefab.CanFlyFromHere,
-                prefab.Bill, ItemNames.Describe),
-            "Queue", () => Commit(prefabId));
+                prefab.Bill, ItemNames.Describe, count),
+            "Queue", () => Commit(prefabId, count));
     }
 
-    private void Commit(string prefabId)
+    private void Commit(string prefabId, int count)
     {
         StationBuildComponent component = StationBuildComponent.Instance;
         if (component == null) return;
         // Stamped before the send, so a failure the component answers synchronously still counts
         // as the reply.
         _awaitingSinceUtc = DateTime.UtcNow;
-        component.SendBuild(_nodeId, prefabId);
+        component.SendBuild(_nodeId, prefabId, count);
         UpdateQueueEnabled();
-        if (_status != null) _status.Text = "Asked the server to queue " + UiText.Design(null, prefabId) + "...";
+        if (_status != null)
+            _status.Text = "Asked the server to queue " + (count > 1 ? count + " x " : "")
+                           + UiText.Design(null, prefabId) + "...";
         // The dialog stays open: the server's answer is the only place a refusal is ever shown, and
         // it is shown here.
         component.Query(_nodeId, force: true);

@@ -1,4 +1,4 @@
-import type { WorldSnapshot, PerfSnapshot, FinanceSnapshotDto, PrefabCatalogue, OnlinePlayerDto } from '../types/world'
+import type { WorldSnapshot, PerfSnapshot, FinanceSnapshotDto, PrefabCatalogue, OnlinePlayerDto, NewsSnapshotDto, ShocksSnapshotDto } from '../types/world'
 
 export async function fetchWorld(): Promise<WorldSnapshot> {
   const res = await fetch('/api/world')
@@ -63,4 +63,20 @@ export async function fetchPrefabs(): Promise<PrefabCatalogue> {
   } catch {
     return {}
   }
+}
+
+// Throws on a failed request so the panel can say the API is unreachable; a missing news.json is a
+// 200 with an empty list, not a failure.
+export async function fetchNews(): Promise<NewsSnapshotDto> {
+  const res = await fetch('/api/news')
+  if (!res.ok) throw new Error(`API ${res.status}`)
+  return res.json()
+}
+
+// Throws on a failed request so the panel can say the API is unreachable; a missing shocks.json is a
+// 200 with filePresent false, not a failure.
+export async function fetchShocks(): Promise<ShocksSnapshotDto> {
+  const res = await fetch('/api/shocks')
+  if (!res.ok) throw new Error(`API ${res.status}`)
+  return res.json()
 }

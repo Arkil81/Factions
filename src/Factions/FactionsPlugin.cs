@@ -121,6 +121,9 @@ namespace Factions
         private KitService _kits;
         internal KitService Kits { get { return _kits; } }
         internal PlayerFactionIntelManager FactionIntel { get { return _playerFactionIntelManager; } }
+        /// <summary>Major broadcasts to chat and the per-player opt-out; null where the simulation does
+        /// not run.</summary>
+        internal NewsChatManager NewsDelivery { get { return _newsChatManager; } }
         private readonly FactionTuning _tuning = new FactionTuning();
         private Harmony _harmony;   // shared with the runtime (seed/floor/income knobs)
         private PrefabBookValueCache _prefabBookValues;
@@ -166,6 +169,8 @@ namespace Factions
         private PlayerStationRefitManager _playerStationRefitManager;
         private PlayerBlueprintPublishManager _playerBlueprintPublishManager;
         private PlayerEventsManager  _playerEventsManager;
+        private PlayerNewsManager    _playerNewsManager;
+        private NewsChatManager      _newsChatManager;
         private PlayerMoneyManager   _playerMoneyManager;
         private PlayerRockManager    _playerRockManager;
         private PlayerStandingOrdersManager _playerStandingOrdersManager;
@@ -751,6 +756,9 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Assets
                           | Factions.Wire.WireFeatures.NodeDetail
                           | Factions.Wire.WireFeatures.Events
+                          // The news wire in the Events tab. Relayed to an agent's players: the desk
+                          // is this server's, and the agent forwards the subscription.
+                          | Factions.Wire.WireFeatures.News
                           // The Events tab's Money view. Not on the agent path: the personal book
                           // is kept by the server that charged the player, and an agent keeps none.
                           | Factions.Wire.WireFeatures.Money
@@ -876,6 +884,14 @@ namespace Factions
                 _playerBlueprintPublishManager = new PlayerBlueprintPublishManager(_runtime, _uplinkManager);
                 _playerDesignVersionManager = new PlayerDesignVersionManager(_runtime, _uplinkManager);
                 _playerEventsManager = new PlayerEventsManager(_runtime, _uplinkManager);
+                _playerNewsManager = new PlayerNewsManager(_runtime, _uplinkManager);
+                _newsChatManager = new NewsChatManager(() => StorageDir,
+                    () => _runtime != null ? _runtime.Tuning : _tuning, _uplinkManager,
+                    line => { if (_decisionLog != null) _decisionLog.Write(line); });
+                PlayerNewsManager newsWire = _playerNewsManager;
+                _newsChatManager.ShowsNews = newsWire.ShowsNews;
+                _runtime.NewsPublished = _newsChatManager.Deliver;
+                LoadNewsVoices();
                 PlayerMoney.Open(InstanceDir);
                 _playerMoneyManager = new PlayerMoneyManager(_runtime, _uplinkManager);
                 _playerStandingOrdersManager = new PlayerStandingOrdersManager(_runtime, _uplinkManager);
@@ -915,6 +931,8 @@ namespace Factions
                     _runtime.CombatRelaySink = (o, sentence) =>
                         _combatRelay.Add(NexusCombatCall.From(o, sentence), DateTime.UtcNow);
                     _runtime.RemoteKillSink = QueueRemoteKill;
+                    _newsChatManager.RemotePlayers = RemotePlayersNow;
+                    _newsChatManager.RemoteChat = (steam, text, author) => QueueRemoteChat(steam, text, "White", author, false);
                     LinkedViewers.ReportedIdentity = ReportedRemoteIdentity;
                     LinkedViewers.RemotePosition = RemotePositionOf;
                     if (_playerScannerManager != null) _playerScannerManager.RemotePlayers = RemotePlayersNow;
@@ -1850,6 +1868,23 @@ namespace Factions
             return seen;
         }
 
+        /// <summary>Reads the optional operator input <c>news_voices.json</c> into the news desk. An absent
+        /// file leaves every voice derived from personality.</summary>
+        private void LoadNewsVoices()
+        {
+            if (_runtime == null) return;
+            string path = InputPath(NewsVoiceOverrides.FileName);
+            if (!File.Exists(path)) return;
+            string json;
+            try { json = File.ReadAllText(path); }
+            catch (Exception ex) { Log.Warn(ex, NewsVoiceOverrides.FileName + " could not be read; voices stay derived."); return; }
+            List<string> errors;
+            NewsVoiceOverrides overrides = NewsVoiceOverrides.Parse(json, out errors);
+            foreach (string error in errors) Log.Warn(error);
+            _runtime.SetNewsVoiceOverrides(overrides);
+            Log.Info(NewsVoiceOverrides.FileName + ": " + overrides.Count + " outlet override(s) loaded from " + path + ".");
+        }
+
         private string InputPath(string fileName, bool directory = false)
         {
             bool usedFallback;
@@ -2108,6 +2143,7 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Assets
                           | Factions.Wire.WireFeatures.NodeDetail
                           | Factions.Wire.WireFeatures.Events
+                          | Factions.Wire.WireFeatures.News
                           | Factions.Wire.WireFeatures.StandingOrders
                           | Factions.Wire.WireFeatures.Campaigns
                           | Factions.Wire.WireFeatures.FactionDemand
@@ -3835,6 +3871,11 @@ namespace Factions
             try { _playerEventsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player events shutdown failed."); }
             _playerEventsManager = null;
+            try { _playerNewsManager?.Close(); }
+            catch (Exception ex) { Log.Warn(ex, "Player news shutdown failed."); }
+            _playerNewsManager = null;
+            if (_runtime != null) _runtime.NewsPublished = null;
+            _newsChatManager = null;
             try { _playerMoneyManager?.Close(); PlayerMoney.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player money shutdown failed."); }
             _playerMoneyManager = null;
@@ -3996,6 +4037,7 @@ namespace Factions
             _playerAssetsManager?.PruneOffline(online);
             _playerNodeDetailManager?.PruneOffline(online);
             _playerEventsManager?.PruneOffline(online);
+            _playerNewsManager?.PruneOffline(online);
             _playerMoneyManager?.PruneOffline(online);
             _playerRockManager?.PruneOffline(online);
             _playerStandingOrdersManager?.PruneOffline(online);
@@ -6359,6 +6401,8 @@ namespace Factions
                     catch (Exception ex) { Log.Warn(ex, "Offline raid monitor tick failed."); }
                     try { _playerEventsManager?.Tick(); }
                     catch (Exception ex) { Log.Warn(ex, "Player events tick failed."); }
+                    try { _playerNewsManager?.Tick(); }
+                    catch (Exception ex) { Log.Warn(ex, "Player news tick failed."); }
                     try { _playerMoneyManager?.Tick(); PlayerMoney.Tick(DateTime.UtcNow); }
                     catch (Exception ex) { Log.Warn(ex, "Player money tick failed."); }
                     try { _playerStandingOrdersManager?.Tick(); }
@@ -7150,10 +7194,28 @@ namespace Factions
                     result = HandleReclaim(t);
                     return true;
                 }
+                case "news":
+                {
+                    result = _runtime == null ? "news: runtime not started (no session loaded)."
+                                              : _runtime.DescribeNews()
+                                                + (_newsChatManager != null ? "\n" + _newsChatManager.Describe() : "");
+                    return true;
+                }
+                case "shocks":
+                {
+                    result = _runtime == null ? "shocks: runtime not started (no session loaded)."
+                                              : _runtime.ShocksVerb(t);
+                    return true;
+                }
                 case "resurgence":
                 {
                     result = _runtime == null ? "resurgence: runtime not started (no session loaded)."
                                               : _runtime.DescribeResurgence();
+                    return true;
+                }
+                case "foreign":
+                {
+                    result = HandleForeignPolicyVerb(t);
                     return true;
                 }
                 case "givenode":
@@ -7161,6 +7223,18 @@ namespace Factions
                     if (t.Length < 4) { result = "givenode: usage 'factions givenode <tag> <nodeId>'"; return true; }
                     result = _runtime == null ? "givenode: runtime not started (no session loaded)."
                                               : _runtime.AdminGiveNode(t[2], t[3]);
+                    return true;
+                }
+                case "abandon":
+                {
+                    bool confirm = t.Length >= 5 && string.Equals(t[4], "confirm", StringComparison.OrdinalIgnoreCase);
+                    if (t.Length < 4 || (t.Length >= 5 && !confirm))
+                    {
+                        result = "abandon: usage 'factions abandon <tag> <nodeId> [confirm]'";
+                        return true;
+                    }
+                    result = _runtime == null ? "abandon: runtime not started (no session loaded)."
+                                              : _runtime.AdminAbandonNode(t[2], t[3], confirm);
                     return true;
                 }
                 case "removenode":
@@ -7326,6 +7400,11 @@ namespace Factions
                 case "node":
                 {
                     result = HandleNode(t);
+                    return true;
+                }
+                case "queuebuild":
+                {
+                    result = HandleQueueBuild(t);
                     return true;
                 }
                 case "cancelbuild":
@@ -7530,6 +7609,8 @@ namespace Factions
             if (UplinkManager.DebugTraffic)       on.Add("uplink");
             if (FactionRuntime.DebugSensing)     on.Add("sense");
             if (FactionRuntime.DebugSurvey)       on.Add("survey");
+            if (FactionRuntime.DebugNews)         on.Add("news");
+            if (FactionRuntime.DebugShocks)       on.Add("shocks");
             if (FleetFlightController.DebugFlight) on.Add("flight");
             if (FeatureRockMaterializer.DebugEnabled) on.Add("rock");
             if (PlayerRockManager.DebugEnabled)   on.Add("rockwire");
@@ -7546,7 +7627,7 @@ namespace Factions
             Log.Info(on.Count == 0
                 ? "Debug traces: all OFF (they are per-process and were cleared by this reload). "
                 + "Re-enable with 'factions debug <kind>': trade, raid, guard, patrol, ferry, uplink, "
-                + "sense, flight, footing, rock, rockwire, store, reputation, repsync, frame, survey, fauna, "
+                + "sense, flight, footing, rock, rockwire, store, reputation, repsync, frame, survey, news, fauna, "
                 + "produced, itemxfer, upkeep, itemdemand, shipevents, investment, bankdenials, "
                 + "braindecisions, slots, grids, fuel, munitions, contracts, econtick, tactics, landing, trespass, relation. A trace you expected and do not see is this, not a fault."
                 : "Debug traces ON: " + string.Join(", ", on.ToArray())
@@ -7630,6 +7711,21 @@ namespace Factions
                        + " outcome (authored, native, silent) and the site it was matched at. SE also asks"
                        + " while pathing spiders, so a line is a question, not a wave. "
                        + FaunaControl.Describe();
+            }
+            else if (string.Equals(kind, "news", StringComparison.OrdinalIgnoreCase))
+            {
+                FactionRuntime.DebugNews = !FactionRuntime.DebugNews;
+                return "News desk trace (Factions log): " + (FactionRuntime.DebugNews ? "ON" : "OFF")
+                       + " -- NEWS_CANDIDATE (queued or merged), NEWS_WAITING (no token) and NEWS_REJECTED"
+                       + " (expired, queue-full, no-template, unresolved-slot) for every story candidate."
+                       + " NEWS_PUBLISHED is always on. Per-process: a plugin reload clears it.";
+            }
+            else if (string.Equals(kind, "shocks", StringComparison.OrdinalIgnoreCase))
+            {
+                FactionRuntime.DebugShocks = !FactionRuntime.DebugShocks;
+                return "Shock engine trace (Factions log): " + (FactionRuntime.DebugShocks ? "ON" : "OFF")
+                       + " -- one SHOCK_INDICATORS line per shock beat with the raw value behind every"
+                       + " stagnation indicator. STAGNATION is always on. Per-process: a plugin reload clears it.";
             }
             else if (string.Equals(kind, "survey", StringComparison.OrdinalIgnoreCase))
             {
@@ -8055,6 +8151,35 @@ namespace Factions
             return best;
         }
 
+        /// <summary>Bridge twin of <c>!factions station foreign</c>, for a faction by tag:
+        /// <c>factions foreign &lt;tag&gt; [budget &lt;percent&gt;|default] [stockpile &lt;ore&gt; &lt;units&gt;|off]</c>.
+        /// Bare tag prints the policy.</summary>
+        private string HandleForeignPolicyVerb(string[] t)
+        {
+            const string usage = "foreign: usage 'factions foreign <tag> [budget <percent>|default] [stockpile <ore> <units>|off]'";
+            if (_runtime == null) return "foreign: runtime not started (no session loaded).";
+            if (t.Length < 3) return usage;
+            FactionState owner = _runtime.FindFaction(t[2]);
+            if (owner == null) return "foreign: no faction '" + t[2] + "'.";
+            if (t.Length < 5) return _runtime.DescribeForeignMiningPolicy(owner);
+            string knob = t[3].ToLowerInvariant();
+            if (knob == "budget")
+            {
+                if (t[4] == "default") return _runtime.SetForeignFeeFractionForPlayer(owner, null);
+                double pct;
+                if (!double.TryParse(t[4].TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out pct)) return usage;
+                return _runtime.SetForeignFeeFractionForPlayer(owner, pct / 100.0);
+            }
+            if (knob == "stockpile" && t.Length >= 6)
+            {
+                if (t[5] == "off") return _runtime.SetForeignStockpileLimitForPlayer(owner, t[4], null);
+                long units;
+                if (!long.TryParse(t[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out units)) return usage;
+                return _runtime.SetForeignStockpileLimitForPlayer(owner, t[4], units);
+            }
+            return usage;
+        }
+
         private string HandleReclaim(string[] t)
         {
             if (t.Length < 4) return "reclaim: usage 'factions reclaim <tag> <nodeId>'";
@@ -8339,6 +8464,22 @@ namespace Factions
             if (_runtime == null || _runtime.World == null) return "cancelbuild: runtime not started (no session loaded).";
             if (t.Length < 5) return "cancelbuild: usage 'factions cancelbuild <tag> <nodeId> <entryId>'";
             return _runtime.CancelBuildAdmin(t[2], t[3], t[4]);
+        }
+
+        /// <summary>Bridge verb 'factions queuebuild &lt;tag&gt; &lt;nodeId&gt; &lt;prefabId&gt; [count]' --
+        /// admin twin of '!factions station queue build', for any registered faction. It routes into
+        /// <see cref="FactionRuntime.QueueBuildForPlayer"/>, the method the chat verb and the Build
+        /// dialog reach, so the headless test server can queue a batch the way a player does. The
+        /// node is required: the bridge has no position to find the nearest yard from.</summary>
+        private string HandleQueueBuild(string[] t)
+        {
+            if (_runtime == null || _runtime.World == null) return "queuebuild: runtime not started (no session loaded).";
+            if (t.Length < 5) return "queuebuild: usage 'factions queuebuild <tag> <nodeId> <prefabId> [count]'";
+            FactionState owner = _runtime.FindFaction(t[2]);
+            if (owner == null) return "queuebuild: no registered faction '" + t[2] + "'.";
+            int count = 1;
+            if (t.Length > 5 && !int.TryParse(t[5], out count)) return "queuebuild: '" + t[5] + "' isn't a number.";
+            return _runtime.QueueBuildForPlayer(owner, t[3], t[4], count);
         }
 
         /// <summary>Bridge verb 'factions decommission &lt;tag&gt; &lt;design&gt; [count] [apply]' -- admin

@@ -734,4 +734,286 @@ namespace Factions.Api
         public Dictionary<string, List<ThrustBandDto>>? ThrustBands { get; set; }
         public double DryMassKg { get; set; }
     }
+
+    /// <summary>The <c>/api/news</c> response: the news desk's ring from <c>news.json</c>, newest first,
+    /// with the token bucket and the open stories. The operator's view, so each item also carries what
+    /// no player sees (story key, stage, score, fact).</summary>
+    public sealed class NewsSnapshotDto
+    {
+        public DateTime At { get; set; }
+
+        /// <summary>False when no <c>news.json</c> exists yet: the desk has not saved, which is a
+        /// fresh world and not an error.</summary>
+        public bool FilePresent { get; set; }
+
+        /// <summary>Set when <c>news.json</c> exists and could not be read. The list is then empty
+        /// because the file is unreadable, not because nothing has been published.</summary>
+        public string? ReadError { get; set; }
+
+        /// <summary>The desk's last issued item id.</summary>
+        public long Seq { get; set; }
+
+        /// <summary>Token-bucket level as stored at <see cref="BucketRefillUtc"/>. Below zero after a
+        /// major borrowed ahead. Null when there is no file.</summary>
+        public double? BucketLevel { get; set; }
+
+        /// <summary><see cref="BucketLevel"/> refilled to <see cref="At"/> by the desk's own rule: what
+        /// the desk would hold now if it is running.</summary>
+        public double? BucketLevelNow { get; set; }
+
+        public double BucketCapacity { get; set; }
+        public double BucketPerHour { get; set; }
+        public DateTime? BucketRefillUtc { get; set; }
+
+        public List<NewsItemDto> Items { get; set; } = new();
+        public List<NewsStoryDto> OpenStories { get; set; } = new();
+    }
+
+    /// <summary>One published broadcast. Enums go out as their text forms so the panel needs no copy
+    /// of Core's numbering.</summary>
+    public sealed class NewsItemDto
+    {
+        public long Id { get; set; }
+        public DateTime Utc { get; set; }
+        /// <summary>The archetype's key segment: <c>station-taken</c>, <c>hoard</c>, ...</summary>
+        public string Archetype { get; set; } = "";
+        public int Stage { get; set; }
+        /// <summary><c>Event</c>, <c>Stage</c>, <c>Resolved</c>, <c>Ongoing</c>, ...</summary>
+        public string Kind { get; set; } = "";
+        public bool Major { get; set; }
+        public bool Claim { get; set; }
+        /// <summary><c>Wire</c>, <c>Official</c>, <c>Business</c>, ...</summary>
+        public string Voice { get; set; } = "";
+        public string? SourceTag { get; set; }
+        public string? SourceName { get; set; }
+        /// <summary>What a reader shows as the source: the outlet's name, or <c>Wire</c>.</summary>
+        public string Source { get; set; } = "";
+        public string Headline { get; set; } = "";
+        public string[] Subjects { get; set; } = Array.Empty<string>();
+        public string StoryKey { get; set; } = "";
+        public double Score { get; set; }
+        public string? Fact { get; set; }
+        public int Variant { get; set; }
+    }
+
+    /// <summary>One open story the desk is tracking.</summary>
+    public sealed class NewsStoryDto
+    {
+        public string Key { get; set; } = "";
+        public string Archetype { get; set; } = "";
+        public int Stage { get; set; }
+        public string[] Subjects { get; set; } = Array.Empty<string>();
+        public DateTime? OpenedUtc { get; set; }
+        public DateTime? LastPublishedUtc { get; set; }
+        public string? LastMomentumClass { get; set; }
+    }
+    /// <summary>The <c>/api/shocks</c> response: the shock engine's state from <c>shocks.json</c>. The mode
+    /// and armed classes, tension, the sample window oldest first with the latest reading broken out per
+    /// indicator, the running and brewing shocks, and the history ring newest first. Enums go out as their
+    /// text forms so the panel needs no copy of Core's numbering.</summary>
+    public sealed class ShocksSnapshotDto
+    {
+        public DateTime At { get; set; }
+
+        /// <summary>False when no <c>shocks.json</c> exists yet: the engine has not saved, which reads as
+        /// dry with an empty window and is not an error.</summary>
+        public bool FilePresent { get; set; }
+
+        /// <summary>Set when <c>shocks.json</c> exists and could not be read. Everything below is then at
+        /// its defaults because the file is unreadable, not because the engine recorded nothing.</summary>
+        public string? ReadError { get; set; }
+
+        public int Version { get; set; }
+
+        /// <summary><c>dry</c> or <c>armed</c>, as the engine parses it: anything but <c>armed</c> is dry.</summary>
+        public string Mode { get; set; } = global::Factions.Core.ShockMode.Dry;
+
+        /// <summary>True while modifier shocks change nothing (<see cref="Mode"/> is <c>dry</c>).</summary>
+        public bool Dry { get; set; } = true;
+
+        public bool GrantsArmed { get; set; }
+        public bool ActsArmed { get; set; }
+
+        public int Seed { get; set; }
+
+        /// <summary>The last shock id issued.</summary>
+        public long Seq { get; set; }
+
+        /// <summary>World tension, 0 up to one shock's worth.</summary>
+        public double Tension { get; set; }
+
+        /// <summary>When the modifier class was last armed; null if never.</summary>
+        public DateTime? ArmedUtc { get; set; }
+
+        /// <summary>When the engine first stepped on this world: the start of the window and the warm-up.</summary>
+        public DateTime? StartedUtc { get; set; }
+
+        /// <summary>When the bank's policy last turned to <c>hold</c>; null while it does anything else.</summary>
+        public DateTime? BankHoldSinceUtc { get; set; }
+
+        /// <summary>The tuning the panel draws its lines and caps from, read from the instance's tuning files.</summary>
+        public ShocksTuningDto Tuning { get; set; } = new();
+
+        /// <summary>The newest sample, or null with an empty window.</summary>
+        public ShockSampleDto? Latest { get; set; }
+
+        /// <summary>Every declared indicator with its weight and the newest sample's stillness.</summary>
+        public List<ShockIndicatorDto> Indicators { get; set; } = new();
+
+        /// <summary>One row per beat, oldest first.</summary>
+        public List<ShockSampleDto> Samples { get; set; } = new();
+
+        /// <summary>Money-share marks held for wealth mobility.</summary>
+        public int ShareMarks { get; set; }
+
+        /// <summary>Factions with a decision tally in the window.</summary>
+        public int TalliedFactions { get; set; }
+
+        /// <summary>Running and brewing shocks, by id.</summary>
+        public List<ShockActiveDto> Active { get; set; } = new();
+
+        /// <summary>Past shocks, newest first.</summary>
+        public List<ShockHistoryDto> History { get; set; } = new();
+    }
+
+    public sealed class ShocksTuningDto
+    {
+        public double TriggerIndex { get; set; }
+        public double TurbulenceLine { get; set; }
+        public double WindowHours { get; set; }
+        public double BeatMinutes { get; set; }
+        /// <summary>The most rows the window holds.</summary>
+        public int SampleCap { get; set; }
+        public int MaxActive { get; set; }
+        public int HistoryCap { get; set; }
+    }
+
+    /// <summary>One indicator: its key (as in the <c>STAGNATION</c> line), its weight in the index, and
+    /// the newest sample's stillness, null when it could not be read.</summary>
+    public sealed class ShockIndicatorDto
+    {
+        public string Key { get; set; } = "";
+        public string Name { get; set; } = "";
+        public double Weight { get; set; }
+        public double? Stillness { get; set; }
+    }
+
+    /// <summary>One beat's sample. Stillness values are 0..1 and null when the indicator could not be read.</summary>
+    public sealed class ShockSampleDto
+    {
+        public DateTime Utc { get; set; }
+        /// <summary>The stagnation index; null when no indicator was available.</summary>
+        public double? S { get; set; }
+        /// <summary>The turbulence index.</summary>
+        public double T { get; set; }
+        public double? Churn { get; set; }
+        public double? Conc { get; set; }
+        public double? Mobility { get; set; }
+        public double? Standing { get; set; }
+        public double? Entropy { get; set; }
+        public double? Bank { get; set; }
+        public double? Price { get; set; }
+        /// <summary>Owner changes since the previous beat; null with no baseline.</summary>
+        public int? Changes { get; set; }
+        public int Nodes { get; set; }
+        /// <summary>Mean absolute standing change per ordered pair; null with no baseline.</summary>
+        public double? Moved { get; set; }
+        public int Crossings { get; set; }
+        public int Dormancies { get; set; }
+        public int Factions { get; set; }
+    }
+
+    /// <summary>A running or brewing shock.</summary>
+    public sealed class ShockActiveDto
+    {
+        public long Id { get; set; }
+        public string Kind { get; set; } = "";
+        public string[] Subjects { get; set; } = Array.Empty<string>();
+        /// <summary><c>world</c>, <c>faction:IGSL</c>, <c>pair:IGSL&gt;SPRT</c>, ...; null when unset.</summary>
+        public string? Scope { get; set; }
+        /// <summary><c>Brewing</c>, <c>Ramp</c>, <c>Plateau</c>, <c>Decay</c>, <c>Ended</c>: the phase as last
+        /// saved; the times say where it is now.</summary>
+        public string Phase { get; set; } = "";
+        public DateTime BrewUtc { get; set; }
+        public DateTime OnsetUtc { get; set; }
+        public DateTime? PlateauUtc { get; set; }
+        public DateTime? DecayUtc { get; set; }
+        public DateTime EndUtc { get; set; }
+        public double Magnitude { get; set; }
+        public string? Cause { get; set; }
+        public double Leverage { get; set; }
+        public bool Dry { get; set; }
+        public int Grants { get; set; }
+        public int Acts { get; set; }
+        public ShockProjectionDto? Projection { get; set; }
+    }
+
+    /// <summary>A past shock.</summary>
+    public sealed class ShockHistoryDto
+    {
+        public long Id { get; set; }
+        public string Kind { get; set; } = "";
+        public string[] Subjects { get; set; } = Array.Empty<string>();
+        public string? Scope { get; set; }
+        /// <summary>Onset, or brewing start for one that never began.</summary>
+        public DateTime StartUtc { get; set; }
+        public DateTime EndUtc { get; set; }
+        /// <summary><c>expired</c>, <c>resolved</c>, <c>cancelled</c>, <c>breaker</c> or <c>disarmed</c>.</summary>
+        public string? Reason { get; set; }
+        public double Magnitude { get; set; }
+        public string? Cause { get; set; }
+        public bool Dry { get; set; }
+        public ShockProjectionDto? Projection { get; set; }
+    }
+
+    /// <summary>A shock's first-order projected effect, read off state when it was chosen.</summary>
+    public sealed class ShockProjectionDto
+    {
+        public List<ShockProjectedModifierDto> Modifiers { get; set; } = new();
+        public int Nodes { get; set; }
+        public double OrePerHour { get; set; }
+        public int Crossings { get; set; }
+        public int Hulls { get; set; }
+        public long Credits { get; set; }
+        /// <summary>Where a grant's recipient would then rank (1 = first); 0 when not a grant.</summary>
+        public int Rank { get; set; }
+        /// <summary>Reference stock units a demand factor adds (negative: removes).</summary>
+        public long ReferenceShift { get; set; }
+        /// <summary>Credits a bank-reserve factor moves the target money supply by at its peak.</summary>
+        public long TargetShift { get; set; }
+        /// <summary>Ore units per hour a mine-rate factor adds (negative: removes).</summary>
+        public double MinePerHour { get; set; }
+        /// <summary>Convoys in flight whose current leg touches a transit hazard's zone.</summary>
+        public int Convoys { get; set; }
+        /// <summary>Crop units per hour a farm-yield factor adds (negative: removes).</summary>
+        public double FoodPerHour { get; set; }
+        /// <summary>The node a grant lands at or an anomaly is laid on; null when none.</summary>
+        public string? Node { get; set; }
+        /// <summary>The end condition that moved the shock into its decay early; null when none.</summary>
+        public string? Resolved { get; set; }
+        /// <summary>The trait a succession shifts, and its offset at the peak.</summary>
+        public string? Trait { get; set; }
+        public double TraitDelta { get; set; }
+        /// <summary>Hold per day a hold-decay factor removes at its peak.</summary>
+        public double HoldLossPerDay { get; set; }
+        public int Seceding { get; set; }
+        /// <summary>The nodes an act hands over, and the faction they go to; null when not an act.</summary>
+        public List<string>? ActNodes { get; set; }
+        public string? ActTo { get; set; }
+        /// <summary>The value a succession's trait settles at when acts are armed; null when not a succession.</summary>
+        public double? SettleValue { get; set; }
+        /// <summary>The breaker that would have cut it short; null when none would have.</summary>
+        public string? Breaker { get; set; }
+        public DateTime? BreakerUtc { get; set; }
+    }
+
+    public sealed class ShockProjectedModifierDto
+    {
+        /// <summary><c>OreYield</c>, <c>StandingBias</c>, ...</summary>
+        public string Channel { get; set; } = "";
+        public string? Scope { get; set; }
+        /// <summary>The peak factor, or offset on an additive channel.</summary>
+        public double Peak { get; set; }
+        public bool Additive { get; set; }
+    }
 }

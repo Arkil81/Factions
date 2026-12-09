@@ -233,7 +233,7 @@ namespace Factions
             if (node == null) return;
 
             double dwell = _dwell.Observe(p.IdentityId, owner.Tag, now);
-            Personality personality = Personalities.Get(owner.PersonalityId);
+            Personality personality = EffectivePersonality.Resolve(owner.PersonalityId, owner.Tag, _runtime.World.Modifiers);
             double control = field.Control(p.PositionKm, owner.Tag);
             double shadowS = TrespassLadder.ShadowSeconds(personality.Traits.Aggression, control, standing.Rep,
                 TrespassLadder.StartsHostile(personality, standing.SeFactionType));

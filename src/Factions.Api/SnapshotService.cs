@@ -735,6 +735,342 @@ namespace Factions.Api
             return newest;
         }
 
+        /// <summary>
+        /// The news desk's state for <c>/api/news</c>: the ring newest first, the token bucket and the
+        /// open stories. Read through Core's own <see cref="FactionStore.LoadNews"/> and the
+        /// <see cref="NewsDoc"/> type the host writes, so the two cannot disagree about the layout.
+        /// Not cached: the file is small and changes at most once a beat.
+        ///
+        /// <para>A missing file is an empty desk. An unreadable one is an empty list with
+        /// <see cref="NewsSnapshotDto.ReadError"/> set, so the panel can tell the two apart.</para>
+        /// </summary>
+        public NewsSnapshotDto GetNews(DateTime now)
+        {
+            FactionTuning tuning = LoadNewsTuning();
+            var result = new NewsSnapshotDto
+            {
+                At = now,
+                BucketCapacity = NewsBudget.Capacity(tuning),
+                BucketPerHour = tuning.NewsPerHourMax,
+            };
+
+            if (!File.Exists(_store.NewsPath)) return result;
+            result.FilePresent = true;
+
+            NewsDoc? doc = _store.LoadNews();
+            if (doc == null)
+            {
+                result.ReadError = "news.json could not be parsed or read: " + _store.NewsPath;
+                return result;
+            }
+
+            result.Seq = doc.Seq;
+            result.BucketLevel = doc.BucketLevel;
+            result.BucketRefillUtc = doc.BucketRefillUtc == default(DateTime) ? (DateTime?)null : doc.BucketRefillUtc;
+            var budget = new NewsBudget { Level = doc.BucketLevel, RefillUtc = doc.BucketRefillUtc };
+            budget.Refill(now, tuning);
+            result.BucketLevelNow = budget.Level;
+
+            if (doc.Items != null)
+            {
+                result.Items = doc.Items
+                    .Where(i => i != null)
+                    .OrderByDescending(i => i.Utc)
+                    .ThenByDescending(i => i.Id)
+                    .Select(i => new NewsItemDto
+                    {
+                        Id = i.Id,
+                        Utc = i.Utc,
+                        Archetype = NewsArchetypes.Key(i.Archetype),
+                        Stage = i.Stage,
+                        Kind = i.Kind.ToString(),
+                        Major = i.Major,
+                        Claim = i.Claim,
+                        Voice = i.Voice.ToString(),
+                        SourceTag = i.SourceTag,
+                        SourceName = i.SourceName,
+                        Source = string.IsNullOrEmpty(i.SourceName) ? "Wire" : i.SourceName!,
+                        Headline = i.Headline ?? "",
+                        Subjects = i.Subjects ?? Array.Empty<string>(),
+                        StoryKey = i.StoryKey ?? "",
+                        Score = i.Score,
+                        Fact = i.Fact,
+                        Variant = i.Variant,
+                    })
+                    .ToList();
+            }
+
+            if (doc.Stories != null)
+            {
+                result.OpenStories = doc.Stories
+                    .Where(s => s != null && s.IsOpen)
+                    .OrderByDescending(s => s.Stage)
+                    .ThenBy(s => s.Key, StringComparer.Ordinal)
+                    .Select(s => new NewsStoryDto
+                    {
+                        Key = s.Key ?? "",
+                        Archetype = NewsArchetypes.Key(s.Archetype),
+                        Stage = s.Stage,
+                        Subjects = s.Subjects ?? Array.Empty<string>(),
+                        OpenedUtc = s.OpenedUtc == default(DateTime) ? (DateTime?)null : s.OpenedUtc,
+                        LastPublishedUtc = s.LastPublishedUtc == default(DateTime) ? (DateTime?)null : s.LastPublishedUtc,
+                        LastMomentumClass = s.LastMomentumClass,
+                    })
+                    .ToList();
+            }
+
+            return result;
+        }
+
+        /// <summary>The bucket's two keys, read from the same two per-root files as the other tuning
+        /// contracts. Both carry initialisers, so an unread file leaves the shipped numbers.</summary>
+        private FactionTuning LoadNewsTuning()
+        {
+            var tuning = new FactionTuning();
+            ApplyNewsTuning(tuning, Input("tuning_defaults.json"));
+            ApplyNewsTuning(tuning, Input("tuning.json"));
+            return tuning;
+        }
+
+        private static void ApplyNewsTuning(FactionTuning tuning, string path)
+        {
+            if (!File.Exists(path)) return;
+            JObject root;
+            try { root = JObject.Parse(File.ReadAllText(path)); }
+            catch { return; }
+            ApplyDouble(root, "NewsBurst", v => tuning.NewsBurst = v);
+            ApplyDouble(root, "NewsPerHourMax", v => tuning.NewsPerHourMax = v);
+        }
+
+        /// <summary>
+        /// The shock engine's state for <c>/api/shocks</c>, read through Core's own
+        /// <see cref="FactionStore.LoadShocks"/> and the <see cref="ShocksDoc"/> type the host writes, so the
+        /// two cannot disagree about the layout. State lives in the shared data directory only; a copy in the
+        /// instance directory is never read. Not cached: the file changes at most once a beat.
+        ///
+        /// <para>A missing file is a dry engine with an empty window. An unreadable one is the same with
+        /// <see cref="ShocksSnapshotDto.ReadError"/> set, so the panel can tell the two apart.</para>
+        /// </summary>
+        public ShocksSnapshotDto GetShocks(DateTime now)
+        {
+            FactionTuning tuning = LoadShockTuning();
+            var result = new ShocksSnapshotDto
+            {
+                At = now,
+                Tuning = new ShocksTuningDto
+                {
+                    TriggerIndex = tuning.ShockTriggerIndex,
+                    TurbulenceLine = tuning.ShockTurbulenceLine,
+                    WindowHours = StagnationIndex.WindowHours(tuning),
+                    BeatMinutes = StagnationIndex.BeatHours(tuning) * 60.0,
+                    SampleCap = StagnationIndex.SampleCap(tuning),
+                    MaxActive = tuning.ShockMaxActive,
+                    HistoryCap = tuning.ShockHistoryCap,
+                },
+            };
+
+            ShocksDoc? doc = null;
+            if (File.Exists(_store.ShocksPath))
+            {
+                result.FilePresent = true;
+                doc = _store.LoadShocks();
+                if (doc == null)
+                    result.ReadError = "shocks.json could not be parsed or read: " + _store.ShocksPath;
+            }
+
+            if (doc != null)
+            {
+                result.Version = doc.Version;
+                result.Mode = ShockMode.Parse(doc.Mode);
+                result.GrantsArmed = doc.GrantsArmed;
+                result.ActsArmed = doc.ActsArmed;
+                result.Seed = doc.Seed;
+                result.Seq = doc.Seq;
+                result.Tension = Finite(doc.Tension) ?? 0.0;
+                result.ArmedUtc = Stamp(doc.ArmedUtc);
+                result.StartedUtc = Stamp(doc.StartedUtc);
+                result.BankHoldSinceUtc = Stamp(doc.BankHoldSinceUtc);
+                result.ShareMarks = doc.ShareMarks?.Count ?? 0;
+                result.TalliedFactions = doc.Tallies?.Count ?? 0;
+
+                if (doc.Samples != null)
+                    result.Samples = doc.Samples.Where(x => x != null).OrderBy(x => x.Utc).Select(ToSampleDto).ToList();
+
+                if (doc.Active != null)
+                    result.Active = doc.Active.Where(a => a != null).OrderBy(a => a.Id).Select(a => new ShockActiveDto
+                    {
+                        Id = a.Id,
+                        Kind = a.Kind.ToString(),
+                        Subjects = a.Subjects ?? Array.Empty<string>(),
+                        Scope = ScopeText(a.Scope),
+                        Phase = a.Phase.ToString(),
+                        BrewUtc = a.BrewUtc,
+                        OnsetUtc = a.OnsetUtc,
+                        PlateauUtc = Stamp(a.PlateauUtc),
+                        DecayUtc = Stamp(a.DecayUtc),
+                        EndUtc = a.EndUtc,
+                        Magnitude = Finite(a.Magnitude) ?? 0.0,
+                        Cause = a.Cause,
+                        Leverage = Finite(a.Leverage) ?? 0.0,
+                        Dry = a.Dry,
+                        Grants = a.Grants?.Count ?? 0,
+                        Acts = a.Acts?.Count ?? 0,
+                        Projection = ToProjectionDto(a.Projection),
+                    }).ToList();
+
+                if (doc.History != null)
+                    result.History = doc.History.Where(h => h != null)
+                        .OrderByDescending(h => h.EndUtc).ThenByDescending(h => h.Id)
+                        .Select(h => new ShockHistoryDto
+                        {
+                            Id = h.Id,
+                            Kind = h.Kind.ToString(),
+                            Subjects = h.Subjects ?? Array.Empty<string>(),
+                            Scope = ScopeText(h.Scope),
+                            StartUtc = h.StartUtc,
+                            EndUtc = h.EndUtc,
+                            Reason = h.Reason,
+                            Magnitude = Finite(h.Magnitude) ?? 0.0,
+                            Cause = h.Cause,
+                            Dry = h.Dry,
+                            Projection = ToProjectionDto(h.Projection),
+                        }).ToList();
+            }
+            result.Dry = result.Mode != ShockMode.Armed;
+
+            result.Latest = result.Samples.Count > 0 ? result.Samples[result.Samples.Count - 1] : null;
+            for (int i = 0; i < StagnationIndicators.Count; i++)
+            {
+                var indicator = (StagnationIndicator)i;
+                result.Indicators.Add(new ShockIndicatorDto
+                {
+                    Key = StagnationIndicators.Key(indicator),
+                    Name = indicator.ToString(),
+                    Weight = StagnationIndicators.Weight(indicator),
+                    Stillness = result.Latest == null ? null : Stillness(result.Latest, indicator),
+                });
+            }
+            return result;
+        }
+
+        private static ShockSampleDto ToSampleDto(ShockSampleDoc x)
+        {
+            return new ShockSampleDto
+            {
+                Utc = x.Utc,
+                S = Finite(x.S),
+                T = Finite(x.T) ?? 0.0,
+                Churn = Finite(x.Churn),
+                Conc = Finite(x.Conc),
+                Mobility = Finite(x.Mobility),
+                Standing = Finite(x.Standing),
+                Entropy = Finite(x.Entropy),
+                Bank = Finite(x.Bank),
+                Price = Finite(x.Price),
+                Changes = x.Changes,
+                Nodes = x.Nodes,
+                Moved = Finite(x.Moved),
+                Crossings = x.Crossings,
+                Dormancies = x.Dormancies,
+                Factions = x.Factions,
+            };
+        }
+
+        private static double? Stillness(ShockSampleDto x, StagnationIndicator i)
+        {
+            switch (i)
+            {
+                case StagnationIndicator.BorderChurn: return x.Churn;
+                case StagnationIndicator.Concentration: return x.Conc;
+                case StagnationIndicator.Mobility: return x.Mobility;
+                case StagnationIndicator.Standing: return x.Standing;
+                case StagnationIndicator.Entropy: return x.Entropy;
+                case StagnationIndicator.BankDwell: return x.Bank;
+                case StagnationIndicator.PriceVolatility: return x.Price;
+                default: return null;
+            }
+        }
+
+        private static ShockProjectionDto? ToProjectionDto(ShockProjectionDoc? p)
+        {
+            if (p == null) return null;
+            return new ShockProjectionDto
+            {
+                Modifiers = p.Modifiers == null
+                    ? new List<ShockProjectedModifierDto>()
+                    : p.Modifiers.Where(m => m != null).Select(m => new ShockProjectedModifierDto
+                    {
+                        Channel = m.Channel.ToString(),
+                        Scope = ScopeText(m.Scope),
+                        Peak = Finite(m.Peak) ?? ShockChannels.Identity(m.Channel),
+                        Additive = ShockChannels.IsAdditive(m.Channel),
+                    }).ToList(),
+                Nodes = p.Nodes,
+                OrePerHour = Finite(p.OrePerHour) ?? 0.0,
+                Crossings = p.Crossings,
+                Hulls = p.Hulls,
+                Credits = p.Credits,
+                Rank = p.Rank,
+                ReferenceShift = p.ReferenceShift,
+                TargetShift = p.TargetShift,
+                MinePerHour = Finite(p.MinePerHour) ?? 0.0,
+                Convoys = p.Convoys,
+                FoodPerHour = Finite(p.FoodPerHour) ?? 0.0,
+                Node = p.Node,
+                Resolved = p.Resolved,
+                Trait = p.Trait,
+                TraitDelta = Finite(p.TraitDelta) ?? 0.0,
+                HoldLossPerDay = Finite(p.HoldLossPerDay) ?? 0.0,
+                Seceding = p.Seceding,
+                ActNodes = p.ActNodes == null || p.ActNodes.Count == 0 ? null : p.ActNodes.ToList(),
+                ActTo = p.ActTo,
+                SettleValue = p.SettleValue.HasValue ? Finite(p.SettleValue.Value) : null,
+                Breaker = p.Breaker,
+                BreakerUtc = Stamp(p.BreakerUtc),
+            };
+        }
+
+        private static string? ScopeText(ShockScopeDoc? scope)
+        {
+            return scope == null ? null : scope.ToScope().ToString();
+        }
+
+        /// <summary>Null for an unset timestamp, which the file omits and reads back as the default.</summary>
+        private static DateTime? Stamp(DateTime utc)
+        {
+            return utc == default(DateTime) ? (DateTime?)null : utc;
+        }
+
+        /// <summary>Null for NaN or infinity: the JSON writer refuses both, and a hand-edited file can carry them.</summary>
+        private static double? Finite(double? v)
+        {
+            return v.HasValue && !double.IsNaN(v.Value) && !double.IsInfinity(v.Value) ? v : null;
+        }
+
+        /// <summary>The shock keys the panel draws from, read from the same two per-root files as the other
+        /// tuning contracts. Every key carries an initialiser, so an unread file leaves the shipped numbers.</summary>
+        private FactionTuning LoadShockTuning()
+        {
+            var tuning = new FactionTuning();
+            ApplyShockTuning(tuning, Input("tuning_defaults.json"));
+            ApplyShockTuning(tuning, Input("tuning.json"));
+            return tuning;
+        }
+
+        private static void ApplyShockTuning(FactionTuning tuning, string path)
+        {
+            if (!File.Exists(path)) return;
+            JObject root;
+            try { root = JObject.Parse(File.ReadAllText(path)); }
+            catch { return; }
+            ApplyDouble(root, "ShockTriggerIndex", v => tuning.ShockTriggerIndex = v);
+            ApplyDouble(root, "ShockTurbulenceLine", v => tuning.ShockTurbulenceLine = v);
+            ApplyDouble(root, "ShockWindowHours", v => tuning.ShockWindowHours = v);
+            ApplyDouble(root, "ShockBeatMinutes", v => tuning.ShockBeatMinutes = v);
+            ApplyDouble(root, "ShockMaxActive", v => tuning.ShockMaxActive = (int)v);
+            ApplyDouble(root, "ShockHistoryCap", v => tuning.ShockHistoryCap = (int)v);
+        }
+
         public void Dispose()
         {
             _watcher?.Dispose();

@@ -147,6 +147,28 @@ namespace Factions.Commands
             Context.Respond(FactionsPlugin.Instance.Runtime.FoundStationForPlayer(owner, nodeId, keepName));
         }
 
+        [Command("factions station abandon", "Give up one of your faction's nodes; without confirm, see what leaves and what stays: !factions station abandon <nodeId> [confirm]")]
+        [Permission(MyPromoteLevel.None)]
+        public void Abandon(string nodeId = null, string confirm = null)
+        {
+            FactionState owner;
+            string error;
+            if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
+
+            // The node is always named: giving one up by standing near it is too easy to aim wrong.
+            bool confirmed = string.Equals(confirm, "confirm", StringComparison.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(nodeId) || (!string.IsNullOrEmpty(confirm) && !confirmed))
+            {
+                Context.Respond("Usage: !factions station abandon <nodeId> [confirm]");
+                return;
+            }
+            // Looking is open to any member, as status is; giving the node up is the leaders'.
+            if (confirmed && PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
+
+            Context.Respond(FactionsPlugin.Instance.Runtime.AbandonNodeForPlayer(owner, nodeId, confirmed,
+                "!factions station abandon " + nodeId + " confirm"));
+        }
+
         [Command("factions station naming", "Your faction's station names: !factions station naming theme <Military|Miner|Trader|Builder|Pirate> | policy <ask|always|keep>")]
         [Permission(MyPromoteLevel.None)]
         public void Naming(string what = null, string value = null)
@@ -372,9 +394,9 @@ namespace Factions.Commands
             Context.Respond(runtime.SetMarginForPlayer(owner, stage, parsed));
         }
 
-        [Command("factions station foreign", "Show or set whether your miners use other factions' deposits: !factions station foreign [ban on|off] [limit <ratio>|off]")]
+        [Command("factions station foreign", "Show or set whether your miners use other factions' deposits: !factions station foreign [ban on|off] [limit <ratio>|off] [budget <percent>|default] [stockpile <ore> <units>|off]")]
         [Permission(MyPromoteLevel.None)]
-        public void Foreign(string knob = null, string value = null)
+        public void Foreign(string knob = null, string value = null, string extra = null)
         {
             FactionState owner;
             string error;
@@ -384,15 +406,15 @@ namespace Factions.Commands
 
             if (string.IsNullOrEmpty(knob)) { Context.Respond(runtime.DescribeForeignMiningPolicy(owner)); return; }
             string k = knob.ToLowerInvariant();
-            if (k != "ban" && k != "limit")
+            if (k != "ban" && k != "limit" && k != "budget" && k != "stockpile")
             {
-                Context.Respond("Unknown setting '" + knob + "'. One of: ban on|off, limit <ratio>|off.");
+                Context.Respond("Unknown setting '" + knob + "'. One of: ban on|off, limit <ratio>|off, "
+                                + "budget <percent>|default, stockpile <ore> <units>|off.");
                 return;
             }
             if (string.IsNullOrEmpty(value))
             {
-                Context.Respond(k == "ban" ? "!factions station foreign ban on|off"
-                    : "!factions station foreign limit <ratio>|off -- 1 skips a deposit whose fee is more than the ore is worth.");
+                Context.Respond(ForeignUsage(k));
                 return;
             }
             if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
@@ -404,6 +426,31 @@ namespace Factions.Commands
                 Context.Respond(runtime.SetForeignDepositBanForPlayer(owner, v == "on"));
                 return;
             }
+            if (k == "budget")
+            {
+                if (v == "default" || v == "off") { Context.Respond(runtime.SetForeignFeeFractionForPlayer(owner, null)); return; }
+                double pct;
+                if (!double.TryParse(value.TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out pct) || pct < 0)
+                {
+                    Context.Respond(ForeignUsage(k));
+                    return;
+                }
+                Context.Respond(runtime.SetForeignFeeFractionForPlayer(owner, pct / 100.0));
+                return;
+            }
+            if (k == "stockpile")
+            {
+                string limitToken = (extra ?? "").ToLowerInvariant();
+                if (limitToken == "off") { Context.Respond(runtime.SetForeignStockpileLimitForPlayer(owner, value, null)); return; }
+                long units;
+                if (!long.TryParse(limitToken, NumberStyles.Integer, CultureInfo.InvariantCulture, out units) || units < 0)
+                {
+                    Context.Respond(ForeignUsage(k));
+                    return;
+                }
+                Context.Respond(runtime.SetForeignStockpileLimitForPlayer(owner, value, units));
+                return;
+            }
             if (v == "off" || v == "default") { Context.Respond(runtime.SetForeignFeeLimitForPlayer(owner, null)); return; }
             double ratio;
             if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out ratio))
@@ -412,6 +459,19 @@ namespace Factions.Commands
                 return;
             }
             Context.Respond(runtime.SetForeignFeeLimitForPlayer(owner, ratio));
+        }
+
+        private static string ForeignUsage(string knob)
+        {
+            switch (knob)
+            {
+                case "ban": return "!factions station foreign ban on|off";
+                case "limit": return "!factions station foreign limit <ratio>|off -- 1 skips a deposit whose fee is more than the ore is worth.";
+                case "budget": return "!factions station foreign budget <percent>|default -- fees on other factions' deposits "
+                                      + "may take at most this share of what you earned in the last hours (default 50).";
+                default: return "!factions station foreign stockpile <ore> <units>|off -- skip other factions' deposits "
+                                + "when most of the load is ore your station already holds this many units of.";
+            }
         }
 
         [Command("factions station budget", "Show or set how much of your treasury upkeep may take: !factions station budget [income|treasury|floor] [value|default]")]
@@ -593,7 +653,7 @@ namespace Factions.Commands
         {
             var sb = new StringBuilder();
             sb.AppendLine("!factions station queue [nodeId]                           list active builds");
-            sb.AppendLine("!factions station queue build [nodeId] <prefabId>   queue a hull");
+            sb.AppendLine("!factions station queue build [nodeId] <prefabId> [count]  queue a hull, or count of them");
             sb.AppendLine("!factions station queue cancel [nodeId] <entryId>          cancel a build, refunding components");
             sb.AppendLine("!factions station queue pause [nodeId]                     stop this shipyard claiming components");
             sb.AppendLine("!factions station queue resume [nodeId]                    let it collect again");
@@ -630,7 +690,7 @@ namespace Factions.Commands
             Context.Respond(FactionsPlugin.Instance.Runtime.CancelBuildForPlayer(owner, nodeId, entryId));
         }
 
-        [Command("factions station queue build", "Queue a hull: !factions station queue build [nodeId] <prefabId>")]
+        [Command("factions station queue build", "Queue hulls: !factions station queue build [nodeId] <prefabId> [count]")]
         [Permission(MyPromoteLevel.None)]
         public void QueueBuild(string arg1 = null, string arg2 = null, string arg3 = null)
         {
@@ -638,29 +698,33 @@ namespace Factions.Commands
             string error;
             if (!PlayerCommandHelpers.TryResolveCallerFaction(Context, out owner, out error)) { Context.Respond(error); return; }
 
-            // The role argument is retired: a build names a hull. The old three-argument form, and the
-            // old two-argument form whose first word is a role, are refused with the new shape rather
-            // than read as a node id.
-            if (arg3 != null || (arg2 != null && Array.IndexOf(ShipyardManager.PlayerQueueRoles, arg1) >= 0))
+            // Which word is the node, the design and the count is decided in Core
+            // (PlayerBuildArgs), where the ambiguous two-word form is unit-tested. The retired role
+            // form is still refused with the new shape rather than read as a node id.
+            FactionRuntime runtime = FactionsPlugin.Instance.Runtime;
+            PlayerBuildArgs args = PlayerBuildArgs.Parse(arg1, arg2, arg3,
+                word => runtime.IsBuildableDesignForPlayer(owner, word), runtime.IsNodeId);
+            switch (args.Error)
             {
-                Context.Respond("A build names a hull, not a role: !factions station queue build [nodeId] <prefabId>");
-                return;
+                case PlayerBuildArgsError.RetiredRole:
+                    Context.Respond("A build names a hull, not a role: " + QueueBuildSyntax);
+                    return;
+                case PlayerBuildArgsError.NodeWithoutDesign:
+                    Context.Respond("'" + arg1 + "' is a station, not a design: " + QueueBuildSyntax);
+                    return;
+                case PlayerBuildArgsError.Usage:
+                    Context.Respond("Usage: " + QueueBuildSyntax);
+                    return;
             }
 
-            string nodeId, prefabId;
-            if (arg2 != null) { nodeId = arg1; prefabId = arg2; }
-            else if (arg1 != null) { nodeId = null; prefabId = arg1; }
-            else
-            {
-                Context.Respond("Usage: !factions station queue build [nodeId] <prefabId>");
-                return;
-            }
-
+            string nodeId = args.NodeId;
             if (nodeId == null && !TryResolveShipyardNode(owner, out nodeId, out error)) { Context.Respond(error); return; }
 
             if (PlayerCommandHelpers.RefuseSpend(Context, owner)) return;
-            Context.Respond(FactionsPlugin.Instance.Runtime.QueueBuildForPlayer(owner, nodeId, prefabId));
+            Context.Respond(runtime.QueueBuildForPlayer(owner, nodeId, args.PrefabId, args.Count));
         }
+
+        private const string QueueBuildSyntax = "!factions station queue build [nodeId] <prefabId> [count]";
 
         [Command("factions station queue pause", "Stop a shipyard claiming components: !factions station queue pause [nodeId]")]
         [Permission(MyPromoteLevel.None)]

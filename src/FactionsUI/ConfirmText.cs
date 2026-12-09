@@ -91,6 +91,17 @@ internal static class ConfirmText
         return sb.ToString();
     }
 
+    // ---- Nodes ----------------------------------------------------------------------------------
+
+    /// <summary>Giving up a node: the chat preview's own sentences (<see cref="Factions.Wire.NodeAbandonText"/>),
+    /// so the window and <c>!factions station abandon</c> say the same thing. Free, and reversible only
+    /// by claiming the node again, which the last sentence says.</summary>
+    internal static string AbandonBody(Factions.Wire.NodeAbandonFacts facts)
+    {
+        return Body(Factions.Wire.NodeAbandonText.Question(facts), null,
+            Factions.Wire.NodeAbandonText.Consequences(facts), irreversible: false);
+    }
+
     // ---- Diplomacy (KM-8) ---------------------------------------------------------------------
 
     internal static string GiftBody(string npcTag, long cost, long treasury, string cooldownLeft)
@@ -148,38 +159,75 @@ internal static class ConfirmText
     // ---- Shipyard (PRD-6, PRD-7) --------------------------------------------------------------
 
     /// <summary>The Queue confirm with the hull's bill, have against need, short lines first. Without
-    /// a bill (an older server, or a hull with no recipe) it reads as the overload below.</summary>
+    /// a bill (an older server, or a hull with no recipe) it reads as the overload below.
+    /// <paramref name="count"/> is how many copies the request queues; the bill is one hull's.</summary>
     internal static string QueueBody(string prefabId, string stationLabel, long bomUnits, bool canFly,
-                                     Factions.Wire.WireBillLine[] bill, Func<string, string> nameOf)
+                                     Factions.Wire.WireBillLine[] bill, Func<string, string> nameOf, int count = 1)
     {
-        if (bill == null || bill.Length == 0) return QueueBody(prefabId, stationLabel, bomUnits, canFly);
+        if (bill == null || bill.Length == 0) return QueueBody(prefabId, stationLabel, bomUnits, canFly, count);
+        if (count < 1) count = 1;
         var lines = new List<string>
         {
-            "It uses " + bomUnits.ToString("N0", CultureInfo.InvariantCulture)
-            + " units of components from your faction's stock, collected while it builds. No credits are charged.",
-            Factions.Wire.CostText.BillSummary(bill) + ":",
+            UsesLine(bomUnits, count),
+            Factions.Wire.CostText.BillSummary(bill) + (count > 1 ? ", for one:" : ":"),
         };
         foreach (string line in Factions.Wire.CostText.BillLines(bill, nameOf)) lines.Add("  " + line);
         if (Factions.Wire.CostText.ShortCount(bill) > 0)
             lines.Add("It is queued anyway and collects what is short as it arrives; a build that takes in nothing for too long is abandoned.");
-        if (!canFly) lines.Add("This design cannot fly out of this shipyard: it would be built and stranded here.");
-        lines.Add("Built once: nothing rebuilds it if it is lost. Cancel build in the Shipyard window returns what it collected.");
-        return Body("Queue one " + Name(prefabId) + " at " + stationLabel + "?", null, lines, irreversible: false);
+        if (count > 1) lines.Add(TurnLine);
+        if (!canFly) lines.Add(StrandedLine(count));
+        lines.Add(BuiltOnceLine(count));
+        return Body(QueueTitle(prefabId, stationLabel, count), null, lines, irreversible: false);
     }
 
-    internal static string QueueBody(string prefabId, string stationLabel, long bomUnits, bool canFly)
+    internal static string QueueBody(string prefabId, string stationLabel, long bomUnits, bool canFly, int count = 1)
     {
+        if (count < 1) count = 1;
         return Body(
-            "Queue one " + Name(prefabId) + " at " + stationLabel + "?",
+            QueueTitle(prefabId, stationLabel, count),
             null,
             new[]
             {
-                "It uses " + bomUnits.ToString("N0", CultureInfo.InvariantCulture)
-                + " units of components from your faction's stock, collected while it builds. No credits are charged.",
-                canFly ? null : "This design cannot fly out of this shipyard: it would be built and stranded here.",
-                "Built once: nothing rebuilds it if it is lost. Cancel build in the Shipyard window returns what it collected.",
+                UsesLine(bomUnits, count),
+                count > 1 ? TurnLine : null,
+                canFly ? null : StrandedLine(count),
+                BuiltOnceLine(count),
             },
             irreversible: false);
+    }
+
+    private const string TurnLine =
+        "They build in turn. One waiting for a free slot collects nothing and is not abandoned for waiting.";
+
+    private static string QueueTitle(string prefabId, string stationLabel, int count)
+    {
+        return count > 1
+            ? "Queue " + count.ToString(CultureInfo.InvariantCulture) + " x " + Name(prefabId) + " at " + stationLabel + "?"
+            : "Queue one " + Name(prefabId) + " at " + stationLabel + "?";
+    }
+
+    private static string UsesLine(long bomUnits, int count)
+    {
+        string units = bomUnits.ToString("N0", CultureInfo.InvariantCulture);
+        return count > 1
+            ? "Each uses " + units + " units of components from your faction's stock, "
+              + (bomUnits * count).ToString("N0", CultureInfo.InvariantCulture)
+              + " in all, collected while it builds. No credits are charged."
+            : "It uses " + units + " units of components from your faction's stock, collected while it builds. No credits are charged.";
+    }
+
+    private static string StrandedLine(int count)
+    {
+        return count > 1
+            ? "This design cannot fly out of this shipyard: each would be built and stranded here."
+            : "This design cannot fly out of this shipyard: it would be built and stranded here.";
+    }
+
+    private static string BuiltOnceLine(int count)
+    {
+        return count > 1
+            ? "Built once: nothing rebuilds them if they are lost. Cancel build in the Shipyard window returns what each collected."
+            : "Built once: nothing rebuilds it if it is lost. Cancel build in the Shipyard window returns what it collected.";
     }
 
     internal static string CancelBuildBody(string buildId, string prefabId, long collected, long bomTotal)

@@ -250,6 +250,16 @@ app.MapGet("/api/prefabs", (SnapshotService svc) =>
     }
 });
 
+// The news ring, newest first, with the token bucket and the open stories. A missing news.json is an
+// empty desk, not an error.
+app.MapGet("/api/news", (SnapshotService svc) =>
+    Results.Json(svc.GetNews(DateTime.UtcNow)));
+
+// The shock engine: mode and armed classes, tension, the indicator window, active and brewing shocks and
+// the history ring. A missing shocks.json is a dry engine with an empty window, not an error.
+app.MapGet("/api/shocks", (SnapshotService svc) =>
+    Results.Json(svc.GetShocks(DateTime.UtcNow)));
+
 app.MapGet("/api/factions/{tag}/finance", (string tag, SnapshotService svc) =>
 {
     string path = Path.Combine(svc.DataDir, "central_bank.json");

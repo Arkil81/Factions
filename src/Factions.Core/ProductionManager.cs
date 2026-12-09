@@ -1878,14 +1878,20 @@ namespace Factions.Core
                         RecordProductionHistory(factionTag, node.Id, active.BlueprintId, invKey, qty, false, now);
                     }
 
-                // Produce outputs.
+                // Produce outputs. A Farm's crops take the FarmYield shock factor for the crop and the
+                // farm's body; skipped while the table reads identity.
+                WorldModifiers modifiers = ctx.Modifiers;
+                bool farmScaled = modifiers != null && !modifiers.IsIdentity && FarmCrops.IsFarmRecipe(active);
                 if (active.Outputs != null)
                     foreach (RecipeItem outp in active.Outputs)
                     {
                         if (outp.Amount <= 0) continue;
                         string outKey = InvKey(outp);
-                        long produce = AccrueWhole(remainders, bankScope, active.BlueprintId, outKey,
-                            batches * outp.Amount * model.OutputScale);
+                        double amount = batches * outp.Amount * model.OutputScale;
+                        if (farmScaled)
+                            amount *= modifiers.Combined(ShockChannel.FarmYield, ShockScope.Item(outKey),
+                                ShockScope.Body(node.PlanetId), ShockScope.World);
+                        long produce = AccrueWhole(remainders, bankScope, active.BlueprintId, outKey, amount);
                         if (produce <= 0) continue;
                         ctx.AddNodeInventory(node.Id, outKey, produce);
                         RecordProductionHistory(factionTag, node.Id, active.BlueprintId, outKey, produce, true, now);

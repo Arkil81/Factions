@@ -732,6 +732,17 @@ namespace Factions.Wire
 
         /// <summary>Server -> client. The answer to a publish, once it is registered or refused.</summary>
         BlueprintPublishResult = 283,
+
+        // ---- News broadcasts. Only meaningful once WireFeatures.News is granted. ----
+
+        /// <summary>Client -> server. Subscribe to or unsubscribe from the news wire; sent when the
+        /// Events tab is entered and left, beside <see cref="EventsRequest"/>.</summary>
+        NewsRequest = 284,
+
+        /// <summary>Server -> client. The news desk's broadcasts, newest first, one
+        /// <see cref="WireNewsItem"/> each. Full state, never a delta, and the same bytes for every
+        /// subscriber: a broadcast is not worded per viewer.</summary>
+        NewsSnapshot = 285,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1270,6 +1281,10 @@ namespace Factions.Wire
         /// the authority to its own players only; the upload is the catalogue's, and a relayed client
         /// would push it through an agent.</summary>
         BlueprintPublish = 1L << 36,
+        /// <summary>The news wire in the Events tab: the desk's broadcasts, merged into the table and
+        /// shown to every player, faction or not. Read-only; relayed to an agent's players like
+        /// <see cref="Events"/>.</summary>
+        News = 1L << 37,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:
@@ -1788,6 +1803,43 @@ namespace Factions.Wire
         /// <summary>True when the viewer's own faction is the one that acted. Resolved server-side
         /// so the client never has to compare tags to work out which end of a raid it is on.</summary>
         public bool ViewerIsActor;
+    }
+
+    /// <summary>One broadcast on the news wire. The headline is rendered once on the server; the
+    /// client shows it as sent and words nothing of its own.</summary>
+    public struct WireNewsItem
+    {
+        /// <summary><see cref="Priority"/> of a major story.</summary>
+        public const byte PriorityMajor = 1;
+        /// <summary><see cref="Flags"/> bit: the headline is the source's own statement, not the wire's
+        /// report.</summary>
+        public const byte FlagClaim = 1;
+        /// <summary>Most subject tags one item carries.</summary>
+        public const int MaxSubjects = 3;
+
+        /// <summary>The desk's sequence number: unique, increasing, stable across restarts.</summary>
+        public long Id;
+        /// <summary><see cref="DateTime.Ticks"/>, UTC, of publication.</summary>
+        public long UtcTicks;
+        /// <summary>Matches the server's <c>NewsArchetype</c> byte value. An unknown value is a newer
+        /// server; the headline is still shown.</summary>
+        public byte Archetype;
+        public byte Stage;
+        /// <summary>0 normal, <see cref="PriorityMajor"/> major.</summary>
+        public byte Priority;
+        /// <summary>Bit 0 is <see cref="FlagClaim"/>; the rest are reserved and ignored.</summary>
+        public byte Flags;
+        /// <summary>The speaking faction's tag; empty for the wire.</summary>
+        public string SourceTag;
+        /// <summary>The outlet's name; empty for the wire, which a reader shows as <c>Wire</c>.</summary>
+        public string SourceName;
+        public string Headline;
+        /// <summary>Subject faction tags in slot order, at most <see cref="MaxSubjects"/>. Never null
+        /// once read.</summary>
+        public string[] SubjectTags;
+
+        public bool IsMajor { get { return Priority >= PriorityMajor; } }
+        public bool IsClaim { get { return (Flags & FlagClaim) != 0; } }
     }
 
     /// <summary>One bucket of a money ledger: every movement of one cause, at one place, with one
@@ -2429,6 +2481,10 @@ namespace Factions.Wire
         public int BudgetWindowSeconds;
         /// <summary>Capability banks here that ran nothing on their last pass, and why.</summary>
         public WireNodeIdleBank[] IdleBanks;
+        /// <summary>Nodes the viewer's faction holds, this one included, for the abandon confirm's
+        /// "where the ships go". Appended: an older server sends none and this reads 0, which the
+        /// window takes as "this server cannot abandon a node".</summary>
+        public int OwnedNodes;
     }
 
     /// <summary>Why a demand was raised. Mirrors <c>Factions.Core.DemandClass</c> ordinal for
@@ -2596,6 +2652,11 @@ namespace Factions.Wire
         /// with value 1 or 0; target "limit" with the fee-to-value limit in HUNDREDTHS (80 = 0.8), or
         /// -1 for no limit.</summary>
         ForeignMining = 20,
+        /// <summary>Give this node up: it goes to UNKN, its hulls fly to the faction's nearest node,
+        /// and its stock, capabilities and build queue stay on it. Target "confirm" does it; anything
+        /// else answers with what it would do and changes nothing. An older server answers "No such
+        /// command." The window asks the player first, from <see cref="NodeAbandonText"/>.</summary>
+        Abandon = 21,
     }
 
     /// <summary>What happens to a station's name when the faction acquires it; mirrors the server's
@@ -3376,6 +3437,13 @@ namespace Factions.Wire
         /// <summary>Bound on one node's ended-demand rows. Most recently ended first on the wire.</summary>
         public const int MaxEndedDemandRowsPerNode = 128;
         private const int MaxEventsPerMessage = 512;
+        /// <summary>Bound on one news snapshot. The desk's ring holds 40; this leaves room for it to
+        /// grow without letting a corrupt length preallocate.</summary>
+        private const int MaxNewsPerMessage = 256;
+        /// <summary>Bound on one news item's subject list as read. The writer sends at most
+        /// <see cref="WireNewsItem.MaxSubjects"/>; a newer one may send more, and this only refuses a
+        /// corrupt count.</summary>
+        private const int MaxNewsSubjectsRead = 16;
         private const int MaxMoneyRowsPerMessage = 1024;
         /// <summary>Bound on one market snapshot. The measured whole-world table is ~1,400 rows
         /// across 68 stations; this leaves room for the catalogue to grow without letting a corrupt
@@ -4885,6 +4953,7 @@ namespace Factions.Wire
                 w.Write(detail.CutthroatMarginThreshold);
                 w.Write(detail.ForeignDepositsBanned);
                 w.Write(detail.ForeignFeeLimit);
+                w.Write(detail.OwnedNodes);
 
                 return ms.ToArray();
             }
@@ -5238,6 +5307,7 @@ namespace Factions.Wire
                     read.CutthroatMarginThreshold = r.ReadDouble();
                     read.ForeignDepositsBanned = r.ReadBoolean();
                     read.ForeignFeeLimit = r.ReadDouble();
+                    read.OwnedNodes = r.ReadInt32();
 
                     detail = read;
                     return true;
@@ -5697,6 +5767,118 @@ namespace Factions.Wire
 
                     factionTag = readTag;
                     events = readEvents;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        // ---- News -----------------------------------------------------------------------------
+
+        /// <summary>Subscribe to or unsubscribe from the news wire. Sent when the Events tab is
+        /// entered and left, beside the events subscription.</summary>
+        public static byte[] WriteNewsRequest(bool stream)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.NewsRequest);
+                w.Write(stream);
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadNewsRequest(byte[] data, out bool stream)
+        {
+            stream = false;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.NewsRequest) return false;
+                    stream = r.ReadBoolean();
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>
+        /// The news desk's broadcasts, newest first. Full state each time; the ring is capped
+        /// server-side and every subscriber gets the same bytes, so the host writes this once per
+        /// ring revision. A truncated message loses the oldest items.
+        /// </summary>
+        public static byte[] WriteNewsSnapshot(IList<WireNewsItem> items)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.NewsSnapshot);
+
+                int count = items == null ? 0 : items.Count;
+                if (count > MaxNewsPerMessage) count = MaxNewsPerMessage;
+                w.Write(count);
+                for (int i = 0; i < count; i++)
+                {
+                    int frame0 = WireFrame.Begin(w);
+                    WireNewsItem n = items[i];
+                    w.Write(n.Id);
+                    w.Write(n.UtcTicks);
+                    w.Write(n.Archetype);
+                    w.Write(n.Stage);
+                    w.Write(n.Priority);
+                    w.Write(n.Flags);
+                    w.Write(n.SourceTag ?? "");
+                    w.Write(n.SourceName ?? "");
+                    w.Write(n.Headline ?? "");
+                    int subjects = n.SubjectTags == null ? 0 : n.SubjectTags.Length;
+                    if (subjects > WireNewsItem.MaxSubjects) subjects = WireNewsItem.MaxSubjects;
+                    w.Write((byte)subjects);
+                    for (int s = 0; s < subjects; s++) w.Write(n.SubjectTags[s] ?? "");
+                    WireFrame.End(w, frame0);
+                }
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadNewsSnapshot(byte[] data, out List<WireNewsItem> items)
+        {
+            items = null;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.NewsSnapshot) return false;
+
+                    int count = r.ReadInt32();
+                    if (count < 0 || count > MaxNewsPerMessage) return false;
+                    var read = new List<WireNewsItem>(count);
+                    for (int i = 0; i < count; i++)
+                    {
+                        r.Enter();
+                        var n = new WireNewsItem();
+                        n.Id = r.ReadInt64();
+                        n.UtcTicks = r.ReadInt64();
+                        n.Archetype = r.ReadByte();
+                        n.Stage = r.ReadByte();
+                        n.Priority = r.ReadByte();
+                        n.Flags = r.ReadByte();
+                        n.SourceTag = r.ReadString();
+                        n.SourceName = r.ReadString();
+                        n.Headline = r.ReadString();
+                        int subjects = r.ReadByte();
+                        if (subjects > MaxNewsSubjectsRead) return false;
+                        n.SubjectTags = new string[subjects];
+                        for (int s = 0; s < subjects; s++) n.SubjectTags[s] = r.ReadString();
+                        read.Add(n);
+                        r.Leave();
+                    }
+
+                    items = read;
                     return true;
                 }
             }
@@ -8022,6 +8204,14 @@ namespace Factions.Wire
         /// dropped rather than shown under the new one, exactly as the refit snapshot does.</summary>
         public static byte[] WriteBuildOptions(string nodeId, IList<string> roles, IList<WireBuildPrefab> prefabs)
         {
+            return WriteBuildOptions(nodeId, roles, prefabs, 0);
+        }
+
+        /// <summary><paramref name="maxPerRequest"/> is the most hulls one Build request may queue
+        /// (the server's cap), appended after the bills; 0 means not said.</summary>
+        public static byte[] WriteBuildOptions(string nodeId, IList<string> roles, IList<WireBuildPrefab> prefabs,
+                                               int maxPerRequest)
+        {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
             {
@@ -8040,6 +8230,7 @@ namespace Factions.Wire
 
                 WriteBuildPrefabList(w, prefabs);
                 WriteBuildPrefabBills(w, prefabs);
+                w.Write(maxPerRequest);
                 return ms.ToArray();
             }
         }
@@ -8047,6 +8238,16 @@ namespace Factions.Wire
         public static bool TryReadBuildOptions(byte[] data, out string nodeId,
                                                out List<string> roles, out List<WireBuildPrefab> prefabs)
         {
+            int maxPerRequest;
+            return TryReadBuildOptions(data, out nodeId, out roles, out prefabs, out maxPerRequest);
+        }
+
+        /// <summary><paramref name="maxPerRequest"/> is 0 from a server that does not say.</summary>
+        public static bool TryReadBuildOptions(byte[] data, out string nodeId,
+                                               out List<string> roles, out List<WireBuildPrefab> prefabs,
+                                               out int maxPerRequest)
+        {
+            maxPerRequest = 0;
             nodeId = null;
             roles = null;
             prefabs = null;
@@ -8073,14 +8274,16 @@ namespace Factions.Wire
                     List<WireBuildPrefab> readPrefabs;
                     if (!TryReadBuildPrefabList(r, out readPrefabs)) return false;
                     if (ms.Position < ms.Length && !TryReadBuildPrefabBills(r, readPrefabs)) return false;
+                    int readMax = r.ReadInt32();
 
                     nodeId = readNodeId;
                     roles = readRoles;
                     prefabs = readPrefabs;
+                    maxPerRequest = readMax < 0 ? 0 : readMax;
                     return true;
                 }
             }
-            catch { nodeId = null; roles = null; prefabs = null; return false; }
+            catch { nodeId = null; roles = null; prefabs = null; maxPerRequest = 0; return false; }
         }
 
         /// <summary>The hull pick-list block, shared verbatim by <see cref="WriteBuildOptions"/> and
@@ -8185,9 +8388,14 @@ namespace Factions.Wire
             return true;
         }
 
-        /// <summary>Queues one hull at a yard. It names the hull and no role: what the hull answers is
-        /// read off the hull server-side.</summary>
-        public static byte[] WriteBuildRequest(string nodeId, string prefabId)
+        /// <summary>Queues hulls at a yard. It names the hull and no role: what the hull answers is
+        /// read off the hull server-side.
+        ///
+        /// <para><paramref name="count"/> is how many copies, appended after the prefab id so it is an
+        /// additive field (<see cref="WireFrame"/>): a server built before it reads two strings and
+        /// queues one, and a client built before it sends none, which reads as 0 and the server treats
+        /// as 1. The server clamps it to its cap. Provenance: FAC-642.</para></summary>
+        public static byte[] WriteBuildRequest(string nodeId, string prefabId, int count = 1)
         {
             using (var ms = new MemoryStream())
             using (var w = new BinaryWriter(ms, Encoding.UTF8))
@@ -8195,14 +8403,24 @@ namespace Factions.Wire
                 WriteHeader(w, WireMessageKind.BuildRequest);
                 w.Write(nodeId ?? "");
                 w.Write(prefabId ?? "");
+                w.Write(count);
                 return ms.ToArray();
             }
         }
 
         public static bool TryReadBuildRequest(byte[] data, out string nodeId, out string prefabId)
         {
+            int count;
+            return TryReadBuildRequest(data, out nodeId, out prefabId, out count);
+        }
+
+        /// <summary><paramref name="count"/> is as sent, and 0 from a client that sends none; read
+        /// anything below 1 as 1.</summary>
+        public static bool TryReadBuildRequest(byte[] data, out string nodeId, out string prefabId, out int count)
+        {
             nodeId = null;
             prefabId = null;
+            count = 0;
             try
             {
                 using (var ms = new MemoryStream(data))
@@ -8212,10 +8430,11 @@ namespace Factions.Wire
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.BuildRequest) return false;
                     nodeId = r.ReadString();
                     prefabId = r.ReadString();
+                    count = r.ReadInt32();
                     return true;
                 }
             }
-            catch { nodeId = null; prefabId = null; return false; }
+            catch { nodeId = null; prefabId = null; count = 0; return false; }
         }
 
         public static byte[] WriteBuildResult(bool ok, string message)

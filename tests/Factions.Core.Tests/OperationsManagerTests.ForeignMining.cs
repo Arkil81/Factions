@@ -261,6 +261,7 @@ namespace Factions.Core.Tests
             AddOreFieldNode(world, "ForOre3", new Vec3(14, 0, 0), tag: "OWN");
             StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow);
             world.SetTreasury("F", world.Tuning.InsolvencyFloor + 1);
+            Earned(world, st, 1000000000);   // a fee budget well past the treasury: this test is about the treasury
 
             var log = new List<string>();
             new OperationsManager(itemVolumes: MineTestVolumes).Tick(roster, world, world.Tuning, log);
@@ -439,6 +440,7 @@ namespace Factions.Core.Tests
             own.Richness = 0.5;
             AddOreFieldNode(world, "ForOre", new Vec3(10, 0, 0), tag: "OWN");   // richer and nearer
             StandingOrderFixtures.AddMineOrder(st, "Hub", 60, world.UtcNow);
+            Earned(world, st, 1000000000);   // a fee budget, so the foreign deposit can be worked at all
 
             var log = new List<string>();
             new OperationsManager(itemVolumes: MineTestVolumes).Tick(roster, world, world.Tuning, log);

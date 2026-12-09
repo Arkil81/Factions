@@ -79,7 +79,7 @@ namespace Factions.Core
             plan.FuelCredits = FuelValue(world, t, fleet, polyline);
             if (plan.FuelCredits <= 0) return plan;
 
-            int worst = Costliest(plan.Crossings, cargo, hulls, dps, t);
+            int worst = Costliest(plan.Crossings, cargo, hulls, dps, t, true);
             SpatialNode centre;
             if (worst < 0 || plan.Crossings[worst].NodeId == null
                 || !world.Graph.Nodes.TryGetValue(plan.Crossings[worst].NodeId, out centre))
@@ -187,7 +187,7 @@ namespace Factions.Core
                        + " kind=" + haul.Kind
                        + " from=" + (sourceNodeId ?? "-")
                        + " to=" + (deliverNodeId ?? "-")
-                       + " enemy=" + c.OwnerTag
+                       + " enemy=" + (c.OwnerTag ?? "-")
                        + " node=" + (c.NodeId ?? "-")
                        + " region=" + (c.RegionKey ?? "-")
                        + " bare=" + bare.ToString("0", inv)
@@ -249,7 +249,7 @@ namespace Factions.Core
                    + " fleet=" + fleet.LogId
                    + " kind=" + fleet.Kind
                    + " to=" + (fleet.TargetNodeId ?? "[nav]")
-                   + " enemy=" + c.OwnerTag
+                   + " enemy=" + (c.OwnerTag ?? "-")
                    + " node=" + (c.NodeId ?? "-")
                    + " region=" + (c.RegionKey ?? "-")
                    + " stayS=" + c.Seconds.ToString("0", inv)
@@ -506,18 +506,22 @@ namespace Factions.Core
             return Scale(perp, 1.0 / Length(perp));
         }
 
+        /// <summary>The crossing with the largest expected loss, an uncaught one ranking below every caught
+        /// one. With <paramref name="ownedOnly"/> the ownerless hazard stay is passed over, and -1 is returned
+        /// when no owned stay remains: a detour is planned around a node, and the hazard has none.</summary>
         private static int Costliest(IList<TransitRisk.Crossing> crossings, double cargo, double hulls, double dps,
-                                     FactionTuning t)
+                                     FactionTuning t, bool ownedOnly = false)
         {
             int worst = -1;
             double most = -1;
             for (int i = 0; i < crossings.Count; i++)
             {
+                if (ownedOnly && crossings[i].IsHazardStay) continue;
                 double loss = TransitRisk.LossCredits(crossings[i], cargo, hulls, dps, t);
                 if (!crossings[i].Caught) loss = -0.5;
                 if (loss > most) { most = loss; worst = i; }
             }
-            return worst < 0 ? 0 : worst;
+            return worst < 0 ? (ownedOnly ? -1 : 0) : worst;
         }
 
         /// <summary>What <paramref name="fleet"/> would burn flying <paramref name="polylineKm"/>, valued as

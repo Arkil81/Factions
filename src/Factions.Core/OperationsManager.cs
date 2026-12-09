@@ -88,7 +88,10 @@ namespace Factions.Core
         ForeignOverLimit,
         /// <summary>An NPC trip whose fee would be at or above the ore's value at its destination
         /// (<see cref="ForeignTripPolicy"/>).</summary>
-        ForeignUnprofitable
+        ForeignUnprofitable,
+        /// <summary>Most of the planned load is ore the destination already holds at or over the
+        /// leader's stockpile limit (<see cref="ForeignFeeBudget.Stockpiled"/>).</summary>
+        ForeignStockpiled
     }
 
     /// <summary>Real outcome of a <see cref="OperationsManager.DispatchMine"/> attempt, once
@@ -104,7 +107,10 @@ namespace Factions.Core
     /// <summary>What a Mine dispatch did. <see cref="ForeignUnprofitable"/>: an NPC trip to another
     /// faction's deposit whose fee plus fuel was worth at least the ore at its destination
     /// (<see cref="ForeignTripPolicy.TripRefusal"/>); the hull went back and no ship demand was staged.</summary>
-    public enum MineDispatchOutcome { Dispatched, NoShipAvailable, NoShipRouteInfeasible, ClosedForCombat, ForeignUnprofitable }
+    /// <para><see cref="ForeignFeeBudget"/>: a player trip to another faction's deposit whose fee would
+    /// exceed what is left of its foreign-fee budget (<see cref="Factions.Core.ForeignFeeBudget"/>); the hull
+    /// went back and no ship demand was staged.</para>
+    public enum MineDispatchOutcome { Dispatched, NoShipAvailable, NoShipRouteInfeasible, ClosedForCombat, ForeignUnprofitable, ForeignFeeBudget }
 
     public sealed partial class OperationsManager : IFactionManager
     {
@@ -3974,6 +3980,28 @@ namespace Factions.Core
         /// with drifting decimals, for as long as it lasts. Identifiers that name <i>which</i>
         /// situation this is -- an alternate node, a refused hull -- belong in the signature, because
         /// a different one is a different block worth a line.</para></summary>
+        /// <summary>Whether a player trip to another faction's deposit is refused because its fee would
+        /// exceed what is left of the faction's foreign-fee budget: the leader's share of earned income
+        /// over the window, less the fees paid in it and the fees its other foreign trips still owe
+        /// (<see cref="ForeignFeeBudget.Remaining"/>). Ice for a station short of fuel is not exempt:
+        /// the fee is cash whatever the ore is for. Logs the refusal on change.</summary>
+        private bool RefuseForeignFeeBudget(string factionTag, SpatialNode sourceNode, SpatialNode destNode,
+            Dictionary<string, double> weights, double liters, IOperationsExecutionContext ctx, WorldModel world,
+            FactionTuning tuning, FactionTickContext context)
+        {
+            if (!ForeignMining.IsForeign(sourceNode, factionTag)) return false;
+            FactionState miner = ForeignMining.StateOf(_roster, factionTag);
+            if (miner == null || !miner.IsPlayerFaction) return false;
+            long fee = ForeignTripFee(factionTag, sourceNode.Id, weights, liters, world, tuning);
+            if (fee <= 0) return false;
+            long owed = context != null ? context.ForeignFeeOwed : 0;
+            long remaining = ForeignFeeBudget.Remaining(miner, ctx.UtcNow, owed, tuning);
+            if (fee <= remaining) return false;
+            // The reason alone keys the on-change log; the amounts move every pass.
+            LogMineBlockedOnChange(ctx, factionTag, sourceNode.Id, destNode.Id, "foreign_fee_budget");
+            return true;
+        }
+
         /// <summary>Whether an NPC trip to another faction's deposit is refused once its hull and load
         /// are known: the owner's fee plus the fuel the hull burns from <paramref name="hullNode"/> through
         /// the deposit to <paramref name="destNode"/>, plus the trip's hours at what the hull earns on the
@@ -4044,7 +4072,8 @@ namespace Factions.Core
             ctx.AddLog(factionTag + " MINE_DISPATCH_BLOCKED src=" + sourceNodeId + " dest=" + destNodeId
                     + " reason=" + signature
                     + (string.IsNullOrEmpty(measurements) ? "" : " " + measurements)
-                    + " -- Ship:Mine demand staged");
+                    // A refusal of a foreign deposit is the policy's, not a missing hull: nothing is staged.
+                    + (signature.StartsWith("foreign_", StringComparison.Ordinal) ? "" : " -- Ship:Mine demand staged"));
         }
 
         /// <summary>Clears the block signature on a successful dispatch (no log) so a later re-block
@@ -4264,6 +4293,11 @@ namespace Factions.Core
             double richness = MineTargeting.NodeRichnessFactor(sourceNode, tuning, targetWeights);
             double drillBaseLitersPerSecond = ResolveDrillRate(world.PrefabCatalogue, prefabId, tuning);
             effectiveLitersPerSecond = drillBaseLitersPerSecond * richness;
+            // The MineRate shock seam: the factor at the deposit's owner, body and zone. Skipped while
+            // the table reads identity, so with nothing armed the rate is the unscaled product.
+            WorldModifiers modifiers = world.Modifiers;
+            if (!modifiers.IsIdentity)
+                effectiveLitersPerSecond *= modifiers.AtNode(ShockChannel.MineRate, sourceNode);
             if (effectiveLitersPerSecond <= 0) return 0;
 
             double gatherSeconds = totalTargetLiters / effectiveLitersPerSecond;
@@ -4307,6 +4341,12 @@ namespace Factions.Core
             {
                 ctx.ReturnShip(sourceNode.Id, prefabId, 1);
                 return MineDispatchOutcome.ForeignUnprofitable;
+            }
+            if (RefuseForeignFeeBudget(factionTag, sourceNode, destNode, targetWeights, totalTargetLiters,
+                    ctx, world, tuning, context))
+            {
+                ctx.ReturnShip(sourceNode.Id, prefabId, 1);
+                return MineDispatchOutcome.ForeignFeeBudget;
             }
 
             DateTime departed = ctx.UtcNow;
@@ -4420,6 +4460,12 @@ namespace Factions.Core
             {
                 ctx.ReturnShip(altNode.Id, prefabId, 1);
                 return MineDispatchOutcome.ForeignUnprofitable;
+            }
+            if (RefuseForeignFeeBudget(factionTag, sourceNode, destNode, targetWeights, totalTargetLiters,
+                    ctx, world, tuning, context))
+            {
+                ctx.ReturnShip(altNode.Id, prefabId, 1);
+                return MineDispatchOutcome.ForeignFeeBudget;
             }
 
             double distKm = altNode.Position.DistanceTo(sourceNode.Position);
@@ -4712,6 +4758,11 @@ namespace Factions.Core
                     return why == "banned" ? PlayerMineResult.ForeignBanned
                         : why == "over_limit" ? PlayerMineResult.ForeignOverLimit
                         : PlayerMineResult.ForeignUnprofitable;
+                }
+                if (ForeignFeeBudget.Stockpiled(st, destNode, targetWeights))
+                {
+                    LogMineBlockedOnChange(ctx, st.Tag, sourceNode.Id, destNode.Id, "foreign_stockpiled");
+                    return PlayerMineResult.ForeignStockpiled;
                 }
             }
 
@@ -5362,7 +5413,8 @@ namespace Factions.Core
                 // same pass would achieve nothing.
                 // An unprofitable foreign trip flew nothing and staged nothing: the slot stays open for
                 // the next candidate.
-                if (result == PlayerMineResult.Ok && outcome != MineDispatchOutcome.ForeignUnprofitable) walk.OpenSlots--;
+                if (result == PlayerMineResult.Ok && outcome != MineDispatchOutcome.ForeignUnprofitable
+                    && outcome != MineDispatchOutcome.ForeignFeeBudget) walk.OpenSlots--;
                 bool dispatched = result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.Dispatched;
                 if (dispatched) pass.RecordDispatch(walk.HubNodeId);
                 if (dispatched && overCap)
@@ -5420,6 +5472,7 @@ namespace Factions.Core
                 if (outcome == MineDispatchOutcome.NoShipRouteInfeasible) return "no_route_ship_demand_staged";
                 if (outcome == MineDispatchOutcome.ClosedForCombat) return "closed_for_combat";
                 if (outcome == MineDispatchOutcome.ForeignUnprofitable) return "foreign_unprofitable";
+                if (outcome == MineDispatchOutcome.ForeignFeeBudget) return "foreign_fee_budget";
                 return "no_ship_demand_staged";
             }
             if (result == PlayerMineResult.OnCooldown)
@@ -5430,6 +5483,7 @@ namespace Factions.Core
             if (result == PlayerMineResult.ForeignBanned) return "foreign_banned";
             if (result == PlayerMineResult.ForeignOverLimit) return "foreign_over_limit";
             if (result == PlayerMineResult.ForeignUnprofitable) return "foreign_unprofitable";
+            if (result == PlayerMineResult.ForeignStockpiled) return "foreign_stockpiled";
             return result.ToString().ToLowerInvariant();
         }
 

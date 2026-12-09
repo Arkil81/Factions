@@ -303,20 +303,20 @@ namespace Factions.Core
         /// <paramref name="context"/>: <see cref="For(FactionState,double)"/> exactly when
         /// <paramref name="learning"/> is off or there is no faction, the learned pick otherwise.</summary>
         public static DuelStance For(FactionState faction, double mobility, string opponentTag,
-            TacticContext context, bool learning, DateTime nowUtc)
+            TacticContext context, bool learning, DateTime nowUtc, WorldModifiers mods = null)
         {
             TacticPick pick;
-            return For(faction, mobility, opponentTag, context, learning, nowUtc, out pick);
+            return For(faction, mobility, opponentTag, context, learning, nowUtc, out pick, mods);
         }
 
         /// <summary><see cref="For(FactionState,double,string,TacticContext,bool,DateTime)"/>, with the
         /// pick behind it; <paramref name="pick"/> is default when nothing was learned from.</summary>
         public static DuelStance For(FactionState faction, double mobility, string opponentTag,
-            TacticContext context, bool learning, DateTime nowUtc, out TacticPick pick)
+            TacticContext context, bool learning, DateTime nowUtc, out TacticPick pick, WorldModifiers mods = null)
         {
             pick = new TacticPick();
             if (!learning || faction == null) return For(faction, mobility);
-            pick = faction.TacticMemory.Pick(faction.Tag, faction.PersonalityId, opponentTag, context, nowUtc);
+            pick = faction.TacticMemory.Pick(faction.Tag, faction.PersonalityId, opponentTag, context, nowUtc, mods);
             return new DuelStance { Arm = pick.Arm, BreakOff = pick.BreakOff, Mobility = mobility };
         }
 

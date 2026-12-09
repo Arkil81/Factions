@@ -108,7 +108,7 @@ namespace Factions.Core
 
                 string factionType = null;
                 if (_factionTypes != null) _factionTypes.TryGetFactionType(st.Tag, out factionType);
-                Personality personality = Personalities.Get(st.PersonalityId);
+                Personality personality = EffectivePersonality.Resolve(st.PersonalityId, st.Tag, world.Modifiers);
 
                 // The target is per SITE: every yard keeps its own small/large shelf, counted from
                 // its own listed stock and filled by its own builds. Grid size is read from the

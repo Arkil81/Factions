@@ -562,3 +562,189 @@ export interface OnlinePlayerDto {
   y: number
   z: number
 }
+
+// /api/news: the news desk's ring, newest first. Operator view: storyKey, stage, score and fact are
+// never shown to players.
+export interface NewsItemDto {
+  id: number
+  utc: string
+  archetype: string
+  stage: number
+  kind: string
+  major: boolean
+  claim: boolean
+  voice: string
+  sourceTag: string | null
+  sourceName: string | null
+  source: string
+  headline: string
+  subjects: string[]
+  storyKey: string
+  score: number
+  fact: string | null
+  variant: number
+}
+
+export interface NewsStoryDto {
+  key: string
+  archetype: string
+  stage: number
+  subjects: string[]
+  openedUtc: string | null
+  lastPublishedUtc: string | null
+  lastMomentumClass: string | null
+}
+
+export interface NewsSnapshotDto {
+  at: string
+  filePresent: boolean
+  readError: string | null
+  seq: number
+  bucketLevel: number | null
+  bucketLevelNow: number | null
+  bucketCapacity: number
+  bucketPerHour: number
+  bucketRefillUtc: string | null
+  items: NewsItemDto[]
+  openStories: NewsStoryDto[]
+}
+
+// /api/shocks: the shock engine's state from shocks.json. Enums arrive as their text forms.
+export interface ShocksTuningDto {
+  triggerIndex: number
+  turbulenceLine: number
+  windowHours: number
+  beatMinutes: number
+  sampleCap: number
+  maxActive: number
+  historyCap: number
+}
+
+export interface ShockIndicatorDto {
+  key: string
+  name: string
+  weight: number
+  stillness: number | null
+}
+
+export interface ShockSampleDto {
+  utc: string
+  s: number | null
+  t: number
+  churn: number | null
+  conc: number | null
+  mobility: number | null
+  standing: number | null
+  entropy: number | null
+  bank: number | null
+  price: number | null
+  changes: number | null
+  nodes: number
+  moved: number | null
+  crossings: number
+  dormancies: number
+  factions: number
+}
+
+export interface ShockProjectedModifierDto {
+  channel: string
+  scope: string | null
+  peak: number
+  additive: boolean
+}
+
+export interface ShockProjectionDto {
+  modifiers: ShockProjectedModifierDto[]
+  nodes: number
+  orePerHour: number
+  crossings: number
+  hulls: number
+  credits: number
+  rank: number
+  seceding: number
+  /** Reference stock units a demand factor adds (negative: removes). */
+  referenceShift?: number
+  /** Credits a bank-reserve factor moves the target money supply by at its peak. */
+  targetShift?: number
+  /** Ore units per hour a mine-rate factor adds (negative: removes). */
+  minePerHour?: number
+  /** Convoys in flight whose leg touches a transit hazard's zone. */
+  convoys?: number
+  /** Crop units per hour a farm-yield factor adds (negative: removes). */
+  foodPerHour?: number
+  /** The node a grant lands at, or an anomaly is laid on. */
+  node?: string | null
+  /** The end condition that moved the shock into its decay early. */
+  resolved?: string | null
+  /** The trait a succession shifts, and its offset at the peak. */
+  trait?: string | null
+  traitDelta?: number
+  /** Hold per day a hold-decay factor removes at its peak. */
+  holdLossPerDay?: number
+  /** The nodes an act hands over, and to whom. */
+  actNodes?: string[] | null
+  actTo?: string | null
+  /** The value a succession's trait settles at when acts are armed. */
+  settleValue?: number | null
+  breaker: string | null
+  breakerUtc: string | null
+}
+
+export interface ShockActiveDto {
+  id: number
+  kind: string
+  subjects: string[]
+  scope: string | null
+  phase: string
+  brewUtc: string
+  onsetUtc: string
+  plateauUtc: string | null
+  decayUtc: string | null
+  endUtc: string
+  magnitude: number
+  cause: string | null
+  leverage: number
+  dry: boolean
+  grants: number
+  acts: number
+  projection: ShockProjectionDto | null
+}
+
+export interface ShockHistoryDto {
+  id: number
+  kind: string
+  subjects: string[]
+  scope: string | null
+  startUtc: string
+  endUtc: string
+  reason: string | null
+  magnitude: number
+  cause: string | null
+  dry: boolean
+  projection: ShockProjectionDto | null
+}
+
+export interface ShocksSnapshotDto {
+  at: string
+  filePresent: boolean
+  readError: string | null
+  version: number
+  mode: string
+  dry: boolean
+  grantsArmed: boolean
+  actsArmed: boolean
+  seed: number
+  seq: number
+  tension: number
+  armedUtc: string | null
+  startedUtc: string | null
+  bankHoldSinceUtc: string | null
+  tuning: ShocksTuningDto
+  latest: ShockSampleDto | null
+  indicators: ShockIndicatorDto[]
+  samples: ShockSampleDto[]
+  shareMarks: number
+  talliedFactions: number
+  active: ShockActiveDto[]
+  history: ShockHistoryDto[]
+}

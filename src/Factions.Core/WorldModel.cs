@@ -1040,6 +1040,10 @@ namespace Factions.Core
         private long _lastPolicyRescued;
         private long _lastPolicyHolding;
 
+        /// <summary>The last completed income pass's policy, as <see cref="CentralBankSnapshot.LastPolicyMode"/>
+        /// reports it, without building a snapshot. Empty before the first pass.</summary>
+        public string LastPolicyMode { get { return _lastPolicyMode; } }
+
         /// <summary>Whether the income pass charges the holding cost. On by default, so the sim and
         /// fixtures run with it; the host sets it from its rollout switch before each pass.</summary>
         public bool HoldingCostOn = true;
@@ -1095,9 +1099,7 @@ namespace Factions.Core
 
         private long TargetFromCollateral(long anchoredCollateral)
         {
-            double ratio = Tuning.CentralBankReserveRatio;
-            if (ratio <= 0) return 0;
-            return (long)(anchoredCollateral * ratio);
+            return TargetAtRatio(anchoredCollateral, EffectiveReserveRatio);
         }
 
         public long GetTargetMoneySupply(IList<FactionState> states = null)
@@ -1147,7 +1149,7 @@ namespace Factions.Core
                 LastPolicyHolding = _lastPolicyHolding,
                 TargetMoneySupply = target,
                 MoneySupplyGap = target - money,
-                ReserveRatio = Tuning.CentralBankReserveRatio,
+                ReserveRatio = EffectiveReserveRatio,
                 TerritoryNodeCount = territoryNodes,
                 FoundedNodeCount = foundedNodes,
                 CapabilityLevelCount = capabilityLevels,
@@ -5110,6 +5112,10 @@ namespace Factions.Core
                 // MinValue means never reinforced — no grace period applies.
                 if (n.LastReinforcedUtc != DateTime.MinValue && UtcNow - n.LastReinforcedUtc < Tuning.ReinforceGracePeriod) continue;
                 double effectiveRate = (playerTags != null && playerTags.Contains(n.OwnerFactionTag)) ? playerRate : rate;
+                // Unrest (docs/world-shocks.md, Political): a HoldDecay factor on this node under its
+                // present owner. Skipped while the shock table reads identity.
+                if (!_modifiers.IsIdentity)
+                    effectiveRate *= _modifiers.Factor(ShockChannel.HoldDecay, ShockScope.OwnedNode(n.Id, n.OwnerFactionTag));
                 // A contested node decays but does not heal. Its own convoys are still flying, so the
                 // activity credit keeps accruing and the node resumes climbing the moment the window
                 // lapses -- what is withheld is the claim that traffic through ground someone is

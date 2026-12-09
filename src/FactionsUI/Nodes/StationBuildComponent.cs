@@ -8,7 +8,7 @@ namespace FactionsUI.Nodes;
 
 /// <summary>
 /// The client end of the Build button: what one shipyard may build, and the one-shot build it
-/// queues.
+/// queues (one hull, or a batch of copies of one design).
 ///
 /// <para>Request/response rather than a subscription, and separate from
 /// <see cref="NodeDetailComponent"/> for the reason <see cref="StationRefitComponent"/> records.
@@ -48,6 +48,10 @@ public class StationBuildComponent : MySessionComponentBase
     /// this set is a real answer ("this yard can build nothing you may queue"), which is why it is
     /// carried separately from the count.</summary>
     internal bool HasOptions { get; private set; }
+
+    /// <summary>The most hulls one request may queue, as the server last said; 0 when it has not
+    /// said (an older server), in which case the server clamps whatever is sent.</summary>
+    internal int MaxPerRequest { get; private set; }
 
     /// <summary>Bumped on every change, so the screen can poll rather than hold a callback into
     /// controls it may have already rebuilt.</summary>
@@ -116,9 +120,10 @@ public class StationBuildComponent : MySessionComponentBase
         Send(FactionsWire.WriteBuildOptionsRequest(nodeId), "build options request");
     }
 
-    /// <summary>Queues one hull at one yard. The server re-resolves the caller's faction, the node's
-    /// ownership, its Shipyard and the hull; nothing here is trusted.</summary>
-    internal void SendBuild(string nodeId, string prefabId)
+    /// <summary>Queues <paramref name="count"/> copies of one hull at one yard. The server
+    /// re-resolves the caller's faction, the node's ownership, its Shipyard and the hull, and clamps
+    /// the count; nothing here is trusted.</summary>
+    internal void SendBuild(string nodeId, string prefabId, int count)
     {
         if (!Available || string.IsNullOrEmpty(nodeId)) return;
         // Refused here, with the server's own sentence, when the server has said this player may
@@ -130,7 +135,7 @@ public class StationBuildComponent : MySessionComponentBase
             Revision++;
             return;
         }
-        Send(FactionsWire.WriteBuildRequest(nodeId, prefabId ?? ""), "build request");
+        Send(FactionsWire.WriteBuildRequest(nodeId, prefabId ?? "", count < 1 ? 1 : count), "build request");
     }
 
     private void Send(byte[] payload, string what)
@@ -155,7 +160,8 @@ public class StationBuildComponent : MySessionComponentBase
         string nodeId;
         List<string> roles;
         List<WireBuildPrefab> prefabs;
-        if (!FactionsWire.TryReadBuildOptions(data, out nodeId, out roles, out prefabs))
+        int maxPerRequest;
+        if (!FactionsWire.TryReadBuildOptions(data, out nodeId, out roles, out prefabs, out maxPerRequest))
         {
             Plugin.Log("BUILD_OPTIONS unreadable");
             return;
@@ -166,6 +172,7 @@ public class StationBuildComponent : MySessionComponentBase
 
         Roles = roles ?? new List<string>();
         Prefabs = prefabs ?? new List<WireBuildPrefab>();
+        MaxPerRequest = maxPerRequest;
         HasOptions = true;
         Revision++;
         if (Config.Current.DebugLogging)

@@ -25,6 +25,7 @@ namespace Factions.Core
         public DateTime UtcNow { get; private set; }
         public IItemRegistry Registry { get { return _world.Registry; } }
         public IPlanetCatalogue Planets { get { return _world.Planets; } }
+        public WorldModifiers Modifiers { get { return _world.Modifiers; } }
 
         public IEnumerable<SpatialNode> OwnedNodes(string factionTag) { return _world.Graph.OwnedBy(factionTag); }
         public double InfluenceControl(Vec3 position, string factionTag) { return _world.Influence.Control(position, factionTag); }

@@ -308,7 +308,7 @@ namespace Factions.Core
         /// first.</para></summary>
         public struct TargetBreakdown
         {
-            /// <summary>What the node should hold: the largest of the four terms below.</summary>
+            /// <summary>What the node should hold: the largest of the terms below, times <see cref="DemandFactor"/>.</summary>
             public long Target;
             /// <summary>Which term produced <see cref="Target"/>: <c>flow</c>, <c>sold</c>,
             /// <c>owed</c>, <c>floor</c>, or <c>none</c> when every term was zero.</summary>
@@ -338,6 +338,9 @@ namespace Factions.Core
             /// <summary>Which term set <see cref="KeepBack"/>: <c>owed</c>, <c>flow</c>, a floor
             /// reason (<c>gas</c>, <c>wanted</c>, <c>bankglut</c>), or <c>none</c>.</summary>
             public string KeepBackTerm;
+            /// <summary>The world shock factor <see cref="Target"/> and <see cref="KeepBack"/> were
+            /// scaled by after the terms competed; 1 with no commodity shock in force.</summary>
+            public double DemandFactor;
         }
 
         /// <summary>The full decomposition of one (node, item) target. Returns <c>Target = 0</c> and
@@ -397,10 +400,28 @@ namespace Factions.Core
                 }
             }
 
+            // A commodity boom or glut scales what the node wants of this one key, so scarcity and price
+            // move inside the curve's clamp. Base prices are not touched. Identity unless a shock is armed.
+            double demand = DemandFactorFor(inventoryKey);
+            if (demand != 1.0 && target > 0)
+            {
+                target = Math.Max(1L, (long)Math.Round(target * demand));
+                keepBack = Math.Min(target, (long)Math.Round(keepBack * demand));
+            }
+
             b.Target = target;
             b.KeepBack = keepBack;
             b.KeepBackTerm = keepBackTerm;
+            b.DemandFactor = demand;
             return b;
+        }
+
+        /// <summary>The world <see cref="ShockChannel.DemandFactor"/> on <paramref name="inventoryKey"/>;
+        /// exactly 1 while the world's modifiers are identity.</summary>
+        private double DemandFactorFor(string inventoryKey)
+        {
+            WorldModifiers m = _world.Modifiers;
+            return m.IsIdentity ? 1.0 : m.Factor(ShockChannel.DemandFactor, ShockScope.Item(inventoryKey));
         }
 
         /// <summary>The flow term: observed consumption at this node over the coverage horizon,

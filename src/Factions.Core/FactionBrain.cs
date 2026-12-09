@@ -29,6 +29,7 @@ namespace Factions.Core
         public Decision Think(FactionState self, Personality p, IWorldView world, IRandom rng, FactionTuning t)
         {
             long t0 = Stopwatch.GetTimestamp();
+            p = EffectivePersonality.Resolve(p, self.Tag, world.Modifiers);
             long netFlow = world.GetNetFlow(self.Tag);
             Sense(self, p, world, t, netFlow);
             long tSense = Stopwatch.GetTimestamp();

@@ -242,6 +242,8 @@ namespace Factions
             double window = _runtime.World.Tuning.SpendBudgetWindowSeconds;
             detail.BudgetWindowSeconds = window <= 0 ? 0 : window >= int.MaxValue ? int.MaxValue : (int)window;
             detail.IdleBanks = DescribeIdleBanks(owner, node);
+            // The abandon confirm says whether the ships have anywhere to go.
+            foreach (SpatialNode held in _runtime.World.Graph.OwnedBy(owner.Tag)) detail.OwnedNodes++;
 
             // Hold upkeep. Offered on any owned node, founded or not: hold decays on a bare claim
             // too, and losing one costs the same territory.
@@ -874,8 +876,9 @@ namespace Factions
                     prefabs.Add(PlayerFleetDoctrineManager.Describe(option));
             }
 
+            int maxPerRequest = _runtime != null ? _runtime.MaxBuildsPerRequest : 0;
             _uplink.Send(steamId, FactionsWire.WriteBuildOptions(
-                nodeId ?? "", ShipyardManager.PlayerQueueRoles, prefabs));
+                nodeId ?? "", ShipyardManager.PlayerQueueRoles, prefabs, maxPerRequest));
             if (UplinkManager.DebugTraffic)
             {
                 _uplink.WriteTraffic("BUILD_OPTIONS steam=" + steamId + " node=" + nodeId
@@ -883,7 +886,8 @@ namespace Factions
             }
         }
 
-        /// <summary>Queues one hull, once. Routed into the same <c>FactionRuntime</c> entry point
+        /// <summary>Queues a hull, or as many copies as the request's count says (an older client
+        /// sends none, which reads as one). Routed into the same <c>FactionRuntime</c> entry point
         /// <c>!factions station queue build</c> reaches, which re-checks the node, its ownership, its
         /// Shipyard, that the hull fits some build role, and its build recipe — so the
         /// pick-list the dialog was built from is a convenience and never an authorisation, and the
@@ -896,13 +900,14 @@ namespace Factions
         private void OnBuildRequest(ulong steamId, byte[] data)
         {
             string nodeId, prefabId;
-            if (!FactionsWire.TryReadBuildRequest(data, out nodeId, out prefabId))
+            int count;
+            if (!FactionsWire.TryReadBuildRequest(data, out nodeId, out prefabId, out count))
             {
                 FactionsPlugin.Log.Warn("Build request from " + steamId + " was unreadable.");
                 return;
             }
 
-            string message = RunBuild(steamId, nodeId, prefabId);
+            string message = RunBuild(steamId, nodeId, prefabId, count);
             _uplink.Send(steamId, FactionsWire.WriteBuildResult(message != null, UiText.GuiReply(message ?? "No such command.")));
 
             // Show the queued entry now rather than at the next cadence tick.
@@ -912,11 +917,11 @@ namespace Factions
             if (UplinkManager.DebugTraffic)
             {
                 _uplink.WriteTraffic("BUILD_REQUEST steam=" + steamId + " node=" + nodeId
-                                     + " prefab=" + prefabId);
+                                     + " prefab=" + prefabId + " count=" + count);
             }
         }
 
-        private string RunBuild(ulong steamId, string nodeId, string prefabId)
+        private string RunBuild(ulong steamId, string nodeId, string prefabId, int count)
         {
             if (_runtime == null || _runtime.World == null) return "Factions runtime not ready.";
             if (string.IsNullOrEmpty(nodeId)) return "No station selected.";
@@ -929,7 +934,7 @@ namespace Factions
             string refusal = PlayerAuthority.SpendRefusal(identityId, owner.Tag);
             if (refusal != null) return refusal;
 
-            return _runtime.QueueBuildForPlayer(owner, nodeId, prefabId);
+            return _runtime.QueueBuildForPlayer(owner, nodeId, prefabId, count);
         }
 
         /// <summary>
@@ -1015,6 +1020,10 @@ namespace Factions
                     return _runtime.RenameStationForPlayer(owner, nodeId, target);
                 case WireNodeCommand.NameSuggestion:
                     return _runtime.ResolveSuggestedNameForPlayer(owner, nodeId, value != 0);
+                case WireNodeCommand.Abandon:
+                    // The window has already asked; anything but "confirm" is only looked at.
+                    return _runtime.AbandonNodeForPlayer(owner, nodeId,
+                        string.Equals(target, "confirm", StringComparison.OrdinalIgnoreCase), null);
                 default:
                     return null;
             }

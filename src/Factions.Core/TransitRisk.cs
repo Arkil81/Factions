@@ -25,11 +25,13 @@ namespace Factions.Core
     ///
     /// <para>Off while <see cref="WorldModel.FleetTrespassOn"/> is off: without the catch there is no
     /// risk to price.</para></summary>
-    public static class TransitRisk
+    public static partial class TransitRisk
     {
-        /// <summary>One continuous stay in one hostile faction's space along a route.</summary>
+        /// <summary>One continuous stay in one hostile faction's space along a route, or the route's
+        /// kilometres inside transit hazard zones (<see cref="OwnerTag"/> null; see TransitRisk.Hazard.cs).</summary>
         public struct Crossing
         {
+            /// <summary>The faction whose space it is; null for the ownerless hazard stay.</summary>
             public string OwnerTag;
             /// <summary>The owner's node nearest the point the stay is caught, or nearest where it
             /// ended when it is not caught: the node whose Guard makes the catch.</summary>
@@ -46,6 +48,16 @@ namespace Factions.Core
             /// <summary>What the owner can field at <see cref="NodeId"/>: the larger of the node's own
             /// defence and its region's strongest node.</summary>
             public double CatcherDps;
+            /// <summary>The <see cref="ShockChannel.TransitHazard"/> factor on the catch odds: for an owned
+            /// stay, the factor in the zone of <see cref="NodeId"/>; for an ownerless hazard stay
+            /// (<see cref="OwnerTag"/> null), the mean factor over its kilometres. 0 or 1 when none.</summary>
+            public double Hazard;
+            /// <summary>An ownerless hazard stay's share of the route's length, 0..1; 0 for an owned stay.</summary>
+            public double Exposure;
+
+            /// <summary>True for the ownerless hazard stay: no owner and a share of the route inside a
+            /// hazard zone.</summary>
+            public bool IsHazardStay { get { return OwnerTag == null && Exposure > 0; } }
         }
 
         /// <summary>Sampling step along a route, the step the zone walk uses.</summary>
@@ -66,8 +78,8 @@ namespace Factions.Core
         /// flown in <paramref name="legMinutes"/>. Empty for a fleet the catch never takes as a convoy
         /// (<see cref="FleetTrespass.CatchOf"/>), a player faction's fleet, and a route through no
         /// hostile space.</summary>
-        public static List<Crossing> Assess(WorldModel world, FactionTuning t, PendingFleetAction fleet,
-                                            IList<Vec3> polylineKm, double legMinutes)
+        private static List<Crossing> AssessHostile(WorldModel world, FactionTuning t, PendingFleetAction fleet,
+                                                    IList<Vec3> polylineKm, double legMinutes)
         {
             var result = new List<Crossing>();
             if (!Applies(world) || t == null || polylineKm == null || polylineKm.Count < 2) return result;
@@ -139,7 +151,7 @@ namespace Factions.Core
                         stay.LastPos = pos;
 
                         double control = topVal + secondVal <= 1e-9 ? 1.0 : topVal / (topVal + secondVal);
-                        Personality personality = Personalities.Get(owner.PersonalityId);
+                        Personality personality = EffectivePersonality.Resolve(owner.PersonalityId, owner.Tag, world.Modifiers);
                         double shadow = TrespassLadder.ShadowSeconds(personality.Traits.Aggression, control,
                             FleetTrespass.RepFor(owner.RelationTo(actor.Tag), t.HostileRelationThreshold),
                             TrespassLadder.StartsHostile(personality, null));
@@ -172,10 +184,12 @@ namespace Factions.Core
         }
 
         /// <summary>Expected credits lost to one stay: nothing unless it is caught and the owner fields
-        /// something there.</summary>
+        /// something there. An ownerless hazard stay is priced by <see cref="HazardLossCredits"/>; an owned
+        /// stay inside a hazard zone has its catch odds scaled by <see cref="Crossing.Hazard"/>.</summary>
         public static double LossCredits(Crossing c, double cargoCredits, double hullCredits, double convoyDps,
                                          FactionTuning t)
         {
+            if (c.IsHazardStay) return HazardLossCredits(c, cargoCredits, hullCredits, t);
             if (!c.Caught || c.CatcherDps <= 0 || t == null) return 0;
             double cargo = Math.Max(0, cargoCredits), hulls = Math.Max(0, hullCredits);
             string verdict = PendingFleetResolver.ClassifyConvoy(convoyDps, c.CatcherDps, t);
@@ -183,7 +197,7 @@ namespace Factions.Core
             if (verdict == "stronger") loss = 0;
             else if (verdict == "equal") loss = 0.5 * (t.RaidLootFraction * cargo + t.ConvoyDuelHullLossChance * hulls);
             else loss = t.RaidLootFraction * cargo + t.ConvoyWeakHullLossChance * hulls;
-            return Math.Max(0, t.TransitCatchOdds) * loss;
+            return CatchOdds(c, t) * loss;
         }
 
         /// <summary>Expected credits lost over every stay, never more than the cargo and the hulls.</summary>

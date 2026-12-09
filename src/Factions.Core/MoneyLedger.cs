@@ -80,6 +80,9 @@ namespace Factions.Core
         /// <summary>The holding cost on treasury above the faction's own reserve. The money leaves
         /// circulation (docs/economy-territory.md, Hoarding).</summary>
         HoldingCost = 45,
+        /// <summary>A world shock's cash windfall: a one-time credit to a weak faction, sized against
+        /// the money supply (<see cref="ShockEngine"/>, docs/world-shocks.md, Grants).</summary>
+        ShockGrant = 46,
     }
 
     /// <summary>

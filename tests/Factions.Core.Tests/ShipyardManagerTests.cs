@@ -2340,6 +2340,144 @@ namespace Factions.Core.Tests
             return null;
         }
 
+        // ---- a player batch: QueueBuilds (FAC-642) -------------------------------------------
+
+        private static WorldModel MakeBatchWorld(out SpatialNode node)
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeQueueWorld(out node, out recipes, out prefabs);
+            recipes.CostByPrefab["Hauler_A"] = 40;
+            prefabs.CargoLitersByPrefab["Hauler_A"] = 1000;
+            return world;
+        }
+
+        [Fact]
+        public void QueueBuilds_QueuesOneEntryPerCopy_EachAnOrdinaryPlayerBuild()
+        {
+            SpatialNode node;
+            var world = MakeBatchWorld(out node);
+            var log = new List<string>();
+            int queued;
+            Dictionary<string, long> bom;
+
+            PlayerQueueResult result = new ShipyardManager().QueueBuilds(world, world.Tuning, "F", "N1", "Hauler_A",
+                5, out queued, out bom, log);
+
+            Assert.Equal(PlayerQueueResult.Ok, result);
+            Assert.Equal(5, queued);
+            Assert.Equal(5, node.BuildQueue.Count);
+            Assert.All(node.BuildQueue, e => Assert.Equal("Hauler_A", e.PrefabId));
+            Assert.All(node.BuildQueue, e => Assert.Null(e.Role));
+            Assert.Equal(5, new HashSet<string>(node.BuildQueue.ConvertAll(e => e.Id)).Count);
+            Assert.Equal(5, log.FindAll(l => l.Contains("BUILD_QUEUED_BY_PLAYER") && l.Contains("Hauler_A")).Count);
+            Assert.Equal(40, bom["Comp:Steel"]);
+        }
+
+        [Fact]
+        public void QueueBuilds_ClampsToTheTuningCap()
+        {
+            SpatialNode node;
+            var world = MakeBatchWorld(out node);
+            world.Tuning.MaxBuildsPerRequest = 3;
+            int queued;
+            Dictionary<string, long> bom;
+
+            new ShipyardManager().QueueBuilds(world, world.Tuning, "F", "N1", "Hauler_A", 10, out queued, out bom,
+                new List<string>());
+
+            Assert.Equal(3, queued);
+            Assert.Equal(3, node.BuildQueue.Count);
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-4)]
+        [InlineData(1)]
+        public void QueueBuilds_CountBelowTwo_QueuesExactlyOne(int requested)
+        {
+            SpatialNode node;
+            var world = MakeBatchWorld(out node);
+            int queued;
+            Dictionary<string, long> bom;
+
+            new ShipyardManager().QueueBuilds(world, world.Tuning, "F", "N1", "Hauler_A", requested, out queued,
+                out bom, new List<string>());
+
+            Assert.Equal(1, queued);
+            Assert.Single(node.BuildQueue);
+        }
+
+        [Fact]
+        public void QueueBuilds_RefusedFirstEntry_QueuesNothing()
+        {
+            SpatialNode node;
+            var world = MakeBatchWorld(out node);
+            int queued;
+            Dictionary<string, long> bom;
+
+            PlayerQueueResult result = new ShipyardManager().QueueBuilds(world, world.Tuning, "F", "N1", "Ghost_Hauler",
+                5, out queued, out bom, new List<string>());
+
+            Assert.Equal(PlayerQueueResult.UnknownPrefab, result);
+            Assert.Equal(0, queued);
+            Assert.Empty(node.BuildQueue);
+            Assert.Null(bom);
+        }
+
+        [Theory]
+        [InlineData(1, 50, 1)]
+        [InlineData(0, 50, 1)]
+        [InlineData(-1, 50, 1)]
+        [InlineData(30, 50, 30)]
+        [InlineData(50, 50, 50)]
+        [InlineData(51, 50, 50)]
+        [InlineData(int.MaxValue, 50, 50)]
+        [InlineData(5, 0, 1)]
+        public void ClampBuildCount_ReadsBelowOneAsOne_AndStopsAtTheCap(int requested, int cap, int expected)
+        {
+            Assert.Equal(expected, ShipyardManager.ClampBuildCount(requested, cap));
+        }
+
+        [Fact]
+        public void ShippedTuning_CapsOneRequestAtFifty()
+        {
+            Assert.Equal(50, TestSupport.World().Tuning.MaxBuildsPerRequest);
+        }
+
+        /// <summary>The safety argument for a batch: one entry works, the rest wait, and waiting is
+        /// not stalling. Over an hour of yard ticks with nothing to absorb, only the working entry
+        /// accrues StalledSeconds; every waiter stays at 0 and nothing is abandoned.</summary>
+        [Fact]
+        public void QueueBuilds_OneWorksAndTheRestWait_WaitersNeverAccrueStallTime()
+        {
+            SpatialNode node;
+            var world = MakeBatchWorld(out node);
+            world.Tuning.BuildNoProgressHours = 100.0;
+            var mgr = new ShipyardManager();
+            var log = new List<string>();
+            int queued;
+            Dictionary<string, long> bom;
+            mgr.QueueBuilds(world, world.Tuning, "F", "N1", "Hauler_A", 5, out queued, out bom, log);
+            Assert.Equal(1, node.BuildSlotCount());
+
+            var st = MakeState();
+            DateTime start = world.UtcNow;
+            while ((world.UtcNow - start).TotalHours < 1.0)
+            {
+                world.UtcNow = world.UtcNow.AddSeconds(world.Tuning.ShipyardIntervalSeconds);
+                mgr.Tick(new List<FactionState> { st }, world, world.Tuning, log);
+            }
+
+            Assert.Equal(5, node.BuildQueue.Count);
+            List<BuildQueueEntry> working = node.BuildQueue.FindAll(e => node.IsActiveBuild(e));
+            List<BuildQueueEntry> waiting = node.BuildQueue.FindAll(e => !node.IsActiveBuild(e));
+            Assert.Single(working);
+            Assert.Equal(4, waiting.Count);
+            Assert.True(working[0].StalledSeconds > 0, "the working entry absorbed nothing, so it must be stalling");
+            Assert.All(waiting, e => Assert.Equal(0.0, e.StalledSeconds));
+            Assert.DoesNotContain(log, l => l.Contains("BUILD_EXPIRED"));
+        }
+
         // ---- build abandonment: no progress, not elapsed time --------------------------------
 
         /// <summary>Yard with a Shipyard, one partially-collected build, and no inventory to absorb —

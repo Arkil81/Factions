@@ -32,6 +32,10 @@ namespace Factions.Core
         /// (<see cref="FarmCrops"/>).</summary>
         IPlanetCatalogue Planets { get; }
 
+        /// <summary>The world's shock modifiers (<see cref="WorldModel.Modifiers"/>), for the farm yield
+        /// seam. A world-wide read, never staged.</summary>
+        WorldModifiers Modifiers { get; }
+
         /// <summary>Influence control at a position — a world-wide read, never staged.</summary>
         double InfluenceControl(Vec3 position, string factionTag);
 

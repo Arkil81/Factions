@@ -37,6 +37,8 @@ internal sealed class EventsPage
     private const int CategoryTrade = 1;
     private const int CategoryIndustry = 2;
     private const int CategoryLogistics = 3;
+    /// <summary>The news wire's broadcasts. Offered only while the server grants it.</summary>
+    private const int CategoryNews = 4;
 
     internal static EventsPage Active;
 
@@ -56,8 +58,11 @@ internal sealed class EventsPage
     /// <summary>Last history revision drawn, so the table is only rebuilt when the feed actually
     /// changed rather than on every frame the tab is up.</summary>
     private int _drawnRevision = -1;
+    private int _drawnNewsRevision = -1;
 
     private int _filter = FilterAll;
+    /// <summary>Whether the filter lists News, so a grant arriving with the tab open adds it.</summary>
+    private bool _filterHasNews;
 
     // ---- Money view (FAC-609) ----------------------------------------------------------------
 
@@ -156,14 +161,7 @@ internal sealed class EventsPage
             Size = new Vector2(0.244f, 0.04f),
             Name = "EventsFilter",
         };
-        // Keys are the category constants, plus -1 for "everything", so the selected key IS the
-        // filter and no lookup table is needed to turn one into the other.
-        filter.AddItem(FilterAll, "All events", null, null, false);
-        filter.AddItem(CategoryAttack, "Attacks & losses", null, null, false);
-        filter.AddItem(CategoryTrade, "Trade & convoys", null, null, false);
-        filter.AddItem(CategoryIndustry, "Industry", null, null, false);
-        filter.AddItem(CategoryLogistics, "Logistics", null, null, false);
-        filter.SelectItemByKey(FilterAll, false);
+        // Its choices are filled by ApplyMode, below, for whichever view the page opens in.
         page.Controls.Add(filter);
 
         var mode = new MyGuiControlButton(
@@ -321,6 +319,7 @@ internal sealed class EventsPage
             Active = null;
             events.SetWant(EventsComponent.WantTab, false);
             StopMoney();
+            StopNews();
             return;
         }
 
@@ -329,6 +328,7 @@ internal sealed class EventsPage
             page.EndViewing(events);
             events.SetWant(EventsComponent.WantTab, false);
             StopMoney();
+            StopNews();
             return;
         }
 
@@ -338,11 +338,15 @@ internal sealed class EventsPage
             page._seenKey = null;
             page._seenUpTo = null;
             page._drawnRevision = -1;
+            page._drawnNewsRevision = -1;
         }
 
         // Called every frame on purpose: a tab entered before the uplink was granted starts
         // streaming the moment it is, rather than staying empty until the player leaves and returns.
         events.SetWant(EventsComponent.WantTab, !_moneyMode);
+        // The news wire rides the events subscription: same tab, same rows.
+        NewsComponent news = NewsComponent.Instance;
+        if (news != null) news.SetWant(!_moneyMode);
         MoneyComponent money = MoneyComponent.Instance;
         if (money != null) money.SetStreaming(_moneyMode);
         page.Draw(events);
@@ -354,6 +358,12 @@ internal sealed class EventsPage
         if (money != null) money.SetStreaming(false);
     }
 
+    private static void StopNews()
+    {
+        NewsComponent news = NewsComponent.Instance;
+        if (news != null) news.SetWant(false);
+    }
+
     private void Draw(EventsComponent events)
     {
         if (_moneyMode)
@@ -361,7 +371,15 @@ internal sealed class EventsPage
             DrawMoney();
             return;
         }
-        if (_drawnRevision != events.World.Revision)
+        if (_filterHasNews != NewsComponent.Available)
+        {
+            FillEventFilter();
+            Rebuild();
+            return;
+        }
+        NewsComponent news = NewsComponent.Instance;
+        if (_drawnRevision != events.World.Revision
+            || (news != null && _drawnNewsRevision != news.World.Revision))
         {
             Rebuild();
             return;   // Rebuild already wrote fresh ages and status
@@ -388,13 +406,31 @@ internal sealed class EventsPage
 
         EventsWorld world = events.World;
         _drawnRevision = world.Revision;
-        ResolveSeen(world);
+        NewsWorld news = ShownNews();
+        NewsComponent newsComponent = NewsComponent.Instance;
+        _drawnNewsRevision = newsComponent != null ? newsComponent.World.Revision : -1;
+        ResolveSeen(world, news);
 
         TableRows.PreservingScroll(_table, () =>
         {
             _table.Clear();
-            foreach (EventsWorld.FactionEventRow row in world.Events)
+            // Both lists are newest first; merged by time so a broadcast sits among the events it
+            // was published between.
+            bool showEvents = _filter != CategoryNews;
+            bool showNews = news != null && (_filter == FilterAll || _filter == CategoryNews);
+            int ei = 0, ni = 0;
+            int eventCount = showEvents ? world.Events.Count : 0;
+            int newsCount = showNews ? news.Items.Count : 0;
+            while (ei < eventCount || ni < newsCount)
             {
+                bool takeNews = ni < newsCount
+                                && (ei >= eventCount || news.Items[ni].Utc > world.Events[ei].Utc);
+                if (takeNews)
+                {
+                    AddNewsRow(news.Items[ni++]);
+                    continue;
+                }
+                EventsWorld.FactionEventRow row = world.Events[ei++];
                 if (_filter != FilterAll && Category(row.Kind) != _filter) continue;
                 AddRow(row);
             }
@@ -418,6 +454,29 @@ internal sealed class EventsPage
         _table.Add(row);
     }
 
+    /// <summary>A broadcast's row: every cell in the news colour, the whole headline, the source in
+    /// the column the counterparty takes on an event row, and no place.</summary>
+    private void AddNewsRow(NewsWorld.NewsRow n)
+    {
+        Color colour = Palette.NewsRow;
+        string source = NewsLabels.Source(n);
+        var row = new MyGuiControlTable.Row(n);
+        row.AddCell(new MyGuiControlTable.Cell(EventLabels.Age(n.Utc), null, n.Utc.ToString("u"), colour));
+        row.AddCell(new MyGuiControlTable.Cell(NewsLabels.RowText(n, EventsSeen.IsNew(n.Utc, _seenUpTo)), null,
+            n.Headline, colour));
+        row.AddCell(new MyGuiControlTable.Cell(source, null, NewsLabels.ClaimLine(n) ?? source, colour));
+        row.AddCell(new MyGuiControlTable.Cell("", null, null, colour));
+        _table.Add(row);
+    }
+
+    /// <summary>The news to show beside the events: null when the server does not grant the wire.</summary>
+    private static NewsWorld ShownNews()
+    {
+        NewsComponent news = NewsComponent.Instance;
+        if (news == null || !NewsComponent.Available) return null;
+        return news.World;
+    }
+
     /// <summary>Rewrites the one column that moves on its own. Cheaper than a rebuild, and it keeps
     /// the player's selection and scroll position while the ages tick over.</summary>
     private void RefreshAges()
@@ -426,11 +485,15 @@ internal sealed class EventsPage
         for (int i = 0; i < _table.RowsCount; i++)
         {
             MyGuiControlTable.Row row = _table.GetRow(i);
+            DateTime utc;
             var e = row.UserData as EventsWorld.FactionEventRow;
-            if (e == null) continue;
+            var n = row.UserData as NewsWorld.NewsRow;
+            if (e != null) utc = e.Utc;
+            else if (n != null) utc = n.Utc;
+            else continue;
 
             MyGuiControlTable.Cell when = row.GetCell(0);
-            if (when != null && when.Text != null) when.Text.Clear().Append(EventLabels.Age(e.Utc));
+            if (when != null && when.Text != null) when.Text.Clear().Append(EventLabels.Age(utc));
         }
     }
 
@@ -439,7 +502,16 @@ internal sealed class EventsPage
         if (string.IsNullOrEmpty(_selectedKey)) { WriteDetail(null); RefreshOpenButton(null); return; }
         for (int i = 0; i < _table.RowsCount; i++)
         {
-            var e = _table.GetRow(i).UserData as EventsWorld.FactionEventRow;
+            object data = _table.GetRow(i).UserData;
+            var n = data as NewsWorld.NewsRow;
+            if (n != null && n.Key == _selectedKey)
+            {
+                _table.SelectedRowIndex = i;
+                WriteNewsDetail(n);
+                RefreshOpenButton(null);
+                return;
+            }
+            var e = data as EventsWorld.FactionEventRow;
             if (e == null || e.Key != _selectedKey) continue;
             _table.SelectedRowIndex = i;
             WriteDetail(e);
@@ -520,6 +592,14 @@ internal sealed class EventsPage
             return;
         }
         MyGuiControlTable.Row row = table.SelectedRow;
+        var n = row != null ? row.UserData as NewsWorld.NewsRow : null;
+        if (n != null)
+        {
+            _selectedKey = n.Key;
+            WriteNewsDetail(n);
+            RefreshOpenButton(null);
+            return;
+        }
         var e = row != null ? row.UserData as EventsWorld.FactionEventRow : null;
         _selectedKey = e != null ? e.Key : null;
         WriteDetail(e);
@@ -554,6 +634,7 @@ internal sealed class EventsPage
     {
         _selectedKey = null;
         _drawnRevision = -1;
+        _drawnNewsRevision = -1;
         _drawnMoneyRevision = -1;
         if (_modeButton != null) _modeButton.Text = _moneyMode ? "Events" : "Money";
         if (_table != null)
@@ -588,15 +669,29 @@ internal sealed class EventsPage
             }
             else
             {
-                _filterBox.AddItem(FilterAll, "All events", null, null, false);
-                _filterBox.AddItem(CategoryAttack, "Attacks & losses", null, null, false);
-                _filterBox.AddItem(CategoryTrade, "Trade & convoys", null, null, false);
-                _filterBox.AddItem(CategoryIndustry, "Industry", null, null, false);
-                _filterBox.AddItem(CategoryLogistics, "Logistics", null, null, false);
-                _filterBox.SelectItemByKey(_filter, false);
+                FillEventFilter();
             }
         }
         RefreshPlaceButtons(null, null);
+    }
+
+    /// <summary>The events view's filter choices. Keys are the category constants, plus -1 for
+    /// "everything", so the selected key IS the filter. News is listed only while the server grants
+    /// the wire; "All events" includes it.</summary>
+    private void FillEventFilter()
+    {
+        bool news = NewsComponent.Available;
+        _filterHasNews = news;
+        if (!news && _filter == CategoryNews) _filter = FilterAll;
+        if (_filterBox == null) return;
+        _filterBox.ClearItems();
+        _filterBox.AddItem(FilterAll, "All events", null, null, false);
+        _filterBox.AddItem(CategoryAttack, "Attacks & losses", null, null, false);
+        _filterBox.AddItem(CategoryTrade, "Trade & convoys", null, null, false);
+        _filterBox.AddItem(CategoryIndustry, "Industry", null, null, false);
+        _filterBox.AddItem(CategoryLogistics, "Logistics", null, null, false);
+        if (news) _filterBox.AddItem(CategoryNews, "News", null, null, false);
+        _filterBox.SelectItemByKey(_filter, false);
     }
 
     private void DrawMoney()
@@ -826,6 +921,18 @@ internal sealed class EventsPage
         }
     }
 
+    private void WriteNewsDetail(NewsWorld.NewsRow n)
+    {
+        if (_detail == null) return;
+        _detail.Clear();
+        string when = n.Utc.ToLocalTime().ToString("g") + " (" + EventLabels.Age(n.Utc) + ")";
+        foreach (string line in NewsLabels.DetailLines(n, when))
+        {
+            if (line.Length > 0) _detail.AppendText(line);
+            _detail.AppendLine();
+        }
+    }
+
     // ---- Heading and status ----------------------------------------------------------------
 
     private void RefreshHeading(EventsWorld world)
@@ -853,14 +960,20 @@ internal sealed class EventsPage
         }
 
         EventsWorld world = events.World;
+        NewsWorld news = ShownNews();
+        int broadcasts = news != null ? news.Count : 0;
+        string newsPart = broadcasts > 0 ? "   -   " + broadcasts + " broadcast(s)" : "";
+        // The no-faction and nothing-yet lines speak for the faction history only: news reaches
+        // every player, faction or not.
         if (string.IsNullOrEmpty(world.FactionTag))
         {
-            _status.Text = "You are in no faction, so nothing is recorded for you yet.";
+            _status.Text = (broadcasts > 0 ? "No faction history: you are in no faction." : "You are in no faction, so nothing is recorded for you yet.")
+                           + newsPart;
             return;
         }
         if (world.Count == 0)
         {
-            _status.Text = "Nothing has happened to " + world.FactionTag + " yet.";
+            _status.Text = "Nothing has happened to " + world.FactionTag + " yet." + newsPart;
             return;
         }
 
@@ -868,7 +981,11 @@ internal sealed class EventsPage
         int fresh = 0;
         foreach (EventsWorld.FactionEventRow e in world.Events)
             if (EventsSeen.IsNew(e.Utc, _seenUpTo)) fresh++;
+        if (news != null)
+            foreach (NewsWorld.NewsRow n in news.Items)
+                if (EventsSeen.IsNew(n.Utc, _seenUpTo)) fresh++;
         _status.Text = world.Count + " event(s)"
+                       + (broadcasts > 0 ? ", " + broadcasts + " broadcast(s)" : "")
                        + (fresh > 0 ? ", " + fresh + " new since your last visit" : "")
                        + "   -   updated " + UiText.Ago(age);
     }
@@ -907,10 +1024,12 @@ internal sealed class EventsPage
         return MySession.Static != null ? MySession.Static.Name ?? "" : "";
     }
 
-    /// <summary>Fixes what this visit counts as new, once the snapshot has named the faction.</summary>
-    private void ResolveSeen(EventsWorld world)
+    /// <summary>Fixes what this visit counts as new, once the snapshot has named the faction. A
+    /// player in no faction has a record too once the news wire has spoken, under an empty tag.</summary>
+    private void ResolveSeen(EventsWorld world, NewsWorld news)
     {
-        if (_seenKey != null || !world.HasSnapshot || string.IsNullOrEmpty(world.FactionTag)) return;
+        if (_seenKey != null || !world.HasSnapshot) return;
+        if (string.IsNullOrEmpty(world.FactionTag) && (news == null || !news.HasSnapshot)) return;
         _seenKey = EventsSeen.Key(WorldName(), world.FactionTag);
         _seenUpTo = SeenStore.SeenUpTo(_seenKey);
     }
@@ -928,6 +1047,10 @@ internal sealed class EventsPage
         DateTime newest = DateTime.MinValue;
         foreach (EventsWorld.FactionEventRow e in events.World.Events)
             if (e.Utc > newest) newest = e.Utc;
+        NewsWorld news = ShownNews();
+        if (news != null)
+            foreach (NewsWorld.NewsRow n in news.Items)
+                if (n.Utc > newest) newest = n.Utc;
         if (!SeenStore.MarkRead(key, newest)) return;
         try
         {

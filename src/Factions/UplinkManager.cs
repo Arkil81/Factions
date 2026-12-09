@@ -84,6 +84,7 @@ namespace Factions
             WireMessageKind.AssetsRequest,
             WireMessageKind.NodeDetailRequest,
             WireMessageKind.EventsRequest,
+            WireMessageKind.NewsRequest,
             WireMessageKind.MoneyRequest,
             WireMessageKind.StandingOrdersRequest,
             WireMessageKind.MarketRequest,
