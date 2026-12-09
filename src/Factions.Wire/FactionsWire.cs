@@ -2485,6 +2485,42 @@ namespace Factions.Wire
         /// "where the ships go". Appended: an older server sends none and this reads 0, which the
         /// window takes as "this server cannot abandon a node".</summary>
         public int OwnedNodes;
+
+        // ---- Buying this node, on a node the viewer's faction does not own ----
+        // Written after Owned only when it is false: an older reader stops at Owned, and a newer
+        // reader of an older server reads PurchaseState 0, which greys the Buy button.
+
+        /// <summary>A <see cref="WirePurchaseState"/> ordinal.</summary>
+        public byte PurchaseState;
+        /// <summary>The holder that would sell, on <see cref="WirePurchaseState.ForSale"/> and on a
+        /// refusal that names it.</summary>
+        public string PurchaseSellerTag;
+        /// <summary>What the purchase costs now; the window confirms against exactly this.</summary>
+        public long PurchasePrice;
+        public long PurchaseGround;
+        public long PurchaseStation;
+        public long PurchaseCapabilities;
+        public long PurchaseGoods;
+        public double PurchaseStanding;
+        public double PurchaseImportance;
+        public double PurchaseDistress;
+        /// <summary>The faction account's balance, or -1 when the server cannot read it.</summary>
+        public long PurchaseWallet;
+        /// <summary>Why it cannot be bought, as one sentence; empty on
+        /// <see cref="WirePurchaseState.ForSale"/>.</summary>
+        public string PurchaseRefusal;
+    }
+
+    /// <summary>Whether the viewer can buy a node their faction does not own.</summary>
+    public enum WirePurchaseState : byte
+    {
+        /// <summary>No purchase applies: an older server, nobody holds the node, or the viewer is
+        /// not in a player faction.</summary>
+        None = 0,
+        ForSale = 1,
+        /// <summary>Held by an NPC faction that will not sell it now;
+        /// <see cref="WireNodeDetail.PurchaseRefusal"/> says why.</summary>
+        Refused = 2,
     }
 
     /// <summary>Why a demand was raised. Mirrors <c>Factions.Core.DemandClass</c> ordinal for
@@ -2657,6 +2693,11 @@ namespace Factions.Wire
         /// else answers with what it would do and changes nothing. An older server answers "No such
         /// command." The window asks the player first, from <see cref="NodeAbandonText"/>.</summary>
         Abandon = 21,
+        /// <summary>Buy this NPC-held node for the viewer's player faction from its account. The
+        /// target is the price the window showed, in whole credits as invariant decimal digits: the
+        /// server buys at the current price when it is no higher, and otherwise answers with the new
+        /// price and changes nothing. An older server answers "No such command."</summary>
+        Buy = 22,
     }
 
     /// <summary>What happens to a station's name when the faction acquires it; mirrors the server's
@@ -4666,6 +4707,18 @@ namespace Factions.Wire
                 w.Write(detail.Owned);
                 if (!detail.Owned)
                 {
+                    w.Write(detail.PurchaseState);
+                    w.Write(detail.PurchaseSellerTag ?? "");
+                    w.Write(detail.PurchasePrice);
+                    w.Write(detail.PurchaseGround);
+                    w.Write(detail.PurchaseStation);
+                    w.Write(detail.PurchaseCapabilities);
+                    w.Write(detail.PurchaseGoods);
+                    w.Write(detail.PurchaseStanding);
+                    w.Write(detail.PurchaseImportance);
+                    w.Write(detail.PurchaseDistress);
+                    w.Write(detail.PurchaseWallet);
+                    w.Write(detail.PurchaseRefusal ?? "");
                     return ms.ToArray();
                 }
 
@@ -5013,6 +5066,18 @@ namespace Factions.Wire
                     read.IdleBanks = new WireNodeIdleBank[0];
                     if (!read.Owned)
                     {
+                        read.PurchaseState = r.ReadByte();
+                        read.PurchaseSellerTag = r.ReadString();
+                        read.PurchasePrice = r.ReadInt64();
+                        read.PurchaseGround = r.ReadInt64();
+                        read.PurchaseStation = r.ReadInt64();
+                        read.PurchaseCapabilities = r.ReadInt64();
+                        read.PurchaseGoods = r.ReadInt64();
+                        read.PurchaseStanding = r.ReadDouble();
+                        read.PurchaseImportance = r.ReadDouble();
+                        read.PurchaseDistress = r.ReadDouble();
+                        read.PurchaseWallet = r.ReadInt64();
+                        read.PurchaseRefusal = r.ReadString();
                         detail = read;
                         return true;
                     }

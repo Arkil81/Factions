@@ -110,6 +110,15 @@ namespace Factions.Wire
             return leads ? null : "Only a leader of " + Tag(tag) + " can create a node for it.";
         }
 
+        /// <summary>Why this player may not buy a node from an NPC faction, or null when they may. Open
+        /// to an unregistered faction for Expand's reason -- the purchase registers it -- so it asks
+        /// whether the player leads their SE faction, not the role.</summary>
+        public static string BuyNodeBlocked(WireViewerRole role, string tag, bool leads)
+        {
+            if (role == WireViewerRole.NoFaction || role == WireViewerRole.NpcFaction) return FactionBlocked(role, tag);
+            return leads ? null : "Only a leader of " + Tag(tag) + " can buy a node for it.";
+        }
+
         /// <summary>Short form for a window's idle line: who the player is acting as.</summary>
         public static string ActingAs(WireViewerRole role, string tag)
         {

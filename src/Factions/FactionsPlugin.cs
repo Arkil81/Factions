@@ -58,6 +58,9 @@ namespace Factions
         /// reading it through <see cref="Store"/> would relocate config on the first reload.</summary>
         public FactionStore ConfigStore { get; private set; }
         public FactionRuntime Runtime { get { return _runtime; } }
+        /// <summary>The players' personal detection stores, for a viewer's map union. Null before the
+        /// session has loaded.</summary>
+        internal PlayerScannerManager PlayerScanner { get { return _playerScannerManager; } }
 
         /// <summary>This server's own tuning, loaded at session start whether or not it simulates.</summary>
         internal FactionTuning Tuning { get { return _tuning; } }

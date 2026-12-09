@@ -17,7 +17,8 @@ namespace Factions.Core
         ChargeRefused,
         /// <summary>No standing quote for this node from this player.</summary>
         NoQuote,
-        /// <summary>The price rose since the quote; the new quote now stands.</summary>
+        /// <summary>The price rose since the quote, or above the price the window showed; the new quote
+        /// now stands.</summary>
         PriceRose,
         /// <summary>The charge went through and the transfer did not; the charge was returned.</summary>
         TransferFailed,
@@ -37,6 +38,10 @@ namespace Factions.Core
         public string NodeId;
         /// <summary>The roster state of the node's owner, or null.</summary>
         public FactionState Seller;
+        /// <summary>The stores the buyer sees the world through -- the player's own detections and
+        /// their faction's, the union the map draws. Only a node on that map can be bought. Null
+        /// knows the buyer's own estate and its birthright and nothing else.</summary>
+        public IList<FactionKnowledge> Knowledge;
     }
 
     public sealed class PlayerNodePurchaseResult
@@ -68,6 +73,16 @@ namespace Factions.Core
     /// standing quote for the same node, and refuses a price that has risen since (a fall is charged at
     /// the lower price). The act spends the faction's money and cannot be undone, so a confirm must not
     /// be able to spend more than the player was shown.</para>
+    ///
+    /// <para>A window that shows the quote itself confirms with <see cref="CommitAtShownPrice"/>
+    /// instead: the price it showed is the ceiling, so no standing quote is needed and the same rule
+    /// holds -- nothing above what the player saw is ever charged.</para>
+    ///
+    /// <para><b>Only a node on the buyer's map, whose owner they have identified, is for sale</b>
+    /// (<see cref="PlayerNodePurchaseRequest.Knowledge"/>, <see cref="NodePurchaseKnowledge.Gate"/>); any
+    /// other is refused as <see cref="NodeSaleRefusal.NotKnown"/> or
+    /// <see cref="NodeSaleRefusal.NotIdentified"/>, with no seller and no price, on the quote and on the
+    /// confirm alike.</para>
     ///
     /// <para><b>Charge, then commit</b>, as <see cref="PlayerExpandService"/>: SE's own refusal of a
     /// below-zero debit is the gate, the ledger moves with the wallet, and the seller is paid only by
@@ -114,9 +129,35 @@ namespace Factions.Core
             return result;
         }
 
+        /// <summary>The price and verdict, as <see cref="Quote"/>, remembered for nobody: what a window
+        /// shows before the player has asked for anything. Charges nothing and logs nothing.</summary>
+        public PlayerNodePurchaseResult Preview(PlayerNodePurchaseRequest req)
+        {
+            if (req == null) throw new ArgumentNullException("req");
+            PlayerNodePurchaseResult result = Evaluate(req);
+            if (!result.Quote.ForSale) result.Refusal = PlayerNodePurchaseRefusal.NotForSale;
+            return result;
+        }
+
         /// <summary>Charges for and transfers the node. <paramref name="ensureRegistered"/> brings the
         /// buyer onto the roster and runs only after the money has moved.</summary>
         public PlayerNodePurchaseResult Commit(PlayerNodePurchaseRequest req, Func<FactionState> ensureRegistered)
+        {
+            return Commit(req, ensureRegistered, null);
+        }
+
+        /// <summary>As <see cref="Commit(PlayerNodePurchaseRequest, Func{FactionState})"/>, for a window
+        /// that showed the player <paramref name="shownPrice"/>: buys at the current price when it is
+        /// no higher, and otherwise refuses with <see cref="PlayerNodePurchaseRefusal.PriceRose"/> and
+        /// charges nothing.</summary>
+        public PlayerNodePurchaseResult CommitAtShownPrice(PlayerNodePurchaseRequest req, Func<FactionState> ensureRegistered,
+                                                           long shownPrice)
+        {
+            return Commit(req, ensureRegistered, shownPrice);
+        }
+
+        private PlayerNodePurchaseResult Commit(PlayerNodePurchaseRequest req, Func<FactionState> ensureRegistered,
+                                                long? shownPrice)
         {
             if (req == null) throw new ArgumentNullException("req");
             PlayerNodePurchaseResult result = Evaluate(req);
@@ -130,15 +171,24 @@ namespace Factions.Core
                 return Refuse(result, PlayerNodePurchaseRefusal.NotForSale);
             }
 
-            StandingQuote standing;
-            double maxAgeMinutes = Math.Max(0.0, _world.Tuning.NodePurchaseQuoteMinutes);
-            if (!_quotes.TryGetValue(req.PlayerIdentityId, out standing)
-                || !string.Equals(standing.NodeId, req.NodeId, StringComparison.Ordinal)
-                || (_world.UtcNow - standing.AtUtc).TotalMinutes > maxAgeMinutes)
-                return Refuse(result, PlayerNodePurchaseRefusal.NoQuote);
-            if (q.Price > standing.Price)
+            long ceiling;
+            if (shownPrice.HasValue)
             {
-                result.QuotedPrice = standing.Price;
+                ceiling = shownPrice.Value;
+            }
+            else
+            {
+                StandingQuote standing;
+                double maxAgeMinutes = Math.Max(0.0, _world.Tuning.NodePurchaseQuoteMinutes);
+                if (!_quotes.TryGetValue(req.PlayerIdentityId, out standing)
+                    || !string.Equals(standing.NodeId, req.NodeId, StringComparison.Ordinal)
+                    || (_world.UtcNow - standing.AtUtc).TotalMinutes > maxAgeMinutes)
+                    return Refuse(result, PlayerNodePurchaseRefusal.NoQuote);
+                ceiling = standing.Price;
+            }
+            if (q.Price > ceiling)
+            {
+                result.QuotedPrice = ceiling;
                 _quotes[req.PlayerIdentityId] = new StandingQuote { NodeId = req.NodeId, Price = q.Price, AtUtc = _world.UtcNow };
                 return Refuse(result, PlayerNodePurchaseRefusal.PriceRose);
             }
@@ -186,10 +236,24 @@ namespace Factions.Core
             long balance;
             return new PlayerNodePurchaseResult
             {
-                Quote = NodePurchasePricing.Quote(_world, req.NodeId, req.Seller, req.FactionTag, req.Buyer),
+                Quote = QuoteWithinKnowledge(req),
                 WalletBalance = _economy != null && req.FactionIdentityId != 0
                                 && _economy.TryGetFactionBalance(req.FactionIdentityId, out balance) ? balance : -1,
             };
+        }
+
+        /// <summary>The Core quote for a node the buyer knows and has identified
+        /// (<see cref="NodePurchaseKnowledge.Gate"/>); otherwise a refusal carrying no seller, no terms and
+        /// no price. A node that does not exist reads as not known.</summary>
+        private NodePurchaseQuote QuoteWithinKnowledge(PlayerNodePurchaseRequest req)
+        {
+            SpatialNode node;
+            NodeSaleRefusal gate = req.NodeId != null && _world.Graph.Nodes.TryGetValue(req.NodeId, out node)
+                ? NodePurchaseKnowledge.Gate(_world, req.FactionTag, req.Knowledge, node)
+                : NodeSaleRefusal.NotKnown;
+            if (gate != NodeSaleRefusal.None)
+                return new NodePurchaseQuote { NodeId = req.NodeId, BuyerTag = req.FactionTag, Refusal = gate };
+            return NodePurchasePricing.Quote(_world, req.NodeId, req.Seller, req.FactionTag, req.Buyer);
         }
 
         private PlayerNodePurchaseResult Refuse(PlayerNodePurchaseResult result, PlayerNodePurchaseRefusal reason)

@@ -548,7 +548,8 @@ internal sealed class NodeDetailScreen : FactionsWindow
             b => StationHoldScreen.Open(_nodeId));
         _recruit = AddActionButton(Slot(2, gap), row2, "Recruit...", RecruitTip,
             b => StationRecruitScreen.Open(_nodeId));
-        // Last in the bar and on its own: the one action here that gives something away.
+        // Last in the bar and on its own: the one action here that changes who holds the node --
+        // giving your own away, or, on a node an NPC faction holds, buying it.
         _abandon = AddActionButton(Slot(3, gap), row2, "Abandon...", AbandonTip, OnAbandonClicked);
 
         Controls.Add(rules);
@@ -618,6 +619,13 @@ internal sealed class NodeDetailScreen : FactionsWindow
         + "nearest node, and its stock, capabilities and queued builds stay on it. You are asked first.";
 
     private const string AbandonUnsupportedReason = "This server does not offer giving up a node yet.";
+
+    private const string BuyTip =
+        "Buy this node from the NPC faction that holds it, paid from your faction account. It arrives "
+        + "at full hold with its station, stock and capabilities. You see the itemised price first.";
+
+    private const string BuyNotOfferedReason =
+        "Not for sale. Only a node an NPC faction holds can be bought; unclaimed ground is claimed instead.";
 
     private const string MineHereTip =
         "Mine from this station: edit its Mine roster, or make one. Its drills mine what your "
@@ -1930,8 +1938,24 @@ internal sealed class NodeDetailScreen : FactionsWindow
         // Leader-only like the purchases, and greyed against a server that sends no node count,
         // which is one too old to know the command.
         if (_abandon != null)
-            DisabledReason.Apply(_abandon, detail.Owned && leader == null && detail.OwnedNodes > 0, AbandonTip,
-                foreign ?? leader ?? (detail.OwnedNodes > 0 ? null : AbandonUnsupportedReason));
+        {
+            if (detail.Owned)
+            {
+                _abandon.Text = "Abandon...";
+                DisabledReason.Apply(_abandon, leader == null && detail.OwnedNodes > 0, AbandonTip,
+                    leader ?? (detail.OwnedNodes > 0 ? null : AbandonUnsupportedReason));
+            }
+            else
+            {
+                // On a node somebody else holds the same slot buys it. The server has already
+                // priced it, or said why not, in the snapshot.
+                _abandon.Text = "Buy...";
+                string buyBlocked = detail.PurchaseState == (byte)WirePurchaseState.ForSale ? Viewer.BuyNodeBlocked
+                    : detail.PurchaseState == (byte)WirePurchaseState.Refused ? detail.PurchaseRefusal
+                    : Viewer.FactionBlocked ?? BuyNotOfferedReason;
+                DisabledReason.Apply(_abandon, buyBlocked == null, BuyTip, buyBlocked);
+            }
+        }
         RefreshStockActions(detail);
     }
 
@@ -1941,7 +1965,12 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private void OnAbandonClicked(MyGuiControlButton button)
     {
         NodeDetailComponent component = NodeDetailComponent.Instance;
-        if (component == null || !component.HasSnapshot || !component.Detail.Owned) return;
+        if (component == null || !component.HasSnapshot) return;
+        if (!component.Detail.Owned)
+        {
+            OnBuyClicked(component.Detail);
+            return;
+        }
         WireNodeDetail detail = component.Detail;
         NodeAbandonFacts facts = NodeAbandonText.FromDetail(detail);
         string nodeId = detail.Id;
@@ -1951,6 +1980,25 @@ internal sealed class NodeDetailScreen : FactionsWindow
             // The window may have moved to another node while the box was up.
             if (now == null || !string.Equals(now.WatchedNodeId, nodeId, StringComparison.Ordinal)) return;
             now.SendCommand(WireNodeCommand.Abandon, "confirm", 0);
+        });
+    }
+
+    /// <summary>Asks first, with the itemised price the snapshot carries, in the words the chat quote
+    /// uses. The confirm sends that price: the server buys at it or below and otherwise answers with
+    /// the new one, so the player is never charged more than this box showed.</summary>
+    private void OnBuyClicked(WireNodeDetail detail)
+    {
+        if (detail.PurchaseState != (byte)WirePurchaseState.ForSale) return;
+        NodePurchaseFacts facts = NodePurchaseText.FromDetail(detail);
+        string nodeId = detail.Id;
+        string price = NodePurchaseText.PriceTarget(detail.PurchasePrice);
+        Confirm.Ask("Buy " + NodePurchaseText.Place(facts), NodePurchaseText.ConfirmBody(facts, Viewer.FactionTag),
+            "Buy", () =>
+        {
+            NodeDetailComponent now = NodeDetailComponent.Instance;
+            // The window may have moved to another node while the box was up.
+            if (now == null || !string.Equals(now.WatchedNodeId, nodeId, StringComparison.Ordinal)) return;
+            now.SendCommand(WireNodeCommand.Buy, price, 0);
         });
     }
 

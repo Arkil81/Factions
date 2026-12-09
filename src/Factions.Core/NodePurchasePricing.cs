@@ -26,8 +26,40 @@ namespace Factions.Core
         /// <summary>A siege, presence raid, unanswered conquer offer, recent player aggression, or an
         /// open contested window.</summary>
         UnderAttack,
-        /// <summary>The seller sold a node within <see cref="FactionTuning.NodeSaleCooldownHours"/>.</summary>
-        SellerCooldown,
+        /// <summary>The node is not on the buyer's map (<see cref="KnowledgeGate.TryBelief"/>). Set by
+        /// <see cref="PlayerNodePurchaseService"/>, which carries the buyer's knowledge; a quote refused
+        /// for it names no seller and no price, so it says nothing a missing node would not.</summary>
+        NotKnown,
+        /// <summary>The node is on the buyer's map but their intel has not identified who holds it
+        /// (<see cref="IntelGrade.ShowsIdentity"/>). Refused like <see cref="NotKnown"/>, naming no
+        /// seller and no price: a quote would give away the owner of a node known only as a contact.</summary>
+        NotIdentified,
+    }
+
+    /// <summary>What a buyer must know about a node before it can be priced for them: that it is on
+    /// their map, and who holds it. One rule for the chat verb, the station window and the nearest-node
+    /// lookup, read the way the map reads it.</summary>
+    public static class NodePurchaseKnowledge
+    {
+        /// <summary><see cref="NodeSaleRefusal.None"/> when the buyer may be quoted
+        /// <paramref name="node"/>; otherwise <see cref="NodeSaleRefusal.NotKnown"/> (off their map, or no
+        /// such node) or <see cref="NodeSaleRefusal.NotIdentified"/>. Null <paramref name="sources"/> knows
+        /// the buyer's own estate and its birthright.</summary>
+        public static NodeSaleRefusal Gate(WorldModel world, string buyerTag, IList<FactionKnowledge> sources,
+                                           SpatialNode node)
+        {
+            if (world == null || node == null) return NodeSaleRefusal.NotKnown;
+            FactionTuning t = world.Tuning;
+            IList<FactionKnowledge> stores = sources ?? NoKnowledge;
+            NodeBelief belief;
+            if (!KnowledgeGate.TryBelief(world.Graph, buyerTag, stores, node, world.UtcNow,
+                                         t.DiscoveryHorizon, t.BirthrightRangeKm, out belief))
+                return NodeSaleRefusal.NotKnown;
+            KnownNode grade = KnowledgeView.GradeOf(buyerTag, stores, node, world.UtcNow, t.DiscoveryHorizon);
+            return IntelGrade.ShowsIdentity(grade.Tier) ? NodeSaleRefusal.None : NodeSaleRefusal.NotIdentified;
+        }
+
+        private static readonly FactionKnowledge[] NoKnowledge = new FactionKnowledge[0];
     }
 
     /// <summary>An itemised price for one node, and whether its owner will sell it.</summary>
@@ -50,9 +82,6 @@ namespace Factions.Core
         public double Standing = 1.0;
         public double Importance = 1.0;
         public double Distress = 1.0;
-
-        /// <summary>When a <see cref="NodeSaleRefusal.SellerCooldown"/> lifts.</summary>
-        public DateTime SellerCooldownUntilUtc;
 
         public long Book { get { return Ground + Station + Capabilities + Goods; } }
         public long Price;
@@ -95,7 +124,7 @@ namespace Factions.Core
             q.Capabilities = CapabilityValue(world, n);
             q.Goods = Share(world.NodeGoodsBookValue(n), t.NodePurchaseGoodsShare);
 
-            q.Refusal = Refusal(world, n, seller, buyerTag, buyer, q);
+            q.Refusal = Refusal(world, n, seller, buyerTag, buyer);
             if (seller != null && string.Equals(seller.Tag, n.OwnerFactionTag, StringComparison.Ordinal))
             {
                 q.Standing = StandingPremium(seller, buyerTag, t);
@@ -108,7 +137,7 @@ namespace Factions.Core
         }
 
         private static NodeSaleRefusal Refusal(WorldModel world, SpatialNode n, FactionState seller,
-            string buyerTag, FactionState buyer, NodePurchaseQuote q)
+            string buyerTag, FactionState buyer)
         {
             FactionTuning t = world.Tuning;
             string owner = n.OwnerFactionTag;
@@ -125,12 +154,6 @@ namespace Factions.Core
             foreach (SpatialNode o in world.Graph.OwnedBy(owner)) owned++;
             if (owned <= 1) return NodeSaleRefusal.LastNode;
             if (string.Equals(HomeNodeId(world, owner), n.Id, StringComparison.Ordinal)) return NodeSaleRefusal.HomeNode;
-
-            if (seller.NodeSaleCooldownUntilUtc > world.UtcNow)
-            {
-                q.SellerCooldownUntilUtc = seller.NodeSaleCooldownUntilUtc;
-                return NodeSaleRefusal.SellerCooldown;
-            }
             return NodeSaleRefusal.None;
         }
 

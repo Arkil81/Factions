@@ -133,7 +133,9 @@ public class NodeDetailComponent : MySessionComponentBase
         if (!Available || string.IsNullOrEmpty(WatchedNodeId)) return;
         // Refused here, with the server's own sentence, when the server has said this player may
         // not command their faction (FAC-575 part 1): the reply would only say the same, later.
-        if (Viewer.CommandBlocked is string blocked)
+        // Buying a node is open to a faction not yet registered, so it asks the purchase's own gate.
+        string gate = command == WireNodeCommand.Buy ? Viewer.BuyNodeBlocked : Viewer.CommandBlocked;
+        if (gate is string blocked)
         {
             LastCommandMessage = blocked;
             LastCommandUtc = DateTime.UtcNow;

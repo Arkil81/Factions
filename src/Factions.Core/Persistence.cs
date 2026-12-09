@@ -1527,7 +1527,6 @@ namespace Factions.Core
         public DateTime? LastNodeAttackLandedUtc { get; set; }     // player faction only: last landed Raid/Conquer on its nodes (FAC-564)
         public DateTime? CentralBankSupportCooldownUntilUtc { get; set; } // set only while rescue lending is cooling down
         public DateTime? CentralBankGrantCooldownUntilUtc { get; set; }   // set only while grant policy is cooling down
-        public DateTime? NodeSaleCooldownUntilUtc { get; set; }   // set only once the faction has sold a node to a player faction
         public double[] Drives { get; set; }                       // length 5, index = (int)Drive
         public Dictionary<string, DateTime> Cooldowns { get; set; }              // ActionKind name -> next-allowed
         public Dictionary<string, double> ActionRepetition { get; set; }         // ActionKind name -> repetition pressure
@@ -3194,8 +3193,6 @@ namespace Factions.Core
                 CentralBankGrantCooldownUntilUtc = s.CentralBankGrantCooldownUntilUtc == DateTime.MinValue
                     ? (DateTime?)null
                     : s.CentralBankGrantCooldownUntilUtc,
-                NodeSaleCooldownUntilUtc = s.NodeSaleCooldownUntilUtc == default(DateTime)
-                    ? (DateTime?)null : s.NodeSaleCooldownUntilUtc,
                 CentralBankSupportDebt = s.CentralBankSupportDebt > 0 ? (long?)s.CentralBankSupportDebt : null,
                 CentralBankRecentIncome = s.CentralBankRecentIncome != 0 ? (double?)s.CentralBankRecentIncome : null,
                 Drives = drives,
@@ -3527,7 +3524,6 @@ namespace Factions.Core
             s.LastNodeAttackLandedUtc = d.LastNodeAttackLandedUtc ?? default(DateTime);
             s.CentralBankSupportCooldownUntilUtc = d.CentralBankSupportCooldownUntilUtc ?? DateTime.MinValue;
             s.CentralBankGrantCooldownUntilUtc = d.CentralBankGrantCooldownUntilUtc ?? DateTime.MinValue;
-            s.NodeSaleCooldownUntilUtc = d.NodeSaleCooldownUntilUtc ?? default(DateTime);
             s.CentralBankSupportDebt = d.CentralBankSupportDebt ?? 0;
             s.CentralBankRecentIncome = d.CentralBankRecentIncome ?? 0;
             s.CampaignFocusRegion = d.CampaignFocusRegion;

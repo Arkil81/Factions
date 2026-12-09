@@ -44,6 +44,9 @@ internal static class Viewer
     /// <summary>True unless the server has said this player may not command their faction.</summary>
     internal static bool MayCommand => CommandBlocked == null;
 
+    /// <summary>Why this player may not buy a node from an NPC faction, or null when they may.</summary>
+    internal static string BuyNodeBlocked => Known ? ViewerText.BuyNodeBlocked(_standing.Role, _standing.FactionTag, _standing.Leads) : null;
+
     /// <summary>Greys a button that spends or commands for the faction when the server has said this
     /// player may not, with the reason on its tooltip (FAC-575, audits STN-5, PRD-8, STO-17). Call
     /// after the window has set the button's own enable state; it only ever narrows it, and puts the

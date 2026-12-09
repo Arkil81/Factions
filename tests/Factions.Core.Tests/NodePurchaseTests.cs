@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Factions.Core;
+using Newtonsoft.Json;
 using Xunit;
 
 namespace Factions.Core.Tests
@@ -50,7 +51,6 @@ namespace Factions.Core.Tests
             t.NodePurchaseSoleCapabilityPremium = 0.25;
             t.NodePurchaseDistressDiscount = 0.5;
             t.NodePurchaseQuoteMinutes = 5.0;
-            t.NodeSaleCooldownHours = 12.0;
             t.HostileRelationThreshold = -0.3;
             t.AllyRelationThreshold = 0.4;
             t.InsolvencyFloor = -50000;
@@ -254,10 +254,6 @@ namespace Factions.Core.Tests
             Assert.Equal(NodeSaleRefusal.UnderAttack, Quote(w, seller).Refusal);
             n.PlayerRaidSucceededUtc = default(DateTime);
 
-            seller.NodeSaleCooldownUntilUtc = w.UtcNow.AddHours(1);
-            Assert.Equal(NodeSaleRefusal.SellerCooldown, Quote(w, seller).Refusal);
-            seller.NodeSaleCooldownUntilUtc = default(DateTime);
-
             w.Graph.Nodes["N001"].OwnerFactionTag = "IMPR";
             Assert.Equal(NodeSaleRefusal.LastNode, Quote(w, seller).Refusal);
         }
@@ -276,13 +272,29 @@ namespace Factions.Core.Tests
 
         // ---- the purchase ---------------------------------------------------------------------
 
-        private static PlayerNodePurchaseRequest Request(FactionState seller, FactionState buyer)
+        /// <summary>A request from a player who has seen <paramref name="node"/> (N002 by default) and
+        /// nothing else; <paramref name="seen"/> null replaces that with an empty store.</summary>
+        private static PlayerNodePurchaseRequest Request(FactionState seller, FactionState buyer,
+                                                         string node = "N002", FactionKnowledge seen = null,
+                                                         WorldModel w = null)
         {
             return new PlayerNodePurchaseRequest
             {
                 FactionTag = "MAGN", Buyer = buyer, FactionIdentityId = FactionId,
-                PlayerIdentityId = PlayerId, NodeId = "N002", Seller = seller,
+                PlayerIdentityId = PlayerId, NodeId = node, Seller = seller,
+                Knowledge = new[] { seen ?? (w != null ? Seen(w, node) : new FactionKnowledge()) },
             };
+        }
+
+        private static FactionKnowledge Seen(WorldModel w, params string[] nodes)
+        {
+            var k = new FactionKnowledge();
+            foreach (string id in nodes)
+            {
+                SpatialNode n;
+                if (w.Graph.Nodes.TryGetValue(id, out n)) k.Touch(n, w.UtcNow);
+            }
+            return k;
         }
 
         [Fact]
@@ -299,13 +311,13 @@ namespace Factions.Core.Tests
             var log = new List<string>();
             var svc = new PlayerNodePurchaseService(w, bank, log.Add);
 
-            PlayerNodePurchaseResult quoted = svc.Quote(Request(seller, buyer));
+            PlayerNodePurchaseResult quoted = svc.Quote(Request(seller, buyer, w: w));
             Assert.True(quoted.Quote.ForSale);
             Assert.Empty(bank.Writes);
             long price = quoted.Quote.Price;
             Assert.True(price > 4000000 && price < 20000000, "price=" + price);
 
-            PlayerNodePurchaseResult r = svc.Commit(Request(seller, buyer), null);
+            PlayerNodePurchaseResult r = svc.Commit(Request(seller, buyer, w: w), null);
 
             Assert.True(r.Ok, r.Refusal.ToString());
             Assert.Equal("STCG", r.PriorOwner);
@@ -314,11 +326,10 @@ namespace Factions.Core.Tests
             Assert.Equal(20000000 - price, bank.Accounts[FactionId]);
             Assert.Equal(20000000 - price, w.GetTreasury("MAGN"));
             Assert.Equal(100000000 + price, w.GetTreasury("STCG"));
-            Assert.Equal(w.UtcNow.AddHours(12), seller.NodeSaleCooldownUntilUtc);
             Assert.Contains(log, l => l.StartsWith("NODE_SOLD STCG node=N002 to=MAGN price=" + price + " "));
 
             // The quote was spent with the purchase.
-            Assert.Equal(PlayerNodePurchaseRefusal.NotForSale, svc.Commit(Request(seller, buyer), null).Refusal);
+            Assert.Equal(PlayerNodePurchaseRefusal.NotForSale, svc.Commit(Request(seller, buyer, w: w), null).Refusal);
         }
 
         [Fact]
@@ -331,11 +342,11 @@ namespace Factions.Core.Tests
             bank.Accounts[FactionId] = 900000000;
             var svc = new PlayerNodePurchaseService(w, bank, null);
 
-            Assert.Equal(PlayerNodePurchaseRefusal.NoQuote, svc.Commit(Request(seller, null), null).Refusal);
+            Assert.Equal(PlayerNodePurchaseRefusal.NoQuote, svc.Commit(Request(seller, null, w: w), null).Refusal);
 
-            svc.Quote(Request(seller, null));
+            svc.Quote(Request(seller, null, w: w));
             w.UtcNow = w.UtcNow.AddMinutes(6);
-            Assert.Equal(PlayerNodePurchaseRefusal.NoQuote, svc.Commit(Request(seller, null), null).Refusal);
+            Assert.Equal(PlayerNodePurchaseRefusal.NoQuote, svc.Commit(Request(seller, null, w: w), null).Refusal);
 
             Assert.Empty(bank.Writes);
             Assert.Equal("STCG", n.OwnerFactionTag);
@@ -350,16 +361,16 @@ namespace Factions.Core.Tests
             var bank = new FakeBank();
             bank.Accounts[FactionId] = 900000000;
             var svc = new PlayerNodePurchaseService(w, bank, null);
-            long first = svc.Quote(Request(seller, null)).Quote.Price;
+            long first = svc.Quote(Request(seller, null, w: w)).Quote.Price;
 
             n.StationBookValue = 120000000;
-            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null), null);
+            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null, w: w), null);
             Assert.Equal(PlayerNodePurchaseRefusal.PriceRose, r.Refusal);
             Assert.Equal(first, r.QuotedPrice);
             Assert.True(r.Quote.Price > first);
             Assert.Empty(bank.Writes);
 
-            Assert.True(svc.Commit(Request(seller, null), () => new FactionState { Tag = "MAGN" }).Ok);
+            Assert.True(svc.Commit(Request(seller, null, w: w), () => new FactionState { Tag = "MAGN" }).Ok);
         }
 
         [Fact]
@@ -372,9 +383,9 @@ namespace Factions.Core.Tests
             bank.Accounts[FactionId] = 1000;
             bool registered = false;
             var svc = new PlayerNodePurchaseService(w, bank, null);
-            svc.Quote(Request(seller, null));
+            svc.Quote(Request(seller, null, w: w));
 
-            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null), () => { registered = true; return null; });
+            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null, w: w), () => { registered = true; return null; });
 
             Assert.Equal(PlayerNodePurchaseRefusal.ChargeRefused, r.Refusal);
             Assert.True(r.Shortfall > 0);
@@ -393,10 +404,10 @@ namespace Factions.Core.Tests
             var bank = new FakeBank();
             bank.Accounts[FactionId] = 900000000;
             var svc = new PlayerNodePurchaseService(w, bank, null);
-            long price = svc.Quote(Request(seller, null)).Quote.Price;
+            long price = svc.Quote(Request(seller, null, w: w)).Quote.Price;
             long balanceAtRegistration = -1;
 
-            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null), () =>
+            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null, w: w), () =>
             {
                 balanceAtRegistration = bank.Accounts[FactionId];
                 return new FactionState { Tag = "MAGN" };
@@ -408,14 +419,175 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void TheSaleCooldownSurvivesASaveAndLoad()
+        public void ASellerSellsASecondNodeStraightAfterTheFirst()
         {
-            var s = new FactionState { Tag = "STCG", NodeSaleCooldownUntilUtc = new DateTime(2026, 11, 30, 18, 0, 0, DateTimeKind.Utc) };
-            BrainDoc doc = FactionStore.ToBrainDoc(s, new SpatialNode[0], FactionStore.DefaultLogCap);
-            Assert.Equal(s.NodeSaleCooldownUntilUtc, FactionStore.ApplyBrainDoc(doc, new SpatialGraph()).NodeSaleCooldownUntilUtc);
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            SpatialNode third = Node(w, "N003", "STCG", 200);
+            third.StableStationId = 13;
+            third.StationBookValue = 70000000;
+            var bank = new FakeBank();
+            bank.Accounts[FactionId] = 900000000;
+            var svc = new PlayerNodePurchaseService(w, bank, null);
+            FactionKnowledge seen = Seen(w, "N002", "N003");
 
-            BrainDoc never = FactionStore.ToBrainDoc(new FactionState { Tag = "IMPR" }, new SpatialNode[0], FactionStore.DefaultLogCap);
-            Assert.Null(never.NodeSaleCooldownUntilUtc);
+            svc.Quote(Request(seller, null, "N002", seen));
+            Assert.True(svc.Commit(Request(seller, null, "N002", seen), () => new FactionState { Tag = "MAGN" }).Ok);
+
+            var buyer = new FactionState { Tag = "MAGN", FactionId = FactionId, IsPlayerFaction = true };
+            PlayerNodePurchaseResult second = svc.Quote(Request(seller, buyer, "N003", seen));
+            Assert.True(second.Quote.ForSale, second.Quote.Refusal.ToString());
+            Assert.True(svc.Commit(Request(seller, buyer, "N003", seen), null).Ok);
+            Assert.Equal("MAGN", third.OwnerFactionTag);
+        }
+
+        [Fact]
+        public void TheFactorumNeverSells()
+        {
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            foreach (SpatialNode o in w.Graph.Nodes.Values) o.OwnerFactionTag = "FCTM";
+            var fctm = new FactionState { Tag = "FCTM", PersonalityId = "factorum" };
+            fctm.Relations["MAGN"] = 1.0;                                // not merely hostile
+            w.SetTreasury("FCTM", 100000000);
+
+            Assert.Equal(NodeSaleRefusal.Implacable, Quote(w, fctm).Refusal);
+        }
+
+        // ---- the knowledge gate -----------------------------------------------------------------
+
+        [Fact]
+        public void ANodeOffTheBuyersMapIsRefusedAsUnknown_WithNoSellerOrPrice()
+        {
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            var bank = new FakeBank();
+            bank.Accounts[FactionId] = 900000000;
+            var log = new List<string>();
+            var svc = new PlayerNodePurchaseService(w, bank, log.Add);
+
+            PlayerNodePurchaseResult q = svc.Quote(Request(seller, null, "N002", new FactionKnowledge()));
+            Assert.Equal(PlayerNodePurchaseRefusal.NotForSale, q.Refusal);
+            Assert.Equal(NodeSaleRefusal.NotKnown, q.Quote.Refusal);
+            Assert.Null(q.Quote.SellerTag);
+            Assert.Equal(0, q.Quote.Price);
+            Assert.Equal(0, q.Quote.Book);
+
+            // A node that does not exist reads exactly the same.
+            PlayerNodePurchaseResult missing = svc.Quote(Request(seller, null, "N999", new FactionKnowledge()));
+            Assert.Equal(NodeSaleRefusal.NotKnown, missing.Quote.Refusal);
+
+            // A confirm is gated too, even against a quote taken while the node was known.
+            svc.Quote(Request(seller, null, w: w));
+            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null, "N002", new FactionKnowledge()), null);
+            Assert.Equal(PlayerNodePurchaseRefusal.NotForSale, r.Refusal);
+            Assert.Equal(NodeSaleRefusal.NotKnown, r.Quote.Refusal);
+            Assert.Empty(bank.Writes);
+            Assert.Equal("STCG", n.OwnerFactionTag);
+            Assert.Contains(log, l => l.StartsWith("NODE_SALE_REFUSED - node=N002 to=MAGN reason=NotForSale why=NotKnown price=0 "));
+        }
+
+        [Fact]
+        public void AMemoryPastTheDiscoveryHorizonIsNotKnown()
+        {
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            w.Tuning.DiscoveryHorizon = TimeSpan.FromDays(30);
+            var svc = new PlayerNodePurchaseService(w, new FakeBank(), null);
+            FactionKnowledge seen = Seen(w, "N002");
+
+            Assert.True(svc.Quote(Request(seller, null, "N002", seen)).Quote.ForSale);
+            w.UtcNow = w.UtcNow.AddDays(31);
+            Assert.Equal(NodeSaleRefusal.NotKnown, svc.Quote(Request(seller, null, "N002", seen)).Quote.Refusal);
+        }
+
+        [Fact]
+        public void ANodeKnownOnlyAsAContactIsRefusedAsUnidentified_WithNoSellerOrPrice()
+        {
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            var bank = new FakeBank();
+            bank.Accounts[FactionId] = 900000000;
+            var svc = new PlayerNodePurchaseService(w, bank, null);
+            var contact = new FactionKnowledge();
+            contact.Touch(n, w.UtcNow, IntelTier.Contact, NodeStage.None, TimeSpan.Zero);
+
+            PlayerNodePurchaseResult q = svc.Quote(Request(seller, null, "N002", contact));
+            Assert.Equal(NodeSaleRefusal.NotIdentified, q.Quote.Refusal);
+            Assert.Null(q.Quote.SellerTag);
+            Assert.Equal(0, q.Quote.Price);
+            Assert.Equal(0, q.Quote.Book);
+
+            // Identified, the same node is for sale.
+            var identified = new FactionKnowledge();
+            identified.Touch(n, w.UtcNow, IntelTier.Identity, NodeStage.None, TimeSpan.Zero);
+            Assert.True(svc.Quote(Request(seller, null, "N002", identified)).Quote.ForSale);
+
+            // And the confirm is gated the same way, against that standing quote.
+            PlayerNodePurchaseResult r = svc.Commit(Request(seller, null, "N002", contact), null);
+            Assert.Equal(NodeSaleRefusal.NotIdentified, r.Quote.Refusal);
+            Assert.Empty(bank.Writes);
+        }
+
+        [Fact]
+        public void TheGateAnswersBeforeOwnership_SoAContactSaysNothingAboutWhoHoldsIt()
+        {
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            var contact = new FactionKnowledge();
+            contact.Touch(n, w.UtcNow, IntelTier.Contact, NodeStage.None, TimeSpan.Zero);
+
+            Assert.Equal(NodeSaleRefusal.NotIdentified, NodePurchaseKnowledge.Gate(w, "MAGN", new[] { contact }, n));
+            n.OwnerFactionTag = NeutralFaction.Tag;
+            Assert.Equal(NodeSaleRefusal.NotIdentified, NodePurchaseKnowledge.Gate(w, "MAGN", new[] { contact }, n));
+            n.OwnerFactionTag = "MAGN";                                  // the buyer's own estate is Full
+            Assert.Equal(NodeSaleRefusal.None, NodePurchaseKnowledge.Gate(w, "MAGN", new[] { contact }, n));
+            Assert.Equal(NodeSaleRefusal.NotKnown, NodePurchaseKnowledge.Gate(w, "MAGN", null, w.Graph.Nodes["N001"]));
+        }
+
+        // ---- the window's confirm ---------------------------------------------------------------
+
+        [Fact]
+        public void AWindowConfirmBuysAtOrBelowTheShownPrice_AndRefusesAboveIt()
+        {
+            FactionState seller;
+            SpatialNode n;
+            WorldModel w = Estate(out seller, out n);
+            var bank = new FakeBank();
+            bank.Accounts[FactionId] = 900000000;
+            var svc = new PlayerNodePurchaseService(w, bank, null);
+
+            PlayerNodePurchaseResult shown = svc.Preview(Request(seller, null, w: w));
+            Assert.True(shown.Quote.ForSale);
+            long price = shown.Quote.Price;
+
+            // A preview stands for nobody: the chat confirm still needs its own quote.
+            Assert.Equal(PlayerNodePurchaseRefusal.NoQuote, svc.Commit(Request(seller, null, w: w), null).Refusal);
+
+            PlayerNodePurchaseResult rose = svc.CommitAtShownPrice(Request(seller, null, w: w), null, price - 1);
+            Assert.Equal(PlayerNodePurchaseRefusal.PriceRose, rose.Refusal);
+            Assert.Equal(price - 1, rose.QuotedPrice);
+            Assert.Empty(bank.Writes);
+
+            PlayerNodePurchaseResult bought = svc.CommitAtShownPrice(
+                Request(seller, null, w: w), () => new FactionState { Tag = "MAGN" }, price);
+            Assert.True(bought.Ok, bought.Refusal.ToString());
+            Assert.Equal(900000000 - price, bank.Accounts[FactionId]);
+            Assert.Equal("MAGN", n.OwnerFactionTag);
+        }
+
+        [Fact]
+        public void ABrainStillCarryingTheRetiredSaleCooldownLoads()
+        {
+            BrainDoc doc = JsonConvert.DeserializeObject<BrainDoc>(
+                "{\"Tag\":\"STCG\",\"NodeSaleCooldownUntilUtc\":\"2026-11-30T18:00:00Z\"}");
+            Assert.Equal("STCG", FactionStore.ApplyBrainDoc(doc, new SpatialGraph()).Tag);
         }
     }
 }

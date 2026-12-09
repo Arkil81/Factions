@@ -3154,10 +3154,6 @@ namespace Factions.Core
         }
         public DateTime CentralBankSupportCooldownUntilUtc; // > UtcNow while central-bank rescue lending is cooling down
         public DateTime CentralBankGrantCooldownUntilUtc;   // > UtcNow while central-bank grants are cooling down
-        /// <summary>Until when this faction refuses to sell another node to a player faction
-        /// (<see cref="FactionTuning.NodeSaleCooldownHours"/>, stamped by <see cref="WorldModel.SellNode"/>).
-        /// Persisted; default = no sale yet.</summary>
-        public DateTime NodeSaleCooldownUntilUtc;
         public long CentralBankSupportDebt;   // rescue-loan principal still outstanding; tracked separately from legacy punitive debt
         /// <summary>EMA of real, non-debt income (central-bank grants, asset-purchase proceeds, trade
         /// settlement proceeds, raid loot) sampled once per AccrueIncome pass. Gates new support-loan
@@ -6519,8 +6515,6 @@ namespace Factions.Core
         // ---- buying a node (docs/economy-territory.md -> "Buying a node — the peaceful conquest") ----
         // All purely additive vs the current TuneVersion, with inline defaults: a missing key must not
         // zero a share or a premium.
-        /// <summary>How near a player must stand to a node to buy it.</summary>
-        public double NodePurchaseRadiusKm = 3.0;
         /// <summary>Hours of the node's full-hold, full-control item income the ground term charges.</summary>
         public double NodePurchaseYieldHours = 24.0;
         /// <summary>Share of the station prefab's component-price book value the station term charges.</summary>
@@ -6542,8 +6536,6 @@ namespace Factions.Core
         public double NodePurchaseDistressDiscount = 0.5;
         /// <summary>How long a quote stands for the player it was given to.</summary>
         public double NodePurchaseQuoteMinutes = 5.0;
-        /// <summary>How long a faction that sold a node refuses to sell another.</summary>
-        public double NodeSaleCooldownHours = 12.0;
         /// <summary>Extra distance a presence raid is held at, past
         /// <see cref="PresenceRaidRadiusKm"/>. A player parked on the boundary would otherwise start
         /// and drop the same raid on alternate ticks; the spawn/despawn pair around

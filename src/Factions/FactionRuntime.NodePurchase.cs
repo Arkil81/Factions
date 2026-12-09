@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Factions.Core;
 using Sandbox.Game.World;
 using VRage.Game;
@@ -8,8 +9,8 @@ namespace Factions
     /// <summary>
     /// A player faction buying a node from the NPC faction that holds it, and the operator giving one
     /// away. Design: docs/economy-territory.md → "Buying a node — the peaceful conquest". The price,
-    /// the refusals and the charge are Core's (<see cref="PlayerNodePurchaseService"/>); this half finds
-    /// the node the player is standing at and moves the SE station with the model owner.
+    /// the refusals, the knowledge gate and the charge are Core's (<see cref="PlayerNodePurchaseService"/>);
+    /// this half supplies the buyer's map and moves the SE station with the model owner.
     /// </summary>
     public sealed partial class FactionRuntime
     {
@@ -25,13 +26,13 @@ namespace Factions
             }
         }
 
-        /// <summary>The node held by some other faction nearest <paramref name="posKm"/> within
-        /// <see cref="FactionTuning.NodePurchaseRadiusKm"/>, or null. Unowned and derelict ground is
-        /// skipped: it is claimed, not bought.</summary>
-        public SpatialNode NodeForSaleNear(Vec3 posKm, string buyerTag)
+        /// <summary>The node held by some other faction nearest <paramref name="posKm"/> that is on the
+        /// buyer's map with its owner identified, however far, or null. Unowned and derelict ground is
+        /// skipped: it is claimed, not bought. A node failing <see cref="NodePurchaseKnowledge.Gate"/> is
+        /// skipped rather than refused, so the answer says nothing about it.</summary>
+        public SpatialNode NearestNodeForSale(Vec3 posKm, string buyerTag, IList<FactionKnowledge> knowledge)
         {
             if (_world == null) return null;
-            double radius = Math.Max(0.0, _world.Tuning.NodePurchaseRadiusKm);
             SpatialNode best = null;
             double bestKm = double.MaxValue;
             foreach (SpatialNode n in _world.Graph.Nodes.Values)
@@ -39,13 +40,27 @@ namespace Factions
                 if (n.OwnerFactionTag == null || NeutralFaction.IsClaimable(n.OwnerFactionTag)
                     || string.Equals(n.OwnerFactionTag, buyerTag, StringComparison.OrdinalIgnoreCase)) continue;
                 double km = n.Position.DistanceTo(posKm);
-                if (km <= radius && km < bestKm) { best = n; bestKm = km; }
+                if (km >= bestKm) continue;
+                if (NodePurchaseKnowledge.Gate(_world, buyerTag, knowledge, n) != NodeSaleRefusal.None) continue;
+                best = n;
+                bestKm = km;
             }
             return best;
         }
 
+        /// <summary>The stores a player sees the world through: their own detections and their
+        /// faction's, the union the map draws.</summary>
+        internal List<FactionKnowledge> KnowledgeForPlayer(long playerIdentityId)
+        {
+            var sources = new List<FactionKnowledge>(2);
+            FactionsPlugin plugin = FactionsPlugin.Instance;
+            ViewerKnowledge.BuildSources(this, plugin != null ? plugin.PlayerScanner : null, playerIdentityId, sources);
+            return sources;
+        }
+
         private PlayerNodePurchaseRequest PurchaseRequest(FactionState buyer, string buyerTag, long playerIdentityId,
-                                                          long factionIdentityId, string nodeId)
+                                                          long factionIdentityId, string nodeId,
+                                                          IList<FactionKnowledge> knowledge)
         {
             SpatialNode node;
             string owner = nodeId != null && _world.Graph.Nodes.TryGetValue(nodeId, out node) ? node.OwnerFactionTag : null;
@@ -57,28 +72,43 @@ namespace Factions
                 PlayerIdentityId = playerIdentityId,
                 NodeId = nodeId,
                 Seller = owner != null ? FindFaction(owner) : null,
+                Knowledge = knowledge,
             };
         }
 
         /// <summary>The price of <paramref name="nodeId"/> to the player's faction, remembered for the
         /// player when it is for sale. Charges nothing.</summary>
         public PlayerNodePurchaseResult QuoteNodeForPlayer(FactionState buyer, string buyerTag, long playerIdentityId,
-                                                           long factionIdentityId, string nodeId)
+                                                           long factionIdentityId, string nodeId,
+                                                           IList<FactionKnowledge> knowledge)
         {
             if (NodePurchase == null) return null;
-            return NodePurchase.Quote(PurchaseRequest(buyer, buyerTag, playerIdentityId, factionIdentityId, nodeId));
+            return NodePurchase.Quote(PurchaseRequest(buyer, buyerTag, playerIdentityId, factionIdentityId, nodeId, knowledge));
         }
 
-        /// <summary>Buys <paramref name="nodeId"/> against the player's standing quote. On success the
-        /// station is renamed into the buyer's identity, the seller's evacuating hulls are logged, and
-        /// the change of hands is written out.</summary>
-        public PlayerNodePurchaseResult BuyNodeForPlayer(FactionState buyer, string buyerTag, long playerIdentityId,
-                                                         long factionIdentityId, string nodeId)
+        /// <summary>The price and verdict a station window shows, remembered for nobody.</summary>
+        public PlayerNodePurchaseResult PreviewNodeForPlayer(FactionState buyer, string buyerTag, long playerIdentityId,
+                                                             long factionIdentityId, string nodeId,
+                                                             IList<FactionKnowledge> knowledge)
         {
             if (NodePurchase == null) return null;
-            PlayerNodePurchaseResult result = NodePurchase.Commit(
-                PurchaseRequest(buyer, buyerTag, playerIdentityId, factionIdentityId, nodeId),
-                () => EnsurePlayerFactionRegistered(buyerTag, factionIdentityId));
+            return NodePurchase.Preview(PurchaseRequest(buyer, buyerTag, playerIdentityId, factionIdentityId, nodeId, knowledge));
+        }
+
+        /// <summary>Buys <paramref name="nodeId"/> against the player's standing quote, or, when
+        /// <paramref name="shownPrice"/> is given, at no more than the price their window showed. On
+        /// success the station is renamed into the buyer's identity, the seller's evacuating hulls are
+        /// logged, and the change of hands is written out.</summary>
+        public PlayerNodePurchaseResult BuyNodeForPlayer(FactionState buyer, string buyerTag, long playerIdentityId,
+                                                         long factionIdentityId, string nodeId,
+                                                         IList<FactionKnowledge> knowledge, long? shownPrice)
+        {
+            if (NodePurchase == null) return null;
+            PlayerNodePurchaseRequest req = PurchaseRequest(buyer, buyerTag, playerIdentityId, factionIdentityId, nodeId, knowledge);
+            Func<FactionState> register = () => EnsurePlayerFactionRegistered(buyerTag, factionIdentityId);
+            PlayerNodePurchaseResult result = shownPrice.HasValue
+                ? NodePurchase.CommitAtShownPrice(req, register, shownPrice.Value)
+                : NodePurchase.Commit(req, register);
             if (result == null || !result.Ok) return result;
 
             FactionState owner = FindFaction(buyerTag);

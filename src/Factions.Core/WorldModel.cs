@@ -4079,8 +4079,7 @@ namespace Factions.Core
         /// <summary>Sells <paramref name="nodeId"/> to <paramref name="buyerTag"/> for
         /// <paramref name="price"/> credits and returns who held it, or null when nothing changed. The
         /// transfer is <see cref="RestoreNode"/>'s -- ground its owner gave up, not ground it lost -- and
-        /// the seller is paid (<see cref="Earn"/>) and stops selling for
-        /// <see cref="FactionTuning.NodeSaleCooldownHours"/>. Standing is not touched.
+        /// the seller is paid (<see cref="Earn"/>). Standing is not touched.
         ///
         /// <para>The caller states the precondition (<see cref="NodePurchasePricing.Quote"/>) and has
         /// already taken the buyer's money: this neither checks nor charges the buyer.</para>
@@ -4095,7 +4094,6 @@ namespace Factions.Core
             string prior = TransferWhole(buyerTag, nodeId, seller);
             if (prior == null) return null;
             if (price > 0) Earn(seller.Tag, price, MoneyCause.NodeSale, nodeId, buyerTag);
-            seller.NodeSaleCooldownUntilUtc = UtcNow.AddHours(Math.Max(0.0, Tuning.NodeSaleCooldownHours));
             return prior;
         }
 

@@ -62,15 +62,20 @@ The money comes from the faction's account, not your own. To put money into it, 
 
 ### Buy a node from an NPC faction (paid)
 
-Your faction can buy a site or station that an NPC faction holds. Fly within 3 km of it and type
-`!factions station buy`. You get a price, broken down into what makes it up. To buy, a leader types
-`!factions station buy confirm` within 5 minutes. Buying is done by chat only; there is no button
-for it in the client plugin.
+Your faction can buy a site or station that an NPC faction holds, from anywhere, as long as the node
+is on your map. Only a leader can buy.
+
+- **In the node window:** open the node from the map. On a node an NPC faction holds, the last button
+  reads **Buy...**. It shows the price, broken down into what makes it up, and asks you to confirm.
+  If the node is not for sale, the button is greyed and its tooltip says why.
+- **By chat:** type `!factions station buy <node>` (for example `!factions station buy N123`), or
+  just `!factions station buy` for the nearest one on your map. To buy, a leader types
+  `!factions station buy <node> confirm` within 5 minutes.
 
 The price is paid from the faction's account. If the account is short, nothing is charged, and you
-are told how much it holds and how much to deposit. If the price has risen since you asked, nothing
-is charged either: you are given the new price and can confirm again. If it has fallen, you pay the
-lower price.
+are told how much it holds and how much to deposit. If the price has risen since you were shown it,
+nothing is charged either: you are given the new price and can confirm again. If it has fallen, you
+pay the lower price.
 
 **What the price is made of:**
 
@@ -96,7 +101,11 @@ That total is then raised or lowered:
 - from a faction that will not trade with you, because of hostile standing, war or an embargo;
 - if it is the seller's last node, or its home;
 - while it is under attack or contested, or shortly after players have attacked it;
-- for 12 hours after the seller last sold a node.
+- if it is not on your map. Your faction has to have seen it first;
+- if you have not identified who holds it. A node seen only as a contact has to be looked at closer first.
+
+The Factorum never sells. Other factions will sell several nodes in a row, but never their last one
+or their home.
 
 **What you get.** The node becomes yours at full hold, with its safe zone up. Its stock and
 capabilities come with it, and its name follows your faction's naming settings (see

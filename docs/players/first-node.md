@@ -42,7 +42,7 @@ are in a player faction and have the [Factions UI](../install-client.md) client 
 |---|---|---|---|
 | [Claim an abandoned site](#way-1-claim-an-abandoned-site) | Free | Rarely, and only for 8 hours | To be within 5 km of it |
 | [Create a new node](#way-2-create-a-new-node) | 1,000,000 credits | Any time, anywhere far enough from other nodes | A spot that is clear |
-| [Buy one from an NPC faction](#way-3-buy-one-from-an-npc-faction) | A price set by the seller: the ground, the station, its capabilities and stock | Whenever the owner is willing to sell | To be within 3 km of it, and on trading terms with the owner |
+| [Buy one from an NPC faction](#way-3-buy-one-from-an-npc-faction) | A price set by the seller: the ground, the station, its capabilities and stock | Whenever the owner is willing to sell | To have it on your map, and be on trading terms with the owner |
 | [Take one by force](#way-4-take-one-by-force) | A fight, and your reputation with the owner | Whenever you are strong enough | Ships or a fleet, and a node to target |
 
 ### Way 1: claim an abandoned site
@@ -123,17 +123,19 @@ NPC factions claim abandoned sites next to their own territory, so you are compe
 
 ### Way 3: buy one from an NPC faction
 
-> **In short:** fly within 3 km of a site or station an NPC faction holds, ask for the price with
-> `!factions station buy`, and have a leader type `!factions station buy confirm` within 5 minutes.
+> **In short:** open a site or station an NPC faction holds from the map and press **Buy...**, or ask
+> for the price with `!factions station buy <node>` and have a leader type
+> `!factions station buy <node> confirm` within 5 minutes.
 
-1. **Pick a node.** Any site or station held by an NPC faction you are on trading terms with. A node
-   is not for sale if it is the owner's last node or its home, while it is under attack, or for
-   12 hours after the owner last sold one. Player factions' nodes are never for sale.
+1. **Pick a node.** Any site or station on your map held by an NPC faction you are on trading terms
+   with. It does not matter how far away it is. A node is not for sale if it is the owner's last node
+   or its home, or while it is under attack. Player factions' nodes, and the Factorum's, are never
+   for sale.
 
-2. **Ask the price.** Within 3 km of it, type `!factions station buy`. The reply names the price and
-   what makes it up:
+2. **Ask the price.** Open the node from the map and press **Buy...**, or type
+   `!factions station buy <node>`. The answer names the price and what makes it up:
 
-   > *[SELL] will sell N123 for 4,812,000 cr — ground 310,000 cr, station 4,100,000 cr, ...*
+   > *[SELL] will sell N123 for 4,812,000 cr. ground 310,000 cr, station 4,100,000 cr, ...*
 
    The price is higher when the owner dislikes you or depends on the node, and lower when the owner
    is short of money. If the node is not for sale, the reply says why.
@@ -141,9 +143,9 @@ NPC factions claim abandoned sites next to their own territory, so you are compe
 3. **Fund it.** The faction pays, from its account. If it is short, the reply says how much to
    deposit (terminal **K**, **Factions**, your faction, **Deposit**).
 
-4. **Buy it.** A leader types `!factions station buy confirm` within 5 minutes of the quote. If the
-   price has gone up in the meantime, nothing is charged and you are told the new price; confirm
-   again to pay it.
+4. **Buy it.** A leader confirms in the node window, or types `!factions station buy <node> confirm`
+   within 5 minutes of the quote. If the price has gone up in the meantime, nothing is charged and you
+   are told the new price; confirm again to pay it.
 
 5. **Done.** You are told *[TAG] now holds N123, bought from [SELL]*. The node arrives at full hold
    with its station, stock and capabilities. The seller's ships fly home. A bought station costs

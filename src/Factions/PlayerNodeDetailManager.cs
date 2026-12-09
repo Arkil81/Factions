@@ -207,6 +207,7 @@ namespace Factions
             if (owner == null || NeutralFaction.IsClaimable(node.OwnerFactionTag)
                 || !string.Equals(node.OwnerFactionTag, owner.Tag, StringComparison.OrdinalIgnoreCase))
             {
+                DescribePurchase(viewerIdentityId, node, ref detail);
                 return detail;   // identity only: not this player's territory
             }
 
@@ -956,6 +957,7 @@ namespace Factions
 
             long identityId = IdentityFor(steamId);
             if (identityId == 0L) return "Could not identify you on this server.";
+            if (command == WireNodeCommand.Buy) return RunBuy(identityId, nodeId, target);
 
             FactionState owner = ViewerFaction(identityId);
             if (owner == null) return "Your faction is not registered with Factions yet.";
@@ -1183,6 +1185,78 @@ namespace Factions
                                               t.DiscoveryHorizon, out stage, _runtime.NodeDefence,
                                               out defence, out defenceUtc);
             return true;
+        }
+
+        /// <summary>Whether the viewer's player faction can buy this node, and at what price, for the
+        /// window's Buy button. Filled only for a viewer in a player faction and a node somebody holds;
+        /// the price is the Core quote, remembered for nobody. Runs after
+        /// <see cref="TryBelieve"/>, whose <see cref="_viewerSources"/> it reads.</summary>
+        private void DescribePurchase(long viewerIdentityId, SpatialNode node, ref WireNodeDetail detail)
+        {
+            MyFaction seFaction;
+            FactionState buyer;
+            if (!TryBuyerFaction(viewerIdentityId, out seFaction, out buyer)) return;
+
+            // Core answers the knowledge gate before ownership, so a node known only as a contact
+            // reads as unidentified whether or not anybody holds it.
+            PlayerNodePurchaseResult r = _runtime.PreviewNodeForPlayer(
+                buyer, seFaction.Tag, viewerIdentityId, seFaction.FactionId, node.Id, _viewerSources);
+            if (r == null) return;
+            NodePurchaseQuote q = r.Quote;
+            if (q.Refusal == NodeSaleRefusal.Unowned) return;   // claimed, not bought: no purchase applies
+            if (!q.ForSale)
+            {
+                detail.PurchaseState = (byte)WirePurchaseState.Refused;
+                detail.PurchaseRefusal = NodePurchaseReplies.NotForSale(q);
+                detail.PurchaseSellerTag = q.SellerTag ?? "";   // null on the two knowledge refusals
+                return;
+            }
+            detail.PurchaseState = (byte)WirePurchaseState.ForSale;
+            detail.PurchaseSellerTag = q.SellerTag ?? "";
+            detail.PurchasePrice = q.Price;
+            detail.PurchaseGround = q.Ground;
+            detail.PurchaseStation = q.Station;
+            detail.PurchaseCapabilities = q.Capabilities;
+            detail.PurchaseGoods = q.Goods;
+            detail.PurchaseStanding = q.Standing;
+            detail.PurchaseImportance = q.Importance;
+            detail.PurchaseDistress = q.Distress;
+            detail.PurchaseWallet = r.WalletBalance;
+        }
+
+        /// <summary>The viewer's SE faction when it is one a player runs: on the roster as a player
+        /// faction, or not on it yet (a purchase registers it). False for no faction or an NPC tag.</summary>
+        private bool TryBuyerFaction(long identityId, out MyFaction seFaction, out FactionState buyer)
+        {
+            seFaction = null;
+            buyer = null;
+            if (identityId == 0L || MySession.Static == null || MySession.Static.Factions == null) return false;
+            seFaction = MySession.Static.Factions.GetPlayerFaction(identityId);
+            if (seFaction == null) return false;
+            buyer = _runtime.FindFaction(seFaction.Tag);
+            if (buyer != null && !buyer.IsPlayerFaction) { seFaction = null; buyer = null; return false; }
+            return true;
+        }
+
+        /// <summary>The window's Buy: at no more than the price it showed, against the node on the
+        /// buyer's map, by a leader, founder or admin. Ahead of <see cref="Run"/>'s owner check
+        /// because a faction not yet on the roster may buy, and is registered by the purchase.</summary>
+        private string RunBuy(long identityId, string nodeId, string target)
+        {
+            long shownPrice;
+            if (!NodePurchaseText.TryParsePriceTarget(target, out shownPrice))
+                return "Open the node's window again to see its price.";
+            MyFaction seFaction;
+            FactionState buyer;
+            if (!TryBuyerFaction(identityId, out seFaction, out buyer))
+                return "Only a player faction can buy a node.";
+            string refusal = PlayerAuthority.SpendRefusal(identityId, seFaction.Tag);
+            if (refusal != null) return refusal;
+
+            List<FactionKnowledge> knowledge = _runtime.KnowledgeForPlayer(identityId);
+            PlayerNodePurchaseResult r = _runtime.BuyNodeForPlayer(
+                buyer, seFaction.Tag, identityId, seFaction.FactionId, nodeId, knowledge, shownPrice);
+            return r == null ? "Factions runtime not ready." : NodePurchaseReplies.Result(seFaction.Tag, r, true);
         }
 
         private FactionState ViewerFaction(long identityId)

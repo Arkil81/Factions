@@ -1,5 +1,5 @@
 using System;
-using System.Globalization;
+using System.Collections.Generic;
 using Sandbox.Game.World;
 using Torch.Commands;
 using Torch.Commands.Permissions;
@@ -9,24 +9,41 @@ using Factions.Core;
 namespace Factions.Commands
 {
     /// <summary>
-    /// The chat half of a player faction buying a node from the NPC faction that holds it (FAC-566;
-    /// docs/economy-territory.md → "Buying a node — the peaceful conquest"). Acts on the node the caller
-    /// is standing at, so it needs neither a node id nor the client plugin.
+    /// The chat half of a player faction buying a node from the NPC faction that holds it (FAC-566,
+    /// FAC-656; docs/economy-territory.md → "Buying a node — the peaceful conquest"). Names a node by
+    /// id, or takes the nearest one on the caller's map, at any distance; needs no client plugin.
     ///
-    /// <para><b>Two verbs, as Expand.</b> A bare call quotes and remembers the price for the caller;
-    /// only <c>confirm</c> charges, and only against that quote.</para>
+    /// <para><b>Two verbs, as Expand.</b> A call without <c>confirm</c> quotes and remembers the price
+    /// for the caller; only <c>confirm</c> charges, and only against that quote.</para>
     /// </summary>
     public class PlayerBuyNodeCommands : CommandModule
     {
-        [Command("factions station buy", "Buy the NPC node you are standing at for your faction: !factions station buy [confirm]")]
+        [Command("factions station buy", "Buy an NPC node on your map for your faction: !factions station buy [nodeId] [confirm]")]
         [Permission(MyPromoteLevel.None)]
-        public void Buy(string confirm = null)
+        public void Buy(string first = null, string second = null)
         {
-            bool commit = string.Equals(confirm, "confirm", StringComparison.OrdinalIgnoreCase);
-            if (!string.IsNullOrEmpty(confirm) && !commit)
+            if (string.Equals(first, "help", StringComparison.OrdinalIgnoreCase))
             {
-                Context.Respond("Usage: !factions station buy (quote) or !factions station buy confirm (buy).");
+                Context.Respond("!factions station buy [nodeId] quotes an NPC node on your map (the nearest one when no id is given);"
+                                + " !factions station buy [nodeId] confirm buys it from your faction account. Leaders only for confirm.");
                 return;
+            }
+            string nodeArg;
+            bool commit;
+            if (string.Equals(first, "confirm", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(second))
+            {
+                nodeArg = null;
+                commit = true;
+            }
+            else
+            {
+                nodeArg = string.IsNullOrEmpty(first) ? null : first;
+                commit = string.Equals(second, "confirm", StringComparison.OrdinalIgnoreCase);
+                if (!string.IsNullOrEmpty(second) && !commit)
+                {
+                    Context.Respond("Usage: !factions station buy [nodeId] (quote) or !factions station buy [nodeId] confirm (buy).");
+                    return;
+                }
             }
 
             MyFaction seFaction;
@@ -37,29 +54,39 @@ namespace Factions.Commands
                 Context.Respond(error);
                 return;
             }
-            Vec3 posKm;
-            if (!PlayerCommandHelpers.TryResolvePositionKm(Context, out posKm, out error))
-            {
-                Context.Respond(error);
-                return;
-            }
 
             FactionRuntime runtime = FactionsPlugin.Instance.Runtime;
-            SpatialNode node = runtime.NodeForSaleNear(posKm, seFaction.Tag);
-            if (node == null)
+            long playerIdentityId = PlayerCommandHelpers.CallerIdentity(Context);
+            List<FactionKnowledge> knowledge = runtime.KnowledgeForPlayer(playerIdentityId);
+
+            string nodeId;
+            if (nodeArg != null)
             {
-                Context.Respond("No node held by another faction within "
-                                + runtime.World.Tuning.NodePurchaseRadiusKm.ToString("0.#", CultureInfo.InvariantCulture)
-                                + " km of you. Fly to the station or site you want to buy.");
-                return;
+                nodeId = ResolveNodeId(runtime, nodeArg);
+            }
+            else
+            {
+                Vec3 posKm;
+                if (!PlayerCommandHelpers.TryResolvePositionKm(Context, out posKm, out error))
+                {
+                    Context.Respond(error);
+                    return;
+                }
+                SpatialNode node = runtime.NearestNodeForSale(posKm, seFaction.Tag, knowledge);
+                if (node == null)
+                {
+                    Context.Respond("No node held by another faction is on your map. Name one: !factions station buy <nodeId>.");
+                    return;
+                }
+                nodeId = node.Id;
             }
 
-            long playerIdentityId = PlayerCommandHelpers.CallerIdentity(Context);
             if (!commit)
             {
                 PlayerNodePurchaseResult quote = runtime.QuoteNodeForPlayer(
-                    buyer, seFaction.Tag, playerIdentityId, seFaction.FactionId, node.Id);
-                Context.Respond(quote == null ? "Factions runtime not ready." : DescribeQuote(seFaction.Tag, quote));
+                    buyer, seFaction.Tag, playerIdentityId, seFaction.FactionId, nodeId, knowledge);
+                Context.Respond(quote == null ? "Factions runtime not ready."
+                    : NodePurchaseReplies.ChatQuote(seFaction.Tag, quote, NameOf(runtime, nodeId)));
                 return;
             }
 
@@ -67,96 +94,25 @@ namespace Factions.Commands
             if (refusal != null) { Context.Respond(refusal); return; }
 
             PlayerNodePurchaseResult result = runtime.BuyNodeForPlayer(
-                buyer, seFaction.Tag, playerIdentityId, seFaction.FactionId, node.Id);
-            Context.Respond(result == null ? "Factions runtime not ready." : DescribeResult(seFaction.Tag, result));
+                buyer, seFaction.Tag, playerIdentityId, seFaction.FactionId, nodeId, knowledge, null);
+            Context.Respond(result == null ? "Factions runtime not ready." : NodePurchaseReplies.Result(seFaction.Tag, result, false));
         }
 
-        private static string DescribeQuote(string tag, PlayerNodePurchaseResult r)
+        /// <summary>The graph's own spelling of a typed node id ("n35" finds "N35"), or what was typed
+        /// when nothing matches -- the purchase then answers it as not on the map.</summary>
+        private static string ResolveNodeId(FactionRuntime runtime, string typed)
         {
-            NodePurchaseQuote q = r.Quote;
-            if (!q.ForSale) return q.NodeId + " is not for sale: " + Why(q) + ".";
-            string text = "[" + q.SellerTag + "] will sell " + q.NodeId + " for " + Cr(q.Price) + " — "
-                          + Itemise(q) + ". ";
-            if (r.Shortfall > 0) return text + HowToFund(tag, r);
-            return text + "Say '!factions station buy confirm' within "
-                   + "the next few minutes to buy it from [" + tag + "]'s faction account.";
+            if (runtime.World == null || runtime.World.Graph.Nodes.ContainsKey(typed)) return typed;
+            foreach (string id in runtime.World.Graph.Nodes.Keys)
+                if (string.Equals(id, typed, StringComparison.OrdinalIgnoreCase)) return id;
+            return typed;
         }
 
-        private static string DescribeResult(string tag, PlayerNodePurchaseResult r)
+        private static string NameOf(FactionRuntime runtime, string nodeId)
         {
-            NodePurchaseQuote q = r.Quote;
-            switch (r.Refusal)
-            {
-                case PlayerNodePurchaseRefusal.None:
-                    return "[" + tag + "] now holds " + q.NodeId + ", bought from [" + r.PriorOwner + "] for "
-                           + Cr(q.Price) + ". It arrives at full hold; the seller's ships are flying home.";
-                case PlayerNodePurchaseRefusal.NotForSale:
-                    return q.NodeId + " is not for sale: " + Why(q) + ". Nothing was charged.";
-                case PlayerNodePurchaseRefusal.NoQuote:
-                    return "Ask for a price first: '!factions station buy'. Nothing was charged.";
-                case PlayerNodePurchaseRefusal.PriceRose:
-                    return "The price has risen from " + Cr(r.QuotedPrice) + " to " + Cr(q.Price)
-                           + ". Nothing was charged; say '!factions station buy confirm' again to buy at the new price.";
-                case PlayerNodePurchaseRefusal.ChargeRefused:
-                    return "Not enough in the faction account. Nothing was charged. " + HowToFund(tag, r);
-                case PlayerNodePurchaseRefusal.EconomyUnavailable:
-                    return "The economy isn't available right now. Nothing was charged.";
-                case PlayerNodePurchaseRefusal.NoFaction:
-                    return "You are not in a faction.";
-                case PlayerNodePurchaseRefusal.TransferFailed:
-                    return "The sale could not be completed; the charge was returned to the faction account.";
-            }
-            return r.Refusal.ToString();
-        }
-
-        private static string Why(NodePurchaseQuote q)
-        {
-            switch (q.Refusal)
-            {
-                case NodeSaleRefusal.Unowned: return "nobody holds it — claim it instead";
-                case NodeSaleRefusal.PlayerOwned: return "a player faction's node is not for sale";
-                case NodeSaleRefusal.OwnNode: return "it is already yours";
-                case NodeSaleRefusal.NoSeller: return "its owner is not trading";
-                case NodeSaleRefusal.Implacable: return "[" + q.SellerTag + "] makes no agreements";
-                case NodeSaleRefusal.TradeBarred: return "[" + q.SellerTag + "] will not trade with you (hostile standing or an embargo)";
-                case NodeSaleRefusal.LastNode: return "it is the last node [" + q.SellerTag + "] holds";
-                case NodeSaleRefusal.HomeNode: return "it is [" + q.SellerTag + "]'s home";
-                case NodeSaleRefusal.UnderAttack: return "it is under attack or contested";
-                case NodeSaleRefusal.SellerCooldown:
-                    return "[" + q.SellerTag + "] sold a node recently and will sell again in "
-                           + Hours(q.SellerCooldownUntilUtc - FactionsPlugin.Instance.Runtime.World.UtcNow);
-                case NodeSaleRefusal.NoSuchNode: return "no such node";
-            }
-            return q.Refusal.ToString();
-        }
-
-        private static string Itemise(NodePurchaseQuote q)
-        {
-            return "ground " + Cr(q.Ground) + ", station " + Cr(q.Station) + ", capabilities " + Cr(q.Capabilities)
-                   + ", goods " + Cr(q.Goods) + "; ×" + q.Standing.ToString("0.00", CultureInfo.InvariantCulture)
-                   + " standing, ×" + q.Importance.ToString("0.00", CultureInfo.InvariantCulture)
-                   + " importance to them, ×" + q.Distress.ToString("0.00", CultureInfo.InvariantCulture) + " their finances";
-        }
-
-        private static string HowToFund(string tag, PlayerNodePurchaseResult r)
-        {
-            string held = r.WalletBalance >= 0
-                ? "[" + tag + "]'s faction account holds " + Cr(r.WalletBalance) + "; "
-                : "";
-            long need = r.Shortfall > 0 ? r.Shortfall : r.Quote.Price;
-            return held + "deposit at least " + Cr(need) + " into it: K (terminal) > Factions > [" + tag + "] > Deposit.";
-        }
-
-        private static string Cr(long credits)
-        {
-            return credits.ToString("N0", CultureInfo.InvariantCulture) + " cr";
-        }
-
-        private static string Hours(TimeSpan span)
-        {
-            double h = Math.Max(0.0, span.TotalHours);
-            return h >= 1.0 ? h.ToString("0.#", CultureInfo.InvariantCulture) + " h"
-                            : Math.Ceiling(span.TotalMinutes).ToString("0", CultureInfo.InvariantCulture) + " min";
+            SpatialNode n;
+            return runtime.World != null && runtime.World.Graph.Nodes.TryGetValue(nodeId, out n) && n.StableStationId != 0
+                ? n.DisplayName : null;
         }
     }
 }
