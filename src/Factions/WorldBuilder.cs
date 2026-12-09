@@ -258,6 +258,7 @@ namespace Factions
                     Materials = pf.Materials,
                     Zone = pf.Zone,
                     SpaceRespawn = pf.SpaceRespawn,
+                    Domain = pf.Domain,
                     GivesUpHole = pf.GivesUpHole
                 };
                 PlannedPlanet anchor;

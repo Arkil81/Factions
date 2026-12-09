@@ -435,6 +435,7 @@
     },
     {
       "Name": "Cinder Nest",
+      "Domain": true,
       "Shape": 0,
       "Center": {
         "X": -1078.976,
@@ -639,6 +640,7 @@
     },
     {
       "Name": "Hollow Nest",
+      "Domain": true,
       "Shape": 0,
       "Center": {
         "X": 583.452,
@@ -843,6 +845,7 @@
     },
     {
       "Name": "Ashfall Nest",
+      "Domain": true,
       "Shape": 0,
       "Center": {
         "X": 107.231,
@@ -1047,6 +1050,7 @@
     },
     {
       "Name": "Far Nest Umbra",
+      "Domain": true,
       "Shape": 0,
       "Center": {
         "X": 2202.139,
@@ -1287,6 +1291,7 @@
     },
     {
       "Name": "Far Nest Vigil",
+      "Domain": true,
       "Shape": 0,
       "Center": {
         "X": 3905.024,
@@ -1527,6 +1532,7 @@
     },
     {
       "Name": "Far Nest Threnody",
+      "Domain": true,
       "Shape": 0,
       "Center": {
         "X": -2839.974,

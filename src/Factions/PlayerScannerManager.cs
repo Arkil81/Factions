@@ -39,6 +39,18 @@ namespace Factions
             _knowledge = new PlayerKnowledgeStore(storageDir);
             _uplink = uplink;
             if (_uplink != null) _uplink.ClientLinked += SendScannerConfig;
+            if (_runtime != null) _runtime.ForgetPlayerNodeMemories = ForgetNode;
+        }
+
+        /// <summary>Drops every player's memory of a node last seen before <paramref name="beforeUtc"/>
+        /// (<see cref="DateTime.MaxValue"/> for all of them), and saves at once: removals are hours
+        /// apart, and a restart before the next scan tick would otherwise bring the memory back from
+        /// disk.</summary>
+        private int ForgetNode(string nodeId, DateTime beforeUtc)
+        {
+            int dropped = _knowledge.ForgetBefore(nodeId, beforeUtc);
+            if (dropped > 0) _knowledge.SaveIfDirty();
+            return dropped;
         }
 
         /// <summary>Runs once, when a player's client plugin links. Pushes the scanner parameters so
@@ -419,6 +431,8 @@ namespace Factions
                 ClearState(pair.Key, pair.Value, "close");
             _states.Clear();
             _profiles.SaveIfDirty();
+            if (_runtime != null && _runtime.ForgetPlayerNodeMemories == (Func<string, DateTime, int>)ForgetNode)
+                _runtime.ForgetPlayerNodeMemories = null;
         }
 
         private PlayerScannerState GetState(long identityId)

@@ -36,6 +36,11 @@ namespace Factions.Core
         /// so a request names one or the other, never both (<see cref="NodeRegion"/>). Part of
         /// the dedupe key: two nests are two needs.</summary>
         public string TargetFeature;
+        /// <summary>The one owned node the capability is wanted at, or null for "best node in the
+        /// region". A nest's yard asks for the capability that crafts its hulls' parts at the yard
+        /// itself, since a build crafts its components where it stands. Not part of the dedupe key: a
+        /// request already names its region, and one yard per region asks.</summary>
+        public string TargetNodeId;
         /// <summary>For a Farm, the crop it is wanted for — a seed subtype such as <c>Grain</c> — or
         /// null when the request came from a meal and any crop will do. Siting prefers a node where
         /// that crop grows with no seed fetched (<see cref="FarmCrops.SitingPreference"/>). Not part of

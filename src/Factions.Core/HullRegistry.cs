@@ -23,6 +23,8 @@ namespace Factions.Core
         public static void Refresh(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
         {
             if (st == null || world == null) return;
+            // An NPC's Guard templates become one roster per nest before anything reads its rosters.
+            FleetPlanner.DeriveRosters(st, world, tuning);
             IList<FleetRoster> rosters = FleetPlanner.ActiveRosters(st, tuning);
             if (!st.IsPlayerFaction && rosters == null)
             {
@@ -247,7 +249,11 @@ namespace Factions.Core
         /// <summary>Releases hulls their roster no longer wants, then gives free hulls to the rosters
         /// with vacancies, highest priority first. A hull a player placed by hand
         /// (<see cref="Hull.Manual"/>) is neither taken nor released here, unless its roster is gone or
-        /// holds no hulls (<see cref="RosterDuty.HoldsNoHulls"/>).</summary>
+        /// holds no hulls (<see cref="RosterDuty.HoldsNoHulls"/>).
+        ///
+        /// <para>The instances of one template (<see cref="FleetPlanner.SameTemplate"/>) share its rank.
+        /// Among them, each first takes the free hulls parked at its own home and only then any other, so
+        /// a hull built in one nest fills that nest's guard rather than flying to another's.</para></summary>
         public static void AutoFill(FactionState st, IList<FleetRoster> rosters)
         {
             var byId = new Dictionary<string, FleetRoster>(StringComparer.Ordinal);
@@ -329,30 +335,46 @@ namespace Factions.Core
                 c[h.PrefabId] = n + 1;
             }
 
-            foreach (FleetRoster r in ranked)
+            for (int g = 0; g < ranked.Count; )
             {
-                Dictionary<string, int> have;
-                if (!count.TryGetValue(r.Id, out have)) { have = new Dictionary<string, int>(StringComparer.Ordinal); count[r.Id] = have; }
-                foreach (KeyValuePair<string, int> w in wanted[r.Id])
+                int end = g + 1;
+                while (end < ranked.Count && ranked[end].Priority == ranked[g].Priority
+                       && FleetPlanner.SameTemplate(ranked[end].Id, ranked[g].Id)) end++;
+                if (end - g > 1)
+                    for (int k = g; k < end; k++) Fill(st, ranked[k], wanted[ranked[k].Id], count, true);
+                for (int k = g; k < end; k++) Fill(st, ranked[k], wanted[ranked[k].Id], count, false);
+                g = end;
+            }
+        }
+
+        /// <summary>Gives <paramref name="r"/> free hulls up to <paramref name="want"/>; with
+        /// <paramref name="homeOnly"/>, only hulls parked at its home.</summary>
+        private static void Fill(FactionState st, FleetRoster r, Dictionary<string, int> want,
+                                 Dictionary<string, Dictionary<string, int>> count, bool homeOnly)
+        {
+            if (homeOnly && r.HomeNodeId == null) return;
+            Dictionary<string, int> have;
+            if (!count.TryGetValue(r.Id, out have)) { have = new Dictionary<string, int>(StringComparer.Ordinal); count[r.Id] = have; }
+            foreach (KeyValuePair<string, int> w in want)
+            {
+                int n;
+                have.TryGetValue(w.Key, out n);
+                while (n < w.Value)
                 {
-                    int n;
-                    have.TryGetValue(w.Key, out n);
-                    while (n < w.Value)
-                    {
-                        Hull pick = PickFree(st.Hulls, w.Key, r.HomeNodeId);
-                        if (pick == null) break;
-                        pick.RosterId = r.Id;
-                        n++;
-                    }
-                    have[w.Key] = n;
+                    Hull pick = PickFree(st.Hulls, w.Key, r.HomeNodeId, homeOnly);
+                    if (pick == null) break;
+                    pick.RosterId = r.Id;
+                    n++;
                 }
+                have[w.Key] = n;
             }
         }
 
         /// <summary>The free hull of <paramref name="prefabId"/> a roster homed at
         /// <paramref name="homeNodeId"/> should take: parked at home, then parked anywhere, then away,
-        /// then in repair; the oldest first. A shelf hull is for sale and never taken.</summary>
-        private static Hull PickFree(List<Hull> hulls, string prefabId, string homeNodeId)
+        /// then in repair; the oldest first. With <paramref name="homeOnly"/>, parked at home or none. A
+        /// shelf hull is for sale and never taken.</summary>
+        private static Hull PickFree(List<Hull> hulls, string prefabId, string homeNodeId, bool homeOnly = false)
         {
             Hull best = null;
             int bestRank = int.MaxValue;
@@ -364,6 +386,7 @@ namespace Factions.Core
                 if (h.State == HullState.Parked)
                     rank = homeNodeId != null && string.Equals(h.Where, homeNodeId, StringComparison.Ordinal) ? 0 : 1;
                 else rank = h.State == HullState.Away ? 2 : 3;
+                if (homeOnly && rank != 0) continue;
                 if (rank < bestRank || (rank == bestRank && h.Serial < best.Serial)) { best = h; bestRank = rank; }
             }
             return best;

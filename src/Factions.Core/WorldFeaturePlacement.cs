@@ -236,6 +236,16 @@ namespace Factions.Core
             return !string.IsNullOrEmpty(name);
         }
 
+        /// <summary>Whether the feature named <paramref name="name"/> is authored
+        /// <see cref="WorldFeature.Domain"/>. False for a null or unknown name.</summary>
+        public bool IsDomain(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            for (int i = 0; i < _features.Count; i++)
+                if (_features[i].Domain && string.Equals(_features[i].Name, name, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
         /// <summary>True when any feature authors <see cref="WorldFeature.SpaceRespawn"/>. False keeps
         /// space spawns unrestricted, so the rule is additive per world.</summary>
         public bool HasSpaceRespawnRegion

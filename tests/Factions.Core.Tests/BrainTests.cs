@@ -11,6 +11,7 @@ namespace Factions.Core.Tests
     {
         public DateTime UtcNow { get; set; } = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         public SpatialGraph Graph { get; } = new SpatialGraph();
+        public bool IsDomainClosedTo(SpatialNode node, string claimantTag) { return false; }
         public long Treasury;
         public long? Ledger;
         public long NetFlow;

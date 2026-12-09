@@ -274,6 +274,41 @@ namespace Factions.Core.Tests
             Assert.Equal(default(DateTime), n.HoldZeroSinceUtc);
         }
 
+        /// <summary>A full in-flight cap does not hide a node in grace further down the ranking. The
+        /// production shape (FAC-627): higher-ranked nodes still above 0 reach the cap first, and the
+        /// node at 0 below them must still be bought before its grace runs out.</summary>
+        [Fact]
+        public void AFullMissionCap_DoesNotStopTheGracePaymentFurtherDown()
+        {
+            FactionTuning t = Tuning();
+            t.ReinforceMaxConcurrent = 1;
+            WorldModel w = World(t);
+            w.SetTreasury("F", 10_000);
+            Node(w, "N001", "F", 0.4);                          // flies the one mission
+            Node(w, "N002", "F", 0.4);                          // meets the cap
+            SpatialNode zero = Node(w, "N003", "F", 0.0);       // decayed to 0, ranked last
+            ReinforceMissionSupport.Depot(w, "F");
+            FactionState st = Npc("F", "N001", "N002", "N003");
+            var states = new List<FactionState> { st };
+
+            Decay(w, states);
+            Assert.Equal("F", zero.OwnerFactionTag);
+            Assert.Equal(T0, zero.HoldZeroSinceUtc);
+
+            var log = new List<string>();
+            new FleetManager().Tick(states, w, t, log);
+
+            Assert.Equal(1, log.Count(l => l.Contains("REINFORCE_DISPATCH")));
+            Assert.Contains(log, l => l.Contains("F REINFORCE_PAID cost=500 N003 hold=0.00 -> 0.70 why=hold_grace"));
+            Assert.Contains(log, l => l.Contains("REINFORCE_SKIPPED") && l.Contains("at_cap=1") && l.Contains("paid_grace=1"));
+            Assert.Equal(0.7, zero.HoldStrength, 6);
+
+            // Past the grace it is still F's.
+            w.UtcNow = T0.AddSeconds(t.HoldZeroGraceSeconds + 60);
+            Decay(w, states);
+            Assert.Equal("F", zero.OwnerFactionTag);
+        }
+
         /// <summary>The payment is still refused while the attack stands, as every paid reinforce is,
         /// and lands the first pass after it ends — inside the grace.</summary>
         [Fact]

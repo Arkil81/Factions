@@ -505,6 +505,7 @@
     {
       "// Cinder Nest": "A hop from the Tellus-Kor lane -- 928-1300 km off EVERY lane, so no lane passes through it. At 750 km a nest needs 750 km of clearance to stay off a lane at all: the earlier 450-600 km positions would have contained three to five lanes each, swallowed Tellus, and engulfed the Cauldron ring.",
       "Name": "Cinder Nest",
+      "Domain": true,
       "Shape": "Sphere",
       "Center": {
         "X": -1078.976,
@@ -701,6 +702,7 @@
     {
       "// Hollow Nest": "A hop from the Agni-Kor lane -- 928-1300 km off EVERY lane, so no lane passes through it. At 750 km a nest needs 750 km of clearance to stay off a lane at all: the earlier 450-600 km positions would have contained three to five lanes each, swallowed Tellus, and engulfed the Cauldron ring.",
       "Name": "Hollow Nest",
+      "Domain": true,
       "Shape": "Sphere",
       "Center": {
         "X": 583.452,
@@ -897,6 +899,7 @@
     {
       "// Ashfall Nest": "A hop from the Agni-Tellus lane -- 928-1300 km off EVERY lane, so no lane passes through it. At 750 km a nest needs 750 km of clearance to stay off a lane at all: the earlier 450-600 km positions would have contained three to five lanes each, swallowed Tellus, and engulfed the Cauldron ring.",
       "Name": "Ashfall Nest",
+      "Domain": true,
       "Shape": "Sphere",
       "Center": {
         "X": 107.231,
@@ -1093,6 +1096,7 @@
     {
       "// Far Nest Umbra": "Off the beaten path: >=6000 km from the nearest planet AND the nearest lane. Nothing crosses this on the way to anywhere.",
       "Name": "Far Nest Umbra",
+      "Domain": true,
       "Shape": "Sphere",
       "Center": {
         "X": 2202.139,
@@ -1325,6 +1329,7 @@
     {
       "// Far Nest Vigil": "Off the beaten path: >=6000 km from the nearest planet AND the nearest lane. Nothing crosses this on the way to anywhere.",
       "Name": "Far Nest Vigil",
+      "Domain": true,
       "Shape": "Sphere",
       "Center": {
         "X": 3905.024,
@@ -1557,6 +1562,7 @@
     {
       "// Far Nest Threnody": "Off the beaten path: >=6000 km from the nearest planet AND the nearest lane. Nothing crosses this on the way to anywhere.",
       "Name": "Far Nest Threnody",
+      "Domain": true,
       "Shape": "Sphere",
       "Center": {
         "X": -2839.974,

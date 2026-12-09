@@ -398,7 +398,8 @@ namespace Factions.Core.Tests
 
             Assert.Equal(2, log.Count(l => l.Contains("REINFORCE_DISPATCH")));
             Assert.Equal(2, st.PendingFleets.Count(f => f.Kind == ActionKind.Reinforce));
-            Assert.Contains(log, l => l.Contains("REINFORCE_SKIPPED") && l.Contains("at_cap=1"));
+            // Four nodes left waiting for a slot: the walk passes the cap instead of ending at it.
+            Assert.Contains(log, l => l.Contains("REINFORCE_SKIPPED") && l.Contains("at_cap=4"));
 
             // The cap, not the money: six needy nodes and a treasury that affords all of them.
             Assert.Equal(10_000_000 - 2 * t.ReinforceCost, w.GetTreasury("F"));

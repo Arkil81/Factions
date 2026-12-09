@@ -101,6 +101,7 @@ namespace Factions.Core
             internal long LevyRemaining;
             internal long Levied;
             internal long Rescued;
+            internal long HoldingCharged;   // holding cost taken this pass, summed over the roster
 
             internal List<string> EligibleSellers;
             internal int SellerIndex;
@@ -339,6 +340,11 @@ namespace Factions.Core
                 }
             }
 
+            // Holding cost on treasury above the faction's own reserve. Deliberately not a netFlow term:
+            // it only ever takes cash the faction's assets do not back, so it cannot threaten solvency,
+            // and counting it would make a rich faction plan as if it were bleeding.
+            pass.HoldingCharged += ChargeHoldingCost(tag, state);
+
             // Cache ledger = treasury + node inventory at market price
             long treasuryAfterRepay = GetTreasury(tag);
             long ledger = ComputeLedger(tag);
@@ -405,9 +411,9 @@ namespace Factions.Core
 
             FactionState state;
             pass.StateByTag.TryGetValue(tag, out state);
-            long collateral = GetFactionCollateralValue(tag, state);
+            long collateral;
+            long reserve = FactionReserve(tag, state, out collateral);
             long treasury = GetTreasury(tag);
-            long reserve = Math.Max(TargetFromCollateral(collateral), ComputeCentralBankGrantTreasuryTarget(tag, collateral));
             if (treasury > reserve)
             {
                 long levyBase = treasury - reserve;
@@ -650,7 +656,50 @@ namespace Factions.Core
             _lastPolicyMode = pass.PolicyMode;
             _lastPolicyLevied = pass.Levied;
             _lastPolicyRescued = pass.Rescued;
+            _lastPolicyHolding = pass.HoldingCharged;
             _incomePass = null;
+        }
+
+        // ---- Reserve and holding cost --------------------------------------------------------------
+
+        /// <summary>A faction's own reserve: the larger of its reserve-ratio share of its own collateral
+        /// and the treasury target the bank would grant it back up to. Treasury above it is what both the
+        /// levy and the holding cost act on, and neither takes a faction below it, so neither can push a
+        /// faction into a rescue.</summary>
+        private long FactionReserve(string tag, FactionState state, out long collateral)
+        {
+            collateral = GetFactionCollateralValue(tag, state);
+            return Math.Max(TargetFromCollateral(collateral), ComputeCentralBankGrantTreasuryTarget(tag, collateral));
+        }
+
+        /// <summary>Charges <paramref name="tag"/> the holding cost for the time since its previous
+        /// charge (<see cref="HoldingCost.ChargeFor"/>) and returns what was taken. The first pass a
+        /// faction is seen in, including the first after a restart, only starts its clock. The clock runs
+        /// while <see cref="HoldingCostOn"/> is off or the faction is exempt, so neither releases a lump
+        /// later; <see cref="FactionTuning.HoldingCostMaxStepHours"/> caps it regardless.</summary>
+        private long ChargeHoldingCost(string tag, FactionState state)
+        {
+            DateTime now = UtcNow;
+            DateTime last;
+            bool seen = _holdingCostLastUtc.TryGetValue(tag, out last);
+            _holdingCostLastUtc[tag] = now;
+            if (!seen || !HoldingCostOn) return 0;
+            if (state != null && state.IsPlayerFaction && Tuning.HoldingCostExemptsPlayers) return 0;
+
+            long treasury = GetTreasury(tag);
+            if (treasury <= 0) return 0;
+            long collateral;
+            long reserve = FactionReserve(tag, state, out collateral);
+            long charge = HoldingCost.ChargeFor(treasury, reserve, (now - last).TotalHours, Tuning);
+            if (charge <= 0) return 0;
+
+            AddTreasury(tag, -charge, MoneyCause.HoldingCost);
+            if (_holdingCostCharges.Count >= HoldingCostChargeCap) _holdingCostCharges.RemoveAt(0);
+            _holdingCostCharges.Add(new HoldingCostCharge
+            {
+                Tag = tag, Excess = treasury - reserve, Charged = charge, Reserve = reserve,
+            });
+            return charge;
         }
 
         // ---- Pass-scoped helpers used by the shared bodies in WorldModel.cs ----------------------

@@ -46,6 +46,26 @@ namespace Factions.Core.Tests
 
         /// <summary>Tens of rosters and squadrons: lines grow with distinct hulls, never with squadrons,
         /// and no count is clamped.</summary>
+        /// <summary>FAC-630. A player's slot with no concurrency of its own plans one in progress per
+        /// yard; an NPC's still plans one at a time; an explicit cap is kept for both; and a per-yard
+        /// slot beats a capped slot of the same hull.</summary>
+        [Fact]
+        public void Plan_AnUnsetSlot_IsPerYardForAPlayer_AndOneForAnNpc()
+        {
+            var rosters = new List<FleetRoster> { Roster("A", 1, "Drone", 200, "Gunship", 4) };
+            rosters[0].Slots[1].Concurrent = 2;
+
+            List<DoctrineLine> npc = FleetPlanner.Plan(rosters, null);
+            List<DoctrineLine> player = FleetPlanner.Plan(rosters, null, true);
+
+            Assert.Equal(new[] { 1, 2 }, npc.ConvertAll(l => l.MaxConcurrent).ToArray());
+            Assert.Equal(new[] { DoctrineLine.ConcurrencyPerYard, 2 }, player.ConvertAll(l => l.MaxConcurrent).ToArray());
+
+            rosters.Add(Roster("B", 1, "Gunship", 1));   // unset: per yard for a player
+            Assert.Equal(DoctrineLine.ConcurrencyPerYard, FleetPlanner.Plan(rosters, null, true)[1].MaxConcurrent);
+            Assert.Equal(2, FleetPlanner.Plan(rosters, null)[1].MaxConcurrent);
+        }
+
         [Fact]
         public void Plan_ScalesWithRostersAndSquadrons_WithoutACap()
         {

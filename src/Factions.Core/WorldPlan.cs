@@ -105,6 +105,7 @@ namespace Factions.Core
         /// <summary>True when a respawn ship arriving in space may be placed in this region. See
         /// <see cref="WorldFeature.SpaceRespawn"/>.</summary>
         public bool SpaceRespawn;
+        public bool Domain;
 
         /// <summary>See <see cref="WorldFeature.GivesUpHole"/>.</summary>
         public bool GivesUpHole;

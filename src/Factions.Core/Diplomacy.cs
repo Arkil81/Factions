@@ -105,8 +105,14 @@ namespace Factions.Core
         }
 
         /// <summary>Drift one faction's standings toward all other present factions by current border pressure.
-        /// Pairs under an active truce are held at their settled peace (skipped) so the non-aggression sticks.</summary>
-        public static void Drift(FactionState self, Personality p, IWorldView world, FactionTuning t)
+        /// Pairs under an active truce are held at their settled peace (skipped) so the non-aggression sticks.
+        ///
+        /// <para><paramref name="hoardStrain"/> is this pass's <see cref="HoardStrain.Evaluate"/>, computed
+        /// once for the roster: the strain a hoarder draws is subtracted from this faction's standing toward
+        /// it, as its own term beside the border bias (NPC pairs) or from the earned standing (actors with a
+        /// member record). Null applies none.</para></summary>
+        public static void Drift(FactionState self, Personality p, IWorldView world, FactionTuning t,
+                                 IDictionary<string, double> hoardStrain = null)
         {
             if (world == null || world.Influence == null) return;
 
@@ -154,9 +160,12 @@ namespace Factions.Core
                 // standing source answers only for an actor of that kind, so this needs no species
                 // check (docs/player-progression.md, seam invariant 2).
                 double aggregate;
+                double strain = 0;
+                if (hoardStrain != null) hoardStrain.TryGetValue(r, out strain);
+
                 if (standing.TryGetAggregate(self.Tag, r, out aggregate))
                 {
-                    self.Relations[r] = EarnedStanding(self, r, aggregate, p, t);
+                    self.Relations[r] = MathUtil.Clamp(EarnedStanding(self, r, aggregate, p, t) - strain, -1.0, 1.0);
                     continue;
                 }
 
@@ -176,7 +185,9 @@ namespace Factions.Core
                 // EarnedLedgerTo, never EarnedRelationTo: the latter falls back to the current standing
                 // when no entry exists, and a target built on that reads back what it just wrote and
                 // ratchets by `bias` every pass. See its own doc comment.
-                double target = MathUtil.Clamp(self.EarnedLedgerTo(r) + bias, -1.0, 1.0);
+                // The hoard strain is its own term, outside the border cap: a rich neighbour's strain does
+                // not compete with geography for one capped slot.
+                double target = MathUtil.Clamp(self.EarnedLedgerTo(r) + bias - strain, -1.0, 1.0);
                 double cur = self.RelationTo(r);
                 self.Relations[r] = MathUtil.Clamp(cur + (target - cur) * t.RelationDriftRate, -1.0, 1.0);
             }

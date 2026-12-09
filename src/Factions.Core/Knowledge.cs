@@ -549,6 +549,24 @@ namespace Factions.Core
             _entries.Clear();
         }
 
+        /// <summary>Drops everything remembered about <paramref name="nodeId"/>. True when there was an
+        /// entry. Called when the node is deleted: its id can be minted again for a different node,
+        /// and a memory of the old one must not describe the new one.</summary>
+        public bool Forget(string nodeId)
+        {
+            return !string.IsNullOrEmpty(nodeId) && _entries.Remove(nodeId);
+        }
+
+        /// <summary>Drops the memory of <paramref name="nodeId"/> only if it was last seen before
+        /// <paramref name="beforeUtc"/>: a reading taken before that id's node was deleted describes a
+        /// node that no longer exists, while a later one is of the node that carries the id now.</summary>
+        public bool ForgetBefore(string nodeId, DateTime beforeUtc)
+        {
+            KnownNode entry;
+            if (string.IsNullOrEmpty(nodeId) || !_entries.TryGetValue(nodeId, out entry)) return false;
+            return entry.LastSeenUtc < beforeUtc && _entries.Remove(nodeId);
+        }
+
         public void LoadFrom(IEnumerable<KeyValuePair<string, DateTime>> entries)
         {
             _entries.Clear();

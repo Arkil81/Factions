@@ -21,6 +21,8 @@ namespace Factions.Core
         public long LastPolicyLevied;
         /// <summary>Grants plus support-loan principal the last pass issued.</summary>
         public long LastPolicyRescued;
+        /// <summary>Holding cost the last pass charged, summed over every faction; it left circulation.</summary>
+        public long LastPolicyHolding;
         public long TargetMoneySupply;
         public long MoneySupplyGap;
         public double ReserveRatio;

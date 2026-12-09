@@ -66,16 +66,24 @@ namespace Factions.Core
             return lost;
         }
 
-        /// <summary>Files one response, then prunes to the window and the cap.</summary>
+        /// <summary>Files one response, then prunes to the window and the cap. Fleets recorded at the
+        /// same node at the same instant join that response: a marshal that draws a second roster is
+        /// still one response, and is escalated for once if lost.</summary>
         public static void Record(FactionState st, string nodeId, IList<string> fleetIds, FactionTuning tuning,
                                   DateTime nowUtc)
         {
             if (st == null || nodeId == null) return;
-            var r = new NestResponseRecord { NodeId = nodeId, Utc = nowUtc };
+            NestResponseRecord r = null;
+            for (int i = st.NestResponses.Count - 1; i >= 0 && r == null; i--)
+                if (st.NestResponses[i].Utc == nowUtc
+                    && string.Equals(st.NestResponses[i].NodeId, nodeId, StringComparison.Ordinal))
+                    r = st.NestResponses[i];
+            bool fresh = r == null;
+            if (fresh) r = new NestResponseRecord { NodeId = nodeId, Utc = nowUtc };
             if (fleetIds != null)
                 for (int i = 0; i < fleetIds.Count; i++)
                     if (fleetIds[i] != null) r.FleetIds.Add(fleetIds[i]);
-            st.NestResponses.Add(r);
+            if (fresh) st.NestResponses.Add(r);
             Prune(st, tuning, nowUtc);
         }
 
@@ -93,6 +101,24 @@ namespace Factions.Core
         /// one band per armed mobile player ship within <see cref="FactionTuning.PlayerAttackSenseRadiusKm"/>
         /// of the node, at its summed DPS. Its range is unknown, so each band reaches every bracket. Empty
         /// when nothing armed is sensed there, which leaves the attacker unmeasured.</summary>
+        /// <summary>An intruder at <paramref name="node"/>, as <paramref name="st"/> senses it: the ship
+        /// the trespass ladder is holding there (<paramref name="intruderGridId"/>), when the faction
+        /// senses it armed, else <see cref="PlayerAttackerBands"/>. Empty when nothing armed is sensed,
+        /// which leaves the intruder unmeasured.</summary>
+        public static List<WeaponBand> IntruderBands(FactionState st, SpatialNode node, long intruderGridId,
+                                                     FactionTuning tuning)
+        {
+            if (st != null && intruderGridId != 0)
+                for (int i = 0; i < st.SensedPlayers.Count; i++)
+                {
+                    PlayerContact c = st.SensedPlayers[i];
+                    if (c.GridEntityId != intruderGridId) continue;
+                    if (c.IsStatic || c.Dps <= 0) break;
+                    return new List<WeaponBand> { new WeaponBand { Dps = (float)c.Dps, RangeM = float.MaxValue } };
+                }
+            return PlayerAttackerBands(st, node, tuning);
+        }
+
         public static List<WeaponBand> PlayerAttackerBands(FactionState st, SpatialNode node, FactionTuning tuning)
         {
             var bands = new List<WeaponBand>();

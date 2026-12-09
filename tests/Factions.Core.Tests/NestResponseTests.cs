@@ -208,7 +208,8 @@ namespace Factions.Core.Tests
             // The first response is shot down: its fleets are gone and its hulls with them.
             st.PendingFleets.RemoveAll(f => f.Kind == ActionKind.Guard);
             HullRegistry.Refresh(st, w, t, null);
-            w.UtcNow = w.UtcNow.AddSeconds(5);
+            // The next response goes once the grace after a lost one has run (FleetManager.ResponseGrace).
+            w.UtcNow = w.UtcNow.Add(FleetManager.ResponseGrace).AddSeconds(1);
             w.RegisterPlayerAggression("N002", t.PlayerAggressionMinDamage + 1);
             var log = new List<string>();
 

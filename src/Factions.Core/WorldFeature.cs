@@ -216,6 +216,15 @@ namespace Factions.Core
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool SpaceRespawn;
 
+        /// <summary>True when the feature can be one faction's domain: an NPC faction holding two
+        /// thirds of its nodes closes it to every other NPC faction's Claim and Expand
+        /// (<see cref="WorldModel.DomainHolderOf"/>). Conquest stays open, and players are never
+        /// held off. Authored per feature, like <see cref="SpaceRespawn"/>: on the genesis world it
+        /// is the six Factorum nests and nothing else. A world that authors it nowhere has no
+        /// domains.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool Domain;
+
         /// <summary>True when a <see cref="WorldFeatureShape.Shell"/> leaves the ball inside its inner
         /// radius to whatever lies there, as a ring always does. A planet's orbit band sets it: the
         /// band starts where the planet's gravity ends, and the well beneath it is Surface, placed on

@@ -3206,6 +3206,137 @@ namespace Factions.Core.Tests
             Assert.Equal(2, CountEntriesFor(world, "Ridill"));
         }
 
+        // ---- FAC-630: per-yard concurrency and idle-first placement ------------------------------
+        //
+        // Live 2026-12-09 on production: NBS's 200-F16x roster had no slot concurrency, planned to 1,
+        // and every one of 94 BUILD_QUEUED_BY_PLAN landed on N010, the lowest-numbered of its 20 yards.
+
+        private static List<SpatialNode> FiveYards(WorldModel world)
+        {
+            var yards = new List<SpatialNode>();
+            for (int i = 1; i <= 5; i++) yards.Add(AddShipyard(world, "N" + i, new Vec3(100 * i, 0, 0)));
+            return yards;
+        }
+
+        private static int EntriesAt(SpatialNode yard, string prefabId)
+        {
+            int n = 0;
+            foreach (BuildQueueEntry e in yard.BuildQueue) if (e.PrefabId == prefabId) n++;
+            return n;
+        }
+
+        /// <summary>A player's slot with no concurrency keeps one build at each of its yards. When a
+        /// yard other than the lowest-numbered finishes, the next build goes to that yard, not on top
+        /// of N1's. Reverting placement to node-id order alone turns this red.</summary>
+        [Fact]
+        public void Doctrine_PerYardPlayerLine_KeepsOneAtEachYard_AndRefillsTheYardThatFinished()
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeBuildGoalWorld(out recipes, out prefabs);
+            List<SpatialNode> yards = FiveYards(world);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 200, maxConcurrent: 0);
+
+            List<string> first = TickShipyard(world, st);
+
+            Assert.Contains(first, l => l.Contains("DOCTRINE_BUILD ") && l.Contains("concurrency=5")
+                                        && l.Contains("placeable=5") && l.Contains("placed=5"));
+            foreach (SpatialNode y in yards) Assert.Equal(1, EntriesAt(y, "Ridill"));
+
+            // N3 finishes its hull.
+            yards[2].BuildQueue.RemoveAll(e => e.PrefabId == "Ridill");
+            yards[2].ShipStock["Ridill"] = 1;
+
+            for (int pass = 0; pass < 3; pass++) TickShipyard(world, st);
+
+            foreach (SpatialNode y in yards) Assert.Equal(1, EntriesAt(y, "Ridill"));
+        }
+
+        /// <summary>A pile of hand-queued builds at one yard counts toward the target, but does not stop a
+        /// per-yard line opening work at the others.</summary>
+        [Fact]
+        public void Doctrine_PerYardLine_IsNotBlockedByAHandQueuedPileAtOneYard()
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeBuildGoalWorld(out recipes, out prefabs);
+            List<SpatialNode> yards = FiveYards(world);
+            var st = MakePlayerState();
+            List<string> ignored = new List<string>();
+            Dictionary<string, long> bom;
+            for (int i = 0; i < 12; i++)
+                Assert.Equal(PlayerQueueResult.Ok,
+                    new ShipyardManager().QueueBuild(world, world.Tuning, "F", "N1", null, "Ridill", out bom, ignored));
+            StandingOrderFixtures.AddKeep(st, "Ridill", 200, maxConcurrent: 0);
+
+            TickShipyard(world, st);
+
+            Assert.Equal(12, EntriesAt(yards[0], "Ridill"));
+            for (int i = 1; i < 5; i++) Assert.Equal(1, EntriesAt(yards[i], "Ridill"));
+        }
+
+        /// <summary>An explicit concurrent=2 caps the line at two in progress, at two different yards,
+        /// however many passes run.</summary>
+        [Fact]
+        public void Doctrine_ExplicitConcurrency_CapsThePlayerLine()
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeBuildGoalWorld(out recipes, out prefabs);
+            List<SpatialNode> yards = FiveYards(world);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 200, maxConcurrent: 2);
+
+            for (int pass = 0; pass < 4; pass++) TickShipyard(world, st);
+
+            Assert.Equal(2, CountEntriesFor(world, "Ridill"));
+            int yardsWithOne = 0;
+            foreach (SpatialNode y in yards) if (EntriesAt(y, "Ridill") == 1) yardsWithOne++;
+            Assert.Equal(2, yardsWithOne);
+        }
+
+        /// <summary>An NPC's roster slot with no concurrency keeps the NPC rule (FAC-629): its line builds
+        /// at every yard that can make it, one each, whatever the player per-yard mode does.</summary>
+        [Fact]
+        public void Doctrine_NpcSlotWithNoConcurrency_KeepsTheNpcRule_OneAtEveryYard()
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeBuildGoalWorld(out recipes, out prefabs);
+            List<SpatialNode> yards = FiveYards(world);
+            var roster = new FleetRoster { Id = "keep", Duty = RosterDuty.Keep, Squadrons = 1 };
+            roster.Slots.Add(new FleetRosterSlot { PrefabId = "Ridill", Count = 200 });
+            world.Tuning.PersonalityRosters["fac630npc"] = new List<FleetRoster> { roster };
+            FactionState st = MakeState();
+            st.PersonalityId = "fac630npc";
+
+            List<string> log = new List<string>();
+            for (int pass = 0; pass < 3; pass++) log.AddRange(TickShipyard(world, st));
+
+            Assert.Equal(1, st.PlannedDoctrine[0].MaxConcurrent);
+            foreach (SpatialNode y in yards) Assert.Equal(1, EntriesAt(y, "Ridill"));
+            Assert.Contains(log, l => l.Contains("DOCTRINE_BUILD line=PL-Ridill") && l.Contains("concurrency=5"));
+        }
+
+        /// <summary>The starvation bound: a per-yard line holds one entry per yard, so a lower-ranked line
+        /// still gets a build at every yard alongside it.</summary>
+        [Fact]
+        public void Doctrine_PerYardLine_LeavesRoomForAnotherLineAtEveryYard()
+        {
+            FakeRecipeRegistry recipes; FakePrefabCatalogue prefabs;
+            var world = MakeBuildGoalWorld(out recipes, out prefabs);
+            AddCombatHull(recipes, prefabs, "Gunboat");
+            List<SpatialNode> yards = FiveYards(world);
+            var st = MakePlayerState();
+            StandingOrderFixtures.AddKeep(st, "Ridill", 200, maxConcurrent: 0, priority: 5);
+            StandingOrderFixtures.AddKeep(st, "Gunboat", 200, maxConcurrent: 0, priority: 1);
+
+            for (int pass = 0; pass < 4; pass++) TickShipyard(world, st);
+
+            foreach (SpatialNode y in yards)
+            {
+                Assert.Equal(1, EntriesAt(y, "Ridill"));
+                Assert.Equal(1, EntriesAt(y, "Gunboat"));
+            }
+        }
+
         /// <summary>FAC-310, as seen live on 2026-09-13 (v0.219.0): every EXP yard already held a
         /// Patrol entry, and a yard holding an entry of the line's role was skipped, so the Patrol line
         /// read <c>placeable=0</c> for hours while a Raid line on the same estate read 4. A yard's
@@ -3320,8 +3451,9 @@ namespace Factions.Core.Tests
             recipes.CostByPrefab["Other"] = 10;
             prefabs.DrillYieldScoreByPrefab["Other"] = 1.0;
             prefabs.CargoLitersByPrefab["Other"] = 1000;
+            // One yard: with an idle second yard the line places there instead (SortForPlacement),
+            // and the occupied yard would never be tested.
             SpatialNode a = AddShipyard(world, "N1");
-            SpatialNode b = AddShipyard(world, "N2", new Vec3(100, 0, 0));
             var occupied = new BuildQueueEntry { Id = "Mine:001", Role = "Mine", PrefabId = "Other" };
             occupied.Bom["Comp:Steel"] = 100;
             occupied.Collected["Comp:Steel"] = 7;

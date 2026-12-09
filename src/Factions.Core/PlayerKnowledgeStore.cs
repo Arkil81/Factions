@@ -112,6 +112,24 @@ namespace Factions.Core
             return dropped;
         }
 
+        /// <summary>Drops every player's memory of <paramref name="nodeId"/> (see
+        /// <see cref="NodeRecords.Forget"/>). Returns how many players had one.</summary>
+        public int Forget(string nodeId)
+        {
+            return ForgetBefore(nodeId, DateTime.MaxValue);
+        }
+
+        /// <summary>As <see cref="Forget"/>, for memories last seen before <paramref name="beforeUtc"/>
+        /// only (<see cref="FactionKnowledge.ForgetBefore"/>).</summary>
+        public int ForgetBefore(string nodeId, DateTime beforeUtc)
+        {
+            int dropped = 0;
+            foreach (KeyValuePair<long, FactionKnowledge> pair in _byIdentity)
+                if (pair.Value.ForgetBefore(nodeId, beforeUtc)) dropped++;
+            if (dropped > 0) _dirty = true;
+            return dropped;
+        }
+
         public void SaveIfDirty()
         {
             if (!_dirty) return;

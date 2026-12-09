@@ -628,6 +628,10 @@ namespace Factions.Core
         public double ShipActivityCredits { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public DateTime ShipActivityAtUtc { get; set; }
+        /// <summary>See <see cref="SpatialNode.AbandonedByTag"/>. Written only while UNKN holds the
+        /// node; absent in JSON written before it shipped, which loads as nothing to recover.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string AbandonedByTag { get; set; }
         /// <summary>UTC timestamp this node was transferred to <see cref="NeutralFaction.Tag"/>
         /// (Withdraw or decay expiry). DateTime.MinValue = never abandoned -- the correct default for
         /// every node, old or new. See <see cref="WorldModel.GetExpiredUnknNodeIds"/>.</summary>
@@ -1518,6 +1522,7 @@ namespace Factions.Core
         /// after ToBrainDoc (like Treasury) so no WorldModel ref is needed in the mapper. Omitted when all zero.</summary>
         public Dictionary<string, long> Inventory { get; set; }
         public DateTime? DormantUntilUtc { get; set; }             // set only while collapsed-and-waiting (omitted otherwise)
+        public List<DateTime> ResurgenceWipesUtc { get; set; }     // resurgent faction's recent wipes (omitted when empty)
         public bool? IsPlayerFaction { get; set; }                 // true only for a Magnate-claimed faction (omitted for NPCs)
         public DateTime? LastNodeAttackLandedUtc { get; set; }     // player faction only: last landed Raid/Conquer on its nodes (FAC-564)
         public DateTime? CentralBankSupportCooldownUntilUtc { get; set; } // set only while rescue lending is cooling down
@@ -2859,6 +2864,7 @@ namespace Factions.Core
                     Siege = SiegeDoc.From(n),
                     ShipActivityCredits = n.ShipActivityCredits,
                     ShipActivityAtUtc = n.ShipActivityAtUtc,
+                    AbandonedByTag = n.OwnerFactionTag == NeutralFaction.Tag ? n.AbandonedByTag : null,
                     AbandonedUtc = n.AbandonedUtc,
                     OwnedSinceUtc = n.OwnedSinceUtc,
                     LastHaulDepartedUtc = n.LastHaulDepartedUtc,
@@ -3123,6 +3129,7 @@ namespace Factions.Core
                 PersonalityId = s.PersonalityId,
                 RngSeed = s.RngSeed,
                 DormantUntilUtc = s.DormantUntilUtc == DateTime.MinValue ? (DateTime?)null : s.DormantUntilUtc,
+                ResurgenceWipesUtc = s.ResurgenceWipesUtc.Count == 0 ? null : new List<DateTime>(s.ResurgenceWipesUtc),
                 IsPlayerFaction = s.IsPlayerFaction ? (bool?)true : null,
                 LastNodeAttackLandedUtc = s.LastNodeAttackLandedUtc == default(DateTime)
                     ? (DateTime?)null : s.LastNodeAttackLandedUtc,
@@ -3457,6 +3464,7 @@ namespace Factions.Core
             var s = new FactionState { Tag = d.Tag, FactionId = d.FactionId, PersonalityId = personalityId, RngSeed = d.RngSeed,
                 TopologyVersion = topologyVersion };
             s.DormantUntilUtc = d.DormantUntilUtc ?? DateTime.MinValue;   // resume a reboot mid-dormancy
+            if (d.ResurgenceWipesUtc != null) s.ResurgenceWipesUtc.AddRange(d.ResurgenceWipesUtc);
             s.IsPlayerFaction = d.IsPlayerFaction ?? false;
             s.LastNodeAttackLandedUtc = d.LastNodeAttackLandedUtc ?? default(DateTime);
             s.CentralBankSupportCooldownUntilUtc = d.CentralBankSupportCooldownUntilUtc ?? DateTime.MinValue;
@@ -4107,6 +4115,7 @@ namespace Factions.Core
                     // No scan-backed fallback here (unlike LastReinforcedUtc above) -- "never had Haul
                     // traffic" is the correct default for every node, old or new.
                     n.AbandonedUtc        = sd.AbandonedUtc;
+                    n.AbandonedByTag      = sd.AbandonedByTag;
                     // A player node from before FAC-564 has no stamp; it gets its grace from this
                     // load (operator, 2026-11-30). It is written back with the next flush, so this
                     // runs once. An NPC node without one carries no grace.

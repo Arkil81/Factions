@@ -37,6 +37,9 @@ namespace Factions.Core.Tests
         private static WorldModel Quiet()
         {
             WorldModel world = TestSupport.World();
+            // These tests count what the levy takes; the holding cost reads the same reserve and would
+            // take its own share of the same excess (HoardingTests covers it).
+            world.HoldingCostOn = false;
             FactionTuning t = world.Tuning;
             t.UpkeepPerSource = 0;
             t.DebtInterestRate = 0;

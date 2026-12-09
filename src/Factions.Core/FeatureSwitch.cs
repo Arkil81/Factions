@@ -84,7 +84,20 @@ namespace Factions.Core
         /// sampled; a hunt already under way runs to its end.</summary>
         public const string PlayerHunts = "player-hunts";
 
-        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption, FleetHunts, PlayerHunts };
+        /// <summary>The income pass charges a holding cost on treasury above each faction's own reserve
+        /// (<see cref="Factions.Core.HoldingCost"/>, docs/economy-territory.md Hoarding). It removes money from
+        /// circulation, so it is switched (AGENTS.md rule 8): off on its first deploy (v0.714.0), on at boot
+        /// from v0.716.1, removed when FAC-631 closes. The player exemption is not this switch; it is
+        /// <see cref="FactionTuning.HoldingCostExemptsPlayers"/>.</summary>
+        public const string HoldingCost = "holding-cost";
+
+        /// <summary>Other factions' standings toward a faction holding a large share of the world's
+        /// money drop (<see cref="Factions.Core.HoardStrain"/>). It moves standings that gate raids and trade, so it is
+        /// switched (AGENTS.md rule 8): off on its first deploy (v0.714.0), on at boot from v0.716.1, removed
+        /// when FAC-631 closes.</summary>
+        public const string HoardStrain = "hoard-strain";
+
+        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption, FleetHunts, PlayerHunts, HoldingCost, HoardStrain };
 
         private static readonly Dictionary<string, bool> State =
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
@@ -100,6 +113,8 @@ namespace Factions.Core
                 { MinePreemption, true },
                 { FleetHunts, true },
                 { PlayerHunts, true },
+                { HoldingCost, true },
+                { HoardStrain, true },
             };
 
         public static bool IsOn(string name)

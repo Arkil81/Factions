@@ -580,9 +580,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
         + "factions' deposits.";
 
     private const string WantTip =
-        "How many of the selected item this station keeps: it asks for the shortfall and holds the "
-        + "stock back from hauls and sales. With no row selected, pick any item, an ore or a metal "
-        + "the station holds none of included.";
+        "How many of an item this station keeps: it asks for the shortfall and holds the stock back "
+        + "from hauls and sales. Pick any item, including an ore or a metal the station holds none of; "
+        + "the selected row's item starts picked.";
 
     private const string TakeTip =
         "Move the amount of the selected item from this station into your ship or suit. The server "
@@ -1470,8 +1470,8 @@ internal sealed class NodeDetailScreen : FactionsWindow
         _stockNote.Text = rows.Count == 0
             ? "Nothing held here, and no Stock order keeps anything here. Want more... asks for an item."
             : detail.HasStore
-                ? "For sale is what this station's store, refuel and rearm will sell you now. Click a header to sort."
-                : "This station has no store, so nothing here is for sale. Click a header to sort.";
+                ? "For sale is what this station's store, refuel and rearm will sell you now. Want more... asks for any item. Click a header to sort."
+                : "This station has no store, so nothing here is for sale. Want more... asks for any item. Click a header to sort.";
 
         var signature = new StringBuilder(detail.HasStore ? "S" : "-").Append(_resolved != null ? 'T' : '-');
         foreach (StockRow r in rows)

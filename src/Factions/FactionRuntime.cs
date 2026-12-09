@@ -368,6 +368,40 @@ namespace Factions
         /// once per knowledge sweep, not per faction and not per frame.</summary>
         internal Func<List<PlayerContact>> PlayerContactSupplier;
 
+        /// <summary>Set by <see cref="PlayerScannerManager"/>: drops every player's memory of a node
+        /// last seen before the given time (<see cref="DateTime.MaxValue"/> for all) and returns how
+        /// many players had one. Null leaves player memories alone.</summary>
+        internal Func<string, DateTime, int> ForgetPlayerNodeMemories;
+
+        /// <summary>Deletes what factions and players keep about a node that has just left the graph
+        /// (<see cref="NodeRecords"/>). Returns how many records went.</summary>
+        private int ForgetNodeRecords(string nodeId)
+        {
+            int removed = NodeRecords.Forget(_states, nodeId);
+            Func<string, DateTime, int> players = ForgetPlayerNodeMemories;
+            if (players != null) removed += players(nodeId, DateTime.MaxValue);
+            return removed;
+        }
+
+        /// <summary>Bridge verb <c>factions forgetbefore &lt;nodeId&gt; &lt;utc&gt;</c>: drops every
+        /// faction's and player's memory of <paramref name="nodeId"/> last seen before
+        /// <paramref name="beforeUtc"/>. The repair for memories of a node deleted before deletion
+        /// purged them, whose id now names a different node: pass the time of that deletion, and
+        /// readings of the current node, all taken after it, stay.</summary>
+        public string AdminForgetMemoriesBefore(string nodeId, DateTime beforeUtc)
+        {
+            if (_world == null) return "forgetbefore: no session loaded.";
+            int factions = NodeRecords.ForgetMemoriesBefore(_states, nodeId, beforeUtc);
+            Func<string, DateTime, int> forgetPlayers = ForgetPlayerNodeMemories;
+            int players = forgetPlayers != null ? forgetPlayers(nodeId, beforeUtc) : 0;
+            string stamp = beforeUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            _log.Write("MEMORIES_FORGOTTEN node=" + nodeId + " before=" + stamp
+                       + " factions=" + factions + " players=" + players);
+            if (factions > 0) Flush();
+            return "forgetbefore: " + nodeId + " last seen before " + stamp + " forgotten by " + factions
+                   + " faction(s) and " + players + " player(s).";
+        }
+
         /// <summary>Debug trace for FAC-137's player detection. Per-process and not persisted, like
         /// every other trace here.</summary>
         public static bool DebugSensing;
@@ -628,7 +662,7 @@ namespace Factions
             _capRecipes = capRecipes;
             _productionManager = new ProductionManager(capRecipes, factionTypes, itemVolumes: _itemVolumes);
             _storeStockManager = new StoreStockManager(factionTypes);
-            _shipyardManager = new ShipyardManager(_itemVolumes);
+            _shipyardManager = new ShipyardManager(_itemVolumes) { CapabilityRecipes = capRecipes };
             Speed = DefaultSpeed;   // auto-run slow
         }
 
@@ -722,6 +756,14 @@ namespace Factions
             }
 
             _world = new WorldModel(new SeededRandom(20260606)) { Tuning = _tuning };
+            // A domain is never held by, and never closed to, a player faction.
+            _world.PlayerFactionTag = tag =>
+            {
+                for (int i = 0; i < _states.Count; i++)
+                    if (_states[i] != null && string.Equals(_states[i].Tag, tag, StringComparison.Ordinal))
+                        return _states[i].IsPlayerFaction;
+                return false;
+            };
             if (_registry != null) _world.Registry  = _registry;
             if (_recipes  != null) _world.Recipes   = _recipes;
             if (_catalogue != null) _world.Catalogue = _catalogue;
@@ -1472,7 +1514,7 @@ namespace Factions
         private FrameActorOutcome RunSynchronousManagerUnit(int slot)
         {
             long t0 = Stopwatch.GetTimestamp();
-            if (slot == 3) { _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0); ApplyWarDeclarations(); DeliverSiteRaidNotices(); DeliverShieldNotices(); }
+            if (slot == 3) { _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0); DeliverRecoveredNodes(); ApplyWarDeclarations(); DeliverSiteRaidNotices(); DeliverShieldNotices(); }
             else           { _storeStockManager.Tick(_states, _world, _tuning, _managerLog); _perfStoreStock.Record(Stopwatch.GetTimestamp() - t0); }
             FlushManagerLog();
             return FrameActorOutcome.Completed;
@@ -1785,11 +1827,13 @@ namespace Factions
                     // mutates real ledgers as it advances, so restarting one would re-charge factions it
                     // has already charged. Its cursor is monotone and never rewinds instead.
                     if (!_world.IsIncomePassInProgress()) _world.BeginIncomePass(_states);
+                    _world.HoldingCostOn = FeatureSwitch.IsOn(FeatureSwitch.HoldingCost);
                     string incomePhase = _world.DiagnosticIncomePassPhase;
                     bool doneIncome = _world.AdvanceIncomePass();
                     // The insolvency shed abandons a node inside the pass; its evacuation lines are
                     // written in the same step that flew the hulls.
                     LogShipEvacuations();
+                    LogHoldingCosts();
                     long elapsed = Stopwatch.GetTimestamp() - p0;
                     _globalPassElapsedTicks += elapsed;
                     _invIncomeTicks += elapsed;
@@ -1804,13 +1848,14 @@ namespace Factions
                 }
                 case GlobalPassPhase.DriftingDiplomacy:
                 {
+                    Dictionary<string, double> hoardStrain = EvaluateHoardStrain();
                     foreach (FactionState st in _states)
                     {
                         if (FactionLifecycle.IsDormant(st, now)) continue;
                         Personality p;
                         if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
                             p = _personalities["default"];
-                        Diplomacy.Drift(st, p, _world, _tuning);
+                        Diplomacy.Drift(st, p, _world, _tuning, hoardStrain);
                         Diplomacy.AccrueFatigue(st, _world, _tuning);
                         string marginLine = ProcessingMargins.Review(st, p, _world, _tuning);
                         if (marginLine != null) _log.Write(marginLine);
@@ -1923,8 +1968,7 @@ namespace Factions
                 case GlobalPassPhase.SteppingLifecycle:
                 default:
                 {
-                    FactionLifecycle.Step(_states, _world, _tuning,
-                        tag => _log.Write("global-pass CONQUERED " + tag + " -> dormant"));
+                    StepLifecycle("global-pass");
                     long elapsed = Stopwatch.GetTimestamp() - p0;
                     _globalPassElapsedTicks += elapsed;
                     _invLifecycleTicks += elapsed;
@@ -2357,7 +2401,7 @@ namespace Factions
                     _shipyardSweepDueUtc = null;
                     break;
                 }
-                case 3: _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0);      ApplyWarDeclarations(); DeliverSiteRaidNotices(); DeliverShieldNotices(); break;
+                case 3: _posManager.Tick(_states, _world, _tuning, _managerLog);        _perfFleet.Record(Stopwatch.GetTimestamp() - t0);      DeliverRecoveredNodes(); ApplyWarDeclarations(); DeliverSiteRaidNotices(); DeliverShieldNotices(); break;
                 case 4:
                 {
                     // Mirrors case 1's OperationsManager.TryAdvance wiring exactly (see its comments
@@ -2405,15 +2449,18 @@ namespace Factions
             {
                 // Global pass: snapshot + economy + decay + diplomacy + lifecycle + arrivals
                 _world.PrepareInfluenceSnapshot();
+                _world.HoldingCostOn = FeatureSwitch.IsOn(FeatureSwitch.HoldingCost);
                 _world.AccrueIncome(_states);
                 LogShipEvacuations();
+                LogHoldingCosts();
+                Dictionary<string, double> hoardStrain = EvaluateHoardStrain();
                 foreach (FactionState st in _states)
                 {
                     if (FactionLifecycle.IsDormant(st, now)) continue;
                     Personality p;
                     if (!_personalities.TryGetValue(st.PersonalityId ?? "default", out p))
                         p = _personalities["default"];
-                    Diplomacy.Drift(st, p, _world, _tuning);
+                    Diplomacy.Drift(st, p, _world, _tuning, hoardStrain);
                     Diplomacy.AccrueFatigue(st, _world, _tuning);
                     string marginLine = ProcessingMargins.Review(st, p, _world, _tuning);
                     if (marginLine != null) _log.Write(marginLine);
@@ -2428,8 +2475,7 @@ namespace Factions
                 RenameAbandonedStationsFromDecay();
                 ResolveArrivals();
                 ApplyDiplomaticEvents();
-                FactionLifecycle.Step(_states, _world, _tuning,
-                    tag => _log.Write("step CONQUERED " + tag + " -> dormant"));
+                StepLifecycle("step");
                 _simTick++;
                 // Brain tick: all factions in this step
                 foreach (FactionState st in _states)
@@ -2650,6 +2696,23 @@ namespace Factions
             }
         }
 
+        /// <summary>Moves and renames the station on every node the fleet manager bought back from UNKN
+        /// this pass (<see cref="WorldModel.TakeRecoveredNodes"/>), as the brain's Claim does.</summary>
+        private void DeliverRecoveredNodes()
+        {
+            List<string> recovered = _world.TakeRecoveredNodes();
+            if (recovered == null) return;
+            foreach (string nodeId in recovered)
+            {
+                SpatialNode node;
+                if (!_world.Graph.Nodes.TryGetValue(nodeId, out node) || node.OwnerFactionTag == null) continue;
+                FactionState owner = _states.FirstOrDefault(s => string.Equals(s.Tag, node.OwnerFactionTag, StringComparison.Ordinal));
+                if (owner == null) continue;
+                LogNodeClaimed(owner.Tag, nodeId, NeutralFaction.Tag);
+                RenameStationForNewOwner(nodeId, owner, "STATION_CLAIMED");
+            }
+        }
+
         private string PriorOwnerOf(string nodeId)
         {
             SpatialNode node;
@@ -2735,9 +2798,10 @@ namespace Factions
             if (founded)
                 _stationMaterializer.PermanentlyRemove(nodeId, node.StableStationId, owner ?? NeutralFaction.Tag);
             RemovedNodeContents destroyed = _world.RetireNode(nodeId, FindFaction(owner));
+            int forgotten = ForgetNodeRecords(nodeId);
             _log.Write("t" + _simTick + " NODE_REMOVED node=" + nodeId + " owner=" + (owner ?? "-")
                        + " founded=" + founded + " hulls=" + destroyed.Hulls + " items=" + destroyed.ItemUnits
-                       + " damaged=" + destroyed.DamagedHulls);
+                       + " damaged=" + destroyed.DamagedHulls + " forgotten=" + forgotten);
             LogShipEvacuations();
             Flush();
             return "removenode: " + nodeId + " (" + (owner ?? "unowned")
@@ -6010,6 +6074,25 @@ namespace Factions
         /// off a node its faction just lost, and the hulls it could not move. Called wherever a node
         /// can be abandoned: after the decay pass, after an explicit Withdraw, and after each income
         /// pass step (the insolvency shed).</summary>
+        private void LogHoldingCosts()
+        {
+            IList<HoldingCostCharge> charges = _world.HoldingCostCharges;
+            for (int i = 0; i < charges.Count; i++)
+                _log.Write("t" + _simTick + " " + charges[i].LogLine());
+            _world.ClearHoldingCostCharges();
+        }
+
+        /// <summary>This pass's hoard strain for <see cref="Diplomacy.Drift"/>, or null while the
+        /// <see cref="FeatureSwitch.HoardStrain"/> rollout switch is off.</summary>
+        private Dictionary<string, double> EvaluateHoardStrain()
+        {
+            if (!FeatureSwitch.IsOn(FeatureSwitch.HoardStrain)) return null;
+            var lines = new List<string>();
+            Dictionary<string, double> strain = HoardStrain.Evaluate(_states, _world, _tuning, lines);
+            foreach (string line in lines) _log.Write("t" + _simTick + " " + line);
+            return strain;
+        }
+
         private void LogShipEvacuations()
         {
             IList<ShipEvacuation> moved = _world.ShipEvacuations;
@@ -6089,6 +6172,11 @@ namespace Factions
                         if (refused != null && NeutralFaction.IsReservedAgainst(refused, st.Tag, _world.UtcNow))
                             _log.Write("t" + _simTick + " CLAIM_BLOCKED " + st.Tag + " node=" + it.TargetNodeId
                                        + " contested_by=" + (refused.ContestedByTag ?? "player"));
+                        else if (refused != null && _world.IsDomainClosedTo(refused, st.Tag))
+                            _log.Write("t" + _simTick + " CLAIM_BLOCKED " + st.Tag + " node=" + it.TargetNodeId
+                                       + " domain=" + _world.DomainHolderOf(refused.FeatureKey));
+                        // A claim that did not happen costs nothing and takes no cooldown.
+                        enacted = false;
                         break;
                     }
                     LogNodeClaimed(st.Tag, it.TargetNodeId, priorOwner);
@@ -7189,6 +7277,10 @@ namespace Factions
                         shipCount = bank.ShipCount,
                         idleShipCount = bank.IdleShipCount,
                         inFlightShipCount = bank.InFlightShipCount,
+                        policy = bank.LastPolicyMode,
+                        levied = bank.LastPolicyLevied,
+                        rescued = bank.LastPolicyRescued,
+                        holding = bank.LastPolicyHolding,
                     },
                     bankEvents = _world.SnapshotCentralBankEvents().Select(e => new
                     {
@@ -9271,11 +9363,12 @@ namespace Factions
                     _stationMaterializer.PermanentlyRemove(nodeId, node.StableStationId, NeutralFaction.Tag);
 
                 RemovedNodeContents destroyed = _world.RemoveNode(nodeId);
+                int forgotten = ForgetNodeRecords(nodeId);
                 removed++;
                 _log.Write("UNKN_EXPIRED node=" + nodeId + " founded=" + founded
                            + " graceHours=" + _tuning.UnknGraceDuration.TotalHours.ToString("0.0")
                            + " hulls=" + destroyed.Hulls + " items=" + destroyed.ItemUnits
-                           + " damaged=" + destroyed.DamagedHulls);
+                           + " damaged=" + destroyed.DamagedHulls + " forgotten=" + forgotten);
             }
 
             if (removed > 0) Flush();
@@ -11740,6 +11833,7 @@ namespace Factions
                    + " policy=" + (string.IsNullOrEmpty(snap.LastPolicyMode) ? "none" : snap.LastPolicyMode)
                    + " levied=" + snap.LastPolicyLevied
                    + " rescued=" + snap.LastPolicyRescued
+                   + " holding=" + snap.LastPolicyHolding
                    + " rr=" + snap.ReserveRatio.ToString("0.###")
                    + " terr=" + snap.TerritoryNodeCount
                    + " founded=" + snap.FoundedNodeCount

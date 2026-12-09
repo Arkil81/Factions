@@ -1976,7 +1976,10 @@ namespace Factions.Sim
         // Run once per tick after enact (mirrors the host's ApplyDiplomacy).
         private static void ApplyDiplomacy(WorldModel world, List<(FactionState st, Personality p)> factions, FactionTuning tuning)
         {
-            foreach (var f in factions) { Diplomacy.Drift(f.st, f.p, world, tuning); Diplomacy.AccrueFatigue(f.st, world, tuning); }
+            // The host's hoard strain, same rule: computed once for the roster, applied in Drift.
+            var hoardStrain = HoardStrain.Evaluate(factions.Select(f => f.st).ToList(), world, tuning, null);
+            world.ClearHoldingCostCharges();
+            foreach (var f in factions) { Diplomacy.Drift(f.st, f.p, world, tuning, hoardStrain); Diplomacy.AccrueFatigue(f.st, world, tuning); }
             // The incident drain, from Core, so the host and the sim share one rule for who sours
             // and who tires.
             Diplomacy.ApplyIncidents(factions.Select(f => f.st), world, tuning);
@@ -2282,6 +2285,7 @@ namespace Factions.Sim
                    + " policy=" + (string.IsNullOrEmpty(snap.LastPolicyMode) ? "none" : snap.LastPolicyMode)
                    + " levied=" + snap.LastPolicyLevied
                    + " rescued=" + snap.LastPolicyRescued
+                   + " holding=" + snap.LastPolicyHolding
                    + " rr=" + snap.ReserveRatio.ToString("0.###")
                    + " terr=" + snap.TerritoryNodeCount
                    + " founded=" + snap.FoundedNodeCount

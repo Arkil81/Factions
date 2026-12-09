@@ -33,13 +33,15 @@ namespace Factions.Wire
                     return defend
                         ? "Held: no station can field a patrol ship. Build one, or add a doctrine line for it."
                         : "Held: no station can field a combat ship for it. Build one, or add a doctrine line for it.";
+                case 5:
+                    return "Held: one of the faction's own stations is under attack and unanswered; defence comes first.";
                 default:
                     return "";
             }
         }
 
         /// <summary>The one-word form for a table cell: "no target", "treasury", "budget", "no ships",
-        /// or empty for 0.</summary>
+        /// "home threat", or empty for 0.</summary>
         public static string HoldShort(byte hold)
         {
             switch (hold)
@@ -48,6 +50,7 @@ namespace Factions.Wire
                 case 2: return "treasury";
                 case 3: return "budget";
                 case 4: return "no ships";
+                case 5: return "home threat";
                 default: return "";
             }
         }

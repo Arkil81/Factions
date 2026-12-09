@@ -197,6 +197,8 @@ namespace Factions.Core
                 // far away, pinned the answer at AtMaxLevel and the region test was never reached.
                 // FAC-238 — a faction owning no station in the region read "already at max level".
                 if (restrictToTargetRegion && !ShipyardCoverage.InRegion(n, region)) continue;
+                // A request pinned to one node considers that node alone, behind the same gates.
+                if (req.TargetNodeId != null && !string.Equals(n.Id, req.TargetNodeId, StringComparison.Ordinal)) continue;
                 inRegion++;
 
                 if (n.StableStationId == 0) continue;              // capabilities are station sub-modules; need a Founded node

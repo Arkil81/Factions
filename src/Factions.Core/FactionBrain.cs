@@ -359,7 +359,7 @@ namespace Factions.Core
                     // NetworkGap × EnvironmentFit. Only considers nodes we actually control.
                     AddDevelopCandidates(list, ownedList, s, world, t);
 
-                    var frontier = ClaimableFrontier(g, s.Tag, world.UtcNow).ToList();
+                    var frontier = ClaimableFrontier(g, world, s.Tag).ToList();
                     var reachableDerelicts = frontier
                         .Where(n => n.OwnerFactionTag == NeutralFaction.Tag)
                         .OrderByDescending(n => n.ResourceValue)
@@ -410,7 +410,7 @@ namespace Factions.Core
                     // repetition suppresses the looped Reinforce cycle this competes naturally.
                     if (s.Drives[Drive.Security] > 0.35 && world.GetTreasury(s.Tag) > t.InsolvencyFloor)
                     {
-                        var securityDerelicts = ClaimableFrontier(g, s.Tag, world.UtcNow)
+                        var securityDerelicts = ClaimableFrontier(g, world, s.Tag)
                             .Where(n => n.OwnerFactionTag == NeutralFaction.Tag)
                             .OrderByDescending(n => n.ResourceValue)
                             .ThenBy(n => n.Id)
@@ -540,11 +540,13 @@ namespace Factions.Core
         /// <para>Ground another faction's live siege is holding
         /// (<see cref="NeutralFaction.IsReservedAgainst"/>) is dropped for the same reason: the
         /// Claim would be refused, and a candidate that cannot be enacted still costs the pass a
-        /// decision slot and suppresses Expand behind it.</para></summary>
-        private static IEnumerable<SpatialNode> ClaimableFrontier(SpatialGraph g, string factionTag, DateTime nowUtc)
+        /// decision slot and suppresses Expand behind it. So is ground in another NPC faction's
+        /// domain (<see cref="IWorldView.IsDomainClosedTo"/>), which the Claim would refuse too.</para></summary>
+        private static IEnumerable<SpatialNode> ClaimableFrontier(SpatialGraph g, IWorldView world, string factionTag)
         {
             foreach (SpatialNode n in g.Frontier(factionTag))
-                if (!Economy.MintsNothing(n) && !NeutralFaction.IsReservedAgainst(n, factionTag, nowUtc))
+                if (!Economy.MintsNothing(n) && !NeutralFaction.IsReservedAgainst(n, factionTag, world.UtcNow)
+                    && !world.IsDomainClosedTo(n, factionTag))
                     yield return n;
         }
 

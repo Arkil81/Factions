@@ -374,6 +374,10 @@ namespace Factions.Core
         /// <see cref="WorldFeature.SpaceRespawn"/>.</summary>
         public bool SpaceRespawn;
 
+        /// <summary>True when one NPC faction may hold this region as its domain. See
+        /// <see cref="WorldFeature.Domain"/>.</summary>
+        public bool Domain;
+
         public List<FeatureBand> Bands = new List<FeatureBand>();
 
         /// <summary>Composition. Null is no ore opinion — the region governs placement only and the

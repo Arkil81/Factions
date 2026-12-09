@@ -71,6 +71,69 @@ namespace Factions.Core.Tests
             Assert.Empty(st.Rosters);
         }
 
+        // ---- concurrent= (FAC-630) ---------------------------------------------------------------
+
+        [Fact]
+        public void Concurrent_ABareNumber_SetsEverySlot_AndDescribeShowsIt()
+        {
+            FactionState st; SpatialNode yard;
+            WorldModel world = World(out st, out yard);
+
+            RosterCommands.Result r = Run(st, world, "add raid Warship:1,Gunship:4 concurrent=3");
+
+            Assert.True(r.Ok, r.Text);
+            FleetRoster roster = Assert.Single(st.Rosters);
+            Assert.Equal(new[] { 3, 3 }, roster.Slots.Select(s => s.Concurrent).ToArray());
+            Assert.Contains("Gunship 0/4 (3 at once)", RosterCommands.Describe(st, roster));
+        }
+
+        [Fact]
+        public void Concurrent_PerDesign_SetsOnlyThatSlot_AndZeroRestoresTheDefault()
+        {
+            FactionState st; SpatialNode yard;
+            WorldModel world = World(out st, out yard);
+            Assert.True(Run(st, world, "add raid Warship:1,Gunship:4 concurrent=2").Ok);
+
+            RosterCommands.Result r = Run(st, world, "set R-001 concurrent=gunship:0");
+
+            Assert.True(r.Ok, r.Text);
+            Assert.Equal(new[] { 2, 0 }, st.Rosters[0].Slots.Select(s => s.Concurrent).ToArray());
+        }
+
+        /// <summary>The Rosters window resends the whole composition with slots= on every edit and carries no
+        /// concurrency, so a design that stays must keep what the player set by verb.</summary>
+        [Fact]
+        public void Concurrent_SurvivesASlotsResend_ForADesignThatStays()
+        {
+            FactionState st; SpatialNode yard;
+            WorldModel world = World(out st, out yard);
+            Assert.True(Run(st, world, "add raid Gunship:4 concurrent=5").Ok);
+
+            Assert.True(Run(st, world, "set R-001 slots=Gunship:10,Warship:1").Ok);
+
+            FleetRoster roster = st.Rosters[0];
+            Assert.Equal(5, roster.Slots.Single(s => s.PrefabId == "Gunship").Concurrent);
+            Assert.Equal(0, roster.Slots.Single(s => s.PrefabId == "Warship").Concurrent);
+        }
+
+        [Theory]
+        [InlineData("set R-001 concurrent=-1", "from 0 to")]
+        [InlineData("set R-001 concurrent=Warship:2", "no slot for 'Warship'")]
+        [InlineData("set R-001 concurrent=Gunship:x", "is not <design>:<n>")]
+        [InlineData("set R-001 concurrent=4 colour=red", "Unknown option")]
+        public void Concurrent_ARefusedEdit_LeavesTheSlotsAsTheyWere(string line, string because)
+        {
+            FactionState st; SpatialNode yard;
+            WorldModel world = World(out st, out yard);
+            Assert.True(Run(st, world, "add raid Gunship:4 concurrent=2").Ok);
+
+            RosterCommands.Result r = Run(st, world, line);
+
+            Assert.False(r.Ok);
+            Assert.Contains(because, r.Text);
+            Assert.Equal(2, st.Rosters[0].Slots[0].Concurrent);
+        }
+
         [Fact]
         public void ARaidRoster_MayTargetAnyonesNode()
         {

@@ -7150,6 +7150,12 @@ namespace Factions
                     result = HandleReclaim(t);
                     return true;
                 }
+                case "resurgence":
+                {
+                    result = _runtime == null ? "resurgence: runtime not started (no session loaded)."
+                                              : _runtime.DescribeResurgence();
+                    return true;
+                }
                 case "givenode":
                 {
                     if (t.Length < 4) { result = "givenode: usage 'factions givenode <tag> <nodeId>'"; return true; }
@@ -7162,6 +7168,19 @@ namespace Factions
                     if (t.Length < 3) { result = "removenode: usage 'factions removenode <nodeId>'"; return true; }
                     result = _runtime == null ? "removenode: runtime not started (no session loaded)."
                                               : _runtime.AdminRemoveNode(t[2]);
+                    return true;
+                }
+                case "forgetbefore":
+                {
+                    DateTime before;
+                    if (t.Length < 4 || !DateTime.TryParse(t[3], CultureInfo.InvariantCulture,
+                            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out before))
+                    {
+                        result = "forgetbefore: usage 'factions forgetbefore <nodeId> <utc>', e.g. 2026-12-06T04:24:44Z";
+                        return true;
+                    }
+                    result = _runtime == null ? "forgetbefore: runtime not started (no session loaded)."
+                                              : _runtime.AdminForgetMemoriesBefore(t[2], before);
                     return true;
                 }
                 case "recreatenode":

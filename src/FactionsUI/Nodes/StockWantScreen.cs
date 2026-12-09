@@ -15,10 +15,11 @@ namespace FactionsUI.Nodes;
 /// Want more...: how many of an item this station keeps, behind the Stock tab of the station window.
 /// It sets the faction's Stock order for the item here, or its order for every station.
 ///
-/// <para>Opened on a row, it edits that item. Opened with no row selected it lists every item a Stock
-/// order may name, so a player can ask for an ore the station holds none of. The Source column says
-/// where an item could come from today; an item with no known source stays orderable, because the
-/// order is what makes the want visible to whoever could fill it.</para>
+/// <para>It always lists every item a Stock order may name, so a player can ask for an ore the station
+/// holds none of whichever row of the Stock tab is selected. Opened on a row, that item starts selected
+/// and scrolled into view (FAC-634). The Source column says where an item could come from today; an
+/// item with no known source stays orderable, because the order is what makes the want visible to
+/// whoever could fill it.</para>
 ///
 /// <para>With an order already in place the dialog edits it: a new Wanted (0 removes the order), its
 /// priority, and whether it is paused. With none it creates one. The server re-validates every field
@@ -30,15 +31,12 @@ internal sealed class StockWantScreen : FactionsWindow
     private const int ItemColumns = 3;
 
     private static readonly Vector2 PickSize = new Vector2(0.8f, 0.8f);
-    private static readonly Vector2 FixedSize = new Vector2(0.6f, 0.42f);
 
     internal static StockWantScreen Instance { get; private set; }
 
     private readonly string _nodeId;
     private readonly string _nodeLabel;
-    /// <summary>The item the dialog was opened on, or null to pick one from the list.</summary>
-    private readonly string _fixedKey;
-    private readonly Vector2 _size;
+    private readonly Vector2 _size = PickSize;
 
     private MyGuiControlTextbox _filter;
     private MyGuiControlTable _items;
@@ -52,6 +50,8 @@ internal sealed class StockWantScreen : FactionsWindow
     private MyGuiControlButton _set;
 
     private string _selectedKey;
+    /// <summary>Set once the item the dialog opened on has been scrolled into view.</summary>
+    private bool _shownInitial;
     private bool _allStations;
     private string _drawnFilter;
     private List<WireStockItem> _drawnItems;
@@ -61,20 +61,19 @@ internal sealed class StockWantScreen : FactionsWindow
     private int _drawnRevision = -1;
 
     private StockWantScreen(string nodeId, string nodeLabel, string itemKey, long wanted, bool everyStation)
-        : base(itemKey == null ? PickSize : FixedSize)
+        : base(PickSize)
     {
         _nodeId = nodeId;
         _nodeLabel = nodeLabel;
-        _fixedKey = itemKey;
         _selectedKey = itemKey;
+        _shownInitial = itemKey == null;
         _allStations = everyStation;
-        _size = itemKey == null ? PickSize : FixedSize;
         RecreateControls(constructor: true);
         if (_quantity != null && wanted > 0) _quantity.Text = wanted.ToString(CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Opens on <paramref name="itemKey"/> at <paramref name="nodeId"/>, prefilled with what
-    /// the row shows, or with an item list when <paramref name="itemKey"/> is null.</summary>
+    /// <summary>Opens the item list at <paramref name="nodeId"/>, with <paramref name="itemKey"/> selected
+    /// and prefilled with what the row shows, or nothing selected when it is null.</summary>
     internal static void Open(string nodeId, string nodeLabel, string itemKey, long wanted, bool everyStation)
     {
         if (string.IsNullOrEmpty(nodeId)) return;
@@ -127,35 +126,31 @@ internal sealed class StockWantScreen : FactionsWindow
         AddLabel(new Vector2(left, row + 0.008f), "Station", 0.75f);
         AddLabel(new Vector2(fieldLeft, row + 0.008f), UiText.Place(_nodeLabel, _nodeId), 0.75f);
 
-        if (_fixedKey == null)
-        {
-            row += 0.05f;
-            AddLabel(new Vector2(left, row + 0.008f), "Filter", 0.75f);
-            _filter = AddTextbox(new Vector2(fieldLeft, row), new Vector2(0.34f, 0.04f), "StockWantFilter", "");
+        row += 0.05f;
+        AddLabel(new Vector2(left, row + 0.008f), "Filter", 0.75f);
+        _filter = AddTextbox(new Vector2(fieldLeft, row), new Vector2(0.34f, 0.04f), "StockWantFilter", "");
 
-            row += 0.055f;
-            _items = new MyGuiControlTable
-            {
-                OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-                Position = new Vector2(left, row),
-                Size = new Vector2(width, 0f),
-                Name = "StockWantItems",
-                ColumnsCount = ItemColumns,
-                VisibleRowsCount = 9,
-            };
-            _items.SetCustomColumnWidths(new float[ItemColumns] { 0.36f, 0.14f, 0.50f });
-            _items.SetColumnName(0, new StringBuilder("Item"));
-            _items.SetColumnName(1, new StringBuilder("Type"));
-            _items.SetColumnName(2, new StringBuilder("Source"));
-            _items.ItemSelected += OnItemSelected;
-            Controls.Add(_items);
-            // Placed from the table's real height: RefreshInternals overwrites Size.Y.
-            row += _items.Size.Y + 0.015f;
-        }
-        else row += 0.045f;
+        row += 0.055f;
+        _items = new MyGuiControlTable
+        {
+            OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            Position = new Vector2(left, row),
+            Size = new Vector2(width, 0f),
+            Name = "StockWantItems",
+            ColumnsCount = ItemColumns,
+            VisibleRowsCount = 9,
+        };
+        _items.SetCustomColumnWidths(new float[ItemColumns] { 0.36f, 0.14f, 0.50f });
+        _items.SetColumnName(0, new StringBuilder("Item"));
+        _items.SetColumnName(1, new StringBuilder("Type"));
+        _items.SetColumnName(2, new StringBuilder("Source"));
+        _items.ItemSelected += OnItemSelected;
+        Controls.Add(_items);
+        // Placed from the table's real height: RefreshInternals overwrites Size.Y.
+        row += _items.Size.Y + 0.015f;
 
         _selected = AddLabel(new Vector2(left, row + 0.008f),
-            _fixedKey != null ? "Item: " + ItemNames.Describe(_fixedKey) : "Pick an item above.", 0.75f);
+            _selectedKey != null ? ItemNames.Describe(_selectedKey) : "Pick an item above.", 0.75f);
 
         row += 0.05f;
         AddLabel(new Vector2(left, row + 0.008f), "Wanted", 0.75f);
@@ -334,7 +329,15 @@ internal sealed class StockWantScreen : FactionsWindow
             _items.Add(row);
             if (string.Equals(item.Key, _selectedKey, StringComparison.Ordinal)) restore = _items.RowsCount - 1;
         }
-        if (restore >= 0) _items.SelectedRowIndex = restore;
+        if (restore >= 0)
+        {
+            _items.SelectedRowIndex = restore;
+            if (!_shownInitial)
+            {
+                _items.ScrollToSelection();
+                _shownInitial = true;
+            }
+        }
         if (_status != null)
             _status.Text = items.Count == 0 ? "Waiting for the server's item list..." : _items.RowsCount + " of " + items.Count + " items";
     }

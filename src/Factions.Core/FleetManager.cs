@@ -78,6 +78,7 @@ namespace Factions.Core
             // up, one that kills it is left alone. Built once and added to as the loop below
             // dispatches, so two factions reached in one pass cannot both pay to cover one node.
             Dictionary<string, List<WeaponBand>> guardedStrength = BuildGuardedStrengthIndex(states);
+            NoteResponses(guardedStrength, world.UtcNow);
             // The other half of the same question, for the picket rather than the garrison: which
             // hostiles are holding still somewhere, and therefore catchable at all.
             Dictionary<string, PendingFleetAction> dwellingHostiles = BuildDwellingHostileIndex(states, world);
@@ -224,10 +225,12 @@ namespace Factions.Core
                             // and refused outright while the node is under attack.
                             if (inFlightReinforces >= tuning.ReinforceMaxConcurrent)
                             {
-                                // Per faction, not per node: nothing further down this ranking can
-                                // dispatch either, so the walk ends here.
+                                // The cap bounds missions, not payments: nothing further down can
+                                // dispatch either, but a node further down at hold 0 is still in
+                                // its grace and is bought by the branch above, so the walk goes on.
+                                // at_cap counts the nodes left waiting for a slot.
                                 skippedAtCap++;
-                                break;
+                                continue;
                             }
                             if (OnCooldown(st.ReinforceNodeCooldowns, decayNode.Id, world.UtcNow)
                                 || reinforceTargets.Contains(decayNode.Id))
@@ -416,6 +419,10 @@ namespace Factions.Core
                     }
                 }
 
+                // --- Recovery: ground this faction lost to decay is bought back, as upkeep --------
+                // A player's estate is what they chose, so this is the brain's, like no_worth above.
+                if (brainDriven) RecoverLostGround(st, world, tuning, log);
+
                 // --- Defend: a reactive Guard against a detected inbound raid ------------------
                 // Guard is the only kind ResolveArrivals and ResolveMidTransitMeetings will accept
                 // as a defender against a Raid/Retaliate/Conquer. Patrol is not a substitute -- it
@@ -441,7 +448,7 @@ namespace Factions.Core
                     var pick = new DefencePick();
 
                     foreach (SpatialNode owned in world.Graph.OwnedBy(st.Tag))
-                        ConsiderDefence(pick, owned, st, false, inboundThreats, guardedStrength, states, world, tuning);
+                        ConsiderDefence(pick, owned, st, false, inboundThreats, guardedStrength, _responseSeenUtc, states, world, tuning);
 
                     if (pick.Node == null)
                         for (int pi = 0; pi < states.Count; pi++)
@@ -450,7 +457,7 @@ namespace Factions.Core
                             if (partner.Tag == st.Tag) continue;
                             if (!Diplomacy.InPactWith(st, partner.Tag)) continue;
                             foreach (SpatialNode owned in world.Graph.OwnedBy(partner.Tag))
-                                ConsiderDefence(pick, owned, st, true, inboundThreats, guardedStrength, states, world, tuning);
+                                ConsiderDefence(pick, owned, st, true, inboundThreats, guardedStrength, _responseSeenUtc, states, world, tuning);
                         }
 
                     if (pick.Node != null)
@@ -465,6 +472,12 @@ namespace Factions.Core
                             MarshalDefence(st, pick.Node, pick.Threat, guardedStrength, states, world, tuning, log);
                     }
                 }
+
+                // --- Defence before offence: an own node attacked and left unanswered after the Defend
+                // block holds this faction's offence, for at most HomeThreatHoldCap. A player faction's
+                // orders are its own.
+                bool offenceHeld = brainDriven
+                    && HoldOffence(st, UnansweredHomeThreat(st, inboundThreats, guardedStrength, world), world.UtcNow, log);
 
                 // --- Campaign: brain-set focus is a UTILITY signal, not a permission gate. Patrol
                 // fires on raw threat alone whether or not a campaign is active; an active campaign
@@ -513,6 +526,7 @@ namespace Factions.Core
                 // is a brain-side cache (docs/campaigns.md -> Who decides what).
                 {
                     List<OffensiveCampaigns.Entry> offensive = OffensiveCampaigns.Active(st);
+                    var heldFoci = offenceHeld ? new HashSet<CampaignFocus>() : null;
                     if (offensive.Count > 0)
                     {
                         for (int oi = 0; oi < offensive.Count; oi++)
@@ -523,6 +537,13 @@ namespace Factions.Core
                             // would have nominated anything else never ran for it, so a focus of
                             // any other provenance on such a faction is a leftover, not an order.
                             if (!brainDriven && !focus.PlayerIssued) continue;
+                            // Answering the attacker is defence, so a retaliation is not held.
+                            if (offenceHeld && !focus.PlayerIssued && objective.Cause != CampaignCause.Retaliation)
+                            {
+                                objective.Hold = CampaignHold.HomeThreat;
+                                PauseExpiry(focus, heldFoci, world.UtcNow);
+                                continue;
+                            }
                             // A terror campaign on a hunter picks on fleets first (FAC-617 slice 4c):
                             // a carrier caught in its region is this tempo's strike, and only with
                             // none catchable does it fall through to the node raid below. Ahead of
@@ -738,10 +759,10 @@ namespace Factions.Core
 
                 // Raids on player bases (docs/player-base-raids.md §3–§4): their own pass, because a
                 // site is not a node and carries no campaign objective. A player faction raids nothing.
-                if (brainDriven) ManageSiteRaids(st, states, world, tuning, log);
+                if (brainDriven && !offenceHeld) ManageSiteRaids(st, states, world, tuning, log);
 
                 // Fleet hunts (FAC-617 slice 4a): a raider robs NPC carriers rather than nodes.
-                if (brainDriven) ManageHunts(st, states, world, tuning, log, huntPass);
+                if (brainDriven && !offenceHeld) ManageHunts(st, states, world, tuning, log, huntPass);
 
                 // A patrol already in the air answers a hostile holding still inside the focus
                 // before a new one is dispatched: the hull is free and usually closer, and the
@@ -996,6 +1017,9 @@ namespace Factions.Core
                     }
                 }
             }
+            // And again after the pass, so a response dispatched in it starts the grace when it ends.
+            NoteResponses(guardedStrength, world.UtcNow);
+            _lastTickUtc = world.UtcNow;
         }
 
         /// <summary>The DPS a patrol on <paramref name="circuit"/> has to meet: the strongest hostile
@@ -1349,11 +1373,36 @@ namespace Factions.Core
         {
             // A Guard roster's hulls are reserved like any roster's, so they reach the walk below only
             // by being released for it. The roster is drawn first: whatever the marshal sends of a
-            // design at a node comes out of the roster's hulls there before the free pool's.
-            FleetRoster guard = RosterDispatch.ForDuty(st, tuning, RosterDuty.Guard, defendNode.Id);
-            Dictionary<string, Dictionary<string, int>> released = guard != null
-                ? RosterDispatch.Release(st, world, guard)
-                : null;
+            // design at a node comes out of the roster's hulls there before the free pool's. A nest's
+            // own Guard instance is the one parked within reach of it.
+            FleetRoster guard = FleetPlanner.NestGuardFor(st, world, tuning, defendNode)
+                                ?? RosterDispatch.ForDuty(st, tuning, RosterDuty.Guard, defendNode.Id);
+            List<GuardWave> committed = MarshalWithRosters(st, defendNode, defendAgainst, guardedStrength, states,
+                                                           world, tuning, log, guard, null);
+
+            // Defence before offence: a planner-run faction's other hulls are all reserved, so once its
+            // Guard roster and free pool are spent and the response is still short, its Raid rosters
+            // are drawn on too, one at a time in priority order, while it stays short. The Guard roster
+            // is released again beside each: a marshal refused as outgunned handed its hulls back.
+            if (!NestResponse.Applies(st)) return;
+            foreach (FleetRoster raid in RaidRostersWithHulls(st, tuning))
+            {
+                if (!ResponseShort(st, defendNode, defendAgainst, guardedStrength, committed, world, tuning)) return;
+                committed = MarshalWithRosters(st, defendNode, defendAgainst, guardedStrength, states,
+                                               world, tuning, log, guard, raid);
+                if (committed.Count == 0) return;   // nothing the marshal could send with it either
+            }
+        }
+
+        /// <summary>One marshal with <paramref name="first"/> and then <paramref name="second"/> (either
+        /// may be null) released for it, settled in that order. Returns the waves it committed.</summary>
+        private List<GuardWave> MarshalWithRosters(FactionState st, SpatialNode defendNode,
+            PendingFleetAction defendAgainst, Dictionary<string, List<WeaponBand>> guardedStrength,
+            IList<FactionState> states, WorldModel world, FactionTuning tuning, List<string> log,
+            FleetRoster first, FleetRoster second)
+        {
+            Dictionary<string, Dictionary<string, int>> releasedFirst = first != null ? RosterDispatch.Release(st, world, first) : null;
+            Dictionary<string, Dictionary<string, int>> releasedSecond = second != null ? RosterDispatch.Release(st, world, second) : null;
             var committed = new List<GuardWave>();
             try
             {
@@ -1361,15 +1410,49 @@ namespace Factions.Core
             }
             finally
             {
-                if (guard != null) SettleGuardRoster(st, world, guard, released, committed, defendNode, log);
+                Dictionary<string, Dictionary<string, int>> drawn = DrawnBy(committed);
+                if (first != null) SettleGuardRoster(st, world, first, releasedFirst, committed, drawn, defendNode, log);
+                if (second != null) SettleGuardRoster(st, world, second, releasedSecond, committed, drawn, defendNode, log);
             }
+            return committed;
         }
 
-        /// <summary>Puts a released Guard roster back under its reservation less what the committed waves
-        /// took, and names the roster on each wave that carries its hulls.</summary>
-        private static void SettleGuardRoster(FactionState st, WorldModel world, FleetRoster guard,
-            Dictionary<string, Dictionary<string, int>> released, List<GuardWave> committed,
-            SpatialNode defendNode, List<string> log)
+        /// <summary>True when the marshal sent nothing, or when a sized response
+        /// (<see cref="NestResponse"/>) to a measurable attacker is below its target after it.</summary>
+        private static bool ResponseShort(FactionState st, SpatialNode defendNode, PendingFleetAction defendAgainst,
+            Dictionary<string, List<WeaponBand>> guardedStrength, List<GuardWave> committed,
+            WorldModel world, FactionTuning tuning)
+        {
+            if (committed.Count == 0) return true;
+            double attackDps;
+            if (!CombatStrength.TryOfAttack(defendAgainst, out attackDps)) return false;
+            List<WeaponBand> standing;
+            guardedStrength.TryGetValue(defendNode.Id, out standing);
+            double have = standing != null ? ShipPool.TotalDps(standing) : 0;
+            return have < attackDps * NestResponse.Ratio(st, defendNode.Id, tuning, world.UtcNow);
+        }
+
+        /// <summary>The faction's Raid rosters that have a parked hull, highest priority first.</summary>
+        private static List<FleetRoster> RaidRostersWithHulls(FactionState st, FactionTuning tuning)
+        {
+            var found = new List<FleetRoster>();
+            List<FleetRoster> rosters = FleetPlanner.ActiveRosters(st, tuning);
+            if (rosters == null) return found;
+            foreach (FleetRoster r in FleetPlanner.ByPriority(rosters))
+            {
+                if (!string.Equals(r.Duty, RosterDuty.Raid, StringComparison.Ordinal)) continue;
+                foreach (Hull h in st.Hulls)
+                    if (h.State == HullState.Parked && string.Equals(h.RosterId, r.Id, StringComparison.Ordinal))
+                    {
+                        found.Add(r);
+                        break;
+                    }
+            }
+            return found;
+        }
+
+        /// <summary>The hulls <paramref name="committed"/> took, by origin node then design.</summary>
+        private static Dictionary<string, Dictionary<string, int>> DrawnBy(List<GuardWave> committed)
         {
             var drawn = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
             foreach (GuardWave w in committed)
@@ -1384,7 +1467,17 @@ namespace Factions.Core
                     byPrefab[prefab] = n + 1;
                 }
             }
-            Dictionary<string, int> sent = RosterDispatch.Settle(st, world, guard, released, drawn);
+            return drawn;
+        }
+
+        /// <summary>Puts a released roster back under its reservation less what the committed waves
+        /// took of it, charged against <paramref name="drawn"/> (and taken off it, for the next roster),
+        /// and names the roster on each wave that carries its hulls and names none yet.</summary>
+        private static void SettleGuardRoster(FactionState st, WorldModel world, FleetRoster guard,
+            Dictionary<string, Dictionary<string, int>> released, List<GuardWave> committed,
+            Dictionary<string, Dictionary<string, int>> drawn, SpatialNode defendNode, List<string> log)
+        {
+            Dictionary<string, int> sent = RosterDispatch.Settle(st, world, guard, released, drawn, consume: true);
             int total = 0;
             foreach (GuardWave w in committed)
             {
@@ -1394,6 +1487,7 @@ namespace Factions.Core
                 {
                     if (st.PendingFleets[i].FleetId != w.FleetId) continue;
                     PendingFleetAction tagged = st.PendingFleets[i];
+                    if (tagged.RosterId != null) break;
                     tagged.RosterId = guard.Id;
                     st.PendingFleets[i] = tagged;
                     break;
@@ -1844,12 +1938,17 @@ namespace Factions.Core
 
         /// <summary>The stand-in threat for a detected enemy ship at <paramref name="node"/>
         /// (<see cref="WorldModel.IsIntruded"/>): arriving now, with
-        /// <see cref="TrespassPolicy.IntruderAnswerWindow"/> as its Engage dwell. It carries no weapon
-        /// bands, so it is answered once and never reinforced, as any unmeasurable attacker is.</summary>
-        private static PendingFleetAction IntruderThreat(SpatialNode node, DateTime now)
+        /// <see cref="TrespassPolicy.IntruderAnswerWindow"/> as its Engage dwell. It carries the weapon
+        /// bands the owner senses on the ship (<see cref="NestResponse.IntruderBands"/>), so the marshal
+        /// sizes against it; with none sensed it is unmeasured, answered once and never reinforced.</summary>
+        private static PendingFleetAction IntruderThreat(FactionState st, SpatialNode node, WorldModel world,
+                                                         FactionTuning tuning)
         {
+            DateTime now = world.UtcNow;
+            List<WeaponBand> bands = NestResponse.IntruderBands(st, node, world.IntruderGridAt(node.Id), tuning);
             return new PendingFleetAction
             {
+                WeaponBands = bands.Count > 0 ? bands : null,
                 Kind = ActionKind.Raid,
                 ActorTag = IntruderAttackerTag,
                 TargetNodeId = node.Id,
@@ -2140,6 +2239,154 @@ namespace Factions.Core
             if (bands != null) at.AddRange(bands);
         }
 
+        /// <summary>The longest a faction's offence is held for one run of home threats. Past it the
+        /// offence goes on while the threat stands; the hold can start again only once every threat has
+        /// cleared.</summary>
+        public static readonly TimeSpan HomeThreatHoldCap = TimeSpan.FromMinutes(30);
+
+        private sealed class OffenceHold
+        {
+            public DateTime SinceUtc;
+            public bool Capped;
+        }
+
+        /// <summary>Per faction, the run of home threats its offence is held for. Not persisted.</summary>
+        private readonly Dictionary<string, OffenceHold> _offenceHolds =
+            new Dictionary<string, OffenceHold>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>When the previous pass ran; the span a held objective's expiry is moved on by.</summary>
+        private DateTime _lastTickUtc = DateTime.MinValue;
+
+        /// <summary>An own node of <paramref name="st"/> under attack -- a hostile fleet inbound, a
+        /// player siege, a station calling -- with no defence committed to it, or null. An intruder
+        /// alone does not count: nothing has been hit. A silenced station is not heard.</summary>
+        internal static string UnansweredHomeThreat(FactionState st, Dictionary<string, PendingFleetAction> inboundThreats,
+            Dictionary<string, List<WeaponBand>> guardedStrength, WorldModel world)
+        {
+            if (inboundThreats.Count == 0 && !world.AnyPlayerAttackActive() && !world.AnyStationCall) return null;
+            foreach (SpatialNode owned in world.Graph.OwnedBy(st.Tag))
+            {
+                if (guardedStrength.ContainsKey(owned.Id) || world.IsStationSilenced(owned.Id)) continue;
+                PendingFleetAction threat;
+                if (inboundThreats.TryGetValue(owned.Id, out threat) && threat.ActorTag != st.Tag) return owned.Id;
+                if (world.IsUnderPlayerAttack(owned)) return owned.Id;
+                string callAttacker;
+                if (world.IsStationCalling(owned.Id, out callAttacker)) return owned.Id;
+            }
+            return null;
+        }
+
+        /// <summary>Whether <paramref name="st"/>'s offence is held this pass, given the unanswered home
+        /// threat <paramref name="threatNodeId"/> (null: none). Writes <c>OFFENSIVE_HELD</c> when a hold
+        /// starts and <c>OFFENSIVE_RESUMED</c> when it lifts, by the threats clearing or by the cap.</summary>
+        private bool HoldOffence(FactionState st, string threatNodeId, DateTime now, List<string> log)
+        {
+            OffenceHold hold;
+            bool had = _offenceHolds.TryGetValue(st.Tag, out hold);
+            if (threatNodeId == null)
+            {
+                if (!had) return false;
+                _offenceHolds.Remove(st.Tag);
+                if (!hold.Capped) log.Add(st.Tag + " OFFENSIVE_RESUMED reason=clear");
+                return false;
+            }
+            if (!had)
+            {
+                _offenceHolds[st.Tag] = new OffenceHold { SinceUtc = now };
+                log.Add(st.Tag + " OFFENSIVE_HELD reason=home_threat node=" + threatNodeId);
+                return true;
+            }
+            if (hold.Capped) return false;
+            if (now - hold.SinceUtc < HomeThreatHoldCap) return true;
+            hold.Capped = true;
+            log.Add(st.Tag + " OFFENSIVE_RESUMED reason=cap node=" + threatNodeId);
+            return false;
+        }
+
+        /// <summary>Moves a held campaign's expiry on by the time since the last pass, once per pass, so
+        /// a hold does not spend the campaign's clock.</summary>
+        private void PauseExpiry(CampaignFocus focus, HashSet<CampaignFocus> heldFoci, DateTime now)
+        {
+            if (focus.ExpiresAtUtc == DateTime.MinValue || heldFoci == null || !heldFoci.Add(focus)) return;
+            if (_lastTickUtc == DateTime.MinValue || now <= _lastTickUtc) return;
+            focus.ExpiresAtUtc += now - _lastTickUtc;
+        }
+
+        /// <summary>How long after a node's last defence ended -- lost or returned -- before the next
+        /// is sent while the threat still stands.</summary>
+        public static readonly TimeSpan ResponseGrace = TimeSpan.FromSeconds(120);
+
+        /// <summary>When each node last had a defence committed to it, anyone's. Not persisted: after a
+        /// restart the first response to a standing threat goes at once.</summary>
+        private readonly Dictionary<string, DateTime> _responseSeenUtc =
+            new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
+        private void NoteResponses(Dictionary<string, List<WeaponBand>> guardedStrength, DateTime now)
+        {
+            foreach (string nodeId in guardedStrength.Keys) _responseSeenUtc[nodeId] = now;
+            if (_responseSeenUtc.Count == 0) return;
+            List<string> expired = null;
+            foreach (KeyValuePair<string, DateTime> kv in _responseSeenUtc)
+                if (now - kv.Value > ResponseGrace) (expired ?? (expired = new List<string>())).Add(kv.Key);
+            if (expired != null) foreach (string k in expired) _responseSeenUtc.Remove(k);
+        }
+
+        /// <summary>True when <paramref name="nodeId"/> has no defence committed now but had one within
+        /// <see cref="ResponseGrace"/>.</summary>
+        private static bool InResponseGrace(Dictionary<string, DateTime> responseSeenUtc,
+            Dictionary<string, List<WeaponBand>> guardedStrength, string nodeId, DateTime now)
+        {
+            DateTime seen;
+            return responseSeenUtc != null && !guardedStrength.ContainsKey(nodeId)
+                && responseSeenUtc.TryGetValue(nodeId, out seen) && now - seen < ResponseGrace;
+        }
+
+        /// <summary>How many derelicts one faction buys back per manager pass.</summary>
+        internal const int RecoveryMaxPerPass = 2;
+
+        /// <summary>Buys back the UNKN nodes <paramref name="st"/> lost to decay
+        /// (<see cref="SpatialNode.AbandonedByTag"/>), best worth first, at
+        /// <see cref="FactionTuning.ClaimCost"/> each and under the reinforce spend budget -- recovery is
+        /// upkeep of the estate, not a decision to grow. Ground withdrawn or shed on purpose carries no
+        /// tag and is never bought back. Skipped: ground that mints nothing (the reinforce walk let it
+        /// go for that reason), ground a siege still reserves, and ground inside another NPC
+        /// faction's domain. At most <see cref="RecoveryMaxPerPass"/> per pass.</summary>
+        private void RecoverLostGround(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
+        {
+            IList<SpatialNode> lost = world.DerelictsLostBy(st.Tag);
+            if (lost.Count == 0) return;
+            long cost = tuning.ClaimCost;
+            long treasury = world.GetTreasury(st.Tag);
+            if (treasury < cost) return;
+            double incomeFraction = st.ReinforceIncomeFraction(tuning);
+            long floor = st.ReinforceBudgetFloorFor(tuning);
+            double wealthFraction = st.ReinforceWealthFraction(tuning);
+            long surplus = wealthFraction > 0
+                ? Economy.SpendableTreasurySurplus(treasury, world.GetNetFlow(st.Tag), tuning)
+                : 0;
+            int taken = 0;
+            for (int i = 0; i < lost.Count && taken < RecoveryMaxPerPass; i++)
+            {
+                SpatialNode n = lost[i];
+                if (n.OwnerFactionTag != NeutralFaction.Tag
+                    || !string.Equals(n.AbandonedByTag, st.Tag, StringComparison.Ordinal)) continue;
+                if (Economy.MintsNothing(n)) continue;
+                if (!NeutralFaction.IsClaimableBy(n, st.Tag, world.UtcNow)) continue;
+                if (world.IsDomainClosedTo(n, st.Tag)) continue;
+                if (treasury < cost) break;
+                if (!_reinforceBudget.CanSpend(st.Tag, world.UtcNow, st.CentralBankRecentIncome, cost,
+                                               incomeFraction, floor, tuning.SpendBudgetWindowSeconds,
+                                               surplus, wealthFraction)) break;
+                if (!world.TryClaim(st.Tag, n.Id, false)) continue;
+                world.Spend(st.Tag, cost, MoneyCause.FactionAction, n.Id);
+                _reinforceBudget.Record(st.Tag, world.UtcNow, cost, tuning.SpendBudgetWindowSeconds);
+                treasury -= cost;
+                world.NoteRecovered(n.Id);
+                log.Add(st.Tag + " GROUND_RECOVERED node=" + n.Id + " cost=" + cost);
+                taken++;
+            }
+        }
+
         /// <summary>The running best defence target while the two candidate scans -- this faction's
         /// own estate, then its pact partners' -- feed one urgency ranking.
         ///
@@ -2168,9 +2415,12 @@ namespace Factions.Core
         /// <para>Provenance: FAC-276.</para></summary>
         private static void ConsiderDefence(DefencePick pick, SpatialNode candidate, FactionState st,
             bool partnerNode, Dictionary<string, PendingFleetAction> inboundThreats,
-            Dictionary<string, List<WeaponBand>> guardedStrength, IList<FactionState> states,
-            WorldModel world, FactionTuning tuning)
+            Dictionary<string, List<WeaponBand>> guardedStrength, Dictionary<string, DateTime> responseSeenUtc,
+            IList<FactionState> states, WorldModel world, FactionTuning tuning)
         {
+            // A response that has just ended -- lost or gone home -- is followed by the next one only
+            // after a short grace, so the pool is not fed into the fight one hull at a time.
+            if (InResponseGrace(responseSeenUtc, guardedStrength, candidate.Id, world.UtcNow)) return;
             // A materialised station that cannot call -- no working antenna -- is cut off from help: that is the raider's counterplay.
             if (world.IsStationSilenced(candidate.Id)) return;
             PendingFleetAction threat;
@@ -2197,7 +2447,7 @@ namespace Factions.Core
                     ? PlayerAttackThreat(st, candidate, world.UtcNow, tuning)
                     : calling
                         ? StationCallThreat(candidate, callAttackerFleetId, states, world.UtcNow)
-                        : IntruderThreat(candidate, world.UtcNow);
+                        : IntruderThreat(st, candidate, world, tuning);
 
             // A node with a defence already committed is passed over only while that defence is
             // enough. "Enough" is the bar the marshal dispatches to -- a garrison that merely

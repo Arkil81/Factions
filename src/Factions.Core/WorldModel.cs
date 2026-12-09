@@ -1038,6 +1038,23 @@ namespace Factions.Core
         private string _lastPolicyMode = "";
         private long _lastPolicyLevied;
         private long _lastPolicyRescued;
+        private long _lastPolicyHolding;
+
+        /// <summary>Whether the income pass charges the holding cost. On by default, so the sim and
+        /// fixtures run with it; the host sets it from its rollout switch before each pass.</summary>
+        public bool HoldingCostOn = true;
+
+        // When each faction was last charged the holding cost. In memory only: after a restart a
+        // faction's first pass starts its clock and charges nothing.
+        private readonly Dictionary<string, DateTime> _holdingCostLastUtc =
+            new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        private const int HoldingCostChargeCap = 512;
+        private readonly List<HoldingCostCharge> _holdingCostCharges = new List<HoldingCostCharge>();
+
+        /// <summary>Holding-cost charges since the host last cleared them, oldest first, bounded.</summary>
+        public IList<HoldingCostCharge> HoldingCostCharges { get { return _holdingCostCharges; } }
+        public void ClearHoldingCostCharges() { _holdingCostCharges.Clear(); }
 
         /// <summary>The committed anchor, for the host to persist. Restore it with
         /// <see cref="RestoreCollateralAnchor"/> before the first income pass, or a restart during a
@@ -1127,6 +1144,7 @@ namespace Factions.Core
                 LastPolicyMode = _lastPolicyMode,
                 LastPolicyLevied = _lastPolicyLevied,
                 LastPolicyRescued = _lastPolicyRescued,
+                LastPolicyHolding = _lastPolicyHolding,
                 TargetMoneySupply = target,
                 MoneySupplyGap = target - money,
                 ReserveRatio = Tuning.CentralBankReserveRatio,
@@ -1712,6 +1730,7 @@ namespace Factions.Core
                     bool midAir;
                     candidatePos = PlaceNode(candidatePos, candidateZone, out midAir);
                     if (midAir) continue;
+                    if (IsDomainClosedTo(FeatureKeyAt(candidatePos), factionTag)) continue;
 
                     double candidateMinSep = SeparationAtKm(candidatePos);
                     if (candidateMinSep > 0 && HasNodeWithin(candidatePos, candidateZone, candidateMinSep))
@@ -3314,6 +3333,7 @@ namespace Factions.Core
             if (nodeId == null || !Graph.Nodes.TryGetValue(nodeId, out n)) return false;
             if (byPresence ? !NeutralFaction.IsClaimable(n.OwnerFactionTag)
                            : !NeutralFaction.IsClaimableBy(n, factionTag, UtcNow)) return false;
+            if (!byPresence && IsDomainClosedTo(n.FeatureKey, factionTag)) return false;
 
             n.OwnerFactionTag = factionTag;
             n.OwnedSinceUtc = UtcNow;
@@ -3324,6 +3344,143 @@ namespace Factions.Core
             // A siege is against an owner; the one that was running ends with the change of hands.
             PlayerSiege.Reset(n);
             return true;
+        }
+
+        /// <summary>Whether <paramref name="tag"/> names a player faction. Set by the host; null means
+        /// none is known, so every faction is treated as an NPC.</summary>
+        public Func<string, bool> PlayerFactionTag;
+
+        private bool IsPlayerTag(string tag)
+        {
+            return tag != null && PlayerFactionTag != null && PlayerFactionTag(tag);
+        }
+
+        private DateTime _domainHoldersUtc = DateTime.MinValue;
+        private Dictionary<string, string> _domainHolders;
+
+        /// <summary>The NPC faction whose domain the feature <paramref name="featureKey"/> is, or null.
+        /// Only a feature authored <see cref="WorldFeature.Domain"/> has one. Its holder owns at least
+        /// two thirds of the feature's nodes, counting the UNKN nodes it lost to decay
+        /// (<see cref="SpatialNode.AbandonedByTag"/>) as still its own, so a collapse does not open the
+        /// ground it is about to recover. A player faction is never the holder. Recomputed once per
+        /// clock value: O(nodes).</summary>
+        public string DomainHolderOf(string featureKey)
+        {
+            if (featureKey == null || Features == null || !Features.IsDomain(featureKey)) return null;
+            if (_domainHolders == null || _domainHoldersUtc != UtcNow)
+            {
+                _domainHolders = ComputeDomainHolders();
+                _domainHoldersUtc = UtcNow;
+            }
+            string holder;
+            return _domainHolders.TryGetValue(featureKey, out holder) ? holder : null;
+        }
+
+        private Dictionary<string, string> ComputeDomainHolders()
+        {
+            var counts = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+            var totals = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (SpatialNode n in Graph.Nodes.Values)
+            {
+                if (n.FeatureKey == null || !Features.IsDomain(n.FeatureKey)) continue;
+                string tag = n.OwnerFactionTag == NeutralFaction.Tag ? n.AbandonedByTag : n.OwnerFactionTag;
+                if (tag == null) continue;
+                Dictionary<string, int> byTag;
+                if (!counts.TryGetValue(n.FeatureKey, out byTag))
+                    counts[n.FeatureKey] = byTag = new Dictionary<string, int>(StringComparer.Ordinal);
+                int c;
+                byTag.TryGetValue(tag, out c);
+                byTag[tag] = c + 1;
+                int t;
+                totals.TryGetValue(n.FeatureKey, out t);
+                totals[n.FeatureKey] = t + 1;
+            }
+            var holders = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, Dictionary<string, int>> f in counts)
+            {
+                int total = totals[f.Key];
+                foreach (KeyValuePair<string, int> kv in f.Value)
+                {
+                    if (kv.Value * 3 < total * 2 || IsPlayerTag(kv.Key)) continue;
+                    holders[f.Key] = kv.Key;
+                    break;
+                }
+            }
+            return holders;
+        }
+
+        /// <summary>True when <paramref name="claimantTag"/> may not take ground in the feature
+        /// <paramref name="featureKey"/> by Claim or Expand: it is another NPC faction's domain. A
+        /// player faction is never refused, and Conquest is not asked.</summary>
+        public bool IsDomainClosedTo(string featureKey, string claimantTag)
+        {
+            if (featureKey == null || claimantTag == null || IsPlayerTag(claimantTag)) return false;
+            string holder = DomainHolderOf(featureKey);
+            return holder != null && !string.Equals(holder, claimantTag, StringComparison.Ordinal);
+        }
+
+        private DateTime _lostByUtc = DateTime.MinValue;
+        private Dictionary<string, List<SpatialNode>> _lostBy;
+        private static readonly List<SpatialNode> NoNodes = new List<SpatialNode>();
+
+        /// <summary>The UNKN nodes <paramref name="tag"/> lost to decay, best worth first. Rebuilt once
+        /// per clock value in one pass over the graph; a node claimed since is still listed until
+        /// the next, so a caller checks the owner.</summary>
+        public IList<SpatialNode> DerelictsLostBy(string tag)
+        {
+            if (tag == null) return NoNodes;
+            if (_lostBy == null || _lostByUtc != UtcNow)
+            {
+                _lostBy = new Dictionary<string, List<SpatialNode>>(StringComparer.Ordinal);
+                foreach (SpatialNode n in Graph.Nodes.Values)
+                {
+                    if (n.OwnerFactionTag != NeutralFaction.Tag || n.AbandonedByTag == null) continue;
+                    List<SpatialNode> list;
+                    if (!_lostBy.TryGetValue(n.AbandonedByTag, out list))
+                        _lostBy[n.AbandonedByTag] = list = new List<SpatialNode>();
+                    list.Add(n);
+                }
+                foreach (List<SpatialNode> list in _lostBy.Values)
+                    list.Sort((a, b) =>
+                    {
+                        int c = b.ResourceValue.CompareTo(a.ResourceValue);
+                        return c != 0 ? c : string.CompareOrdinal(a.Id, b.Id);
+                    });
+                _lostByUtc = UtcNow;
+            }
+            List<SpatialNode> found;
+            return _lostBy.TryGetValue(tag, out found) ? (IList<SpatialNode>)found : NoNodes;
+        }
+
+        private readonly List<string> _recoveredNodes = new List<string>();
+
+        /// <summary>Backstop only: the host drains <see cref="TakeRecoveredNodes"/> after every manager
+        /// pass, and the Sim never does.</summary>
+        public const int RecoveredNodeCap = 64;
+
+        /// <summary>Records a node a faction bought back from UNKN outside the brain's Claim, so the host
+        /// can move and rename its station as it does for a Claim.</summary>
+        public void NoteRecovered(string nodeId)
+        {
+            if (nodeId == null) return;
+            if (_recoveredNodes.Count >= RecoveredNodeCap) _recoveredNodes.RemoveAt(0);
+            _recoveredNodes.Add(nodeId);
+        }
+
+        /// <summary>Hands over every node recorded by <see cref="NoteRecovered"/>, oldest first, and
+        /// empties the list. Null when there are none.</summary>
+        public List<string> TakeRecoveredNodes()
+        {
+            if (_recoveredNodes.Count == 0) return null;
+            var taken = new List<string>(_recoveredNodes);
+            _recoveredNodes.Clear();
+            return taken;
+        }
+
+        /// <summary>As <see cref="IsDomainClosedTo(string, string)"/>, for a node.</summary>
+        public bool IsDomainClosedTo(SpatialNode node, string claimantTag)
+        {
+            return node != null && IsDomainClosedTo(node.FeatureKey, claimantTag);
         }
 
         public void Reinforce(string factionTag, string nodeId)
@@ -4292,6 +4449,7 @@ namespace Factions.Core
         {
             string priorOwnerTag = n.OwnerFactionTag;
             n.OwnerFactionTag = NeutralFaction.Tag;
+            n.AbandonedByTag = null;
             n.HoldStrength = 0;
             n.AbandonedUtc = UtcNow;
             n.HoldZeroSinceUtc = default(DateTime);
@@ -4302,6 +4460,7 @@ namespace Factions.Core
             PlayerSiege.Reset(n);
 
             HullRelocation.Evacuate(this, priorOwner, priorOwnerTag, n, _shipEvacuations);
+            RecordAbandonment(n.Id, priorOwnerTag);
 
             // Part of what was learned here is forfeit with the ground. Refreshed straight after,
             // because worth is read from the survey and a stale value would leave an abandoned node
@@ -4979,7 +5138,9 @@ namespace Factions.Core
                         });
                         RecordEvent(FactionEventKind.NodeLost, n.OwnerFactionTag, attacker, n.Id,
                                     lostToAttack ? FactionEvent.NodeLostToAttack : 0);
-                        AbandonNode(n, StateOf(states, n.OwnerFactionTag));
+                        string lostBy = n.OwnerFactionTag;
+                        AbandonNode(n, StateOf(states, lostBy));
+                        n.AbandonedByTag = lostBy;
                     }
                 }
             }

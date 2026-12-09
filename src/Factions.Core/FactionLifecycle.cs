@@ -11,10 +11,10 @@ namespace Factions.Core
     /// owners, so they ride the per-tick income pass); this step is the part that needs the faction ROSTER and
     /// PERSISTED state, marking the collapse so the runner stops thinking for a dead faction.
     ///
-    /// Dormancy is currently <b>indefinite</b> (<see cref="FactionState.DormantUntilUtc"/> = <see
-    /// cref="DateTime.MaxValue"/>): revival/reincarnation is deliberately deferred — a conquered faction simply
-    /// stays dormant. (The timestamp field is kept so a future timed or event-driven revival can set a finite
-    /// wake time without a schema change.) Single-sourced here so the host runtime and the sim agree.
+    /// Dormancy is <b>indefinite</b> (<see cref="FactionState.DormantUntilUtc"/> = <see
+    /// cref="DateTime.MaxValue"/>) for an ordinary faction. A resurgent one
+    /// (<see cref="FactionTuning.ResurgentTags"/>) never collapses here: <see cref="Resurgence"/> gives it a
+    /// finite quiet period instead and brings it back. Single-sourced here so the host runtime and the sim agree.
     ///
     /// Not to be confused with <see cref="ActionKind.Conquer"/> (Slice N), which is per-node capture by
     /// an attacker — a faction can lose individual nodes to Conquer while remaining active; this class
@@ -302,19 +302,25 @@ namespace Factions.Core
 
         /// <summary>
         /// Run once per tick AFTER income/enactment. A faction with no territory left and a ledger at the floor
-        /// is marked conquered → dormant (indefinitely, for now). The optional callback surfaces the transition
-        /// for logging. Already-dormant factions are left asleep.
+        /// is marked conquered → dormant (indefinitely). The optional callback surfaces the transition
+        /// for logging. Already-dormant factions are left asleep. Then runs <see cref="Resurgence.Step"/>,
+        /// which reports through <paramref name="onResurgence"/> and grants hulls from
+        /// <paramref name="combatHullPool"/>.
         /// </summary>
         public static void Step(IEnumerable<FactionState> roster, WorldModel world, FactionTuning t,
-                                Action<string> onConquered = null)
+                                Action<string> onConquered = null,
+                                Action<ResurgenceEvent> onResurgence = null,
+                                Func<string, IList<string>> combatHullPool = null)
         {
-            foreach (FactionState s in roster)
+            IList<FactionState> list = roster as IList<FactionState> ?? roster.ToList();
+            foreach (FactionState s in list)
             {
                 if (s.Tag == NeutralFaction.Tag || s.DormantUntilUtc > DateTime.MinValue) continue;   // already conquered/dormant (or UNKN, permanently)
+                if (Resurgence.IsResurgent(s.Tag, t)) continue;   // Resurgence owns its rout and return
 
                 // A human's faction is not a failed NPC economy. Collapse below sets
-                // DormantUntilUtc = MaxValue, and there is no revival mechanic anywhere in the tree
-                // -- nothing clears that value except a persistence round-trip. For an NPC that is
+                // DormantUntilUtc = MaxValue, and only a resurgent faction is ever revived
+                // -- nothing else clears that value. For an NPC that is
                 // the designed terminal state; for a player it is permanent deregistration, and
                 // EnsurePlayerFactionRegistered returns the existing state for a known tag, so
                 // claiming a new node does NOT bring it back. Abandonment is designed to cost the
@@ -326,10 +332,11 @@ namespace Factions.Core
                 bool landless = !world.Graph.OwnedBy(s.Tag).Any();
                 if (landless && world.GetTreasury(s.Tag) <= t.InsolvencyFloor)
                 {
-                    s.DormantUntilUtc = DateTime.MaxValue;   // dormant until a (future) revival mechanic wakes it
+                    s.DormantUntilUtc = DateTime.MaxValue;
                     if (onConquered != null) onConquered(s.Tag);
                 }
             }
+            Resurgence.Step(list, world, t, combatHullPool, onResurgence);
         }
     }
 }

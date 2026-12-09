@@ -74,6 +74,12 @@ namespace Factions.Core
         /// <summary>Passage bought from a hunting raider: a cost to the carrier's owner, income to the
         /// hunter (FAC-617).</summary>
         Toll = 43,
+        /// <summary>A beaten resurgent faction re-equipped as it takes its first node back
+        /// (<see cref="Resurgence"/>, FAC-632).</summary>
+        Resurgence = 44,
+        /// <summary>The holding cost on treasury above the faction's own reserve. The money leaves
+        /// circulation (docs/economy-territory.md, Hoarding).</summary>
+        HoldingCost = 45,
     }
 
     /// <summary>

@@ -67,7 +67,8 @@ namespace Factions.Core
             return string.Equals(node.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase) ? node : null;
         }
 
-        private static bool HasParked(FactionState st, string rosterId)
+        /// <summary>True when a hull of roster <paramref name="rosterId"/> is parked.</summary>
+        public static bool HasParked(FactionState st, string rosterId)
         {
             foreach (Hull h in st.Hulls)
                 if (h.State == HullState.Parked && string.Equals(h.RosterId, rosterId, StringComparison.Ordinal)) return true;
@@ -172,9 +173,13 @@ namespace Factions.Core
         /// <summary>Ends a <see cref="Release"/>. <paramref name="drawn"/> counts, by node then design,
         /// the hulls the marshal actually sent. The roster's hulls are taken first: that many of its
         /// parked hulls leave the parked bucket (as a <see cref="Draw"/> does) and the rest go back under
-        /// its reservation. Returns the number of roster hulls sent per node.</summary>
+        /// its reservation. Returns the number of roster hulls sent per node. With
+        /// <paramref name="consume"/>, the hulls charged to this roster are taken off
+        /// <paramref name="drawn"/>, so several rosters released for one marshal settle in turn against
+        /// the same count without two of them claiming one hull.</summary>
         public static Dictionary<string, int> Settle(FactionState st, WorldModel world, FleetRoster r,
-            Dictionary<string, Dictionary<string, int>> released, Dictionary<string, Dictionary<string, int>> drawn)
+            Dictionary<string, Dictionary<string, int>> released, Dictionary<string, Dictionary<string, int>> drawn,
+            bool consume = false)
         {
             var sent = new Dictionary<string, int>(StringComparer.Ordinal);
             if (st == null || world == null || r == null || released == null) return sent;
@@ -189,6 +194,7 @@ namespace Factions.Core
                     int took = 0;
                     if (drawnHere != null) drawnHere.TryGetValue(kv.Key, out took);
                     int fromRoster = Math.Min(kv.Value, Math.Max(0, took));
+                    if (consume && fromRoster > 0) drawnHere[kv.Key] = took - fromRoster;
                     if (kv.Value - fromRoster > 0) AdjustHeld(node, kv.Key, kv.Value - fromRoster);
                     if (fromRoster <= 0) continue;
                     int marked = 0;

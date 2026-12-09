@@ -519,6 +519,11 @@ namespace Factions.Core
         /// <para>Persisted: it is an accumulator, rebuildable from nothing else.</para></summary>
         public double ShipActivityCredits;
         public DateTime ShipActivityAtUtc;
+        /// <summary>The faction that lost this node to decay, while UNKN holds it. Null for ground
+        /// that was withdrawn or shed on purpose, and cleared on every other abandonment. Read by the
+        /// reinforce manager's recovery walk and by <see cref="WorldModel.DomainHolderOf"/>, which
+        /// counts a holder's lost ground as still its own.</summary>
+        public string AbandonedByTag;
         public DateTime AbandonedUtc;         // sim-clock of the transfer to NeutralFaction.Tag (Withdraw or decay expiry); DateTime.MinValue = never abandoned. See WorldModel.GetExpiredUnknNodeIds/FactionTuning.UnknGraceDuration.
         /// <summary>When this node last changed hands: founded, claimed, captured or restored. Default
         /// means never stamped -- every NPC node that existed before FAC-564, which carries no grace.
@@ -2290,8 +2295,14 @@ namespace Factions.Core
         /// <summary>Ceiling on how many builds of <see cref="PrefabId"/> this line may have in
         /// progress at once. 1 is "one at a time". A line places at most one build per yard per pass,
         /// so reaching a concurrency above 1 in a single evaluation needs that many eligible Shipyard
-        /// nodes in scope; across passes it can reach the full count at fewer.</summary>
+        /// nodes in scope; across passes it can reach the full count at fewer.
+        /// <see cref="ConcurrencyPerYard"/> means one in progress at each placeable yard.</summary>
         public int MaxConcurrent;
+
+        /// <summary><see cref="MaxConcurrent"/> value for "one build in progress at every placeable
+        /// yard": what a player's roster slot with no concurrency of its own plans to
+        /// (<see cref="FleetPlanner.Plan(IList{FleetRoster}, IList{DoctrineLine}, bool)"/>).</summary>
+        public const int ConcurrencyPerYard = -1;
         /// <summary>Node the line is confined to, or null for "any owned Shipyard node". Scopes
         /// counting AND placement consistently -- parked stock, in-flight hulls and where a build may
         /// be placed all read the same scope.</summary>
@@ -2494,7 +2505,13 @@ namespace Factions.Core
         /// still open across a Torch restart simply loses this suppression until the contract
         /// completes, same known limitation as those two precedents.</summary>
         public readonly HashSet<(string NodeId, string ItemKey)> ExternalHaulClaims = new HashSet<(string, string)>();
-        public DateTime DormantUntilUtc;     // > MinValue while conquered/dormant (indefinite for now; revival deferred)
+        public DateTime DormantUntilUtc;     // > MinValue while conquered/dormant; finite for a resurgent faction's quiet period
+        /// <summary>When a resurgent faction (<see cref="Resurgence"/>) was last wiped to zero nodes,
+        /// oldest first, inside <see cref="FactionTuning.ResurgenceRepeatWindowDays"/>; each one
+        /// lengthens the next quiet period. At most <see cref="ResurgenceWipeCap"/>. Persisted, omitted
+        /// when empty.</summary>
+        public readonly List<DateTime> ResurgenceWipesUtc = new List<DateTime>();
+        public const int ResurgenceWipeCap = 8;
         /// <summary>True for a Magnate-claimed faction: it has no brain/personality choosing
         /// strategic actions (Expand/Raid/Conquer/Found/Develop/etc. — see
         /// <see cref="FactionLifecycle.IsAutonomyDisabled"/>), and <see cref="FleetManager"/>/
@@ -2693,6 +2710,9 @@ namespace Factions.Core
         /// average over deliveries (<see cref="MineYield"/>); 0 until one is measured. Derived and not
         /// persisted: it rebuilds from live trips after a restart.</summary>
         public double MineYieldPerHullHour;
+        /// <summary>The hoard strain last logged for this faction (<see cref="HoardStrain"/>), for the
+        /// log-on-change rule. In memory only.</summary>
+        public double HoardStrainLogged;
 
         /// <summary>This faction's trade income-fraction, its own if set, the world's otherwise.</summary>
         public double TradeIncomeFraction(FactionTuning t)
@@ -2800,6 +2820,21 @@ namespace Factions.Core
 
         /// <summary>Last <c>FLEET_PLAN</c> summary logged. Log-on-change dedup only, not persisted.</summary>
         public string PlannedDoctrineSignature;
+
+        /// <summary>The rosters an NPC keeps this pass when they differ from its personality's templates:
+        /// each Guard template instanced once per nest it holds ground in, homed there and sized to the
+        /// nest (<see cref="FleetPlanner.DeriveRosters"/>). Null keeps the templates as they are. Derived
+        /// on every <see cref="HullRegistry.Refresh"/> and never persisted: the templates and the world are
+        /// the durable state, and a hull naming an instance that is gone returns to the free pool.</summary>
+        public List<FleetRoster> DerivedRosters;
+        /// <summary>The template list <see cref="DerivedRosters"/> was derived from. A different list (a
+        /// tuning reload, a changed personality) reads the templates until the next derivation. Not persisted.</summary>
+        public List<FleetRoster> DerivedRostersFrom;
+        /// <summary>The clock value <see cref="DerivedRosters"/> was derived at. Not persisted.</summary>
+        public DateTime DerivedRostersUtc;
+        /// <summary>Each nest's Guard instance in <see cref="DerivedRosters"/>, by feature key: the roster a
+        /// defence of a node in that nest draws first. Not persisted.</summary>
+        public readonly Dictionary<string, FleetRoster> NestGuards = new Dictionary<string, FleetRoster>(StringComparer.Ordinal);
 
         /// <summary>This faction's named hulls (<see cref="HullRegistry"/>). Persisted, omitted when empty.</summary>
         public readonly List<Hull> Hulls = new List<Hull>();
@@ -3447,6 +3482,10 @@ namespace Factions.Core
         Budget = 3,
         /// <summary>No station could field a ship fit for the job.</summary>
         NoShips = 4,
+        /// <summary>One of the faction's own nodes is under attack with no defence committed to it, so
+        /// its offence waits (defence before offence), for at most
+        /// <see cref="FleetManager.HomeThreatHoldCap"/>.</summary>
+        HomeThreat = 5,
     }
 
     /// <summary>What became of a campaign objective's last attempt. Ordinals cross the wire as
@@ -3590,6 +3629,10 @@ namespace Factions.Core
         /// inside <see cref="NestResponseWindowHours"/> that no longer stands there (operator 2026-12-05).</summary>
         public double NestResponseEscalation = 0.5;   // a NEW field, so no TuneVersion bump
         public double NestResponseWindowHours = 24.0; // how long a response counts toward escalation (a NEW field)
+        /// <summary>A planner-run NPC keeps at least one squadron of each Guard template per this many of
+        /// its nodes in a nest, in that nest (<see cref="FleetPlanner.DeriveRosters"/>): the estate floor
+        /// that sizes a nest's guard before any threat is known. 0 or less switches the floor off.</summary>
+        public int NodesPerGuardSquadron = 25;   // a NEW field, so no TuneVersion bump
         public double RosterMineOtherStationWeight = 0.25;  // share of the faction's other stations' ore gaps in a Mine roster's ore mix (a NEW field)
         public double RosterMineFitMinLoad = 0.8;  // a Mine roster design whose median lift-limited load over the catchment is below this share of its hold is flagged partial_load (a NEW field)
         public double RosterMinePeriodSeconds = 60.0;  // ceiling on how often a Mine roster's derived standing order rescans (a NEW field)
@@ -4139,6 +4182,55 @@ namespace Factions.Core
         /// relation its hulls fire on; one of these that raids an owner it is not yet Enemies with
         /// sets that owner's reputation into the hostile band at dispatch.</summary>
         public string[] SiteRaidAnyRelationTags = { "SPRT", "FCTM" };
+
+        // ---- resurgence (FAC-632): a faction beaten down coalesces again in abandoned and neglected ground ----
+        // All new keys: purely additive against the current TuneVersion, so no bump. See Resurgence.
+
+        /// <summary>Factions that can be beaten down but never stay gone (<see cref="Resurgence"/>).
+        /// Empty turns the whole mechanism off. SPRT only (operator, 2026-12-09): FCTM is the final
+        /// boss and stays dead once beaten.</summary>
+        public string[] ResurgentTags = { "SPRT" };
+        /// <summary>The node count at which a resurgent faction counts as unbeaten: beat-down
+        /// <c>b = 1 - nodes / this</c>, clamped. SPRT's normal estate is ~120.</summary>
+        public int ResurgenceFullStrengthNodes = 120;
+        /// <summary>Chance, at <c>b = 1</c>, that a node handed to UNKN goes to the resurgent faction
+        /// instead. Scaled by <c>b</c>.</summary>
+        public double ResurgenceHandoffMaxChance = 0.5;
+        /// <summary>Base quiet period after a resurgent faction is wiped to zero nodes, hours.</summary>
+        public double ResurgenceQuietHours = 72.0;
+        /// <summary>Quiet-period multiplier per earlier wipe still inside
+        /// <see cref="ResurgenceRepeatWindowDays"/>.</summary>
+        public double ResurgenceRepeatFactor = 1.5;
+        /// <summary>Ceiling on the quiet-period multiplier.</summary>
+        public double ResurgenceQuietMaxFactor = 4.0;
+        /// <summary>How long a wipe keeps lengthening the next quiet period, days.</summary>
+        public double ResurgenceRepeatWindowDays = 14.0;
+        /// <summary>Treasury a landless resurgent faction is raised to when it takes its first node.</summary>
+        public long ResurgenceTreasury = 1000000;
+        /// <summary>Expansions' worth of ProcessedGood (<see cref="ExpandItemCostProcessedGood"/> each)
+        /// granted with the first node.</summary>
+        public int ResurgenceExpandCharges = 3;
+        /// <summary>Combat hulls granted with the first node, from the faction's own Raid pool.</summary>
+        public int ResurgenceShips = 2;
+        /// <summary>Daily chance, at <c>b = 1</c>, that one undefended backwater node mutinies to the
+        /// resurgent faction. Scaled by <c>b</c>, prorated per pass (operator, 2026-12-09).</summary>
+        public double MutinyChancePerDay = 0.05;
+        /// <summary>Minutes between mutiny passes.</summary>
+        public double MutinyPassMinutes = 60.0;
+        /// <summary>Most nodes that mutiny in one pass, so a deploy into a beaten world cannot flip a
+        /// whole frontier at once.</summary>
+        public int MutinyMaxPerPass = 1;
+        /// <summary>A node is a backwater once no patrol has been sent within
+        /// <see cref="MutinyPatrolRadiusKm"/> of it for this long, hours; a node that changed hands
+        /// this recently does not mutiny either.</summary>
+        public double MutinyQuietHours = 24.0;
+        /// <summary>How near a patrol must pass for a node to count as watched, km (operator,
+        /// 2026-12-09).</summary>
+        public double MutinyPatrolRadiusKm = 50.0;
+        /// <summary>No node mutinies with a player this close, km.</summary>
+        public double MutinyMinPlayerKm = 100.0;
+        /// <summary>Factions whose nodes never mutiny. FCTM: its nests are the final boss.</summary>
+        public string[] MutinyExemptTags = { "FCTM" };
 
         /// <summary>How far a ship's radio reaches with no antenna aboard (FAC-419, docs/atc-voice.md):
         /// a player seated at a ship's controls hears a station's callouts and a pilot's calls inside
@@ -4810,6 +4902,23 @@ namespace Factions.Core
 
         // central bank / money-supply targeting
         public double CentralBankReserveRatio = 0.4; // target money supply as a fraction of world collateral value
+
+        // holding cost and hoard strain (docs/economy-territory.md "Hoarding")
+        /// <summary>Treasury held above a faction's own reserve halves over this many hours through the
+        /// holding cost, if nothing refills it. 0 or less turns the charge off.</summary>
+        public double HoldingCostHalfLifeHours = 168.0;
+        /// <summary>The longest interval one holding-cost charge covers, so a pause or a restart never
+        /// lands as one lump.</summary>
+        public double HoldingCostMaxStepHours = 1.0;
+        /// <summary>Player factions pay no holding cost while true. It never exempts them from the hoard
+        /// strain.</summary>
+        public bool HoldingCostExemptsPlayers = true;
+        /// <summary>Share of the world's money below which a faction draws no hoard strain.</summary>
+        public double HoardStrainShareFloor = 0.15;
+        /// <summary>Share of the world's money at which the hoard strain reaches <see cref="HoardStrainMax"/>.</summary>
+        public double HoardStrainShareFull = 0.50;
+        /// <summary>The largest standing penalty other factions hold toward a hoarder.</summary>
+        public double HoardStrainMax = 0.30;
         public double CentralBankMaxAdjustmentFractionPerTick = 0.01; // reserved for later slices: max fractional move toward target per economy quantum
         public long CentralBankTerritoryNodeValue = 250000; // collateral contribution of any owned node
         public long CentralBankFoundedNodeValue = 500000; // additional collateral contribution of a founded / physical-station node
@@ -8303,6 +8412,9 @@ namespace Factions.Core
     {
         DateTime UtcNow { get; }
         SpatialGraph Graph { get; }
+        /// <summary>True when the node stands in another NPC faction's domain, closed to this
+        /// faction's Claim (<see cref="WorldModel.IsDomainClosedTo(SpatialNode, string)"/>).</summary>
+        bool IsDomainClosedTo(SpatialNode node, string claimantTag);
         long GetTreasury(string factionTag);
         long GetNetFlow(string factionTag);   // last pass's real income minus upkeep/interest/action costs
         /// <summary>Ledger value: treasury + node inventory at market price. Cached by AccrueIncome; falls back to treasury before first tick.</summary>

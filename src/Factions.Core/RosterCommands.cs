@@ -16,10 +16,11 @@ namespace Factions.Core
             + " | set <rosterId> [opts] | remove <rosterId> | assign <rosterId> <hullId>[,...] | unassign <hullId>[,...]"
             + " | auto <hullId>[,...] | name <hullId> <label>."
             + " Duties: Raid, Defend, Patrol, Standby, Guard, Mine, Keep. opts: squadrons=<n> home=<nodeId> target=<nodeId> name=<label>"
-            + " priority=<n> slots=<design>:<n>[,...] (home=- or target=- clears).";
+            + " priority=<n> slots=<design>:<n>[,...] concurrent=<n>|<design>:<n>[,...] (home=- or target=- clears;"
+            + " concurrent= is how many of a design build at once, 0 for one at each of your shipyards).";
 
         private const string OptionNames =
-            "Options: squadrons=, priority=, duty=, name=, slots=, home=, target= (home=- or target=- clears).";
+            "Options: squadrons=, priority=, duty=, name=, slots=, concurrent=, home=, target= (home=- or target=- clears).";
 
         /// <summary>The outcome of one verb.</summary>
         public sealed class Result
@@ -119,6 +120,8 @@ namespace Factions.Core
                     long want = (long)s.Count * Math.Max(0, r.Squadrons);
                     sb.Append(' ').Append(s.PrefabId).Append(' ').Append(n.ToString(CultureInfo.InvariantCulture))
                       .Append('/').Append(want.ToString(CultureInfo.InvariantCulture));
+                    if (s.Concurrent > 0)
+                        sb.Append(" (").Append(s.Concurrent.ToString(CultureInfo.InvariantCulture)).Append(" at once)");
                 }
             if (!string.IsNullOrEmpty(r.HomeNodeId)) sb.Append(" home=").Append(r.HomeNodeId);
             if (!string.IsNullOrEmpty(r.TargetNodeId)) sb.Append(" target=").Append(r.TargetNodeId);
@@ -206,7 +209,7 @@ namespace Factions.Core
             var copy = new FleetRoster
             {
                 Id = r.Id, Name = r.Name, Duty = r.Duty, Squadrons = r.Squadrons, HomeNodeId = r.HomeNodeId,
-                TargetNodeId = r.TargetNodeId, Priority = r.Priority, Slots = new List<FleetRosterSlot>(r.Slots),
+                TargetNodeId = r.TargetNodeId, Priority = r.Priority, Slots = CopySlots(r.Slots),
             };
             string error;
             if (!TryApplyOptions(owner, world, copy, tokens, from + 1, out error)) return Result.Fail(error);
@@ -363,10 +366,55 @@ namespace Factions.Core
             return true;
         }
 
+        /// <summary>Copies of <paramref name="slots"/>, so an edit that fails part-way leaves the roster's
+        /// own slots untouched.</summary>
+        private static List<FleetRosterSlot> CopySlots(List<FleetRosterSlot> slots)
+        {
+            var copy = new List<FleetRosterSlot>();
+            if (slots == null) return copy;
+            foreach (FleetRosterSlot s in slots)
+                if (s != null) copy.Add(new FleetRosterSlot { PrefabId = s.PrefabId, Count = s.Count, Concurrent = s.Concurrent });
+            return copy;
+        }
+
+        /// <summary>Applies <c>concurrent=</c>: a bare number to every slot, or <c>design:n[,...]</c> to the
+        /// slots naming those designs. 0 restores the default, one in progress at each shipyard.</summary>
+        private static bool TryApplyConcurrent(FleetRoster r, string value, out string error)
+        {
+            error = null;
+            const int Most = 1000;
+            int n;
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+            {
+                if (n < 0 || n > Most) { error = "concurrent= takes a whole number from 0 to " + Most + "."; return false; }
+                foreach (FleetRosterSlot s in r.Slots) s.Concurrent = n;
+                return true;
+            }
+            foreach (string part in value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int colon = part.LastIndexOf(':');
+                if (colon <= 0 || !int.TryParse(part.Substring(colon + 1), NumberStyles.Integer, CultureInfo.InvariantCulture, out n)
+                    || n < 0 || n > Most)
+                {
+                    error = "'" + part + "' is not <design>:<n> with n from 0 to " + Most + ".";
+                    return false;
+                }
+                string prefab = part.Substring(0, colon).Trim();
+                FleetRosterSlot slot = null;
+                foreach (FleetRosterSlot s in r.Slots)
+                    if (string.Equals(s.PrefabId, prefab, StringComparison.OrdinalIgnoreCase)) slot = s;
+                if (slot == null) { error = "This roster has no slot for '" + prefab + "'."; return false; }
+                slot.Concurrent = n;
+            }
+            return true;
+        }
+
         private static bool TryApplyOptions(FactionState owner, WorldModel world, FleetRoster r,
                                             IList<string> tokens, int from, out string error)
         {
             error = null;
+            // Applied after the loop, so it reads the slots a slots= in the same command set.
+            string concurrent = null;
             for (int i = from; tokens != null && i < tokens.Count; i++)
             {
                 string key, value;
@@ -404,7 +452,15 @@ namespace Factions.Core
                     case "slots":
                         List<FleetRosterSlot> slots;
                         if (!TryParseSlots(world, value, out slots, out error)) return false;
+                        // A design that stays keeps its concurrency: the Rosters window resends the whole
+                        // composition on every edit and has no concurrency field to resend it with.
+                        foreach (FleetRosterSlot s in slots)
+                            foreach (FleetRosterSlot old in r.Slots)
+                                if (string.Equals(old.PrefabId, s.PrefabId, StringComparison.Ordinal)) s.Concurrent = old.Concurrent;
                         r.Slots = slots;
+                        break;
+                    case "concurrent":
+                        concurrent = value;
                         break;
                     case "home":
                         if (value == "-" || value.Length == 0) { r.HomeNodeId = null; break; }
@@ -427,6 +483,7 @@ namespace Factions.Core
                         return false;
                 }
             }
+            if (concurrent != null && !TryApplyConcurrent(r, concurrent, out error)) return false;
             // A Keep roster's ships are free wherever they are: it has no home or target.
             if (RosterDuty.HoldsNoHulls(r.Duty)) { r.HomeNodeId = null; r.TargetNodeId = null; }
             if (string.Equals(r.Duty, RosterDuty.Defend, StringComparison.Ordinal) && !string.IsNullOrEmpty(r.TargetNodeId))

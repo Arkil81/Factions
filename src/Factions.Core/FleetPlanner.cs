@@ -86,7 +86,9 @@ namespace Factions.Core
     {
         public string PrefabId;
         public int Count;
-        /// <summary>How many of this hull may build at once. 0 or less reads as 1.</summary>
+        /// <summary>How many of this hull may build at once. 0 or less reads as 1 for an NPC, and as
+        /// one in progress at each placeable yard for a player
+        /// (<see cref="DoctrineLine.ConcurrencyPerYard"/>).</summary>
         public int Concurrent;
     }
 
@@ -128,12 +130,255 @@ namespace Factions.Core
         }
 
         /// <summary>The rosters <paramref name="st"/> keeps: a player faction's own
-        /// (<see cref="FactionState.Rosters"/>), an NPC's from its personality. Null when there are none.</summary>
+        /// (<see cref="FactionState.Rosters"/>), an NPC's from its personality, with its Guard templates
+        /// instanced per nest when <see cref="DeriveRosters"/> has derived them from the current templates.
+        /// Null when there are none.</summary>
         public static List<FleetRoster> ActiveRosters(FactionState st, FactionTuning tuning)
         {
             if (st == null) return null;
             if (st.IsPlayerFaction) return st.Rosters.Count > 0 ? st.Rosters : null;
-            return RostersFor(tuning, st.PersonalityId);
+            List<FleetRoster> templates = RostersFor(tuning, st.PersonalityId);
+            if (templates != null && st.DerivedRosters != null && ReferenceEquals(st.DerivedRostersFrom, templates))
+                return st.DerivedRosters;
+            return templates;
+        }
+
+        /// <summary>Separates a Guard template's id from the nest an instance of it stands in:
+        /// <c>guard@Vigil</c>.</summary>
+        public const char InstanceSeparator = '@';
+
+        /// <summary>True when <paramref name="a"/> and <paramref name="b"/> are instances of one template
+        /// (<see cref="InstanceSeparator"/>).</summary>
+        public static bool SameTemplate(string a, string b)
+        {
+            if (a == null || b == null) return false;
+            int ia = a.IndexOf(InstanceSeparator), ib = b.IndexOf(InstanceSeparator);
+            return ia > 0 && ia == ib && string.CompareOrdinal(a, 0, b, 0, ia) == 0;
+        }
+
+        /// <summary>One nest's share of a faction's estate, gathered by <see cref="DeriveRosters"/>.</summary>
+        private sealed class NestEstate
+        {
+            public string Key;
+            public readonly List<SpatialNode> Nodes = new List<SpatialNode>();
+            public SpatialNode Yard;
+            public int YardLevel;
+            public double FightDps;
+        }
+
+        /// <summary>Derives the rosters an NPC keeps this pass (<see cref="FactionState.DerivedRosters"/>)
+        /// from its personality's templates. Once per clock value; a player faction keeps its own.
+        ///
+        /// <para><b>A Guard template is instanced once per nest.</b> A nest is a feature authored
+        /// <see cref="WorldFeature.Domain"/> in which the faction owns a node. Each instance is
+        /// <c>&lt;template id&gt;@&lt;feature key&gt;</c>, homed at the nest's best yard (highest Shipyard level,
+        /// then lowest node id), else at the owned node nearest the centroid of the faction's nodes there, so
+        /// its hulls muster inside the nest and a defence there is answered from within the response radius.
+        /// Owning a node is enough, not holding the domain (<see cref="WorldModel.DomainHolderOf"/>): a nest
+        /// being conquered falls below the holder's two thirds exactly when its guard is needed. A faction
+        /// with no node in any nest keeps the template as it is. Raid, Patrol and every other duty keep the
+        /// template.</para>
+        ///
+        /// <para><b>Each instance keeps the largest of three counts, and no maximum</b> (operator
+        /// 2026-12-09: the fleet scales to meet the threat; production rate is the limit): the template's
+        /// <see cref="FleetRoster.Squadrons"/> (the floor); one per <see cref="FactionTuning.NodesPerGuardSquadron"/>
+        /// of the faction's nodes in the nest (the estate floor); and the threat times
+        /// <see cref="FactionTuning.NestResponseRatio"/> over one squadron's catalogue DPS. The threat is the
+        /// larger of the strongest attacker the faction defended against at a node in the nest inside
+        /// <see cref="FactionTuning.DefenceMemoryWindow"/>, and the strongest player force it remembers
+        /// (<see cref="FactionState.PlayerForces"/>, read while <see cref="FeatureSwitch.PlayerThreat"/> is
+        /// on), which carries no place and so counts at every nest. A template with no squadrons stays off.</para>
+        ///
+        /// <para>Provenance: FAC-629 slices 2 and 3.</para></summary>
+        public static void DeriveRosters(FactionState st, WorldModel world, FactionTuning tuning)
+        {
+            if (st == null) return;
+            List<FleetRoster> templates = st.IsPlayerFaction ? null : RostersFor(tuning, st.PersonalityId);
+            if (templates == null || world == null)
+            {
+                st.DerivedRosters = null;
+                st.DerivedRostersFrom = null;
+                st.NestGuards.Clear();
+                return;
+            }
+            if (ReferenceEquals(st.DerivedRostersFrom, templates) && st.DerivedRostersUtc == world.UtcNow) return;
+            st.DerivedRostersFrom = templates;
+            st.DerivedRostersUtc = world.UtcNow;
+
+            bool anyGuard = false;
+            foreach (FleetRoster t in templates)
+                if (IsInstancedGuard(t)) { anyGuard = true; break; }
+            List<NestEstate> nests = anyGuard ? NestsOf(st, world, tuning) : null;
+            if (nests == null || nests.Count == 0)
+            {
+                st.DerivedRosters = null;
+                st.NestGuards.Clear();
+                return;
+            }
+
+            double playerDps = 0;
+            if (FeatureSwitch.IsOn(FeatureSwitch.PlayerThreat))
+                for (int i = 0; i < st.PlayerForces.Count; i++)
+                    if (st.PlayerForces[i].Dps > playerDps) playerDps = st.PlayerForces[i].Dps;
+
+            var derived = new List<FleetRoster>(templates.Count + nests.Count);
+            st.NestGuards.Clear();
+            foreach (FleetRoster t in templates)
+            {
+                if (!IsInstancedGuard(t)) { derived.Add(t); continue; }
+                double squadronDps = SquadronDps(t, world.PrefabCatalogue);
+                foreach (NestEstate nest in nests)
+                {
+                    var instance = new FleetRoster
+                    {
+                        Id = t.Id + InstanceSeparator + nest.Key,
+                        Name = t.Name,
+                        Duty = t.Duty,
+                        Priority = t.Priority,
+                        HomeNodeId = HomeOf(nest),
+                        Squadrons = GuardSquadrons(t.Squadrons, nest.Nodes.Count, Math.Max(nest.FightDps, playerDps),
+                                                   squadronDps, tuning),
+                        Slots = t.Slots,
+                    };
+                    derived.Add(instance);
+                    if (!st.NestGuards.ContainsKey(nest.Key)) st.NestGuards[nest.Key] = instance;
+                }
+            }
+            st.DerivedRosters = derived;
+        }
+
+        private static bool IsInstancedGuard(FleetRoster t)
+        {
+            return t != null && t.Squadrons > 0 && !string.IsNullOrEmpty(t.Id)
+                && string.Equals(t.Duty, RosterDuty.Guard, StringComparison.Ordinal);
+        }
+
+        /// <summary>The squadrons a Guard instance keeps: the largest of the template's count, the estate
+        /// floor and the threat term. No maximum; <see cref="int.MaxValue"/> is the type's.</summary>
+        public static int GuardSquadrons(int templateSquadrons, int nestNodes, double threatDps, double squadronDps,
+                                         FactionTuning tuning)
+        {
+            double n = Math.Max(0, templateSquadrons);
+            if (tuning != null && tuning.NodesPerGuardSquadron > 0 && nestNodes > 0)
+                n = Math.Max(n, Math.Ceiling(nestNodes / (double)tuning.NodesPerGuardSquadron));
+            if (tuning != null && threatDps > 0 && squadronDps > 0 && tuning.NestResponseRatio > 0)
+                n = Math.Max(n, Math.Ceiling(threatDps * tuning.NestResponseRatio / squadronDps));
+            return n >= int.MaxValue ? int.MaxValue : (int)n;
+        }
+
+        /// <summary>The summed catalogue DPS of one squadron of <paramref name="r"/>. 0 when the catalogue
+        /// knows none of its hulls' guns.</summary>
+        public static double SquadronDps(FleetRoster r, IPrefabCatalogue catalogue)
+        {
+            if (r == null || r.Slots == null || catalogue == null) return 0;
+            double dps = 0;
+            foreach (FleetRosterSlot slot in r.Slots)
+                if (slot != null && !string.IsNullOrEmpty(slot.PrefabId) && slot.Count > 0)
+                    dps += slot.Count * ShipPool.TotalDps(catalogue.WeaponBands(slot.PrefabId));
+            return dps;
+        }
+
+        /// <summary>The nests <paramref name="st"/> owns a node in, by feature key, with the strongest
+        /// attacker it defended against at each inside the memory window. One pass over the graph and one
+        /// over the fight ledger.</summary>
+        private static List<NestEstate> NestsOf(FactionState st, WorldModel world, FactionTuning tuning)
+        {
+            var nests = new List<NestEstate>();
+            if (world.Features == null || world.Graph == null) return nests;
+            Dictionary<string, NestEstate> byKey = null;
+            Dictionary<string, bool> isDomain = null;
+            foreach (SpatialNode n in world.Graph.Nodes.Values)
+            {
+                if (n.FeatureKey == null
+                    || !string.Equals(n.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase)) continue;
+                if (isDomain == null) isDomain = new Dictionary<string, bool>(StringComparer.Ordinal);
+                bool domain;
+                if (!isDomain.TryGetValue(n.FeatureKey, out domain))
+                    isDomain[n.FeatureKey] = domain = world.Features.IsDomain(n.FeatureKey);
+                if (!domain) continue;
+                if (byKey == null) byKey = new Dictionary<string, NestEstate>(StringComparer.Ordinal);
+                NestEstate nest;
+                if (!byKey.TryGetValue(n.FeatureKey, out nest))
+                {
+                    byKey[n.FeatureKey] = nest = new NestEstate { Key = n.FeatureKey };
+                    nests.Add(nest);
+                }
+                nest.Nodes.Add(n);
+                int level;
+                if (n.Capabilities.TryGetValue(NodeCapabilityKind.Shipyard, out level) && level >= 1
+                    && (nest.Yard == null || level > nest.YardLevel
+                        || (level == nest.YardLevel && string.CompareOrdinal(n.Id, nest.Yard.Id) < 0)))
+                {
+                    nest.Yard = n;
+                    nest.YardLevel = level;
+                }
+            }
+            if (nests.Count == 0) return nests;
+            nests.Sort((a, b) => string.CompareOrdinal(a.Key, b.Key));
+
+            if (tuning != null && tuning.DefenceMemoryWindow > TimeSpan.Zero)
+            {
+                DateTime since = world.UtcNow - tuning.DefenceMemoryWindow;
+                foreach (FightRecord f in st.Fights)
+                {
+                    if (f.Attacking || f.Utc < since || f.AttackerDps <= 0 || f.NodeId == null) continue;
+                    SpatialNode at;
+                    NestEstate nest;
+                    if (!world.Graph.Nodes.TryGetValue(f.NodeId, out at) || at.FeatureKey == null
+                        || !byKey.TryGetValue(at.FeatureKey, out nest)) continue;
+                    if (f.AttackerDps > nest.FightDps) nest.FightDps = f.AttackerDps;
+                }
+            }
+            return nests;
+        }
+
+        /// <summary>Where a nest's Guard instance is homed: its best yard, else the owned node nearest the
+        /// centroid of the faction's nodes there, ties to the lower node id.</summary>
+        private static string HomeOf(NestEstate nest)
+        {
+            if (nest.Yard != null) return nest.Yard.Id;
+            double x = 0, y = 0, z = 0;
+            foreach (SpatialNode n in nest.Nodes) { x += n.Position.X; y += n.Position.Y; z += n.Position.Z; }
+            var centre = new Vec3(x / nest.Nodes.Count, y / nest.Nodes.Count, z / nest.Nodes.Count);
+            SpatialNode best = null;
+            double bestD = double.MaxValue;
+            foreach (SpatialNode n in nest.Nodes)
+            {
+                double d = n.Position.DistanceTo(centre);
+                if (best == null || d < bestD || (d == bestD && string.CompareOrdinal(n.Id, best.Id) < 0))
+                {
+                    best = n; bestD = d;
+                }
+            }
+            return best != null ? best.Id : null;
+        }
+
+        /// <summary>The Guard roster a defence of <paramref name="node"/> draws first: the instance of the
+        /// nest the node stands in when it has a parked hull, else the instance with a parked hull whose home
+        /// is nearest the node. Null when the faction has no nest instances with hulls parked; the caller
+        /// falls back to <see cref="RosterDispatch.ForDuty"/>.</summary>
+        public static FleetRoster NestGuardFor(FactionState st, WorldModel world, FactionTuning tuning, SpatialNode node)
+        {
+            if (st == null || world == null || node == null || st.NestGuards.Count == 0) return null;
+            if (!ReferenceEquals(ActiveRosters(st, tuning), st.DerivedRosters)) return null;
+            FleetRoster own;
+            if (node.FeatureKey != null && st.NestGuards.TryGetValue(node.FeatureKey, out own)
+                && own.Squadrons > 0 && RosterDispatch.HasParked(st, own.Id))
+                return own;
+            FleetRoster best = null;
+            double bestD = double.MaxValue;
+            foreach (FleetRoster r in st.NestGuards.Values)
+            {
+                if (r.Squadrons <= 0 || r.HomeNodeId == null || !RosterDispatch.HasParked(st, r.Id)) continue;
+                SpatialNode home;
+                if (!world.Graph.Nodes.TryGetValue(r.HomeNodeId, out home)) continue;
+                double d = home.Position.DistanceTo(node.Position);
+                if (best == null || d < bestD || (d == bestD && string.CompareOrdinal(r.Id, best.Id) < 0))
+                {
+                    best = r; bestD = d;
+                }
+            }
+            return best;
         }
 
         /// <summary>Rebuilds <see cref="FactionState.PlannedDoctrine"/> from the faction's rosters and
@@ -144,7 +389,7 @@ namespace Factions.Core
             if (st == null) return;
             List<FleetRoster> rosters = ActiveRosters(st, tuning);
             if (rosters != null && st.IsPlayerFaction) rosters = ByPriority(rosters);
-            List<DoctrineLine> planned = Plan(rosters, st.PlannedDoctrine);
+            List<DoctrineLine> planned = Plan(rosters, st.PlannedDoctrine, st.IsPlayerFaction);
 
             st.PlannedDoctrine.Clear();
             st.PlannedDoctrine.AddRange(planned);
@@ -172,9 +417,19 @@ namespace Factions.Core
             return result;
         }
 
-        /// <summary>The hull lines <paramref name="rosters"/> sum to. <paramref name="previous"/> lends
-        /// its line objects back by hull, so a line's log dedup survives the rebuild.</summary>
+        /// <summary>The hull lines <paramref name="rosters"/> sum to, with an unset slot concurrency
+        /// read as 1. <paramref name="previous"/> lends its line objects back by hull, so a line's log
+        /// dedup survives the rebuild.</summary>
         public static List<DoctrineLine> Plan(IList<FleetRoster> rosters, IList<DoctrineLine> previous)
+        {
+            return Plan(rosters, previous, false);
+        }
+
+        /// <summary>As <see cref="Plan(IList{FleetRoster}, IList{DoctrineLine})"/>. With
+        /// <paramref name="perYardDefault"/> (a player's rosters) a slot with no concurrency of its own
+        /// plans to <see cref="DoctrineLine.ConcurrencyPerYard"/>, which outranks any explicit cap
+        /// another slot of the same hull sets: the line takes the most permissive of its slots.</summary>
+        public static List<DoctrineLine> Plan(IList<FleetRoster> rosters, IList<DoctrineLine> previous, bool perYardDefault)
         {
             var lines = new List<DoctrineLine>();
             if (rosters == null) return lines;
@@ -192,9 +447,14 @@ namespace Factions.Core
                     long have;
                     if (!targets.TryGetValue(slot.PrefabId, out have)) { order.Add(slot.PrefabId); have = 0; }
                     targets[slot.PrefabId] = have + add;
-                    int c = slot.Concurrent > 0 ? slot.Concurrent : 1;
+                    int c = slot.Concurrent > 0 ? slot.Concurrent
+                          : perYardDefault ? DoctrineLine.ConcurrencyPerYard : 1;
                     int prior;
-                    if (!concurrency.TryGetValue(slot.PrefabId, out prior) || c > prior) concurrency[slot.PrefabId] = c;
+                    if (!concurrency.TryGetValue(slot.PrefabId, out prior))
+                        concurrency[slot.PrefabId] = c;
+                    else if (prior != DoctrineLine.ConcurrencyPerYard
+                             && (c == DoctrineLine.ConcurrencyPerYard || c > prior))
+                        concurrency[slot.PrefabId] = c;
                 }
             }
 

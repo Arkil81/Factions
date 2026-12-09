@@ -238,6 +238,7 @@ namespace Factions.Core
                     Zone = rf.Zone,
                     NodeSeparationKm = rf.NodeSeparationKm,
                     SpaceRespawn = rf.SpaceRespawn,
+                    Domain = rf.Domain,
                     CenterKm = rf.Center
                 };
 

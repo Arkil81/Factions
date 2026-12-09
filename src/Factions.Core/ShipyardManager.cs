@@ -289,6 +289,10 @@ namespace Factions.Core
         /// </summary>
         public Func<string, string, IList<string>> PrefabListPicker;
 
+        /// <summary>The recipes each capability runs, so an NPC's planned build is placed only at a yard
+        /// that can make its components (<see cref="YardSourcing"/>). Null leaves placement unchecked.</summary>
+        public IDictionary<NodeCapabilityKind, List<ConversionRecipe>> CapabilityRecipes;
+
         private readonly IItemVolumeCatalogue _volumes;
 
         public ShipyardManager(IItemVolumeCatalogue itemVolumes = null)
@@ -365,6 +369,7 @@ namespace Factions.Core
             // never warms, since every Ship demand is posted per yard. Same request the
             // dispatch-failure path posts, same coverage predicate, so the two cannot disagree.
             PostRegionCoverageRequests(st, world, tuning, log);
+            PostNestIndustryRequests(st, world, tuning, log);
 
             // The fleet doctrine re-arms here, before the queue is snapshotted and serviced
             // below, so a build a line places is worked in the same tick it is placed rather
@@ -520,7 +525,8 @@ namespace Factions.Core
                     foreach (BuildQueueEntry e in originNode.BuildQueue)
                         if (!e.DestinedForSale && IsNamedByHull(e)
                             && !serviced.Contains(ServicedKeyFor(originNode.Id, e))
-                            && EntryAnswersRole(e, role, world.PrefabCatalogue)) { entry = e; break; }
+                            && EntryAnswersRole(e, role, world.PrefabCatalogue)
+                            && !IsPlannedHullInCargoRole(st, world, role, e.PrefabId)) { entry = e; break; }
 
                 if (entry == null)
                 {
@@ -599,7 +605,11 @@ namespace Factions.Core
                                         && PrefabFactionHint.LiveryIsMandatory(st.PersonalityId)
                                         && !PrefabRolePool.IsOwnLivery(world.PrefabCatalogue, entry.PrefabId)
                                         && HasOwnLiveryFor(role, st, world);
-                bool reconsider = combatReconsider || liveryReconsider;
+                // A planner-run faction's cargo-role build of a hull its plan keeps is swapped for a
+                // cargo hull: the plan builds that hull, and the cargo need is never met by it.
+                bool plannedHullReconsider = entry != null && !destinedForSale && !IsNamedByHull(entry)
+                                             && IsPlannedHullInCargoRole(st, world, role, entry.PrefabId);
+                bool reconsider = combatReconsider || liveryReconsider || plannedHullReconsider;
                 bool keepIncumbent = false;
                 if (entry == null || reconsider)
                 {
@@ -711,6 +721,7 @@ namespace Factions.Core
                     // cannot churn either -- the replacement is its own livery, so the next pass
                     // does not reconsider it on this ground.
                     bool toOwnLivery = false;
+                    bool toCargoHull = false;
                     if (reconsider)
                     {
                         long candidateUnits = 0;
@@ -722,10 +733,12 @@ namespace Factions.Core
                         bool sooner = prefabId != null && candidateUnits > 0 && candidateUnits < remainingUnits;
                         toOwnLivery = liveryReconsider && prefabId != null && candidateUnits > 0
                                       && PrefabRolePool.IsOwnLivery(world.PrefabCatalogue, prefabId);
+                        toCargoHull = plannedHullReconsider && prefabId != null && candidateUnits > 0
+                                      && !IsPlannedHullInCargoRole(st, world, role, prefabId);
                         // Declining must fall THROUGH to the servicing below, never skip it: the
                         // incumbent still has to be fed, and an early exit here would starve every
                         // build the rule left alone.
-                        keepIncumbent = !(toOwnLivery || (combatReconsider && sooner));
+                        keepIncumbent = !(toOwnLivery || toCargoHull || (combatReconsider && sooner));
                     }
 
                     if (reconsider && !keepIncumbent)
@@ -740,7 +753,7 @@ namespace Factions.Core
                                 + " remaining=" + remainingUnits.ToString(CultureInfo.InvariantCulture)
                                 + " to=" + prefabId
                                 + " bom=" + candidateUnits.ToString(CultureInfo.InvariantCulture)
-                                + " reason=" + (toOwnLivery ? "livery" : "sooner"));
+                                + " reason=" + (toCargoHull ? "planned-hull" : toOwnLivery ? "livery" : "sooner"));
 
                         // The collected components go back to this node's own inventory, where the
                         // replacement absorbs them straight back. That is what keeps FAC-003's
@@ -1791,7 +1804,10 @@ namespace Factions.Core
         /// at fewer yards than that across passes, because <c>building</c> rises as entries are
         /// placed and is what the shortfall is measured against -- the concurrency is a property of
         /// the line, not of how many yards it has. The per-line log line reports the placement count
-        /// so that is visible rather than mysterious.</para>
+        /// so that is visible rather than mysterious. Yards are offered idle-first
+        /// (<see cref="SortForPlacement"/>), so successive passes spread the line across its yards.
+        /// A <see cref="DoctrineLine.ConcurrencyPerYard"/> line keeps one in progress at each
+        /// placeable yard, which bounds it to one of every yard's slots.</para>
         ///
         /// <para><b>Route feasibility is the one surviving filter on the hull.</b> The player chose the
         /// prefab, so the cargo and Dps floors are advisory; but a yard the hull cannot fly out of
@@ -1809,6 +1825,10 @@ namespace Factions.Core
         {
             List<DoctrineLine> lines = DoctrineLinesToService(st);
             if (lines.Count == 0) return;
+            // An NPC's plan places a build only where the yard can make its components or the faction
+            // already holds them: a yard short of a forge-only part waited out the whole build and expired.
+            bool checkSourcing = !st.IsPlayerFaction && CapabilityRecipes != null && world.Recipes != null;
+            Dictionary<string, long> networkStock = null;
 
             foreach (DoctrineLine line in lines)
             {
@@ -1830,6 +1850,15 @@ namespace Factions.Core
                 // busy while the evaluator placed another build.
                 int building = CountDoctrineBuildsInProgress(world, st.Tag, line);
                 int routeBlocked = 0;
+                int unsourced = 0;
+                string unsourcedKey = null;
+                Dictionary<string, long> lineBom = null;
+                if (checkSourcing)
+                {
+                    bool hasRecipe;
+                    lineBom = ProductionManager.GetPrefabBom(world.Recipes, buildId, out hasRecipe);
+                    if (!hasRecipe) lineBom = null;
+                }
                 var placeable = new List<SpatialNode>();
 
                 foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
@@ -1847,16 +1876,38 @@ namespace Factions.Core
                     // different problems and only one of them is fixed by building a shipyard.
                     if (!CanFlyFromYard(world, tuning, node, buildId)) { routeBlocked++; continue; }
 
+                    if (lineBom != null)
+                    {
+                        if (networkStock == null) networkStock = YardSourcing.NetworkStock(world, st.Tag);
+                        string missing = YardSourcing.FirstUnsourceable(node, lineBom, networkStock, CapabilityRecipes);
+                        if (missing != null)
+                        {
+                            unsourced++;
+                            if (unsourcedKey == null) unsourcedKey = missing;
+                            continue;
+                        }
+                    }
+
                     placeable.Add(node);
                 }
 
-                // Deterministic placement order: world.Graph.OwnedBy's enumeration order is not a
-                // contract, and the sim and the host must place the same build given the same world.
-                placeable.Sort(CompareNodeById);
+                // Placement order: yards not yet building this line first, then the least-loaded,
+                // then node id. The id tiebreak keeps it deterministic, since world.Graph.OwnedBy's
+                // enumeration order is not a contract and the sim and the host must place the same
+                // build given the same world.
+                int yardsWithoutLine = SortForPlacement(world, line, placeable);
 
-                int concurrency = line.MaxConcurrent > 0 ? line.MaxConcurrent : 1;
+                bool perYard = line.MaxConcurrent == DoctrineLine.ConcurrencyPerYard;
+                int concurrency = perYard ? placeable.Count : line.MaxConcurrent > 0 ? line.MaxConcurrent : 1;
+                // An NPC's line builds at every yard that can make it: the yards and the supply chain
+                // bound its rate, not a per-line constant.
+                if (!st.IsPlayerFaction && placeable.Count > concurrency) concurrency = placeable.Count;
                 long shortfall = line.TargetCount - have - building;
-                int want = (int)Math.Min(shortfall, concurrency - building);
+                // Per yard: one in progress at each placeable yard, so the room is the yards that hold
+                // none of this line, not the line-wide count. A hand-queued pile at one yard then never
+                // stops the line opening work at the others.
+                long room = perYard ? yardsWithoutLine : concurrency - building;
+                int want = (int)Math.Min(shortfall, room);
                 if (want > placeable.Count) want = placeable.Count;
 
                 int placed = 0;
@@ -1887,7 +1938,8 @@ namespace Factions.Core
                     + " target=" + line.TargetCount
                     + " concurrency=" + concurrency
                     + " placeable=" + placeable.Count
-                    + " placed=" + placed;
+                    + " placed=" + placed
+                    + (unsourced > 0 ? " unsourced=" + unsourced + " missing=" + unsourcedKey : "");
                 // Log-on-change, same rule as MINE_AUTO_SCAN: a satisfied line is re-evaluated every
                 // Shipyard tick and must stay silent while nothing about it moves.
                 if (placed > 0 || !string.Equals(signature, line.LastLogSignature, StringComparison.Ordinal))
@@ -1909,6 +1961,40 @@ namespace Factions.Core
                     if (blocked != null) log.Add(st.Tag + " DOCTRINE_LINE_BLOCKED " + blocked);
                 }
             }
+        }
+
+        /// <summary>Orders <paramref name="placeable"/> for <paramref name="line"/>'s placement: yards
+        /// holding no in-progress entry of the line first, then fewest fleet entries in the queue (a
+        /// shelf build is not fleet work), then node id. Returns how many yards hold none of the line.
+        /// Without the first two keys every build lands on the lowest-numbered yard while the rest
+        /// stand idle.</summary>
+        internal static int SortForPlacement(WorldModel world, DoctrineLine line, List<SpatialNode> placeable)
+        {
+            var holdsLine = new Dictionary<SpatialNode, bool>(placeable.Count);
+            var load = new Dictionary<SpatialNode, int>(placeable.Count);
+            int without = 0;
+            foreach (SpatialNode node in placeable)
+            {
+                bool has = false;
+                int fleet = 0;
+                foreach (BuildQueueEntry e in node.BuildQueue)
+                {
+                    if (e == null || e.DestinedForSale) continue;
+                    fleet++;
+                    if (!has && IsDoctrineProgress(world, e, line)) has = true;
+                }
+                holdsLine[node] = has;
+                load[node] = fleet;
+                if (!has) without++;
+            }
+            placeable.Sort(delegate (SpatialNode a, SpatialNode b)
+            {
+                int c = holdsLine[a].CompareTo(holdsLine[b]);
+                if (c != 0) return c;
+                c = load[a].CompareTo(load[b]);
+                return c != 0 ? c : CompareNodeById(a, b);
+            });
+            return without;
         }
 
         /// <summary>Whether <paramref name="line"/> counts and builds at <paramref name="nodeId"/>:
@@ -2938,7 +3024,9 @@ namespace Factions.Core
         private void ReliveryUnservicedBuilds(FactionState st, WorldModel world, FactionTuning tuning,
             HashSet<string> serviced, List<string> log)
         {
-            if (!PrefabFactionHint.LiveryIsMandatory(st.PersonalityId) || world.PrefabCatalogue == null) return;
+            if (world.PrefabCatalogue == null) return;
+            bool livery = PrefabFactionHint.LiveryIsMandatory(st.PersonalityId);
+            if (!livery && !FleetPlanner.RunsCombat(st)) return;
 
             foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
             {
@@ -2947,11 +3035,13 @@ namespace Factions.Core
                 {
                     if (entry.DestinedForSale || IsNamedByHull(entry) || IsStationRefit(entry)) continue;
                     if (serviced.Contains(ServicedKeyFor(node.Id, entry))) continue;
-                    if (PrefabRolePool.IsOwnLivery(world.PrefabCatalogue, entry.PrefabId)) continue;
+                    bool plannedHull = IsPlannedHullInCargoRole(st, world, entry.Role, entry.PrefabId);
+                    if (!plannedHull && (!livery || PrefabRolePool.IsOwnLivery(world.PrefabCatalogue, entry.PrefabId)))
+                        continue;
 
                     bool ownLiveryOnly;
                     IList<string> candidates = CandidatesFor(entry.Role, st, world, false, out ownLiveryOnly);
-                    if (!ownLiveryOnly) continue;
+                    if (!plannedHull && !ownLiveryOnly) continue;
 
                     ShipPool.RouteEnvironment atYard = ShipPool.RouteEnvironment.From(
                         world.Planets, node.Position, node.Position, tuning.MinDryTwr);
@@ -2962,8 +3052,11 @@ namespace Factions.Core
                     SelectPrefabBom(entry.Role, candidates, world, st.MilitaryPosture, null, atYard,
                         FleetFitness.SizingFloor(st, entry.Role, tuning, 0), out prefabId, bom,
                         out zoneFallback, out universalFallback, out cargoClamped, out rankedPool,
-                        null, null, false, 0, out dpsClamped, true);
-                    if (prefabId == null || !PrefabRolePool.IsOwnLivery(world.PrefabCatalogue, prefabId)) continue;
+                        null, null, false, 0, out dpsClamped, ownLiveryOnly);
+                    if (prefabId == null) continue;
+                    if (plannedHull ? IsPlannedHullInCargoRole(st, world, entry.Role, prefabId)
+                                    : !PrefabRolePool.IsOwnLivery(world.PrefabCatalogue, prefabId))
+                        continue;
 
                     long candidateUnits = 0;
                     foreach (var kv in bom) candidateUnits += kv.Value;
@@ -2976,7 +3069,7 @@ namespace Factions.Core
                             + " remaining=" + remainingUnits.ToString(CultureInfo.InvariantCulture)
                             + " to=" + prefabId
                             + " bom=" + candidateUnits.ToString(CultureInfo.InvariantCulture)
-                            + " reason=livery demand=none");
+                            + " reason=" + (plannedHull ? "planned-hull" : "livery") + " demand=none");
 
                     RefundEntry(world, node, entry);
                     node.BuildQueue.Remove(entry);
@@ -3000,12 +3093,41 @@ namespace Factions.Core
             // A shelf build is stock for the store, and the store refuses encounter content
             // (StoreShelfPlan.IsShelfableAt), so building one would only hand it back unsold.
             if (destinedForSale) return WithoutEncounters(candidates, world.PrefabCatalogue);
+            candidates = WithoutPlannedHulls(st, world, role, candidates);
             if (!PrefabFactionHint.LiveryIsMandatory(st.PersonalityId)) return candidates;
 
             List<string> own = PrefabRolePool.OwnLivery(candidates, world.PrefabCatalogue);
             if (own.Count == 0) return candidates;
             ownLiveryOnly = true;
             return own;
+        }
+
+        /// <summary>A planner-run faction's pool for a role its plan does not answer, without the hulls
+        /// its plan builds: the plan owns those, and a cargo role that picked one handed every finished
+        /// hull to a combat roster while the cargo need stayed open. The pool is kept whole when nothing
+        /// else is left, since an empty pool means a free build.</summary>
+        private static IList<string> WithoutPlannedHulls(FactionState st, WorldModel world, string role,
+            IList<string> candidates)
+        {
+            if (!FleetPlanner.RunsCombat(st) || FleetPlanner.IsPlannedRole(role)) return candidates;
+            var kept = new List<string>(candidates.Count);
+            foreach (string id in candidates)
+                if (!IsPlannedHullInCargoRole(st, world, role, id)) kept.Add(id);
+            return kept.Count > 0 ? kept : candidates;
+        }
+
+        /// <summary>Whether <paramref name="prefabId"/> is a hull on one of a planner-run faction's
+        /// lines, asked for by a role the plan does not answer.</summary>
+        private static bool IsPlannedHullInCargoRole(FactionState st, WorldModel world, string role,
+            string prefabId)
+        {
+            if (string.IsNullOrEmpty(prefabId) || FleetPlanner.IsPlannedRole(role) || !FleetPlanner.RunsCombat(st))
+                return false;
+            foreach (DoctrineLine line in st.PlannedDoctrine)
+                if (line != null && !string.IsNullOrEmpty(line.PrefabId)
+                    && PrefabVersions.SameFamily(world.PrefabCatalogue, prefabId, line.PrefabId))
+                    return true;
+            return false;
         }
 
         private static IList<string> WithoutEncounters(IList<string> candidates, IPrefabCatalogue cat)
