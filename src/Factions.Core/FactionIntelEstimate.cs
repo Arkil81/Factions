@@ -25,6 +25,18 @@ namespace Factions.Core
         Overwhelming = 5,
     }
 
+    /// <summary>A faction's estimated fleet strength against the viewer's own faction's exact strength.
+    /// Unknown when either side has no figure. Ordinals are the wire's.</summary>
+    public enum RelativeStrengthBand : byte
+    {
+        Unknown = 0,
+        MuchWeaker = 1,
+        Weaker = 2,
+        Comparable = 3,
+        Stronger = 4,
+        MuchStronger = 5,
+    }
+
     /// <summary>The strongest armed fleet of one faction a viewer has seen at Armament, and when.</summary>
     public struct FleetSighting
     {
@@ -138,6 +150,22 @@ namespace Factions.Core
             if (dps < t.IntelStrengthStrongDps) return StrengthBand.Moderate;
             if (dps < t.IntelStrengthOverwhelmingDps) return StrengthBand.Strong;
             return StrengthBand.Overwhelming;
+        }
+
+        /// <summary>
+        /// <paramref name="theirDps"/> over <paramref name="ownDps"/>, banded by the
+        /// <c>IntelRelative*</c> edges. Unknown when there is no reading of theirs, or the viewer's own
+        /// faction has no strength to compare against.
+        /// </summary>
+        public static RelativeStrengthBand Relative(double theirDps, bool anyReading, double ownDps, FactionTuning t)
+        {
+            if (!anyReading || t == null || !(ownDps > 0)) return RelativeStrengthBand.Unknown;
+            double ratio = Math.Max(0.0, theirDps) / ownDps;
+            if (ratio < t.IntelRelativeMuchWeakerBelow) return RelativeStrengthBand.MuchWeaker;
+            if (ratio < t.IntelRelativeWeakerBelow) return RelativeStrengthBand.Weaker;
+            if (ratio < t.IntelRelativeStrongerFrom) return RelativeStrengthBand.Comparable;
+            if (ratio < t.IntelRelativeMuchStrongerFrom) return RelativeStrengthBand.Stronger;
+            return RelativeStrengthBand.MuchStronger;
         }
 
         public static TimeSpan FleetWindow(FactionTuning t)

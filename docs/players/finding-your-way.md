@@ -204,7 +204,7 @@ list is on the **Members** tab next to it.
 |---|---|
 | Known nodes | the places you have identified as theirs |
 | Estimated wealth | how developed those places are: *Poor*, *Modest*, *Comfortable*, *Prosperous* or *Rich* |
-| Estimated fleet strength | the defences you have scanned up close, plus the strongest of their fleets you have seen up close in the last three days: *Negligible*, *Light*, *Moderate*, *Strong* or *Overwhelming*, with the age of the newest reading |
+| Estimated fleet strength | the defences you have scanned up close, plus the strongest of their fleets you have seen up close in the last three days, compared with your own faction's strength: *Much weaker*, *Weaker*, *Comparable*, *Stronger* or *Much stronger than yours*, with the age of the newest reading. If your faction holds no node there is nothing to compare against, and it reads *Negligible*, *Light*, *Moderate*, *Strong* or *Overwhelming* instead |
 
 These are your own estimates, and they only count what you have seen. A faction you have scouted
 once can be far bigger than it looks. A row you have nothing for reads *Unknown*. Your own faction

@@ -279,11 +279,14 @@ internal static class FactionsPageOverview
             ? "Unknown"
             : WealthWord(f.Wealth) + ", from " + f.KnownNodes + (f.KnownNodes == 1 ? " node" : " nodes"));
         tips[1] = "From how developed the places you know are. It counts only what you have identified.";
+        bool relative = f.RelativeStrength != (byte)WireRelativeStrength.Unknown;
         text[2] = "Estimated fleet strength: " + (f.Strength == (byte)WireStrengthBand.Unknown
             ? "Unknown"
-            : StrengthWord(f.Strength) + (f.StrengthAgeSeconds > 0 ? ", " + NodeLabels.Age(f.StrengthAgeSeconds) : ""));
+            : (relative ? RelativeWord(f.RelativeStrength) : StrengthWord(f.Strength))
+              + (f.StrengthAgeSeconds > 0 ? ", " + NodeLabels.Age(f.StrengthAgeSeconds) : ""));
         tips[2] = "Defences you have scanned up close, plus the strongest of its fleets you have seen up close "
-                  + "lately. It counts only what you have seen.";
+                  + "lately. It counts only what you have seen"
+                  + (relative ? ", against your own faction's full strength." : ".");
     }
 
     private static string WealthWord(byte band)
@@ -294,6 +297,20 @@ internal static class FactionsPageOverview
     private static string StrengthWord(byte band)
     {
         return band == (byte)WireStrengthBand.Unknown ? "Unknown" : ((WireStrengthBand)band).ToString();
+    }
+
+    /// <summary>Reads as a comparison with the viewer's own faction: "much weaker than yours".</summary>
+    internal static string RelativeWord(byte band)
+    {
+        switch ((WireRelativeStrength)band)
+        {
+            case WireRelativeStrength.MuchWeaker: return "Much weaker than yours";
+            case WireRelativeStrength.Weaker: return "Weaker than yours";
+            case WireRelativeStrength.Comparable: return "Comparable to yours";
+            case WireRelativeStrength.Stronger: return "Stronger than yours";
+            case WireRelativeStrength.MuchStronger: return "Much stronger than yours";
+            default: return "Unknown";
+        }
     }
 
     private static string Credits(long value)

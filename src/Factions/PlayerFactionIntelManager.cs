@@ -54,7 +54,8 @@ namespace Factions
             if (UplinkManager.DebugTraffic)
                 _uplink.WriteTraffic("FACTION_INTEL steam=" + steamId + " tag=" + tag + " known=" + answer.Known
                                      + " nodes=" + answer.KnownNodes + " wealth=" + (WealthBand)answer.Wealth
-                                     + " strength=" + (StrengthBand)answer.Strength + " age=" + answer.StrengthAgeSeconds
+                                     + " strength=" + (StrengthBand)answer.Strength
+                                     + " relative=" + (RelativeStrengthBand)answer.RelativeStrength + " age=" + answer.StrengthAgeSeconds
                                      + " exact=" + answer.Exact + " treasury=" + answer.HasTreasury);
         }
 
@@ -74,7 +75,7 @@ namespace Factions
                 answer.Exact = true;
                 answer.KnownNodes = row.Nodes;
                 double score = FactionIntelCensus.StageScore(row);
-                double strength = row.DefenceSum + row.StrongestFleet;
+                double strength = StrengthOf(row);
                 answer.Wealth = (byte)FactionIntelEstimate.Wealth(score, row.Nodes, tuning);
                 answer.Strength = (byte)FactionIntelEstimate.Strength(strength, true, tuning);
                 answer.Ledger = row.Ledger;
@@ -96,6 +97,8 @@ namespace Factions
             answer.KnownNodes = e.KnownNodes;
             answer.Wealth = (byte)e.Wealth;
             answer.Strength = (byte)e.Strength;
+            answer.RelativeStrength = (byte)FactionIntelEstimate.Relative(
+                e.StrengthDps, e.Strength != StrengthBand.Unknown, OwnStrength(viewerTag), tuning);
             if (e.Strength != StrengthBand.Unknown && e.StrengthUtc != default(DateTime))
             {
                 double seconds = (now - e.StrengthUtc).TotalSeconds;
@@ -142,6 +145,20 @@ namespace Factions
                 _adminView = new AdminIntelView();
             }
             return _adminView;
+        }
+
+        /// <summary>The viewer's faction's exact strength, the own row's figure: node defence plus the
+        /// strongest armed fleet. 0 with no faction, or one that holds no node.</summary>
+        private double OwnStrength(string viewerTag)
+        {
+            FactionIntelCensus.Row row;
+            if (string.IsNullOrEmpty(viewerTag) || !TryExact(viewerTag, out row)) return 0;
+            return StrengthOf(row);
+        }
+
+        private static double StrengthOf(FactionIntelCensus.Row row)
+        {
+            return row.DefenceSum + row.StrongestFleet;
         }
 
         private bool TryExact(string tag, out FactionIntelCensus.Row row)

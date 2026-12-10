@@ -1490,6 +1490,19 @@ namespace Factions.Wire
         Overwhelming = 5,
     }
 
+    /// <summary>A foreign faction's estimated fleet strength against the viewer's own faction's.
+    /// Mirrors Core's RelativeStrengthBand by ordinal. Unknown means there is nothing to compare
+    /// against, and the page shows the <see cref="WireStrengthBand"/> instead.</summary>
+    public enum WireRelativeStrength : byte
+    {
+        Unknown = 0,
+        MuchWeaker = 1,
+        Weaker = 2,
+        Comparable = 3,
+        Stronger = 4,
+        MuchStronger = 5,
+    }
+
     /// <summary>
     /// What the viewer believes about one faction (docs/fog-of-war.md → The Factions page). Word
     /// bands for everyone; the exact section only for the viewer's own faction or an admin, and the
@@ -1511,6 +1524,9 @@ namespace Factions.Wire
         public long StrengthDps;
         public bool HasTreasury;
         public long Treasury;
+        /// <summary><see cref="Strength"/> against the viewer's own faction (<see cref="WireRelativeStrength"/>);
+        /// appended after the exact section, so an older peer skips it or reads it as Unknown.</summary>
+        public byte RelativeStrength;
     }
 
     /// <summary>How developed a node looks: the map icon's ladder. Mirrors Core's NodeStage by
@@ -4597,6 +4613,7 @@ namespace Factions.Wire
                     w.Write(f.HasTreasury);
                     if (f.HasTreasury) w.Write(f.Treasury);
                 }
+                w.Write(f.RelativeStrength);
                 return ms.ToArray();
             }
         }
@@ -4626,6 +4643,7 @@ namespace Factions.Wire
                         x.HasTreasury = r.ReadBoolean();
                         if (x.HasTreasury) x.Treasury = r.ReadInt64();
                     }
+                    x.RelativeStrength = r.ReadByte();
                     f = x;
                     return true;
                 }

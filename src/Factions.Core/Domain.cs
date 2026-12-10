@@ -4365,6 +4365,14 @@ namespace Factions.Core
         public double IntelStrengthModerateDps = 450000.0;
         public double IntelStrengthStrongDps = 650000.0;
         public double IntelStrengthOverwhelmingDps = 900000.0;
+        /// <summary>Relative-strength edges on the Factions page: the estimated strength of the faction
+        /// shown over the viewer's own faction's exact strength. Below the first reads <c>much
+        /// weaker</c>, below the second <c>weaker</c>, from the third <c>stronger</c>, from the fourth
+        /// <c>much stronger</c>; between the second and third, <c>comparable</c>.</summary>
+        public double IntelRelativeMuchWeakerBelow = 0.5;
+        public double IntelRelativeWeakerBelow = 0.8;
+        public double IntelRelativeStrongerFrom = 1.25;
+        public double IntelRelativeMuchStrongerFrom = 2.0;
 
         /// <summary>Smallest player-owned grid that is a detection target, in blocks. Debris and
         /// one-block scrap are not contacts; anything a player would call a ship is.</summary>

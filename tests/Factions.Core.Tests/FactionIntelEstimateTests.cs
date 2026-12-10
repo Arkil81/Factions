@@ -62,6 +62,31 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void Relative_BandsTheRatioToTheViewersOwn_AndIsUnknownWithNothingToCompare()
+        {
+            var t = new FactionTuning();
+            Assert.Equal(RelativeStrengthBand.Unknown, FactionIntelEstimate.Relative(1e6, false, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.Unknown, FactionIntelEstimate.Relative(1e6, true, 0, t));
+            Assert.Equal(RelativeStrengthBand.MuchWeaker, FactionIntelEstimate.Relative(0, true, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.MuchWeaker, FactionIntelEstimate.Relative(49999, true, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.Weaker, FactionIntelEstimate.Relative(50000, true, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.Comparable, FactionIntelEstimate.Relative(80000, true, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.Comparable, FactionIntelEstimate.Relative(1e5, true, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.Stronger, FactionIntelEstimate.Relative(125000, true, 1e5, t));
+            Assert.Equal(RelativeStrengthBand.MuchStronger, FactionIntelEstimate.Relative(200000, true, 1e5, t));
+        }
+
+        [Fact]
+        public void Relative_TheSameFactionReadsOppositeWaysToAWeakAndAStrongViewer()
+        {
+            var t = new FactionTuning();
+            const double their = 400000;
+            Assert.Equal(StrengthBand.Light, FactionIntelEstimate.Strength(their, true, t));
+            Assert.Equal(RelativeStrengthBand.MuchStronger, FactionIntelEstimate.Relative(their, true, 50000, t));
+            Assert.Equal(RelativeStrengthBand.MuchWeaker, FactionIntelEstimate.Relative(their, true, 2e6, t));
+        }
+
+        [Fact]
         public void Estimate_CountsOnlyIdentifiedNodesOfTheBelievedOwner_AndSumsWhatWasScanned()
         {
             FactionTuning t = TestSupport.Tuning();
@@ -201,12 +226,46 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void Wire_RelativeStrengthRidesLast_AndAnOlderWriterReadsAsUnknown()
+        {
+            WireFactionIntel f;
+            var foreign = new WireFactionIntel
+            {
+                Tag = "AAA", Known = true, KnownNodes = 2, Strength = (byte)WireStrengthBand.Strong,
+                StrengthAgeSeconds = 60, RelativeStrength = (byte)WireRelativeStrength.Weaker,
+            };
+            byte[] bytes = FactionsWire.WriteFactionIntelSnapshot(foreign);
+            Assert.True(FactionsWire.TryReadFactionIntelSnapshot(bytes, out f));
+            Assert.Equal((byte)WireRelativeStrength.Weaker, f.RelativeStrength);
+            Assert.Equal((byte)WireStrengthBand.Strong, f.Strength);
+
+            byte[] older = new byte[bytes.Length - 1];
+            Array.Copy(bytes, older, older.Length);
+            Assert.True(FactionsWire.TryReadFactionIntelSnapshot(older, out f));
+            Assert.Equal((byte)WireRelativeStrength.Unknown, f.RelativeStrength);
+            Assert.Equal((byte)WireStrengthBand.Strong, f.Strength);
+            Assert.Equal(60, f.StrengthAgeSeconds);
+
+            foreign.Exact = true;
+            foreign.StrengthDps = 123;
+            foreign.HasTreasury = true;
+            foreign.Treasury = 456;
+            Assert.True(FactionsWire.TryReadFactionIntelSnapshot(FactionsWire.WriteFactionIntelSnapshot(foreign), out f));
+            Assert.Equal(456L, f.Treasury);
+            Assert.Equal((byte)WireRelativeStrength.Weaker, f.RelativeStrength);
+        }
+
+        [Fact]
         public void Bands_MirrorTheWireByOrdinal()
         {
             Assert.Equal((int)WireWealthBand.Rich, (int)WealthBand.Rich);
             Assert.Equal((int)WireStrengthBand.Overwhelming, (int)StrengthBand.Overwhelming);
             Assert.Equal(Enum.GetValues(typeof(WireWealthBand)).Length, Enum.GetValues(typeof(WealthBand)).Length);
             Assert.Equal(Enum.GetValues(typeof(WireStrengthBand)).Length, Enum.GetValues(typeof(StrengthBand)).Length);
+            Assert.Equal((int)WireRelativeStrength.MuchStronger, (int)RelativeStrengthBand.MuchStronger);
+            Assert.Equal((int)WireRelativeStrength.Comparable, (int)RelativeStrengthBand.Comparable);
+            Assert.Equal(Enum.GetValues(typeof(WireRelativeStrength)).Length,
+                         Enum.GetValues(typeof(RelativeStrengthBand)).Length);
         }
     }
 }
