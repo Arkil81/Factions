@@ -232,7 +232,8 @@ happen, and the window asks before it sends anything.
 - The node becomes unclaimed (UNKN) and its station is renamed. Anyone can claim it, you included.
 - Ships based there fly to your nearest other node. If you hold no other node, they stay with it.
 - Its stock, capabilities and queued builds stay with the node for whoever claims it next. To keep
-  the stock, take it first: **Take** in the node window's Stock tab, within 5 km.
+  the stock, take it first: **Take** in the node window's Stock tab, within 5 km. The **Filter** box above that
+  list finds an item by name; `ingot` or `ore` shows one kind.
 - Nothing is paid back, and the node is not bought back for you later.
 
 ## Losing a node

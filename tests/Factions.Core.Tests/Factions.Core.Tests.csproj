@@ -54,6 +54,8 @@
          a marker change that the legend does not follow fails here rather than in a player's eyes. -->
     <Compile Include="..\..\src\FactionsUI\FleetIcons.cs" LinkBase="FactionsUI" />
     <Compile Include="..\..\src\FactionsUI\NodeLabels.cs" LinkBase="FactionsUI" />
+    <!-- The node window's Stock filter rule and its note (FAC-657). -->
+    <Compile Include="..\..\src\FactionsUI\Nodes\StockFilter.cs" LinkBase="FactionsUI\Nodes" />
     <Compile Include="..\..\src\FactionsUI\Map\MapText.cs" LinkBase="FactionsUI\Map" />
     <Compile Include="..\..\src\FactionsUI\Map\MapLegend.cs" LinkBase="FactionsUI\Map" />
     <!-- The Events tab's "new since your last visit" mark: the read-up-to store and the boundary. -->

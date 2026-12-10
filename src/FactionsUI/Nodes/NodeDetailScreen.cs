@@ -61,7 +61,9 @@ internal sealed class NodeDetailScreen : FactionsWindow
     // no margin, and SE glyphs draw a few pixels past their advance, so without it the scrollbar,
     // drawn after the rows, covers the last letter of the header and the last digit of every amount.
     private const int StockColumns = 8;
-    private const int StockRowsVisible = 8;
+    private const int StockRowsVisible = 7;
+    /// <summary>The Stock tab's filter row above the table: the box's height plus a gap.</summary>
+    private const float StockFilterRow = 0.036f;
     private static readonly Vector2 StripButtonSize = new Vector2(0.1f, 0.034f);
     private const int ShipColumns = 4;
     private const int HistoryColumns = 6;
@@ -141,6 +143,13 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private MyGuiControlLabel _transferTarget;
     private MyGuiControlButton _wantMore;
     private MyGuiControlTextbox _amount;
+    private MyGuiControlTextbox _stockFilter;
+    /// <summary>What the Stock filter holds; kept by the window, so a rebuilt control and every
+    /// snapshot refresh keep it.</summary>
+    private string _stockFilterText = "";
+    /// <summary>The filter the stock table was last drawn with. A new filter is a new list and starts
+    /// at the top; a new snapshot under the same filter keeps the player's place.</summary>
+    private string _drawnStockFilter;
     private MyGuiControlButton _take;
     private MyGuiControlButton _takeAll;
     private MyGuiControlButton _put;
@@ -388,11 +397,24 @@ internal sealed class NodeDetailScreen : FactionsWindow
         RightAlign(_ships, 1);
         RightAlign(_ships, 2);
 
-        // ---- Stock: full width ----
+        // ---- Stock: full width, under its filter ----
+        Add(_stockControls, new MyGuiControlLabel(
+            new Vector2(Left, BodyTop + 0.007f), null, "Filter", KeyColor, 0.7f, "White",
+            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP));
+        _stockFilter = Add(_stockControls, new MyGuiControlTextbox(defaultText: _stockFilterText, maxLength: StockFilter.MaxLength)
+        {
+            Position = new Vector2(Left + 0.06f, BodyTop),
+            OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
+            Size = new Vector2(0.25f, StockFilterRow - 0.004f),
+            Name = "NodeDetailStockFilter",
+        });
+        _stockFilter.SetToolTip("Show only items whose name contains this text. \"ingot\" or \"ore\" narrows the list to a kind.");
+        _stockFilter.TextChanged += OnStockFilterChanged;
+
         _stock = Add(_stockControls, new MyGuiControlTable
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            Position = new Vector2(Left, BodyTop),
+            Position = new Vector2(Left, BodyTop + StockFilterRow),
             Size = new Vector2(Right - Left, 0f),
             Name = "NodeDetailStock",
             ColumnsCount = StockColumns,
@@ -1484,14 +1506,22 @@ internal sealed class NodeDetailScreen : FactionsWindow
                 if (held.Value > 0 && !listed.Contains(held.Key))
                     rows.Add(new StockRow(new WireNodeStockItem { Key = held.Key }, Lookup(available, held.Key), held.Value));
 
-        _stockNote.Text = rows.Count == 0
+        string filter = StockFilter.Normal(_stockFilterText);
+        var shown = new List<StockRow>(rows.Count);
+        foreach (StockRow r in rows)
+            if (StockFilter.Keeps(filter, ItemNames.Describe(r.Item.Key), r.Item.Key)) shown.Add(r);
+
+        _stockNote.Text = rows.Count > 0 && filter.Length > 0
+            ? StockFilter.Note(filter, shown.Count, rows.Count)
+            : rows.Count == 0
             ? "Nothing held here, and no Stock order keeps anything here. Want more... asks for an item."
             : detail.HasStore
                 ? "For sale is what this station's store, refuel and rearm will sell you now. Want more... asks for any item. Click a header to sort."
                 : "This station has no store, so nothing here is for sale. Want more... asks for any item. Click a header to sort.";
 
-        var signature = new StringBuilder(detail.HasStore ? "S" : "-").Append(_resolved != null ? 'T' : '-');
-        foreach (StockRow r in rows)
+        var signature = new StringBuilder(detail.HasStore ? "S" : "-").Append(_resolved != null ? 'T' : '-')
+            .Append(filter).Append('\u001d');
+        foreach (StockRow r in shown)
         {
             WireNodeStockItem it = r.Item;
             signature.Append(it.Key).Append('\u001f').Append(it.Quantity).Append('\u001f')
@@ -1503,15 +1533,28 @@ internal sealed class NodeDetailScreen : FactionsWindow
         }
         if (TableRows.Changed(ref _drawnStock, signature.ToString()))
         {
-            TableRows.PreservingScroll(_stock, () =>
+            bool sameFilter = string.Equals(_drawnStockFilter, filter, StringComparison.Ordinal);
+            _drawnStockFilter = filter;
+            Action rebuild = () =>
             {
-                AddStockRows(detail, rows);
+                AddStockRows(detail, shown);
                 // Clear and Add do not re-sort; this keeps the column the player clicked.
                 _stock.Sort(false);
                 RestoreStockSelection();
-            });
+            };
+            if (sameFilter) TableRows.PreservingScroll(_stock, rebuild);
+            else rebuild();
         }
         WriteDrill(detail);
+    }
+
+    private void OnStockFilterChanged(MyGuiControlTextbox box)
+    {
+        string text = box.Text ?? "";
+        if (string.Equals(text, _stockFilterText, StringComparison.Ordinal)) return;
+        _stockFilterText = text;
+        NodeDetailComponent component = NodeDetailComponent.Instance;
+        if (component != null && component.HasSnapshot && component.Detail.Exists) WriteStock(component.Detail);
     }
 
     private static long Lookup(Dictionary<string, long> map, string key)
