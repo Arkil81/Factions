@@ -26,9 +26,10 @@ internal sealed class StationRefitScreen : FactionsWindow
 {
     private const int DesignColumns = 7;
 
-    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s, for the reason the develop menu
-    /// records: these interior offsets are the ones confirmed in-game.</summary>
+    /// <summary><see cref="NodeDetailScreen"/>'s size, which it opens over.</summary>
     private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>The detail pane sits below the table, right of the buttons, from this offset.</summary>
+    private const float DetailOffset = 0.44f;
 
     internal static StationRefitScreen Instance { get; private set; }
 
@@ -116,19 +117,18 @@ internal sealed class StationRefitScreen : FactionsWindow
 
         // VisibleRowsCount, not Size.Y, decides how tall this ends up — MyGuiControlTable's
         // RefreshInternals overwrites Size.Y — so everything below is placed off its real size
-        // afterwards. Twelve rows covers the vanilla station pool for one site with room for a
-        // faction's own captures; past that the table scrolls.
+        // afterwards. Ten rows covers the vanilla station pool for one site; past that the table
+        // scrolls. The table takes the full width so every design name and column reads whole; the
+        // detail pane goes below it.
         _designs = new MyGuiControlTable
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, top + 0.04f),
-            Size = new Vector2(0.56f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "StationRefitDesigns",
             ColumnsCount = DesignColumns,
-            VisibleRowsCount = 12,
+            VisibleRowsCount = 10,
         };
-        _designs.SetCustomColumnWidths(
-            new float[DesignColumns] { 0.28f, 0.10f, 0.10f, 0.10f, 0.09f, 0.13f, 0.20f });
         _designs.SetColumnName(0, new StringBuilder("Design"));
         _designs.SetColumnName(1, new StringBuilder("Kind"));
         _designs.SetColumnName(2, new StringBuilder("Built for"));
@@ -138,15 +138,17 @@ internal sealed class StationRefitScreen : FactionsWindow
         _designs.SetColumnName(6, new StringBuilder("Status"));
         _designs.ItemSelected += OnDesignSelected;
         Controls.Add(_designs);
+        FitColumns(_designs);
 
         // Measured off the table's post-construction size rather than a matching constant, so the
-        // two columns cannot drift apart when VisibleRowsCount changes.
+        // rows below cannot drift from it when VisibleRowsCount changes.
         float tableHeight = _designs.Size.Y;
-        float detailLeft = left + _designs.Size.X + 0.02f;
+        float buttonTop = top + 0.04f + tableHeight + 0.015f;
+        float detailBottom = -topLeft.Y - StatusFromBottom - 0.015f;
 
         _detail = new MyGuiControlMultilineText(
-            position: new Vector2(detailLeft, top + 0.04f),
-            size: new Vector2(0.26f, tableHeight),
+            position: new Vector2(left + DetailOffset, buttonTop),
+            size: new Vector2(ContentWidth - DetailOffset, Math.Max(0.1f, detailBottom - buttonTop)),
             backgroundColor: null,
             font: "Blue",
             textScale: 0.75f,
@@ -166,7 +168,6 @@ internal sealed class StationRefitScreen : FactionsWindow
 
         var buttonSize = new Vector2(0.19f, 0.04f);
         const float buttonGap = 0.21f;
-        float buttonTop = top + 0.04f + tableHeight + 0.015f;
         _refit = AddActionButton(new Vector2(left, buttonTop), buttonSize, "Refit",
             "Queue the rebuild of this station as the selected design. Its components become a bill "
             + "this station has to collect, exactly like a ship build; nothing is spent from the "

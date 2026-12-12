@@ -144,12 +144,11 @@ internal sealed class BankSalesScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, tableTop),
-            Size = new Vector2(0.86f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "BankSalesItems",
             ColumnsCount = Columns,
-            VisibleRowsCount = 11,
+            VisibleRowsCount = 14,
         };
-        _table.SetCustomColumnWidths(new float[Columns] { 0.34f, 0.13f, 0.12f, 0.12f, 0.29f });
         string[] titles = { "Item", "Type", "Held", "Value", "Bank" };
         for (int i = 0; i < Columns; i++)
         {
@@ -161,6 +160,7 @@ internal sealed class BankSalesScreen : FactionsWindow
         // A header click has already sorted, and sorting drops the selection.
         _table.ColumnClicked += (t, c) => Reselect();
         Controls.Add(_table);
+        FitColumns(_table);
 
         // Two rows of four: the top row acts on the selected item, the bottom row on every item the
         // filter shows. The target box sits between the rule buttons and the one that reads it.

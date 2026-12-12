@@ -36,9 +36,10 @@ namespace FactionsUI.Nodes;
 /// </summary>
 internal sealed class StationTradeScreen : FactionsWindow
 {
-    /// <summary>Deliberately <see cref="StationHoldScreen"/>'s, for the reason that screen
-    /// records: these interior offsets are the ones confirmed in-game.</summary>
+    /// <summary><see cref="NodeDetailScreen"/>'s size, which it opens over.</summary>
     private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>The policy text's height; the controls start below it.</summary>
+    private const float DetailHeight = 0.36f;
 
     internal static StationTradeScreen Instance { get; private set; }
 
@@ -147,7 +148,7 @@ internal sealed class StationTradeScreen : FactionsWindow
         Controls.Add(_heading);
 
         _detail = new MyGuiControlMultilineText(
-            new Vector2(left, top + 0.05f), new Vector2(0.84f, 0.22f), null, "Blue", 0.8f,
+            new Vector2(left, top + 0.05f), new Vector2(ContentWidth, DetailHeight), null, "Blue", 0.8f,
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
@@ -157,7 +158,7 @@ internal sealed class StationTradeScreen : FactionsWindow
         // Tickboxes rather than flipping buttons: these are two independent on/off states, and a
         // button reading "Stop buying" states the current setting only by implication -- with two
         // side by side that is easy to misread.
-        float row = top + 0.29f;
+        float row = top + 0.07f + DetailHeight;
         _buyLabel = AddLabel(new Vector2(left, row + 0.004f), "Buy what we are short of");
         _buyBox = AddCheckbox(new Vector2(left + 0.30f, row),
             "Send your own trade fleets out to acquire what your stations are short of, and let "

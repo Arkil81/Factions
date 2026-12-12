@@ -129,9 +129,8 @@ internal sealed class RostersScreen : FactionsWindow
             Size = new Vector2(width, 0f),
             Name = "Rosters",
             ColumnsCount = Columns,
-            VisibleRowsCount = 5,
+            VisibleRowsCount = 7,
         };
-        _rosters.SetCustomColumnWidths(new float[Columns] { 0.24f, 0.22f, 0.22f, 0.10f, 0.10f, 0.12f });
         _rosters.SetColumnName(ColRoster, new StringBuilder("Roster"));
         _rosters.SetColumnName(ColTask, new StringBuilder("Task"));
         _rosters.SetColumnName(ColStation, new StringBuilder("Station"));
@@ -146,6 +145,7 @@ internal sealed class RostersScreen : FactionsWindow
             OpenEditor(_selectedRoster);
         };
         Controls.Add(_rosters);
+        FitColumns(_rosters);
 
         float detailTop = _rosters.Position.Y + _rosters.Size.Y + 0.008f;
         _detail = new MyGuiControlMultilineText(
@@ -195,7 +195,8 @@ internal sealed class RostersScreen : FactionsWindow
             _ => TacticsScreen.Open());
 
         float sideTop = fleetButtonTop + 0.055f;
-        const float sideWidth = 0.42f;
+        // The two side tables share the width.
+        float sideWidth = (width - 0.02f) * 0.5f;
         float rightLeft = left + sideWidth + 0.02f;
         _censusCaption = AddSideLabel(new Vector2(left, sideTop), "Owned ships");
         AddSideLabel(new Vector2(rightLeft, sideTop), "Waiting for ships (no roster)");
@@ -208,9 +209,8 @@ internal sealed class RostersScreen : FactionsWindow
             Size = new Vector2(sideWidth, 0f),
             Name = "FleetCensus",
             ColumnsCount = CensusColumns,
-            VisibleRowsCount = 4,
+            VisibleRowsCount = 5,
         };
-        _census.SetCustomColumnWidths(new float[CensusColumns] { 0.43f, 0.19f, 0.19f, 0.19f });
         _census.SetColumnName(0, new StringBuilder("Design"));
         _census.SetColumnName(1, new StringBuilder("Parked"));
         _census.SetColumnName(2, new StringBuilder("Flying"));
@@ -221,6 +221,7 @@ internal sealed class RostersScreen : FactionsWindow
             _selectedCensusId = c.HasValue ? c.Value.PrefabId : null;
         };
         Controls.Add(_census);
+        FitColumns(_census);
 
         _pressure = new MyGuiControlTable
         {
@@ -229,13 +230,13 @@ internal sealed class RostersScreen : FactionsWindow
             Size = new Vector2(sideWidth, 0f),
             Name = "FleetPressure",
             ColumnsCount = PressureColumns,
-            VisibleRowsCount = 4,
+            VisibleRowsCount = 5,
         };
-        _pressure.SetCustomColumnWidths(new float[PressureColumns] { 0.25f, 0.45f, 0.30f });
         _pressure.SetColumnName(0, new StringBuilder("Role"));
         _pressure.SetColumnName(1, new StringBuilder("Station"));
         _pressure.SetColumnName(2, new StringBuilder("Waiting"));
         Controls.Add(_pressure);
+        FitColumns(_pressure);
 
         _status = NewStatusLabel(left);
         Controls.Add(_status);

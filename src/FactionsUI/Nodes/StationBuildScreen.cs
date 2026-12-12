@@ -28,7 +28,9 @@ namespace FactionsUI.Nodes;
 internal sealed class StationBuildScreen : FactionsWindow
 {
     /// <summary>Wide enough for the hull table's nine columns.</summary>
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.78f);
+    private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>Design rows shown: as many as fit above the hint line and the buttons.</summary>
+    private const int VisibleRows = 16;
 
     internal static StationBuildScreen Instance { get; private set; }
 
@@ -112,7 +114,7 @@ internal sealed class StationBuildScreen : FactionsWindow
         Vector2 topLeft = -WindowSize * 0.5f;
         float left = topLeft.X + LeftMargin;
 
-        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.04f, 8,
+        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), ContentWidth, VisibleRows,
                                 "StationBuild");
         _hulls.SelectionChanged += OnSelectionChanged;
 
@@ -146,7 +148,7 @@ internal sealed class StationBuildScreen : FactionsWindow
         Controls.Add(cancel);
 
         // Right of the two buttons rather than above them: the rows above are the hull table and
-        // its hint, whose offsets were confirmed in game.
+        // its hint.
         AddLabel(new Vector2(left + 0.37f, buttonTop + 0.008f), "Quantity", 0.75f);
         _quantity = new MyGuiControlTextbox(defaultText: "1")
         {

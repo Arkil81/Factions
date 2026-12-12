@@ -67,12 +67,12 @@ namespace Factions.Core.Tests
                 Assert.NotEqual(NodeCapabilityKind.PrototechForge, option.Capability);
                 Assert.NotEqual(NodeCapabilityKind.PrototechRefinery, option.Capability);
             }
-            // Still the operator's to grant, and still the brain's to invest in -- only the player
-            // menu drops them.
+            // Still the operator's to grant. The brain installs them only on an investment request,
+            // never from the exploratory list (FAC-661).
             Assert.Contains(NodeCapabilityKind.PrototechForge, CapabilityTokens.Grantable);
             Assert.Contains(NodeCapabilityKind.PrototechRefinery, CapabilityTokens.Grantable);
-            Assert.Contains(NodeCapabilityKind.PrototechForge, FactionTuning.AllCapabilities);
-            Assert.Contains(NodeCapabilityKind.PrototechRefinery, FactionTuning.AllCapabilities);
+            Assert.DoesNotContain(NodeCapabilityKind.PrototechForge, FactionTuning.AllCapabilities);
+            Assert.DoesNotContain(NodeCapabilityKind.PrototechRefinery, FactionTuning.AllCapabilities);
         }
 
         [Fact]

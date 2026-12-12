@@ -61,7 +61,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
     // no margin, and SE glyphs draw a few pixels past their advance, so without it the scrollbar,
     // drawn after the rows, covers the last letter of the header and the last digit of every amount.
     private const int StockColumns = 8;
-    private const int StockRowsVisible = 7;
+    private const int StockRowsVisible = 10;
     /// <summary>The Stock tab's filter row above the table: the box's height plus a gap.</summary>
     private const float StockFilterRow = 0.036f;
     private static readonly Vector2 StripButtonSize = new Vector2(0.1f, 0.034f);
@@ -71,9 +71,10 @@ internal sealed class NodeDetailScreen : FactionsWindow
     private const int EndedColumns = 6;
     // The demand tab stacks two tables in the height the others give one: open demand on top,
     // what ended under it, each with its own header row.
-    private const int DemandRowsVisible = 5;
-    private const int EndedRowsVisible = 4;
-    private const float EdgeGap = 0.02f;
+    private const int DemandRowsVisible = 7;
+    private const int EndedRowsVisible = 5;
+    /// <summary>The spacer column's width, screen-normalised.</summary>
+    private const float EdgeGap = 0.017f;
     private const int OverviewRows = 9;
     /// <summary>Lines the installed list is given above the Ground panel. It is one wrapped,
     /// comma-joined paragraph, so three lines hold every capability there is.</summary>
@@ -81,23 +82,26 @@ internal sealed class NodeDetailScreen : FactionsWindow
     /// <summary>Ores the Ground panel lists; the note counts any past this.</summary>
     private const int OreRows = 8;
 
-    private const float Left = -0.43f;
-    private const float Right = 0.43f;
-    private const float Top = -0.31f;
-    private const float TabTop = -0.258f;
-    private const float BodyTop = -0.212f;
-    private const float OverviewWidth = 0.40f;
+    // Horizontal edges from the window's width; the tab body runs from under the tabs down to the
+    // action bar, which keeps its distance from the window's bottom edge.
+    private static readonly float Left = -FullSize.X * 0.5f + LeftMargin;
+    private static readonly float Right = FullSize.X * 0.5f - LeftMargin;
+    private static readonly float Top = -FullSize.Y * 0.5f + ContentTop;
+    private static readonly float TabTop = Top + 0.052f;
+    private static readonly float BodyTop = Top + 0.098f;
+    /// <summary>The Overview and Installed panels split the width either side of the centre.</summary>
     private const float InstalledLeft = 0.03f;
-    private const int TableRowsVisible = 11;
+    private static readonly float OverviewWidth = -InstalledLeft - Left;
+    private const int TableRowsVisible = 14;
     private const float OverviewValueOffset = 0.105f;
     private const float OverviewRowStep = 0.027f;
     private const float SectionRuleOffset = 0.03f;
     private const float SectionBodyOffset = 0.035f;
-    private const float ActionBarTop = 0.25f;
+    private static readonly float ActionBarTop = FullSize.Y * 0.5f - 0.15f;
     /// <summary>Right edges of the Ground panel's three number columns.</summary>
     private const float OreShareRight = InstalledLeft + 0.22f;
     private const float OrePriceRight = InstalledLeft + 0.31f;
-    private const float OreWorthRight = Right - 0.005f;
+    private static readonly float OreWorthRight = Right - 0.005f;
 
     private static readonly Vector2 WindowSize = FullSize;
     private static readonly Vector2 ButtonSize = new Vector2(0.2f, 0.038f);
@@ -390,12 +394,12 @@ internal sealed class NodeDetailScreen : FactionsWindow
             ColumnsCount = ShipColumns,
             VisibleRowsCount = TableRowsVisible,
         });
-        _ships.SetCustomColumnWidths(new float[ShipColumns] { 0.6f, 0.18f, 0.2f, EdgeGap });
         _ships.SetColumnName(0, new StringBuilder("Design"));
         _ships.SetColumnName(1, new StringBuilder("Ready"));
         _ships.SetColumnName(2, new StringBuilder("For sale"));
         RightAlign(_ships, 1);
         RightAlign(_ships, 2);
+        FitColumns(_ships).Pin(ShipColumns - 1, EdgeGap);
 
         // ---- Stock: full width, under its filter ----
         Add(_stockControls, new MyGuiControlLabel(
@@ -420,7 +424,6 @@ internal sealed class NodeDetailScreen : FactionsWindow
             ColumnsCount = StockColumns,
             VisibleRowsCount = StockRowsVisible,
         });
-        _stock.SetCustomColumnWidths(new float[StockColumns] { 0.29f, 0.10f, 0.12f, 0.09f, 0.18f, 0.10f, 0.10f, EdgeGap });
         _stock.SetColumnName(StockItem, new StringBuilder("Item"));
         _stock.SetColumnName(StockHave, new StringBuilder("Have"));
         _stock.SetColumnName(StockWanted, new StringBuilder("Wanted"));
@@ -431,6 +434,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
         for (int c = StockHave; c <= StockToHand; c++) if (c != StockKept) RightAlign(_stock, c);
         for (int c = 0; c < StockColumns - 1; c++) _stock.SetColumnComparison(c, CompareCells);
         _stock.ItemSelected += OnStockSelected;
+        FitColumns(_stock).Pin(StockColumns - 1, EdgeGap);
 
         // Everything under the table is placed off its real height: RefreshInternals has set it.
         float stockBottom = _stock.Position.Y + _stock.Size.Y;
@@ -483,13 +487,13 @@ internal sealed class NodeDetailScreen : FactionsWindow
             ColumnsCount = HistoryColumns,
             VisibleRowsCount = TableRowsVisible,
         });
-        _history.SetCustomColumnWidths(new float[HistoryColumns] { 0.04f, 0.36f, 0.28f, 0.14f, 0.16f, EdgeGap });
         _history.SetColumnName(1, new StringBuilder("Item"));
         _history.SetColumnName(2, new StringBuilder("Recipe"));
         _history.SetColumnName(3, new StringBuilder("Quantity"));
         _history.SetColumnName(4, new StringBuilder("Last seen"));
         RightAlign(_history, 3);
         RightAlign(_history, 4);
+        FitColumns(_history).Pin(HistoryColumns - 1, EdgeGap);
 
         _historyNote = Add(_historyControls, new MyGuiControlLabel(
             new Vector2(Left, _history.Position.Y + _history.Size.Y + 0.006f), null,
@@ -505,7 +509,6 @@ internal sealed class NodeDetailScreen : FactionsWindow
             ColumnsCount = DemandColumns,
             VisibleRowsCount = DemandRowsVisible,
         });
-        _demand.SetCustomColumnWidths(new float[DemandColumns] { 0.30f, 0.11f, 0.11f, 0.11f, 0.18f, 0.17f, EdgeGap });
         _demand.SetColumnName(0, new StringBuilder("Wanted here"));
         _demand.SetColumnName(1, new StringBuilder("Quantity"));
         _demand.SetColumnName(2, new StringBuilder("Have"));
@@ -516,6 +519,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
         RightAlign(_demand, 2);
         RightAlign(_demand, 3);
         RightAlign(_demand, 5);
+        FitColumns(_demand).Pin(DemandColumns - 1, EdgeGap);
 
         // Placed from the first table's real size: RefreshInternals has already set it.
         _endedCaption = Add(_demandControls, new MyGuiControlLabel(
@@ -531,7 +535,6 @@ internal sealed class NodeDetailScreen : FactionsWindow
             ColumnsCount = EndedColumns,
             VisibleRowsCount = EndedRowsVisible,
         });
-        _ended.SetCustomColumnWidths(new float[EndedColumns] { 0.30f, 0.11f, 0.18f, 0.15f, 0.24f, EdgeGap });
         _ended.SetColumnName(0, new StringBuilder("Wanted then"));
         _ended.SetColumnName(1, new StringBuilder("Peak"));
         _ended.SetColumnName(2, new StringBuilder("For"));
@@ -540,6 +543,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
         RightAlign(_ended, 1);
         RightAlign(_ended, 3);
         RightAlign(_ended, 4);
+        FitColumns(_ended).Pin(EndedColumns - 1, EdgeGap);
 
         _demandNote = Add(_demandControls, new MyGuiControlLabel(
             new Vector2(Left, _ended.Position.Y + _ended.Size.Y + 0.006f), null,

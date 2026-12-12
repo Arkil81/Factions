@@ -24,10 +24,11 @@ internal sealed class FactionDemandScreen : FactionsWindow
 {
     private const int OpenColumns = 8;
     private const int EndedColumns = 7;
-    private const float EdgeGap = 0.02f;
+    /// <summary>A blank last column, so a right-aligned number does not end under the scrollbar.</summary>
+    private const float EdgeGap = 0.015f;
     private const long FilterAll = -1;
     private const long FilterFactionWide = -2;
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.86f);
+    private static readonly Vector2 WindowSize = FullSize;
     private static readonly Color Warn = Palette.Attention;
     private static readonly Color Muted = Palette.Muted;
     private static readonly Color Produced = Palette.Good;
@@ -170,10 +171,9 @@ internal sealed class FactionDemandScreen : FactionsWindow
             Size = new Vector2(right - left, 0f),
             Name = "FactionDemandOpen",
             ColumnsCount = OpenColumns,
-            VisibleRowsCount = 8,
+            VisibleRowsCount = 11,
         };
         _open.ItemSelected += (t, a) => OnRowSelected(t);
-        _open.SetCustomColumnWidths(new float[OpenColumns] { 0.24f, 0.16f, 0.09f, 0.09f, 0.09f, 0.15f, 0.16f, EdgeGap });
         _open.SetColumnName(0, new StringBuilder("Wanted"));
         _open.SetColumnName(1, new StringBuilder("At"));
         _open.SetColumnName(2, new StringBuilder("Qty"));
@@ -186,6 +186,7 @@ internal sealed class FactionDemandScreen : FactionsWindow
         RightAlign(_open, 4);
         RightAlign(_open, 6);
         Controls.Add(_open);
+        FitColumns(_open).Pin(OpenColumns - 1, EdgeGap);
 
         _endedCaption = new MyGuiControlLabel(
             new Vector2(left, _open.Position.Y + _open.Size.Y + 0.008f), null,
@@ -199,10 +200,9 @@ internal sealed class FactionDemandScreen : FactionsWindow
             Size = new Vector2(right - left, 0f),
             Name = "FactionDemandEnded",
             ColumnsCount = EndedColumns,
-            VisibleRowsCount = 5,
+            VisibleRowsCount = 6,
         };
         _ended.ItemSelected += (t, a) => OnRowSelected(t);
-        _ended.SetCustomColumnWidths(new float[EndedColumns] { 0.24f, 0.16f, 0.09f, 0.15f, 0.12f, 0.22f, EdgeGap });
         _ended.SetColumnName(0, new StringBuilder("Wanted then"));
         _ended.SetColumnName(1, new StringBuilder("At"));
         _ended.SetColumnName(2, new StringBuilder("Peak"));
@@ -213,6 +213,7 @@ internal sealed class FactionDemandScreen : FactionsWindow
         RightAlign(_ended, 4);
         RightAlign(_ended, 5);
         Controls.Add(_ended);
+        FitColumns(_ended).Pin(EndedColumns - 1, EdgeGap);
 
         _note = new MyGuiControlLabel(
             new Vector2(left, _ended.Position.Y + _ended.Size.Y + 0.008f), null,

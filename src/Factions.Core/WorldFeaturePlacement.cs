@@ -70,8 +70,16 @@ namespace Factions.Core
         /// per world rather than a change to worlds nobody has authored features for.</summary>
         public static readonly WorldFeaturePlacement Empty = new WorldFeaturePlacement(null, null);
 
+        // Read per respawn query rather than at construction: a respawn is rare, and the host's
+        // catalogue can still be empty when this is built.
+        private readonly IPlanetCatalogue _planets;
+
+        // Resolution of the outward walk that clears a respawn point of a gravity well.
+        private const double GravityClearStepKm = 0.5;
+
         public WorldFeaturePlacement(IEnumerable<WorldFeature> features, IPlanetCatalogue planets)
         {
+            _planets = planets;
             WorldFeatureAnchors.Resolve(features, planets, _features, _centers, UnresolvedAnchors);
         }
 
@@ -285,18 +293,58 @@ namespace Factions.Core
             return best >= 0 && _features[best].SpaceRespawn;
         }
 
+        /// <summary>True when a region admitting a space respawn is anchored to the body
+        /// <paramref name="planetId"/> (<see cref="WorldFeature.AnchorPlanetId"/>). Such a body is a
+        /// ring destination: a respawn on it is placed in the ring, not on the body.</summary>
+        public bool HasSpaceRespawnRegionAnchoredTo(string planetId)
+        {
+            if (string.IsNullOrEmpty(planetId)) return false;
+            for (int i = 0; i < _features.Count; i++)
+                if (_features[i].SpaceRespawn
+                    && string.Equals(_features[i].AnchorPlanetId, planetId, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>True when <paramref name="posKm"/> is within <paramref name="marginKm"/> of any
+        /// body's gravity reach (<see cref="PlanetRecord.GravityRadius"/>). A body with no known reach
+        /// is skipped.</summary>
+        public bool IsInGravityWell(Vec3 posKm, double marginKm)
+        {
+            if (_planets == null) return false;
+            foreach (PlanetRecord p in _planets.Planets)
+            {
+                if (p == null || p.GravityRadius <= 0) continue;
+                double reach = p.GravityRadius + Math.Max(0, marginKm);
+                if (p.Center.DistanceSquaredTo(posKm) < reach * reach) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Whether a respawn pod may be set down at <paramref name="posKm"/>: inside a region
+        /// that admits it (<see cref="AllowsSpaceRespawnContaining"/>) and clear of every gravity well
+        /// by <paramref name="marginKm"/>, because the pod's ion thrust cannot climb out of one.</summary>
+        public bool AdmitsSpaceRespawnArrival(Vec3 posKm, double marginKm)
+        {
+            return AllowsSpaceRespawnContaining(posKm) && !IsInGravityWell(posKm, marginKm);
+        }
+
         /// <summary>The nearest point to <paramref name="fromKm"/> inside any region that admits a
-        /// space respawn, or false when none is authored. A point already inside one comes back
-        /// unchanged.</summary>
-        public bool TryNearestSpaceRespawnPoint(Vec3 fromKm, out Vec3 pointKm)
+        /// space respawn and clear of every gravity well by <paramref name="marginKm"/>, or false when
+        /// there is none. A point already admitted comes back unchanged. A nearest point inside a well
+        /// is walked outward through the region until it is clear, so a ring around a gas giant yields
+        /// its part beyond the giant's gravity reach.</summary>
+        public bool TryNearestSpaceRespawnPoint(Vec3 fromKm, double marginKm, out Vec3 pointKm)
         {
             pointKm = fromKm;
             bool found = false;
             double bestDistSq = double.MaxValue;
+            Func<Vec3, bool> clear = q => !IsInGravityWell(q, marginKm);
             for (int i = 0; i < _features.Count; i++)
             {
                 if (!_features[i].SpaceRespawn) continue;
                 Vec3 p = _features[i].NearestPointInside(fromKm, _centers[i]);
+                if (!clear(p) && !_features[i].TryOutwardInside(p, _centers[i], GravityClearStepKm, clear, out p))
+                    continue;
                 double d = fromKm.DistanceSquaredTo(p);
                 if (d >= bestDistSq) continue;
                 bestDistSq = d;

@@ -13,7 +13,7 @@ namespace Factions.Core.Tests
     /// (docs/client-plugin.md, "The UI contract"). A GUI class cannot be unit-tested, and each of
     /// these rules was already broken once by a window that copied its neighbour instead of the
     /// rule: one name per thing (UI-1), ASCII only (UI-4), every window on the shared base (UI-18),
-    /// every colour from the palette (UI-25).
+    /// table columns sized from their text (UI-23), every colour from the palette (UI-25).
     ///
     /// <para>Only what a pattern can decide is here. Words with a legitimate second meaning
     /// ("site", "order", "contact", "hull") are in the words table and not in this list, and
@@ -177,6 +177,28 @@ namespace Factions.Core.Tests
                 + string.Join("\n", found));
             // A scan that finds no window at all has stopped reading the client, not passed it.
             Assert.True(windows >= 26, "found only " + windows + " windows on FactionsWindow");
+        }
+
+        [Fact]
+        public void Every_table_column_is_sized_from_its_text()
+        {
+            var found = new List<string>();
+            int helper = 0;
+            foreach (string file in ClientFiles())
+            {
+                string relative = Relative(file);
+                string code = Scan(File.ReadAllText(file)).Code;
+                foreach (Match match in Regex.Matches(code, @"\bSetCustomColumnWidths\s*\("))
+                {
+                    if (relative == "ColumnFit.cs") helper++;
+                    else found.Add(relative + ":" + LineOf(code, match.Index));
+                }
+            }
+            Assert.True(found.Count == 0,
+                "UI-23, a table's column widths come from ColumnFit (FactionsWindow.FitColumns), not a hand-set list:\n"
+                + string.Join("\n", found));
+            // The helper itself must still be setting them, or the scan has stopped reading the client.
+            Assert.Equal(1, helper);
         }
 
         // ---- Rules -----------------------------------------------------------------------------

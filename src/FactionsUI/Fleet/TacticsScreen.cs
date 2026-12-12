@@ -28,7 +28,8 @@ internal sealed class TacticsScreen : FactionsWindow
     private const int ContextColumns = 4;
     private const int ReviewColumns = 7;
 
-    /// <summary>The Fleet window's: interior offsets confirmed in-game.</summary>
+    /// <summary>The Fleet window's size: the opponents table spans the width, the two tables under it
+    /// share it.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     internal static TacticsScreen Instance { get; private set; }
@@ -108,12 +109,11 @@ internal sealed class TacticsScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, oppTop),
-            Size = new Vector2(0.86f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "TacticsOpponents",
             ColumnsCount = OpponentColumns,
-            VisibleRowsCount = 5,
+            VisibleRowsCount = 4,
         };
-        _opponents.SetCustomColumnWidths(new float[OpponentColumns] { 0.14f, 0.30f, 0.16f, 0.16f, 0.24f });
         _opponents.SetColumnName(0, new StringBuilder("Opponent"));
         _opponents.SetColumnName(1, new StringBuilder("Leans to"));
         _opponents.SetColumnName(2, new StringBuilder("Confidence"));
@@ -121,46 +121,46 @@ internal sealed class TacticsScreen : FactionsWindow
         _opponents.SetColumnName(4, new StringBuilder("Last fought"));
         _opponents.ItemSelected += OnOpponentSelected;
         Controls.Add(_opponents);
+        FitColumns(_opponents);
 
-        const float sideWidth = 0.42f;
-        float rightLeft = left + sideWidth + 0.02f;
-        float sideTop = oppTop + _opponents.Size.Y + 0.02f;
-
+        // Stacked, each at full width: side by side, the two lower tables are each half as wide
+        // as their text (Recent fights alone has seven columns).
+        float contextTop = oppTop + _opponents.Size.Y + 0.02f;
         _contextHeading = new MyGuiControlLabel(
-            new Vector2(left, sideTop), null, "Situations", null, 0.75f, "Blue",
+            new Vector2(left, contextTop), null, "Situations", null, 0.75f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP);
         Controls.Add(_contextHeading);
-        Controls.Add(new MyGuiControlLabel(
-            new Vector2(rightLeft, sideTop), null, "Recent fights", null, 0.75f, "Blue",
-            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP));
 
-        float sideTableTop = sideTop + 0.028f;
         _contexts = new MyGuiControlTable
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            Position = new Vector2(left, sideTableTop),
-            Size = new Vector2(sideWidth, 0f),
+            Position = new Vector2(left, contextTop + 0.028f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "TacticsContexts",
             ColumnsCount = ContextColumns,
-            VisibleRowsCount = 7,
+            VisibleRowsCount = 5,
         };
-        _contexts.SetCustomColumnWidths(new float[ContextColumns] { 0.34f, 0.36f, 0.15f, 0.15f });
         _contexts.SetColumnName(0, new StringBuilder("Range Pace Guns"));
         _contexts.SetColumnName(1, new StringBuilder("Tactic"));
         _contexts.SetColumnName(2, new StringBuilder("Expected"));
         _contexts.SetColumnName(3, new StringBuilder("Fights"));
         Controls.Add(_contexts);
+        FitColumns(_contexts);
+
+        float reviewTop = _contexts.Position.Y + _contexts.Size.Y + 0.02f;
+        Controls.Add(new MyGuiControlLabel(
+            new Vector2(left, reviewTop), null, "Recent fights", null, 0.75f, "Blue",
+            MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP));
 
         _reviews = new MyGuiControlTable
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            Position = new Vector2(rightLeft, sideTableTop),
-            Size = new Vector2(sideWidth, 0f),
+            Position = new Vector2(left, reviewTop + 0.028f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "TacticsReviews",
             ColumnsCount = ReviewColumns,
-            VisibleRowsCount = 7,
+            VisibleRowsCount = 6,
         };
-        _reviews.SetCustomColumnWidths(new float[ReviewColumns] { 0.13f, 0.11f, 0.10f, 0.26f, 0.13f, 0.13f, 0.14f });
         _reviews.SetColumnName(0, new StringBuilder("When"));
         _reviews.SetColumnName(1, new StringBuilder("vs"));
         _reviews.SetColumnName(2, new StringBuilder("Situation"));
@@ -169,6 +169,7 @@ internal sealed class TacticsScreen : FactionsWindow
         _reviews.SetColumnName(5, new StringBuilder("Got"));
         _reviews.SetColumnName(6, new StringBuilder("Score"));
         Controls.Add(_reviews);
+        FitColumns(_reviews);
 
         _status = NewStatusLabel(left);
         Controls.Add(_status);

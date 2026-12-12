@@ -136,9 +136,9 @@ namespace Factions
                 }
             }
 
-            if (!grid.BigOwners.Contains(ctx.IdentityId))
+            if (!ShipAccess.Has(ship, ctx.IdentityId))
             {
-                refusal = "You do not own " + NameOf(grid) + ".";
+                refusal = ShipAccess.Refusal(NameOf(grid));
                 return false;
             }
 

@@ -23,6 +23,15 @@ namespace Factions
     /// happens — no gas, no electricity for the tanks, no conveyor path, a stale thrust group — read
     /// differently here, which is the point of reading them together.</para>
     ///
+    /// <para>The electrical half says whether a hull's electric thrusters get the power they draw.
+    /// SE counts a thruster powered on any input at all, and then scales its thrust by the share of its
+    /// demand that arrived (<c>SuppliedRatioByType</c>), so a hull short of power reads powered thrusters
+    /// and still cannot push: <c>thrSupplied</c> is that share, <c>elecMaxMw</c> what the grid can
+    /// produce and <c>thrMaxMw</c> what its electric thrusters draw at full throttle.
+    /// <c>atmoEff</c> is atmospheric thrust's effective share of its rated force at the hull's
+    /// position. <c>upTiltDeg</c> is the angle between the grid's own up and the way out of the
+    /// gravity it sits in: 0 upright, 180 upside down; absent in zero gravity.</para>
+    ///
     /// <para>Game thread only.</para>
     /// </summary>
     internal static class HullThrustProbe
@@ -38,7 +47,9 @@ namespace Factions
             int tanks = 0, tanksWorking = 0, stockpiling = 0, batteries = 0, batteriesWorking = 0;
             int engines = 0, enginesWorking = 0;
             double fill = 0, stored = 0;
-            MyThrust firstH2 = null;
+            MyThrust firstH2 = null, firstElectric = null;
+            int reactors = 0, reactorsWorking = 0, solar = 0;
+            double reactorFuelKg = 0, thrMaxMw = 0, atmoRatedN = 0, atmoEffectiveN = 0;
             var tankEndpoints = new System.Collections.Generic.List<IMyConveyorEndpoint>();
 
             foreach (MyCubeBlock block in grid.GetFatBlocks())
@@ -59,7 +70,40 @@ namespace Factions
                     {
                         other++;
                         if (thrust.IsPowered) otherPowered++;
+                        if (thrust.FuelDefinition != null
+                            && thrust.FuelDefinition.Id == MyResourceDistributorComponent.ElectricityId)
+                        {
+                            if (firstElectric == null) firstElectric = thrust;
+                            thrMaxMw += thrust.MaxPowerConsumption;
+                        }
                     }
+                    if (thrust.BlockDefinition != null && thrust.BlockDefinition.NeedsAtmosphereForInfluence)
+                    {
+                        var api = (Sandbox.ModAPI.Ingame.IMyThrust)thrust;
+                        atmoRatedN += api.MaxThrust;
+                        atmoEffectiveN += api.MaxEffectiveThrust;
+                    }
+                    continue;
+                }
+
+                var reactor = block as MyReactor;
+                if (reactor != null)
+                {
+                    reactors++;
+                    if (reactor.IsWorking) reactorsWorking++;
+                    for (int i = 0; i < reactor.InventoryCount; i++)
+                    {
+                        var inv = reactor.GetInventory(i);
+                        if (inv != null) reactorFuelKg += (double)inv.CurrentMass;
+                    }
+                    continue;
+                }
+
+                // By type name: MySolarPanel lives in SpaceEngineers.Game, as MyHydrogenEngine does.
+                if (block.BlockDefinition != null
+                    && block.BlockDefinition.Id.TypeId.ToString().EndsWith("SolarPanel", StringComparison.Ordinal))
+                {
+                    solar++;
                     continue;
                 }
 
@@ -109,7 +153,50 @@ namespace Factions
               .Append(" h2eng=").Append(engines).Append(" h2engWorking=").Append(enginesWorking)
               .Append(" thrustGroups=").Append(ThrustGroups(grid))
               .Append(" static=").Append(grid.IsStatic);
+            AppendElectricity(sb, grid, firstElectric, reactors, reactorsWorking, reactorFuelKg, solar, thrMaxMw,
+                              atmoRatedN, atmoEffectiveN);
             return sb.ToString();
+        }
+
+        private static void AppendElectricity(StringBuilder sb, MyCubeGrid grid, MyThrust firstElectric,
+                                              int reactors, int reactorsWorking, double reactorFuelKg, int solar,
+                                              double thrMaxMw, double atmoRatedN, double atmoEffectiveN)
+        {
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            sb.Append(" reactors=").Append(reactors).Append(" reactorsWorking=").Append(reactorsWorking)
+              .Append(" reactorFuelKg=").Append(reactorFuelKg.ToString("F1", inv))
+              .Append(" solar=").Append(solar);
+            MyResourceDistributorComponent distributor = grid.GridSystems != null ? grid.GridSystems.ResourceDistributor : null;
+            if (distributor != null)
+            {
+                VRage.Game.MyDefinitionId e = MyResourceDistributorComponent.ElectricityId;
+                sb.Append(" elecMaxMw=").Append(distributor.MaxAvailableResourceByType(e, grid).ToString("F2", inv))
+                  .Append(" elecDemandMw=").Append(distributor.TotalRequiredInputByType(e, grid).ToString("F2", inv))
+                  .Append(" elecState=").Append(distributor.ResourceStateByType(e, false, grid));
+            }
+            else sb.Append(" elecMaxMw=n/a");
+            sb.Append(" thrMaxMw=").Append(thrMaxMw.ToString("F2", inv));
+            var thrust = grid.Components.Get<MyEntityThrustComponent>();
+            if (thrust != null && firstElectric != null)
+            {
+                MyResourceSinkComponent sink = thrust.ResourceSink(firstElectric);
+                if (sink != null)
+                    sb.Append(" thrSupplied=").Append(sink.SuppliedRatioByType(MyResourceDistributorComponent.ElectricityId).ToString("F3", inv))
+                      .Append(" thrRequiredMw=").Append(sink.RequiredInputByType(MyResourceDistributorComponent.ElectricityId).ToString("F2", inv));
+            }
+            if (atmoRatedN > 0)
+                sb.Append(" atmoEff=").Append((atmoEffectiveN / atmoRatedN).ToString("F3", inv));
+            if (grid.Physics != null)
+            {
+                VRageMath.Vector3 gravity = grid.Physics.Gravity;
+                if (gravity.LengthSquared() > 1e-6f)
+                {
+                    VRageMath.Vector3 outward = -VRageMath.Vector3.Normalize(gravity);
+                    VRageMath.Vector3 up = (VRageMath.Vector3)grid.PositionComp.WorldMatrixRef.Up;
+                    double cos = Math.Max(-1.0, Math.Min(1.0, VRageMath.Vector3.Dot(up, outward)));
+                    sb.Append(" upTiltDeg=").Append((Math.Acos(cos) * 180.0 / Math.PI).ToString("F0", inv));
+                }
+            }
         }
 
         /// <summary><see cref="GridAssembler.RegroupThrust"/> on demand. Returns what it touched, for

@@ -833,6 +833,9 @@ namespace Factions
                 var mineMigrations = new List<string>();
                 StandingMineMigration.Convert(st, _world.Graph, _world.PrefabCatalogue, MineDesignOptions(st), mineMigrations);
                 foreach (string migration in mineMigrations) _log.Write(migration);
+                var prototechSwept = new List<string>();
+                PrototechSweep.Apply(st, _world, prototechSwept);
+                foreach (string line in prototechSwept) _log.Write(line);
                 // Before ReclassifyNodes below, which re-derives each node's worth from its deposit.
                 string oreKeys = OreKeyRenames.Describe(st.Tag, OreKeyRenames.Apply(st, _world.Graph));
                 if (oreKeys != null) _log.Write(oreKeys);

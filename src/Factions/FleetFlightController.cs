@@ -1927,7 +1927,7 @@ namespace Factions
                              + " liftTwr=" + liftTwr.ToString("F2")
                              + " g=" + gravityMs2.ToString("F2")
                              + " speed=" + velWorld.Length().ToString("F1")
-                             + (DebugFlight ? " " + HullThrustProbe.Describe(grid) : ""));
+                             + " " + HullThrustProbe.Describe(grid));
                     return false;
                 }
             }

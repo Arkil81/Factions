@@ -82,7 +82,6 @@ internal sealed class ReceiptScreen : FactionsWindow
             ColumnsCount = Columns,
             VisibleRowsCount = Math.Max(3, Math.Min(6, _lines.Length)),
         };
-        table.SetCustomColumnWidths(new float[Columns] { 0.34f, 0.15f, 0.12f, 0.17f, 0.22f });
         table.SetColumnName(0, new StringBuilder("Item"));
         table.SetColumnName(1, new StringBuilder(_gas ? "Tanks" : "Magazines"));
         table.SetColumnName(2, new StringBuilder("Cargo"));
@@ -102,6 +101,7 @@ internal sealed class ReceiptScreen : FactionsWindow
             total += line.Credits;
         }
         Controls.Add(table);
+        FitColumns(table);
         y += table.Size.Y + 0.015f;
 
         // Refuel and rearm are paid from the player's own wallet, not the faction account (SVC-22).

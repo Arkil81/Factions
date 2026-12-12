@@ -241,13 +241,26 @@ namespace Factions
             {
                 MyPlanet planet = PlanetFor(pending, position);
                 Vec3 vanillaKm = ToKm(position);
+                FactionTuning tuning = Tuning;
+                double gravityMarginKm = tuning.RespawnGravityMarginM / 1000.0;
 
-                // A space spawn on a world that authors respawn regions may only land inside one:
-                // mates and stations elsewhere are not anchors, and every landing spot is checked.
+                // A body that anchors a respawn ring has no ground to land on: a gas giant's pod is a
+                // space pod, so the spawn is placed in the ring as a space spawn.
                 WorldFeaturePlacement features = Features;
+                string ringBody = null;
+                if (planet != null && features.HasSpaceRespawnRegionAnchoredTo(planet.EntityId.ToString()))
+                {
+                    ringBody = planet.EntityId.ToString();
+                    planet = null;
+                }
+
+                // A space spawn on a world that authors respawn regions may only land inside one,
+                // clear of every gravity well: mates and stations elsewhere are not anchors, and every
+                // landing spot is checked.
                 WorldFeaturePlacement confineTo = planet == null && features.HasSpaceRespawnRegion ? features : null;
                 Vec3 regionKm = default(Vec3);
-                bool hasRegionPoint = confineTo != null && confineTo.TryNearestSpaceRespawnPoint(vanillaKm, out regionKm);
+                bool hasRegionPoint = confineTo != null
+                    && confineTo.TryNearestSpaceRespawnPoint(vanillaKm, gravityMarginKm, out regionKm);
 
                 var request = new SpawnAnchorRequest
                 {
@@ -258,21 +271,26 @@ namespace Factions
                     SpaceRespawnFallbackKm = hasRegionPoint ? regionKm : (Vec3?)null
                 };
 
-                FactionTuning tuning = Tuning;
                 SpawnAnchorChoice choice = SpawnAnchorSelector.SelectPlacement(
                     request,
-                    MatePositionsKm(pending, planet, confineTo),
-                    Candidates(pending),
+                    MatePositionsKm(pending, planet, confineTo, gravityMarginKm),
+                    Candidates(pending, gravityMarginKm),
                     tuning);
 
-                if (choice.Kind == SpawnAnchorKind.None) return;
+                if (choice.Kind == SpawnAnchorKind.None)
+                {
+                    Write("RESPAWN_KEPT identity=" + pending.IdentityId
+                        + " env=" + (planet != null ? "surface" : "space")
+                        + " reason=no-anchor");
+                    return;
+                }
 
                 Vector3D placed;
                 Vector3 placedForward = forward;
                 Vector3 placedUp = up;
                 bool ok = planet != null
                     ? TryPlaceOnPlanet(pending, planet, choice, out placed, out placedForward, out placedUp)
-                    : TryPlaceInSpace(pending, choice, confineTo, out placed);
+                    : TryPlaceInSpace(pending, choice, confineTo, gravityMarginKm, out placed);
                 if (!ok)
                 {
                     WriteBlocked(pending, choice);
@@ -282,7 +300,7 @@ namespace Factions
                         ? SpawnAnchorChoice.None
                         : SpawnAnchorSelector.SelectRegionFallback(request, tuning);
                     if (choice.Kind == SpawnAnchorKind.None) return;
-                    if (!TryPlaceInSpace(pending, choice, confineTo, out placed))
+                    if (!TryPlaceInSpace(pending, choice, confineTo, gravityMarginKm, out placed))
                     {
                         WriteBlocked(pending, choice);
                         return;
@@ -300,6 +318,7 @@ namespace Factions
                     + " anchor=" + choice.Kind + AnchorSuffix(choice)
                     + " radius=" + choice.RadiusM.ToString("0") + "m"
                     + " env=" + (planet != null ? "surface" : "space")
+                    + (ringBody != null ? " ring_of=" + ringBody : string.Empty)
                     + " moved=" + movedKm.ToString("0.0") + "km");
             }
             catch (Exception ex)
@@ -314,9 +333,10 @@ namespace Factions
 
         /// <summary>Clears a spot near the anchor. With <paramref name="confineTo"/> set, a spot
         /// outside every respawn region is refused too: the random offset can carry a ring-edge
-        /// anchor off the ring's face, and FindFreePlaceCustom can move the spot again.</summary>
+        /// anchor off the ring's face, and FindFreePlaceCustom can move the spot again. So is a spot
+        /// with any natural gravity, read from SE itself, because the pod cannot climb out.</summary>
         private bool TryPlaceInSpace(PendingSpawn pending, SpawnAnchorChoice choice,
-            WorldFeaturePlacement confineTo, out Vector3D placed)
+            WorldFeaturePlacement confineTo, double gravityMarginKm, out Vector3D placed)
         {
             Vector3D anchor = ToWorld(choice.PositionKm);
             for (int i = 0; i < PlacementAttempts; i++)
@@ -329,7 +349,8 @@ namespace Factions
                 // the arrival outside the station's own safe zone rather than inside it.
                 Vector3D? free = MyEntities.FindFreePlaceCustom(candidate, pending.CollisionRadiusM);
                 if (!free.HasValue) continue;
-                if (confineTo != null && !confineTo.AllowsSpaceRespawnContaining(ToKm(free.Value))) continue;
+                if (confineTo != null && !confineTo.AdmitsSpaceRespawnArrival(ToKm(free.Value), gravityMarginKm)) continue;
+                if (confineTo != null && !Vector3.IsZero(MyGravityProviderSystem.CalculateNaturalGravityInPoint(free.Value))) continue;
                 placed = free.Value;
                 return true;
             }
@@ -416,7 +437,7 @@ namespace Factions
 
         /// <summary>Every founded station the estate knows about, tagged with the two hostility
         /// signals. A node with no station has nothing to arrive next to and nothing to name.</summary>
-        private List<SpawnAnchorCandidate> Candidates(PendingSpawn pending)
+        private List<SpawnAnchorCandidate> Candidates(PendingSpawn pending, double gravityMarginKm)
         {
             var list = new List<SpawnAnchorCandidate>();
             WorldFeaturePlacement features = Features;
@@ -458,6 +479,7 @@ namespace Factions
                     OwnerXenophobia = xenophobia,
                     AtWarWithSpawner = atWar,
                     SpaceRespawnAllowed = features.AllowsSpaceRespawnAt(node.Position)
+                        && !features.IsInGravityWell(node.Position, gravityMarginKm)
                 });
             }
             return list;
@@ -490,9 +512,10 @@ namespace Factions
         /// Online faction mates that share the spawn's environment. SE's own friendly-position scan
         /// is not reused: it also returns the spawning player's own body and shuffles the result,
         /// and both would defeat a nearest-mate rule. With <paramref name="confineTo"/> set, a mate
-        /// outside every respawn region is not one to spawn beside.
+        /// outside every respawn region, or inside a gravity well, is not one to spawn beside.
         /// </summary>
-        private List<Vec3> MatePositionsKm(PendingSpawn pending, MyPlanet planet, WorldFeaturePlacement confineTo)
+        private List<Vec3> MatePositionsKm(PendingSpawn pending, MyPlanet planet, WorldFeaturePlacement confineTo,
+                                           double gravityMarginKm)
         {
             var mates = new List<Vec3>();
             if (string.IsNullOrEmpty(pending.FactionTag)) return mates;
@@ -514,7 +537,7 @@ namespace Factions
                 // and a mate standing on some planet never drags a space spawn down a gravity well.
                 if (planet != null ? !IsInside(planet, pos) : IsInsideAnyPlanet(pos)) continue;
                 Vec3 posKm = ToKm(pos);
-                if (confineTo != null && !confineTo.AllowsSpaceRespawnContaining(posKm)) continue;
+                if (confineTo != null && !confineTo.AdmitsSpaceRespawnArrival(posKm, gravityMarginKm)) continue;
                 mates.Add(posKm);
             }
             return mates;
@@ -587,7 +610,7 @@ namespace Factions
                 };
 
                 SpawnAnchorCandidate target = SpawnAnchorSelector.SelectWayfindingTarget(
-                    request, ToKm(pos), Candidates(pending), Tuning);
+                    request, ToKm(pos), Candidates(pending, Tuning.RespawnGravityMarginM / 1000.0), Tuning);
                 if (target == null)
                 {
                     Write("RESPAWN_WAYFIND_NONE identity=" + identityId

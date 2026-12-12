@@ -84,6 +84,8 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
     private MyGuiControlMultilineText _details;
     private MyGuiControlTable _componentTable;
     private MyGuiControlTable _categoryTable;
+    /// <summary>The three tables' column fits (UI-23), refitted after each poll.</summary>
+    private ColumnFit[] _fits = new ColumnFit[0];
     private MyGuiControlLabel _previewStatus;
     private MyGuiControlButton _buyButton;
 
@@ -282,7 +284,6 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
             ColumnsCount = 3,
             VisibleRowsCount = 9,
         };
-        _shipTable.SetCustomColumnWidths(new float[] { 0.56f, 0.30f, 0.14f });
         _shipTable.SetColumnName(0, new StringBuilder("Ship"));
         _shipTable.SetColumnName(1, new StringBuilder("Price"));
         _shipTable.SetColumnName(2, new StringBuilder("For sale"));
@@ -322,7 +323,6 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
             ColumnsCount = 2,
             VisibleRowsCount = 9,
         };
-        _componentTable.SetCustomColumnWidths(new float[] { 0.72f, 0.28f });
         _componentTable.SetColumnName(0, new StringBuilder("Component"));
         _componentTable.SetColumnName(1, new StringBuilder("Count"));
         Controls.Add(_componentTable);
@@ -339,11 +339,12 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
             ColumnsCount = 2,
             VisibleRowsCount = 6,
         };
-        _categoryTable.SetCustomColumnWidths(new float[] { 0.72f, 0.28f });
         _categoryTable.SetColumnName(0, new StringBuilder("Kind"));
         _categoryTable.SetColumnName(1, new StringBuilder("Blocks"));
         Controls.Add(_categoryTable);
         y += _categoryTable.Size.Y + 0.012f;
+        _fits = new[] { new ColumnFit(_shipTable), new ColumnFit(_componentTable), new ColumnFit(_categoryTable) };
+        foreach (ColumnFit fit in _fits) fit.Refresh();
 
         _previewStatus = AddLabel(new Vector2(right, y), "", 0.62f);
 
@@ -401,6 +402,7 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
         try
         {
             Poll();
+            foreach (ColumnFit fit in _fits) fit.Refresh();
         }
         catch (Exception ex)
         {

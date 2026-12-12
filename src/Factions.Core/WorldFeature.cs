@@ -455,6 +455,50 @@ namespace Factions.Core
                 resolvedCenter.Z + dz / r * targetR);
         }
 
+        /// <summary>
+        /// The first point inside this feature that <paramref name="accept"/> takes, walking outward
+        /// from <paramref name="posKm"/> in <paramref name="stepKm"/> steps. A ring is walked within its
+        /// plane at the point's own height and azimuth. A shell or a sphere is walked along the
+        /// point's radial line. False when nothing out to <see cref="OuterRadiusKm"/> is accepted.
+        /// </summary>
+        public bool TryOutwardInside(Vec3 posKm, Vec3 resolvedCenter, double stepKm,
+                                     Func<Vec3, bool> accept, out Vec3 found)
+        {
+            found = posKm;
+            if (accept == null || stepKm <= 0) return false;
+
+            double dx = posKm.X - resolvedCenter.X;
+            double dy = posKm.Y - resolvedCenter.Y;
+            double dz = posKm.Z - resolvedCenter.Z;
+
+            Vec3 n = new Vec3(0, 0, 0);
+            double height = 0;
+            if (Shape == WorldFeatureShape.Ring)
+            {
+                n = NormalisedNormal();
+                height = dx * n.X + dy * n.Y + dz * n.Z;
+                dx -= height * n.X; dy -= height * n.Y; dz -= height * n.Z;
+            }
+
+            double radial = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            double ux, uy, uz;
+            if (radial > 1e-9) { ux = dx / radial; uy = dy / radial; uz = dz / radial; }
+            else if (Shape == WorldFeatureShape.Ring) { Vec3 perp = AnyPerpendicular(n); ux = perp.X; uy = perp.Y; uz = perp.Z; }
+            else { ux = 0; uy = 1; uz = 0; }
+
+            for (double r = radial; r <= OuterRadiusKm; r += stepKm)
+            {
+                var q = new Vec3(
+                    resolvedCenter.X + ux * r + n.X * height,
+                    resolvedCenter.Y + uy * r + n.Y * height,
+                    resolvedCenter.Z + uz * r + n.Z * height);
+                if (!Contains(q, resolvedCenter) || !accept(q)) continue;
+                found = q;
+                return true;
+            }
+            return false;
+        }
+
         /// <summary>The furthest <see cref="NearestPointInside"/> can move a point this feature
         /// claims. Bounds the drift sweep's "could a legitimate reposition have moved it this far",
         /// which would otherwise refuse to re-anchor a station whose node a feature legitimately

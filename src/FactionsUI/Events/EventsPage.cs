@@ -44,6 +44,7 @@ internal sealed class EventsPage
 
     private readonly MyGuiControlTabControl _tabs;
     private readonly MyGuiControlTable _table;
+    private readonly ColumnFit _fit;
     private readonly MyGuiControlMultilineText _detail;
     private readonly MyGuiControlLabel _heading;
     private readonly MyGuiControlLabel _status;
@@ -110,6 +111,7 @@ internal sealed class EventsPage
     {
         _tabs = tabs;
         _table = table;
+        _fit = new ColumnFit(table);
         _detail = detail;
         _heading = heading;
         _status = status;
@@ -186,7 +188,6 @@ internal sealed class EventsPage
             ColumnsCount = 4,
             VisibleRowsCount = 13,   // matches the Assets tab: the page has room for no more
         };
-        table.SetCustomColumnWidths(new float[4] { 0.14f, 0.42f, 0.16f, 0.28f });
         table.SetColumnName(0, new StringBuilder("When"));
         table.SetColumnName(1, new StringBuilder("Event"));
         table.SetColumnName(2, new StringBuilder("With"));
@@ -365,6 +366,12 @@ internal sealed class EventsPage
     }
 
     private void Draw(EventsComponent events)
+    {
+        DrawContent(events);
+        _fit.Refresh();
+    }
+
+    private void DrawContent(EventsComponent events)
     {
         if (_moneyMode)
         {
@@ -629,7 +636,7 @@ internal sealed class EventsPage
     }
 
     /// <summary>Re-labels the shared controls for the current view. The table keeps its four
-    /// columns in both, so only the names, widths and the filter's choices change.</summary>
+    /// columns in both, so only the names, the filter's choices and the fitted widths change.</summary>
     private void ApplyMode()
     {
         _selectedKey = null;
@@ -642,7 +649,6 @@ internal sealed class EventsPage
             _table.Clear();
             if (_moneyMode)
             {
-                _table.SetCustomColumnWidths(new float[4] { 0.14f, 0.36f, 0.2f, 0.3f });
                 _table.SetColumnName(0, new StringBuilder("Hour"));
                 _table.SetColumnName(1, new StringBuilder("What"));
                 _table.SetColumnName(2, new StringBuilder("Amount"));
@@ -650,12 +656,13 @@ internal sealed class EventsPage
             }
             else
             {
-                _table.SetCustomColumnWidths(new float[4] { 0.14f, 0.42f, 0.16f, 0.28f });
                 _table.SetColumnName(0, new StringBuilder("When"));
                 _table.SetColumnName(1, new StringBuilder("Event"));
                 _table.SetColumnName(2, new StringBuilder("With"));
                 _table.SetColumnName(3, new StringBuilder("Where"));
             }
+            // The columns changed meaning: the other view's widths no longer apply.
+            _fit?.Reset();
         }
         if (_filterBox != null)
         {

@@ -29,9 +29,10 @@ internal sealed class StationDevelopScreen : FactionsWindow
 {
     private const int CapabilityColumns = 6;
 
-    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s: these interior offsets are the ones
-    /// confirmed in-game.</summary>
+    /// <summary><see cref="NodeDetailScreen"/>'s size, which it opens over.</summary>
     private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>The detail pane right of the table keeps this width; the table takes the rest.</summary>
+    private const float DetailWidth = 0.30f;
 
     internal static StationDevelopScreen Instance { get; private set; }
 
@@ -116,18 +117,17 @@ internal sealed class StationDevelopScreen : FactionsWindow
 
         // VisibleRowsCount, not Size.Y, decides how tall this ends up — MyGuiControlTable's
         // RefreshInternals overwrites Size.Y — so everything below is placed off its real size
-        // afterwards. Nine rows is the whole capability set, so the table never scrolls.
+        // afterwards. Fifteen rows holds the whole capability set (ten today) with room for more,
+        // so the table does not scroll, and gives the detail pane beside it the same height.
         _capabilities = new MyGuiControlTable
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, top + 0.04f),
-            Size = new Vector2(0.56f, 0f),
+            Size = new Vector2(ContentWidth - 0.02f - DetailWidth, 0f),
             Name = "StationCapabilities",
             ColumnsCount = CapabilityColumns,
-            VisibleRowsCount = 9,
+            VisibleRowsCount = 15,
         };
-        _capabilities.SetCustomColumnWidths(
-            new float[CapabilityColumns] { 0.29f, 0.10f, 0.14f, 0.09f, 0.09f, 0.29f });
         _capabilities.SetColumnName(0, new StringBuilder("Capability"));
         _capabilities.SetColumnName(1, new StringBuilder("Level"));
         _capabilities.SetColumnName(2, new StringBuilder("Cost (cr)"));
@@ -136,6 +136,7 @@ internal sealed class StationDevelopScreen : FactionsWindow
         _capabilities.SetColumnName(5, new StringBuilder("Status"));
         _capabilities.ItemSelected += OnCapabilitySelected;
         Controls.Add(_capabilities);
+        FitColumns(_capabilities);
 
         // Measured off the table's post-construction size rather than a matching constant, so the
         // two columns cannot drift apart when VisibleRowsCount changes. The scrollbar lives inside
@@ -145,7 +146,7 @@ internal sealed class StationDevelopScreen : FactionsWindow
 
         _detail = new MyGuiControlMultilineText(
             position: new Vector2(detailLeft, top + 0.04f),
-            size: new Vector2(0.26f, tableHeight),
+            size: new Vector2(DetailWidth, tableHeight),
             backgroundColor: null,
             font: "Blue",
             textScale: 0.75f,

@@ -162,12 +162,12 @@ internal sealed class DiplomacyScreen : FactionsWindow
             ColumnsCount = 3,
             VisibleRowsCount = 4,
         };
-        _offers.SetCustomColumnWidths(new float[3] { 0.2f, 0.5f, 0.3f });
         _offers.SetColumnName(0, new StringBuilder("Faction"));
         _offers.SetColumnName(1, new StringBuilder("Offer"));
         _offers.SetColumnName(2, new StringBuilder("Expires in"));
         _offers.ItemSelected += OnOfferSelected;
         Controls.Add(_offers);
+        FitColumns(_offers);
 
         _status = new MyGuiControlLabel(
             new Vector2(left, -topLeft.Y - 0.05f), null, "", null, 0.7f, "Blue",

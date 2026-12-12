@@ -30,7 +30,8 @@ internal sealed class StockWantScreen : FactionsWindow
 {
     private const int ItemColumns = 3;
 
-    private static readonly Vector2 PickSize = new Vector2(0.8f, 0.8f);
+    /// <summary>The station window's size, which it opens over.</summary>
+    private static readonly Vector2 PickSize = FullSize;
 
     internal static StockWantScreen Instance { get; private set; }
 
@@ -138,14 +139,14 @@ internal sealed class StockWantScreen : FactionsWindow
             Size = new Vector2(width, 0f),
             Name = "StockWantItems",
             ColumnsCount = ItemColumns,
-            VisibleRowsCount = 9,
+            VisibleRowsCount = 12,
         };
-        _items.SetCustomColumnWidths(new float[ItemColumns] { 0.36f, 0.14f, 0.50f });
         _items.SetColumnName(0, new StringBuilder("Item"));
         _items.SetColumnName(1, new StringBuilder("Type"));
         _items.SetColumnName(2, new StringBuilder("Source"));
         _items.ItemSelected += OnItemSelected;
         Controls.Add(_items);
+        FitColumns(_items);
         // Placed from the table's real height: RefreshInternals overwrites Size.Y.
         row += _items.Size.Y + 0.015f;
 

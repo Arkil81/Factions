@@ -948,6 +948,67 @@ namespace Factions.Core.Tests
                 && c.Intent.TargetCapability.HasValue && Array.IndexOf(gated, c.Intent.TargetCapability.Value) >= 0);
         }
 
+        private static readonly NodeCapabilityKind[] VanillaTier =
+        {
+            NodeCapabilityKind.Refinery, NodeCapabilityKind.Manufactory, NodeCapabilityKind.Shipyard,
+            NodeCapabilityKind.FuelDepot, NodeCapabilityKind.ManufactoryII, NodeCapabilityKind.RefineryII,
+        };
+
+        // The prototech tier is the Factorum's and is installed only on demand (FAC-661). The node
+        // holds every other exploratory kind, so before the fix the tier was Phase 2's only gap.
+        [Fact]
+        public void Phase2_ExploratoryDevelop_NeverOffersThePrototechTier()
+        {
+            var brain = new FactionBrain();
+            var t     = TestSupport.Tuning();
+
+            var w = new FakeWorld { Treasury = 50_000_000 };
+            var n = w.Graph.Add(new Vec3(0, 0, 0), 1.0, "N1");
+            n.OwnerFactionTag = "F";
+            n.HoldStrength    = 1.0;
+            n.StableStationId = 42;
+            foreach (NodeCapabilityKind cap in VanillaTier) n.Capabilities[cap] = 1;
+
+            var p = Persona(0.5);
+            p.Weights[Drive.Growth]  = 1;
+            p.Weights[Drive.Wealth]  = 1;
+            p.Weights[Drive.Caution] = 0;
+
+            var s = new FactionState { Tag = "F", RngSeed = 1 };
+            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+
+            Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Develop
+                && (c.Intent.TargetCapability == NodeCapabilityKind.PrototechForge
+                 || c.Intent.TargetCapability == NodeCapabilityKind.PrototechRefinery));
+        }
+
+        // The same node with an investment request for the forge: demand still installs it.
+        [Fact]
+        public void Phase1_Develop_InstallsThePrototechForge_OnRequest()
+        {
+            var brain = new FactionBrain();
+            var t     = TestSupport.Tuning();
+
+            var w = new FakeWorld { Treasury = 50_000_000 };
+            var n = w.Graph.Add(new Vec3(0, 0, 0), 1.0, "N1");
+            n.OwnerFactionTag = "F";
+            n.HoldStrength    = 1.0;
+            n.StableStationId = 42;
+            foreach (NodeCapabilityKind cap in VanillaTier) n.Capabilities[cap] = 1;
+            w.InvestmentRegister.Post(new InvestmentRequest { FactionTag = "F", Cap = NodeCapabilityKind.PrototechForge, Urgency = 0.6 });
+
+            var p = Persona(0.5);
+            p.Weights[Drive.Growth]  = 1;
+            p.Weights[Drive.Wealth]  = 1;
+            p.Weights[Drive.Caution] = 0;
+
+            var s = new FactionState { Tag = "F", RngSeed = 1 };
+            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+
+            Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.Develop
+                && c.Intent.TargetCapability == NodeCapabilityKind.PrototechForge);
+        }
+
         // ---- planet-scoped Shipyard investment (local-Haul-leg trigger) --------------------
 
         [Fact]

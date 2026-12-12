@@ -34,9 +34,10 @@ internal sealed class StationBuildsScreen : FactionsWindow
     private const int BuildColumns = 7;
     private const int ComponentColumns = 7;
 
-    /// <summary>Deliberately <see cref="NodeDetailScreen"/>'s: these interior offsets are the ones
-    /// confirmed in-game.</summary>
+    /// <summary><see cref="NodeDetailScreen"/>'s size, which it opens over.</summary>
     private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>The detail pane right of the component table keeps this width; the table takes the rest.</summary>
+    private const float DetailWidth = 0.28f;
 
     internal static StationBuildsScreen Instance { get; private set; }
 
@@ -137,10 +138,8 @@ internal sealed class StationBuildsScreen : FactionsWindow
         Controls.Add(_heading);
 
         // On the heading row, right-aligned with the tables below it, rather than beside the four
-        // action buttons: that row is four 0.19-wide slots at a 0.21 gap and ends 0.04 short of the
-        // window's inner edge, so there is no fifth slot in it. Adding one is what would have
-        // re-flowed offsets confirmed in-game.
-        _newBuild = AddActionButton(new Vector2(left + 0.84f - 0.19f, top - 0.005f),
+        // action buttons, which are a row of their own.
+        _newBuild = AddActionButton(new Vector2(ContentRight - 0.19f, top - 0.005f),
             new Vector2(0.19f, 0.04f), "New build...",
             "Queue one ship at this shipyard. It is built once. What is built on its own is your "
             + "fleet doctrine: K menu > Assets > Fleet.",
@@ -153,13 +152,11 @@ internal sealed class StationBuildsScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, top + 0.04f),
-            Size = new Vector2(0.84f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "StationBuildsQueue",
             ColumnsCount = BuildColumns,
-            VisibleRowsCount = 5,
+            VisibleRowsCount = 6,
         };
-        _builds.SetCustomColumnWidths(
-            new float[BuildColumns] { 0.11f, 0.26f, 0.15f, 0.08f, 0.11f, 0.17f, 0.12f });
         _builds.SetColumnName(0, new StringBuilder("Build"));
         _builds.SetColumnName(1, new StringBuilder("Design"));
         _builds.SetColumnName(2, new StringBuilder("Collected"));
@@ -169,6 +166,7 @@ internal sealed class StationBuildsScreen : FactionsWindow
         _builds.SetColumnName(6, new StringBuilder("Priority"));
         _builds.ItemSelected += OnBuildSelected;
         Controls.Add(_builds);
+        FitColumns(_builds);
 
         float componentsTop = top + 0.04f + _builds.Size.Y + 0.015f;
         var componentCaption = new MyGuiControlLabel(
@@ -180,13 +178,11 @@ internal sealed class StationBuildsScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, componentsTop + 0.03f),
-            Size = new Vector2(0.56f, 0f),
+            Size = new Vector2(ContentWidth - 0.02f - DetailWidth, 0f),
             Name = "StationBuildsComponents",
             ColumnsCount = ComponentColumns,
-            VisibleRowsCount = 7,
+            VisibleRowsCount = 9,
         };
-        _components.SetCustomColumnWidths(
-            new float[ComponentColumns] { 0.32f, 0.11f, 0.11f, 0.11f, 0.10f, 0.13f, 0.12f });
         _components.SetColumnName(0, new StringBuilder("Component"));
         _components.SetColumnName(1, new StringBuilder("Need"));
         _components.SetColumnName(2, new StringBuilder("Have"));
@@ -195,11 +191,12 @@ internal sealed class StationBuildsScreen : FactionsWindow
         _components.SetColumnName(5, new StringBuilder("Elsewhere"));
         _components.SetColumnName(6, new StringBuilder("Inbound"));
         Controls.Add(_components);
+        FitColumns(_components);
 
         float detailLeft = left + _components.Size.X + 0.02f;
         _detail = new MyGuiControlMultilineText(
             position: new Vector2(detailLeft, componentsTop + 0.03f),
-            size: new Vector2(0.26f, _components.Size.Y),
+            size: new Vector2(DetailWidth, _components.Size.Y),
             backgroundColor: null,
             font: "Blue",
             textScale: 0.75f,

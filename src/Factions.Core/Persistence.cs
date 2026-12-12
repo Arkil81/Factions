@@ -1524,6 +1524,9 @@ namespace Factions.Core
         public DateTime? DormantUntilUtc { get; set; }             // set only while collapsed-and-waiting (omitted otherwise)
         public List<DateTime> ResurgenceWipesUtc { get; set; }     // resurgent faction's recent wipes (omitted when empty)
         public bool? IsPlayerFaction { get; set; }                 // true only for a Magnate-claimed faction (omitted for NPCs)
+        /// <summary>True once <see cref="PrototechSweep"/> has run for the faction. Absent on a brain
+        /// written before the sweep existed, which is what makes that brain's next load sweep it.</summary>
+        public bool? PrototechSwept { get; set; }
         public DateTime? LastNodeAttackLandedUtc { get; set; }     // player faction only: last landed Raid/Conquer on its nodes (FAC-564)
         public DateTime? CentralBankSupportCooldownUntilUtc { get; set; } // set only while rescue lending is cooling down
         public DateTime? CentralBankGrantCooldownUntilUtc { get; set; }   // set only while grant policy is cooling down
@@ -3178,6 +3181,7 @@ namespace Factions.Core
             return new BrainDoc
             {
                 TopologyVersion = s.TopologyVersion,
+                PrototechSwept = s.PrototechSwept ? (bool?)true : null,
                 Tag = s.Tag,
                 FactionId = s.FactionId,
                 PersonalityId = s.PersonalityId,
@@ -3521,6 +3525,7 @@ namespace Factions.Core
             s.DormantUntilUtc = d.DormantUntilUtc ?? DateTime.MinValue;   // resume a reboot mid-dormancy
             if (d.ResurgenceWipesUtc != null) s.ResurgenceWipesUtc.AddRange(d.ResurgenceWipesUtc);
             s.IsPlayerFaction = d.IsPlayerFaction ?? false;
+            s.PrototechSwept = d.PrototechSwept ?? false;
             s.LastNodeAttackLandedUtc = d.LastNodeAttackLandedUtc ?? default(DateTime);
             s.CentralBankSupportCooldownUntilUtc = d.CentralBankSupportCooldownUntilUtc ?? DateTime.MinValue;
             s.CentralBankGrantCooldownUntilUtc = d.CentralBankGrantCooldownUntilUtc ?? DateTime.MinValue;

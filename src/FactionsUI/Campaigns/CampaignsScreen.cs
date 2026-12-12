@@ -22,6 +22,9 @@ internal sealed class CampaignsScreen : FactionsWindow
 {
     private const int Columns = 5;
     private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>The detail pane right of the table keeps this width; the table takes the rest.</summary>
+    private const float DetailWidth = 0.31f;
+    private const float DetailGap = 0.02f;
 
     internal static CampaignsScreen Instance { get; private set; }
 
@@ -98,12 +101,11 @@ internal sealed class CampaignsScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, top + 0.04f),
-            Size = new Vector2(0.52f, 0f),
+            Size = new Vector2(ContentWidth - DetailGap - DetailWidth, 0f),
             Name = "Campaigns",
             ColumnsCount = Columns,
-            VisibleRowsCount = 11,
+            VisibleRowsCount = 14,
         };
-        _table.SetCustomColumnWidths(new float[Columns] { 0.14f, 0.32f, 0.16f, 0.24f, 0.14f });
         _table.SetColumnName(0, new StringBuilder("Kind"));
         _table.SetColumnName(1, new StringBuilder("Target"));
         // Two clocks, not one: the objective stamps an attempt whether or not anything flew, so
@@ -113,13 +115,14 @@ internal sealed class CampaignsScreen : FactionsWindow
         _table.SetColumnName(4, new StringBuilder("Expires"));
         _table.ItemSelected += OnSelected;
         Controls.Add(_table);
+        FitColumns(_table);
 
         float tableHeight = _table.Size.Y;
-        float detailLeft = left + _table.Size.X + 0.02f;
+        float detailLeft = left + _table.Size.X + DetailGap;
 
         _detail = new MyGuiControlMultilineText(
             position: new Vector2(detailLeft, top + 0.04f),
-            size: new Vector2(0.31f, tableHeight),
+            size: new Vector2(DetailWidth, tableHeight),
             backgroundColor: null,
             font: "Blue",
             textScale: 0.75f,

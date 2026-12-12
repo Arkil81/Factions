@@ -335,7 +335,9 @@ namespace Factions.Core
         /// advertised a tier that is not the players'.</para>
         ///
         /// <para>This is not <see cref="Grantable"/>: an operator may still grant either outright,
-        /// and the brain's own investment path is untouched, which is how FCTM gets them.</para></summary>
+        /// and the brain installs either only on an investment request — a demand for a prototech
+        /// item, which only a Factorum-livery faction holds, or for prototech throughput, which only
+        /// a forge owner asks for. Neither is in <see cref="FactionTuning.AllCapabilities"/>.</para></summary>
         public static readonly NodeCapabilityKind[] PlayerDevelopable = BuildPlayerDevelopable();
 
         /// <summary>True if <paramref name="cap"/> is in <see cref="PlayerDevelopable"/>.</summary>

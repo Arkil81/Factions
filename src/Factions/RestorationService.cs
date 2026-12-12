@@ -50,7 +50,8 @@ namespace Factions
     ///
     /// <para><b>Gates</b> are refuel's and rearm's (<see cref="TerminalAccess.TryAuthoriseCustomer"/>):
     /// range to the terminal, vanilla's use rule, the owner's trade bar, not the station, the caller
-    /// owns the ship. The ship must be within <see cref="RangeM"/> of the terminal — the Active Grids
+    /// has access to the ship (<see cref="ShipAccess"/>). Blocks it places are the ship owner's
+    /// (<see cref="RestorationOwner"/>), whoever pays. The ship must be within <see cref="RangeM"/> of the terminal — the Active Grids
     /// list's own radius — to start, and a running restore pauses when it leaves that radius or takes
     /// damage, and resumes when it is back and quiet.</para>
     ///
@@ -169,6 +170,9 @@ namespace Factions
             public readonly Dictionary<string, long> PendingNodeUnits = new Dictionary<string, long>(StringComparer.Ordinal);
             public long PendingNodeCredits;
             public bool LimitHit;
+            /// <summary>Who owns the blocks this job places, and whose block limit they count
+            /// against (<see cref="RestorationOwner.For"/>), read from the ship when the job starts.</summary>
+            public long BlockOwner;
         }
 
         public RestorationService(FactionRuntime runtime, UplinkManager uplink, StationStoreManager store)
@@ -250,9 +254,9 @@ namespace Factions
                 refusal = NameOf(grid) + " is a station; only ships are restored.";
                 return false;
             }
-            if (!grid.BigOwners.Contains(ctx.IdentityId))
+            if (!ShipAccess.Has(grid, ctx.IdentityId))
             {
-                refusal = "You do not own " + NameOf(grid) + ".";
+                refusal = ShipAccess.Refusal(NameOf(grid));
                 return false;
             }
 
@@ -788,6 +792,7 @@ namespace Factions
                 Welds = seq.Welds,
                 Places = seq.Places + seq.Attaches,
                 LastStatus = RestorationJobStatus.Running,
+                BlockOwner = RestorationOwner.For(grid.BigOwners, venue.PayerIdentity),
             };
             foreach (RestorationGridPlan g in plan.Grids)
             {
@@ -802,7 +807,7 @@ namespace Factions
 
             int seconds = RestorationJob.EstimatedSeconds(seq.Steps.Count);
             Log.Info("RESTORE_STARTED grid=" + grid.EntityId + " player=" + venue.PayerIdentity
-                   + " terminal=" + venue.TerminalId + " node=" + (venue.Node != null ? venue.Node.Id : "none")
+                   + " blockOwner=" + job.BlockOwner + " terminal=" + venue.TerminalId + " node=" + (venue.Node != null ? venue.Node.Id : "none")
                    + " source=" + target.Source + " steps=" + seq.Steps.Count + " welds=" + seq.Welds
                    + " places=" + seq.Places + " attaches=" + seq.Attaches + " grids=" + plan.Grids.Count
                    + " budget=" + budget + " seconds=" + seconds);
@@ -845,10 +850,10 @@ namespace Factions
                 Finish(job, "lost");
                 return;
             }
-            if (!grid.BigOwners.Contains(job.Venue.PayerIdentity))
+            if (!ShipAccess.Has(grid, job.Venue.PayerIdentity))
             {
-                job.Core.Stop("you no longer own the ship.");
-                Finish(job, "owner");
+                job.Core.Stop("you no longer have access to the ship.");
+                Finish(job, "access");
                 return;
             }
 
@@ -874,7 +879,10 @@ namespace Factions
 
             int attempted = job.Core.Pump(now, inRange, hit, supply ?? new RestorationSupply(), applier);
             FlushNode(job);
-            if (job.LimitHit && !job.Core.Finished) job.Core.Stop("your block limit (PCU) is reached.");
+            if (job.LimitHit && !job.Core.Finished)
+                job.Core.Stop(job.BlockOwner == job.Venue.PayerIdentity
+                    ? "your block limit (PCU) is reached."
+                    : "the ship owner's block limit (PCU) is reached.");
 
             if (attempted > 0 && DebugTraces.Restoration)
                 Log.Info("RESTORE_PROGRESS grid=" + job.GridId + " placed=" + job.Core.Placed + " welded=" + job.Core.Welded
@@ -1184,7 +1192,7 @@ namespace Factions
                     return false;
                 }
 
-                long owner = _job.Venue.PayerIdentity;
+                long owner = _job.BlockOwner;
                 if (mech.TopBlock == null)
                 {
                     MyMechanicalConnectionBlockBase.MyTopBlockSize size;
@@ -1259,7 +1267,7 @@ namespace Factions
                     return false;
                 }
 
-                long owner = _job.Venue.PayerIdentity;
+                long owner = _job.BlockOwner;
                 // No PCU or block-limit check on this path in SE; the one the welder applies.
                 if (!MySession.Static.CheckLimitsAndNotify(owner, def.GetLimitType(), def.PCU, 1, _on.BlocksCount))
                 {

@@ -34,6 +34,7 @@ internal sealed class MarketScreen : FactionsWindow
     private MyGuiControlLabel _heading;
     private MyGuiControlLabel _status;
     private MyGuiControlTable _table;
+    private ColumnFit _fit;
     private MyGuiControlTextbox _filter;
     private MyGuiControlButton _modeButton;
     private MyGuiControlButton _bankSales;
@@ -106,7 +107,7 @@ internal sealed class MarketScreen : FactionsWindow
         // On the heading row, right-aligned to the table's edge: the row under the table is full, and
         // the table already fills the height down to the status line.
         _bankSales = new MyGuiControlButton(
-            position: new Vector2(left + 0.85f, top - 0.004f),
+            position: new Vector2(ContentRight, top - 0.004f),
             visualStyle: MyGuiControlButtonStyleEnum.Rectangular,
             size: new Vector2(0.16f, 0.034f),
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP,
@@ -127,17 +128,17 @@ internal sealed class MarketScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, top + 0.04f),
-            Size = new Vector2(0.85f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "Market",
             ColumnsCount = Columns,
-            VisibleRowsCount = 13,
+            VisibleRowsCount = 16,
         };
-        _table.SetCustomColumnWidths(new float[Columns] { 0.24f, 0.24f, 0.10f, 0.14f, 0.14f, 0.14f });
         // A header click sorts on the cell's raw value (KM-13): hundreds of price rows in server
-        // order were unreadable at 13 visible.
+        // order are unreadable a page at a time.
         for (int i = 0; i < Columns; i++) _table.SetColumnComparison(i, CompareCells);
         Controls.Add(_table);
         ApplyColumnNames();
+        _fit = FitColumns(_table);
 
         float tableHeight = _table.Size.Y;
         float rowTop = top + 0.04f + tableHeight + 0.015f;
@@ -223,6 +224,8 @@ internal sealed class MarketScreen : FactionsWindow
         _opportunities = !_opportunities;
         _modeButton.Text = _opportunities ? "Show all prices" : "Show opportunities";
         ApplyColumnNames();
+        // The columns change meaning, so the widths the other mode's text needed no longer apply.
+        _fit?.Reset();
         _drawnRevision = -1;
     }
 

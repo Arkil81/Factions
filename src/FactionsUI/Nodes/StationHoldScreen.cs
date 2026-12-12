@@ -32,8 +32,7 @@ namespace FactionsUI.Nodes;
 /// </summary>
 internal sealed class StationHoldScreen : FactionsWindow
 {
-    /// <summary>Deliberately <see cref="StationDevelopScreen"/>'s, for the reason that screen
-    /// records: these interior offsets are the ones confirmed in-game.</summary>
+    /// <summary><see cref="NodeDetailScreen"/>'s size, which it opens over.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     internal static StationHoldScreen Instance { get; private set; }
@@ -119,7 +118,7 @@ internal sealed class StationHoldScreen : FactionsWindow
         Controls.Add(_heading);
 
         _detail = new MyGuiControlMultilineText(
-            new Vector2(left, top + 0.05f), new Vector2(0.84f, 0.34f), null, "Blue", 0.8f,
+            new Vector2(left, top + 0.05f), new Vector2(ContentWidth, 0.34f), null, "Blue", 0.8f,
             MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP)
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,

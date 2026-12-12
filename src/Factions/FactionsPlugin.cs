@@ -284,6 +284,8 @@ namespace Factions
             // a Harmony detour on it (see the class).
             FactionWalletTransferPatch.TryPatch(Torch.Managers.GetManager<global::Torch.Managers.PatchManager.PatchManager>());
             WalletResync.TryPatch(Torch.Managers.GetManager<global::Torch.Managers.PatchManager.PatchManager>());
+            // NGPlugin's RespawnSync suffixes GetSpawnPositionInSpace through Torch too.
+            RespawnSpacePositionPatch.TryPatch(Torch.Managers.GetManager<global::Torch.Managers.PatchManager.PatchManager>());
 
             // Hand-applied rather than by attribute, each wrapping its own bind and reporting it.
             WeaponFireTelemetry.TryPatch(_harmony);

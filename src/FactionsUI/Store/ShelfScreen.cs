@@ -32,8 +32,7 @@ internal sealed class ShelfScreen : FactionsWindow
     private const int LineColumns = 8;
     private const int CensusColumns = 4;
 
-    /// <summary>The Fleet window's, which took it from the node window: these interior offsets are
-    /// the ones confirmed in-game.</summary>
+    /// <summary>A full window, like the Fleet and node windows.</summary>
     private static readonly Vector2 WindowSize = FullSize;
 
     internal static ShelfScreen Instance { get; private set; }
@@ -123,7 +122,7 @@ internal sealed class ShelfScreen : FactionsWindow
         // What the shop earned, beside the heading it belongs to (STO-2). Right-aligned so a long
         // faction heading and the sales never share a column.
         _sales = new MyGuiControlLabel(
-            new Vector2(left + 0.86f, top + 0.008f), null, "", null, 0.7f, "Blue",
+            new Vector2(ContentRight, top + 0.008f), null, "", null, 0.7f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
         Controls.Add(_sales);
 
@@ -135,13 +134,11 @@ internal sealed class ShelfScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, linesTop),
-            Size = new Vector2(0.86f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "ShelfLines",
             ColumnsCount = LineColumns,
-            VisibleRowsCount = 7,
+            VisibleRowsCount = 9,
         };
-        _lines.SetCustomColumnWidths(new float[LineColumns]
-            { 0.07f, 0.25f, 0.10f, 0.12f, 0.08f, 0.09f, 0.10f, 0.19f });
         _lines.SetColumnName(0, new StringBuilder("Id"));
         _lines.SetColumnName(1, new StringBuilder("Design"));
         _lines.SetColumnName(2, new StringBuilder("Listed as"));
@@ -152,6 +149,7 @@ internal sealed class ShelfScreen : FactionsWindow
         _lines.SetColumnName(7, new StringBuilder("State"));
         _lines.ItemSelected += OnLineSelected;
         Controls.Add(_lines);
+        FitColumns(_lines);
 
         // Two rows of three rather than one row of six: a single row of button widths plus gaps has
         // to fit the window's INTERIOR, which is narrower than WindowSize.X.
@@ -187,7 +185,7 @@ internal sealed class ShelfScreen : FactionsWindow
         AddSideLabel(new Vector2(left, censusTop), "On sale now");
         // Where the rest of what a faction sells is governed (STO-3): this window is hulls only.
         var goods = new MyGuiControlLabel(
-            new Vector2(left + 0.86f, censusTop + 0.004f), null,
+            new Vector2(ContentRight, censusTop + 0.004f), null,
             "Goods: each station's Stock and Orders, and Market > Bank sales", null, 0.65f, "Blue",
             MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
         goods.SetToolTip("This window sells ships only. What a station sells and buys is set in its own "
@@ -198,17 +196,17 @@ internal sealed class ShelfScreen : FactionsWindow
         {
             OriginAlign = MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
             Position = new Vector2(left, censusTop + 0.028f),
-            Size = new Vector2(0.86f, 0f),
+            Size = new Vector2(ContentWidth, 0f),
             Name = "ShelfCensus",
             ColumnsCount = CensusColumns,
-            VisibleRowsCount = 5,
+            VisibleRowsCount = 6,
         };
-        _census.SetCustomColumnWidths(new float[CensusColumns] { 0.40f, 0.15f, 0.12f, 0.33f });
         _census.SetColumnName(0, new StringBuilder("Design"));
         _census.SetColumnName(1, new StringBuilder("Price"));
         _census.SetColumnName(2, new StringBuilder("On sale"));
         _census.SetColumnName(3, new StringBuilder(""));
         Controls.Add(_census);
+        FitColumns(_census);
 
         // One line, with no room under the census for a second: a status longer than the window is
         // cut with an ellipsis and carried whole in the tooltip (SetStatus), rather than running
@@ -216,7 +214,7 @@ internal sealed class ShelfScreen : FactionsWindow
         _status = new MyGuiControlLabel(
             position: new Vector2(left, -topLeft.Y - 0.05f), text: "", textScale: 0.7f, font: "Blue",
             originAlign: MyGuiDrawAlignEnum.HORISONTAL_LEFT_AND_VERTICAL_TOP,
-            isAutoEllipsisEnabled: true, maxWidth: 0.86f);
+            isAutoEllipsisEnabled: true, maxWidth: ContentWidth);
         Controls.Add(_status);
 
         _drawnRevision = -1;

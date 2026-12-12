@@ -31,7 +31,7 @@ namespace FactionsUI.Ships;
 /// </summary>
 internal sealed class RearmScreen : FactionsWindow
 {
-    private static readonly Vector2 WindowSize = new Vector2(0.80f, 0.80f);
+    private static readonly Vector2 WindowSize = FullSize;
     private const int GroupColumns = 6;
     private const int ReserveColumns = 6;
 
@@ -175,9 +175,8 @@ internal sealed class RearmScreen : FactionsWindow
             Size = new Vector2(width, 0f),
             Name = "RearmGroups",
             ColumnsCount = GroupColumns,
-            VisibleRowsCount = 5,
+            VisibleRowsCount = 7,
         };
-        _groupTable.SetCustomColumnWidths(new float[GroupColumns] { 0.08f, 0.30f, 0.08f, 0.28f, 0.12f, 0.14f });
         _groupTable.SetColumnName(0, new StringBuilder("Load"));
         _groupTable.SetColumnName(1, new StringBuilder("Weapon"));
         _groupTable.SetColumnName(2, new StringBuilder("Blocks"));
@@ -187,6 +186,7 @@ internal sealed class RearmScreen : FactionsWindow
         _groupTable.ItemSelected += (table, args) => RefreshButtons();
         _groupTable.ItemDoubleClicked += (table, args) => OnToggle(null);
         Controls.Add(_groupTable);
+        FitColumns(_groupTable);
         y += _groupTable.Size.Y + 0.01f;
 
         _toggle = AddButton(new Vector2(left, y), 0.16f, "Load on/off",
@@ -205,9 +205,8 @@ internal sealed class RearmScreen : FactionsWindow
             Size = new Vector2(width, 0f),
             Name = "RearmReserve",
             ColumnsCount = ReserveColumns,
-            VisibleRowsCount = 4,
+            VisibleRowsCount = 5,
         };
-        _reserveTable.SetCustomColumnWidths(new float[ReserveColumns] { 0.30f, 0.13f, 0.13f, 0.12f, 0.14f, 0.18f });
         _reserveTable.SetColumnName(0, new StringBuilder("Magazine"));
         _reserveTable.SetColumnName(1, new StringBuilder("In stock"));
         _reserveTable.SetColumnName(2, new StringBuilder("To guns"));
@@ -216,6 +215,7 @@ internal sealed class RearmScreen : FactionsWindow
         _reserveTable.SetColumnName(5, new StringBuilder("Cost (cr)"));
         _reserveTable.ItemSelected += (table, args) => RefreshButtons();
         Controls.Add(_reserveTable);
+        FitColumns(_reserveTable);
         y += _reserveTable.Size.Y + 0.01f;
 
         float stepX = left;

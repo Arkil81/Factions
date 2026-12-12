@@ -2075,12 +2075,13 @@ namespace Factions
                     callback?.Invoke();
                     return; // caller polls _completed next tick, same as the async path below
                 }
+                MatrixD oldWay = PrefabPlacement(prefabName, spawnPos, targetWorld);
                 MyPrefabManager.Static.SpawnPrefab(
                     resultList,
                     prefabName,
                     spawnPos,
-                    Vector3.Forward,
-                    Vector3.Up,
+                    (Vector3)oldWay.Forward,
+                    (Vector3)oldWay.Up,
                     // SetNpcSpawnedGrid stamps the bit into the object builder before the grid exists,
                     // so every part is simulation-born from its first frame; SimGridMarks sets the same
                     // bit on anything that reaches the world by another route.
@@ -2099,7 +2100,7 @@ namespace Factions
             {
                 StallWatchdog.Enter("spawn.prepare");
                 long tPrepare0 = Stopwatch.GetTimestamp();
-                MyObjectBuilder_CubeGrid[] prepared = PrepareFleetGrids(prefabName, spawnPos, faction.FounderId);
+                MyObjectBuilder_CubeGrid[] prepared = PrepareFleetGrids(prefabName, spawnPos, faction.FounderId, targetWorld);
                 long tPrepare = Stopwatch.GetTimestamp();
                 StallWatchdog.Enter(callerSection);
                 if (prepared != null)
@@ -2278,7 +2279,13 @@ namespace Factions
         /// largest grid. Null when there is nothing to assemble, or when SE has not loaded the prefab
         /// definition yet: that load would run here on the game thread, so the old path, whose worker
         /// loads it, spawns it once instead.</summary>
-        internal MyObjectBuilder_CubeGrid[] PrepareFleetGrids(string prefabName, Vector3D spawnPos, long ownerId)
+        /// <summary>The grids of <paramref name="prefabName"/>, placed at <paramref name="spawnPos"/> and
+        /// owned by <paramref name="ownerId"/>, ready to assemble. In natural gravity a prefab hull is
+        /// placed upright — its catalogue up (<see cref="HullFrame"/>) away from the planet — with its
+        /// nose level toward <paramref name="noseToward"/> (any level heading when null); elsewhere it
+        /// keeps world axes. A player capture keeps the attitude it was captured in.</summary>
+        internal MyObjectBuilder_CubeGrid[] PrepareFleetGrids(string prefabName, Vector3D spawnPos, long ownerId,
+                                                              Vector3D? noseToward = null)
         {
             MyObjectBuilder_CubeGrid[] template = null;
             bool captured = _customPrefabStore != null && _customPrefabStore.TryGetGrids(prefabName, out template);
@@ -2302,6 +2309,7 @@ namespace Factions
 
             MatrixD reference = grids[captured ? 0 : biggest].PositionAndOrientation.HasValue
                 ? grids[captured ? 0 : biggest].PositionAndOrientation.Value.GetMatrix() : MatrixD.Identity;
+            MatrixD placement = captured ? MatrixD.Identity : Placement(prefabName, grids, reference, spawnPos, noseToward);
             foreach (MyObjectBuilder_CubeGrid g in grids)
             {
                 MatrixD local = g.PositionAndOrientation.HasValue ? g.PositionAndOrientation.Value.GetMatrix() : MatrixD.Identity;
@@ -2311,7 +2319,7 @@ namespace Factions
                     world = local;
                     world.Translation = local.Translation + (spawnPos - reference.Translation);
                 }
-                else world = local * MatrixD.Invert(reference) * MatrixD.CreateWorld(spawnPos, Vector3D.Forward, Vector3D.Up);
+                else world = local * MatrixD.Invert(reference) * placement;
                 g.PositionAndOrientation = new VRage.MyPositionAndOrientation(world);
                 g.LinearVelocity = Vector3.Zero;
                 g.AngularVelocity = Vector3.Zero;
@@ -2344,6 +2352,61 @@ namespace Factions
         /// <summary>One candidate of this fleet's spawn search (<see cref="SpawnSearch"/>): the free
         /// place SE finds near it, or null when it is blocked. <paramref name="attempt"/> is the candidate
         /// tried, or -1 when none is left.</summary>
+        /// <summary>Where the reference grid goes: <paramref name="spawnPos"/>, in world axes, or
+        /// upright in natural gravity (<see cref="PrepareFleetGrids"/>). The catalogue's frame belongs
+        /// to the lead grid, <c>grids[0]</c>, the one the spawner wires and flies, so the lead grid is
+        /// what is turned upright and the reference follows it.</summary>
+        private MatrixD Placement(string prefabName, MyObjectBuilder_CubeGrid[] grids, MatrixD reference,
+                                  Vector3D spawnPos, Vector3D? noseToward)
+        {
+            MatrixD worldAxes = MatrixD.CreateWorld(spawnPos, Vector3D.Forward, Vector3D.Up);
+            Vector3 gravity = MyGravityProviderSystem.CalculateNaturalGravityInPoint(spawnPos);
+            if (gravity.LengthSquared() < 1e-4f) return worldAxes;
+
+            HullFrame frame = HullFrame.Unknown;
+            var frames = _catalogue as IHullFramePrefabCatalogue;
+            if (frames != null)
+            {
+                HullFrame known = frames.HullFrame(prefabName);
+                if (known != null && known.Known) frame = known;
+            }
+            Vector3D hullNose = Base6Directions.GetVector(ThrustStatsHelper.ToBase6Direction(frame.Nose));
+            Vector3D hullUp   = Base6Directions.GetVector(ThrustStatsHelper.ToBase6Direction(frame.Up));
+            if (Math.Abs(Vector3D.Dot(hullNose, hullUp)) > 0.5) return worldAxes;
+
+            Vector3D upWorld = -Vector3D.Normalize((Vector3D)gravity);
+            Vector3D noseWorld = noseToward.HasValue ? noseToward.Value - spawnPos : Vector3D.Zero;
+            noseWorld -= upWorld * Vector3D.Dot(noseWorld, upWorld);
+            if (noseWorld.LengthSquared() < 1.0) noseWorld = Vector3D.CalculatePerpendicularVector(upWorld);
+            noseWorld.Normalize();
+
+            // lead (local) -> hull frame axes -> world: the lead grid's nose level, its up off the planet.
+            MatrixD leadUpright = MatrixD.Invert(MatrixD.CreateWorld(Vector3D.Zero, hullNose, hullUp))
+                                  * MatrixD.CreateWorld(Vector3D.Zero, noseWorld, upWorld);
+            MatrixD leadLocal = grids[0].PositionAndOrientation.HasValue
+                ? grids[0].PositionAndOrientation.Value.GetMatrix() : MatrixD.Identity;
+            MatrixD leadInReference = (leadLocal * MatrixD.Invert(reference)).GetOrientation();
+            MatrixD placement = MatrixD.Invert(leadInReference) * leadUpright;
+            placement.Translation = spawnPos;
+            return placement;
+        }
+
+        /// <summary><see cref="Placement"/> for SE's own prefab spawn, which places a prefab relative to
+        /// its biggest grid as <see cref="PrepareFleetGrids"/> does.</summary>
+        private MatrixD PrefabPlacement(string prefabName, Vector3D spawnPos, Vector3D? noseToward)
+        {
+            MyPrefabDefinition def = MyDefinitionManager.Static != null ? MyDefinitionManager.Static.GetPrefabDefinition(prefabName) : null;
+            MyObjectBuilder_CubeGrid[] grids = def != null ? def.CubeGrids : null;
+            if (grids == null || grids.Length == 0) return MatrixD.CreateWorld(spawnPos, Vector3D.Forward, Vector3D.Up);
+            int biggest = 0;
+            for (int i = 1; i < grids.Length; i++)
+                if (grids[i].CubeBlocks != null && grids[biggest].CubeBlocks != null
+                    && grids[i].CubeBlocks.Count > grids[biggest].CubeBlocks.Count) biggest = i;
+            MatrixD reference = grids[biggest].PositionAndOrientation.HasValue
+                ? grids[biggest].PositionAndOrientation.Value.GetMatrix() : MatrixD.Identity;
+            return Placement(prefabName, grids, reference, spawnPos, noseToward);
+        }
+
         private Vector3D? TrySpawnPos(Vector3D center, string fleetKey, DateTime now, out int attempt, out double fromM)
         {
             fromM = SpawnSearch.MinDistanceM;

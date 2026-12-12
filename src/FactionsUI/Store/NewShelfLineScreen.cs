@@ -32,9 +32,10 @@ namespace FactionsUI.Store;
 /// </summary>
 internal sealed class NewShelfLineScreen : FactionsWindow
 {
-    /// <summary>Deliberately <c>StationBuildScreen</c>'s: these interior offsets are the ones
-    /// confirmed in-game.</summary>
+    /// <summary>The Hull store window's size, which it opens over.</summary>
     private static readonly Vector2 WindowSize = FullSize;
+    /// <summary>Design rows shown: as many as fit above the stats, Keep on sale and hint rows and the buttons.</summary>
+    private const int VisibleRows = 14;
 
     internal static NewShelfLineScreen Instance { get; private set; }
 
@@ -121,7 +122,7 @@ internal sealed class NewShelfLineScreen : FactionsWindow
         var fieldSize = new Vector2(0.16f, 0.04f);
         const float rowStep = 0.05f;
 
-        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), WindowSize.X - 0.04f, 8,
+        _hulls = new HullPicker(Controls, new Vector2(left, topLeft.Y + 0.09f), ContentWidth, VisibleRows,
                                 "NewShelf");
         _hulls.SelectionChanged += RefreshStats;
 

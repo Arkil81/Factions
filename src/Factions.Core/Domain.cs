@@ -2349,6 +2349,10 @@ namespace Factions.Core
         /// <c>factions reconcileterritory apply</c> transaction has already certified its sources.
         /// Ratcheted to at least 1 for every non-UNKN faction on load (<see cref="FactionStore.ApplyBrainDoc"/>).</summary>
         public int TopologyVersion = 1;
+        /// <summary>True once <see cref="PrototechSweep"/> has run for this faction. A faction created
+        /// in memory starts true; a brain persisted before the field existed loads false and is swept
+        /// once on that load.</summary>
+        public bool PrototechSwept = true;
         public DriveVector Drives = new DriveVector();
         public readonly Dictionary<string, double> Relations = new Dictionary<string, double>(); // actorId -> -1..1
         /// <summary>The <b>event-driven</b> component of <see cref="Relations"/>: what this faction's
@@ -5530,6 +5534,13 @@ namespace Factions.Core
         /// (0) leaves the loaded definition alone; vanilla content says 3000.</summary>
         public double SearchContractAreaM = SearchContractPolicy.DefaultAreaM;
 
+        /// <summary>The SE faction type (a <c>FactionTypes.sbc</c> subtype: Miner, Trader, Builder,
+        /// Military) a player faction's Factions stations generate their contract boards as. SE
+        /// generates none for a player-made faction and takes board size and contract mix from the
+        /// type's definition. Empty, <c>None</c> or <c>PlayerMade</c> leaves those boards empty. See
+        /// <see cref="PlayerNodeContractPolicy"/>.</summary>
+        public string PlayerNodeContractFactionType = PlayerNodeContractPolicy.DefaultFactionType;
+
         public double FleetSpeedKmPerMin;     // cruise (max) speed, and the DeepSpace tier's cap
         public double FleetSpeedMinKmPerMin;  // departure/arrival speed, and the Gravity tier's cap; overridden at session load from SE LargeShipMaxSpeed
         /// <summary>Cap inside an authored <see cref="NodeZone.Orbit"/> region that is not itself in
@@ -7004,7 +7015,10 @@ namespace Factions.Core
         /// and <see cref="NodeCapabilityKind.FoodProcessor"/> are demand-driven only (operator,
         /// 2026-10-14) — they install when something wants food, not on speculation. A
         /// <see cref="NodeCapabilityKind.Habitat"/> is a player's install only until workers produce
-        /// something (operator, 2026-10-15; FAC-493). Anything that
+        /// something (operator, 2026-10-15; FAC-493). <see cref="NodeCapabilityKind.PrototechForge"/>
+        /// and <see cref="NodeCapabilityKind.PrototechRefinery"/> are demand-driven only: the tier is
+        /// the Factorum's, and it reaches a faction only through an investment request for a
+        /// prototech item or for prototech throughput (FAC-661). Anything that
         /// needs every kind iterates the enum, and anything indexed by ordinal is sized by
         /// <see cref="CapabilityKindCount"/>, never by this list.</summary>
         public static readonly NodeCapabilityKind[] AllCapabilities = new NodeCapabilityKind[]
@@ -7015,8 +7029,6 @@ namespace Factions.Core
             NodeCapabilityKind.FuelDepot,
             NodeCapabilityKind.ManufactoryII,
             NodeCapabilityKind.RefineryII,
-            NodeCapabilityKind.PrototechForge,
-            NodeCapabilityKind.PrototechRefinery,
         };
 
         /// <summary>One past the highest <see cref="NodeCapabilityKind"/> ordinal: the size of any
@@ -7725,6 +7737,12 @@ namespace Factions.Core
         /// face and the ring is only a few km thick; the host also rejects any spot outside the
         /// region.</summary>
         public double RespawnRegionAnchorRadiusM = 500.0;
+
+        /// <summary>How far (metres) beyond a body's gravity reach a space-respawn region's anchors
+        /// and landing spots must be. A respawn pod flies on ion thrust, which cannot climb out of a
+        /// gas giant's well. Larger than <see cref="RespawnRegionAnchorRadiusM"/>, so a spot offset
+        /// toward the body from a region anchor is still clear.</summary>
+        public double RespawnGravityMarginM = 1000.0;
 
         /// <summary>A station whose owning personality has <see cref="Traits.Xenophobia"/> at or above
         /// this is never offered as a spawn anchor or a wayfinding target. Separates raider (0.90) and

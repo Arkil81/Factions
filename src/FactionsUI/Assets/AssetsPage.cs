@@ -41,6 +41,7 @@ internal sealed class AssetsPage
 
     private readonly MyGuiControlTabControl _tabs;
     private readonly MyGuiControlTable _table;
+    private readonly ColumnFit _fit;
     private readonly MyGuiControlMultilineText _detail;
     private readonly MyGuiControlLabel _heading;
     private readonly MyGuiControlLabel _status;
@@ -86,6 +87,7 @@ internal sealed class AssetsPage
     {
         _tabs = tabs;
         _table = table;
+        _fit = new ColumnFit(table);
         _detail = detail;
         _heading = heading;
         _status = status;
@@ -160,7 +162,6 @@ internal sealed class AssetsPage
             ColumnsCount = 4,
             VisibleRowsCount = 13,   // matches SE's own Factions table: the page has room for no more
         };
-        table.SetCustomColumnWidths(new float[4] { 0.44f, 0.17f, 0.23f, 0.16f });
         table.SetColumnName(0, new StringBuilder("Asset"));
         table.SetColumnName(1, new StringBuilder("Type"));
         table.SetColumnName(2, new StringBuilder("State"));
@@ -418,8 +419,10 @@ internal sealed class AssetsPage
         {
             // A snapshot, not a choice the player made: their place in the list stays put.
             TableRows.PreservingScroll(_table, Rebuild);
+            _fit.Refresh();
             return;   // Rebuild already wrote fresh numbers and status
         }
+        _fit.Refresh();
         if (_drawnViewer != Viewer.Revision)
         {
             // The faction-window buttons gate on who the player is, which moves without a snapshot.

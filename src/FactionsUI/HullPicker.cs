@@ -30,6 +30,7 @@ internal sealed class HullPicker
 
     private readonly MyGuiControlTextbox _filter;
     private readonly MyGuiControlTable _table;
+    private readonly ColumnFit _fit;
 
     /// <summary>What the last rebuild drew: the hulls, the roles offered and the filter. A server
     /// snapshot that changes none of them leaves the table — and the player's scroll — alone.</summary>
@@ -77,8 +78,6 @@ internal sealed class HullPicker
             ColumnsCount = Columns,
             VisibleRowsCount = visibleRows,
         };
-        _table.SetCustomColumnWidths(new float[Columns]
-            { 0.25f, 0.16f, 0.06f, 0.13f, 0.10f, 0.07f, 0.07f, 0.09f, 0.07f });
         _table.SetColumnName(0, new StringBuilder("Design"));
         for (int i = 0; i < HullStatCells.Count; i++) _table.SetColumnName(1 + i, new StringBuilder(HullStatCells.Titles[i]));
         _table.SetColumnName(Columns - 1, new StringBuilder("Can fly"));
@@ -87,6 +86,8 @@ internal sealed class HullPicker
         // A header click has already sorted, and sorting drops the selection.
         _table.ColumnClicked += (t, c) => Reselect();
         controls.Add(_table);
+        _fit = new ColumnFit(_table);
+        _fit.Refresh();
 
         Bottom = tableTop + _table.Size.Y + 0.015f;
     }
@@ -176,6 +177,7 @@ internal sealed class HullPicker
             // clicked, so the server's own order is the default.
             _table.Sort(switchSort: false);
         });
+        _fit.Refresh();
         Reselect();
     }
 

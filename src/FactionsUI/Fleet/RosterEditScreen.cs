@@ -26,7 +26,7 @@ namespace FactionsUI.Fleet;
 /// </summary>
 internal sealed class RosterEditScreen : FactionsWindow
 {
-    private static readonly Vector2 WindowSize = new Vector2(0.9f, 0.9f);
+    private static readonly Vector2 WindowSize = FullSize;
 
     private const int ColStar = 0, ColDesign = 1, ColBuilt = 2, ColPer = 3, ColStats = 4;
     private const int Columns = ColStats + HullStatCells.Count;
@@ -176,8 +176,6 @@ internal sealed class RosterEditScreen : FactionsWindow
             VisibleRowsCount = 9,
         };
         TableRows.SetTextScale(_designs, DesignTextScale);
-        _designs.SetCustomColumnWidths(new float[Columns]
-            { 0.03f, 0.22f, 0.09f, 0.09f, 0.14f, 0.05f, 0.10f, 0.08f, 0.07f, 0.05f, 0.08f });
         _designs.SetColumnName(ColStar, new StringBuilder("*"));
         _designs.SetColumnName(ColDesign, new StringBuilder("Design"));
         _designs.SetColumnName(ColBuilt, new StringBuilder("Built (free)"));
@@ -194,6 +192,7 @@ internal sealed class RosterEditScreen : FactionsWindow
             Step(+1);
         };
         Controls.Add(_designs);
+        FitColumns(_designs);
 
         row = _designs.Position.Y + _designs.Size.Y + 0.01f;
         var small = new Vector2(0.10f, 0.04f);

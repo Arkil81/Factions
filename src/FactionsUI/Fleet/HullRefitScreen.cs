@@ -101,7 +101,6 @@ internal sealed class HullRefitScreen : FactionsWindow
             ColumnsCount = Columns,
             VisibleRowsCount = 7,
         };
-        _rows.SetCustomColumnWidths(new float[Columns] { 0.24f, 0.24f, 0.10f, 0.12f, 0.15f, 0.15f });
         _rows.SetColumnName(0, new StringBuilder("Design"));
         _rows.SetColumnName(1, new StringBuilder("Refit to"));
         _rows.SetColumnName(2, new StringBuilder("Cap"));
@@ -110,6 +109,7 @@ internal sealed class HullRefitScreen : FactionsWindow
         _rows.SetColumnName(5, new StringBuilder("At shipyards"));
         _rows.ItemSelected += OnRowSelected;
         Controls.Add(_rows);
+        FitColumns(_rows);
 
         var buttonSize = new Vector2(0.16f, 0.04f);
         const float buttonGap = 0.17f;
