@@ -70,6 +70,10 @@ namespace Factions.Core
         /// <summary>A <see cref="CombatTone"/> plus one: the text also goes on the player's FactionsUI
         /// HUD as a combat notice in that tone. Zero for none.</summary>
         public int Combat;
+        /// <summary>A station-traffic line in chat (a fleet's launch, arrival, departure or despawn, or
+        /// a station's queue): the agent drops it for a player whose client speaks station traffic or
+        /// asked for silence, as the authority drops it for its own players.</summary>
+        public bool Traffic;
     }
 
     /// <summary>

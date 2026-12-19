@@ -118,26 +118,23 @@ namespace Factions.Core
             return Math.Max(baseConvoySize, (int)Math.Round(baseConvoySize * scale));
         }
 
-        /// <summary>The most hulls one marshalled wave can carry — the other bound on what a node's
-        /// defence can put in the air.
+        /// <summary>The most hulls one marshalled wave can carry: no ceiling, as a raid squadron
+        /// has none (FAC-684). A wave is sized by the attack it answers and by the stock it can
+        /// draw; <see cref="GuardMaxWaves"/> still bounds how many convoys answer one threat.
+        /// Kept as a function so every reader asks one question.
         ///
-        /// <para><b>As many as one raid squadron.</b> A wave is a squadron of the same shape, so it is
-        /// bounded by <see cref="FactionTuning.RaidSquadronMaxHulls"/> like the raid it answers.
-        /// Bounded by the old fighter roster (<see cref="FactionTuning.RaidSquadronMaxFighters"/> + 1)
-        /// alone, three waves fielded 15 hulls against a 24-hull raid and a node holding 144
-        /// warships refused at 98% of the bar (FAC-452). The roster stays the bound when the raid
-        /// top-up is off (<c>RaidSquadronMaxHulls &lt;= 0</c>).</para></summary>
+        /// <para>History: bounded by the fighter roster (<see cref="FactionTuning.RaidSquadronMaxFighters"/>
+        /// + 1) three waves fielded 15 hulls against a 24-hull raid (FAC-452); bounded by the
+        /// retired 24-hull squadron cap they fielded 72.</para></summary>
         public static int GuardWaveMaxHulls(FactionTuning tuning, double posture)
         {
             if (tuning == null) return 1;
-            int squadron = Math.Max(tuning.RaidSquadronMaxFighters + 1, tuning.RaidSquadronMaxHulls);
-            return Math.Max(GuardWaveMinHulls(tuning, posture), squadron);
+            return int.MaxValue;
         }
 
         /// <summary>The most parked hulls a node's defence can sail against one attack:
-        /// <see cref="GuardMaxWaves"/> waves of <see cref="GuardWaveMaxHulls"/> at full posture. Taken
-        /// at full posture because the attacker cannot know the defender's, and a posture that rises
-        /// between dispatch and contact raises the wave with it. Unbounded without tuning.</summary>
+        /// <see cref="GuardMaxWaves"/> waves of <see cref="GuardWaveMaxHulls"/> at full posture. Unbounded since waves have no hull
+        /// ceiling (FAC-684); kept so the census and the marshal still read one bound.</summary>
         public static int FieldableHullCap(FactionTuning tuning)
         {
             if (tuning == null) return int.MaxValue;
@@ -408,7 +405,17 @@ namespace Factions.Core
         {
             if (matchup == null) return Destroys(convoyBands, node, tuning, attackDps, margin);
             return DuelDamage(convoyBands, node, tuning, matchup)
-                   >= DamageToDestroy(attackDps * DefeatShare(matchup), margin);
+                   >= DamageToDestroy(attackDps * DefeatShare(matchup), margin) + ShieldDamage(attackDps, margin, matchup);
+        }
+
+        /// <summary>The duel damage the attacker's NPC shield absorbs before its capacity takes any: its DPS x
+        /// <see cref="DuelMatchup.AttackerShieldFraction"/>, scaled by <paramref name="margin"/> as
+        /// <see cref="DamageToDestroy"/> scales its HP. A shield costs no firepower, so it adds to what the
+        /// defence must deal and to what the attacker survives, and to nothing else. 0 without a matchup.</summary>
+        public static double ShieldDamage(double attackDps, double margin, DuelMatchup matchup)
+        {
+            if (matchup == null || matchup.AttackerShieldFraction <= 0 || attackDps <= 0) return 0;
+            return DamageToDestroy(attackDps * matchup.AttackerShieldFraction, margin);
         }
 
         /// <summary><see cref="Survives(IReadOnlyList{WeaponBand},SpatialNode,FactionTuning,double,double)"/>
@@ -432,12 +439,16 @@ namespace Factions.Core
             if (matchup == null || tuning == null)
                 return Survives(defenceBands, node, tuning, attackDps, margin);
             double hp = DamageToDestroy(attackDps, margin);
+            double shield = ShieldDamage(attackDps, margin, matchup);
             double leaveBelow = matchup.Attacker.CanBreakOff
                 ? hp * TacticChoice.BreakOffFraction(matchup.Attacker.BreakOff) : 0;
             double[] perTurn = DuelTurnDamage(defenceBands, node, tuning, matchup);
             for (int t = 0; t < perTurn.Length; t++)
             {
-                hp -= perTurn[t];
+                double damage = perTurn[t];
+                double absorbed = Math.Min(shield, damage);
+                shield -= absorbed;
+                hp -= damage - absorbed;
                 if (hp <= 0) return false;
                 if (hp < leaveBelow) return true;
             }
@@ -450,10 +461,10 @@ namespace Factions.Core
         ///
         /// <para><b>Parked stock only fights by being sailed.</b> The duel at a node merges the Guards
         /// standing there with the station; a hull sitting in <see cref="SpatialNode.ShipStock"/> is in
-        /// neither until the marshal sends it, and the marshal sends at most
-        /// <see cref="GuardMaxWaves"/> waves of <see cref="GuardWaveMaxHulls"/>. Counting the whole
-        /// stockpile would make any depot un-raidable: 416 parked 2,500-Dps hulls read as 1,040,000
-        /// against the 180,000 of them three 24-hull waves can sail. Strongest first, because the marshal
+        /// neither until the marshal sends it. Since a wave has no hull ceiling (FAC-684) the marshal
+        /// can sail every one of them, so the whole available stockpile is what an attacker must
+        /// price: 416 parked 2,500-Dps hulls read as 1,040,000, where three 24-hull waves read 180,000
+        /// before. Strongest first, because the marshal
         /// draws strongest first and the attacker must price the best the defence can send.</para>
         ///
         /// <para>The single census walk: <see cref="ParkedDefenceBands"/>, <see cref="OfNodeDefence"/>
@@ -521,11 +532,145 @@ namespace Factions.Core
         ///
         /// <para>The margin works the same way it does for the defender: it is the bad roll the
         /// attacker is refusing to be caught by, so a larger one commits less readily.</para></summary>
+        /// <summary>The least squadron DPS, of the same make-up as the one that asked, that
+        /// <see cref="Survives(IReadOnlyList{WeaponBand}, SpatialNode, FactionTuning, double, double, DuelMatchup)"/>
+        /// the defence under <paramref name="matchup"/>: <paramref name="fromDps"/> itself when it already
+        /// does, infinity when even 1,024 times it would not. A raid sized only to destroy the defence can
+        /// still lose the duel the commit gate asks; this is the size that wins it (FAC-684).</summary>
+        public static double SurvivalDps(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, double fromDps, double margin, DuelMatchup matchup)
+        {
+            if (fromDps <= 0) return double.PositiveInfinity;
+            if (Survives(defenceBands, node, tuning, fromDps, margin, matchup)) return fromDps;
+            double lo = fromDps, hi = fromDps * 2;
+            for (int doublings = 0; !Survives(defenceBands, node, tuning, hi, margin, matchup); doublings++)
+            {
+                if (doublings >= 10) return double.PositiveInfinity;
+                lo = hi; hi *= 2;
+            }
+            for (int i = 0; i < 30; i++)
+            {
+                double mid = (lo + hi) / 2;
+                if (Survives(defenceBands, node, tuning, mid, margin, matchup)) hi = mid; else lo = mid;
+            }
+            return hi;
+        }
+
         public static bool Survives(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
             FactionTuning tuning, double attackDps, double margin)
         {
             if (attackDps <= 0) return false;
             return !Destroys(defenceBands, node, tuning, attackDps, margin);
+        }
+
+        /// <summary>The duel a raid of <paramref name="attackDps"/> expects to fight against a defence of
+        /// <paramref name="defenceBands"/> at <paramref name="node"/>: <see cref="ShipDuel.Fight"/> itself,
+        /// contested under <paramref name="matchup"/>, every roll at its mean, the squadron's bands
+        /// (<see cref="DuelMatchup.AttackerBands"/>) scaled to <paramref name="attackDps"/> with their
+        /// make-up kept. No munitions; each side's NPC shield pool at its matchup share
+        /// (<see cref="DuelMatchup.AttackerShieldFraction"/>, <see cref="DuelMatchup.DefenderShieldFraction"/>)
+        /// of its capacity, as the duel sizes it. Null without a matchup or attacker bands.</summary>
+        public static ShipDuel.Result? ExpectedDuel(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, double attackDps, DuelMatchup matchup)
+        {
+            if (tuning == null || matchup == null || matchup.AttackerBands == null || attackDps <= 0) return null;
+            double own = 0;
+            for (int i = 0; i < matchup.AttackerBands.Count; i++) own += matchup.AttackerBands[i].Dps;
+            if (own <= 0) return null;
+            double scale = attackDps / own;
+            var attacker = new List<WeaponBand>(matchup.AttackerBands.Count);
+            for (int i = 0; i < matchup.AttackerBands.Count; i++)
+                attacker.Add(new WeaponBand { Dps = (float)(matchup.AttackerBands[i].Dps * scale), RangeM = matchup.AttackerBands[i].RangeM });
+            List<WeaponBand> defence = Merge(defenceBands, node != null ? node.StationWeapons : null);
+            long flat = StationFlat(node, tuning);
+            DuelShields shields = null;
+            if (matchup.AttackerShieldFraction > 0 || matchup.DefenderShieldFraction > 0)
+                shields = new DuelShields
+                {
+                    Attacker = attackDps * Math.Max(0, matchup.AttackerShieldFraction),
+                    Defender = (ShipPool.TotalDps(defence) + flat) * Math.Max(0, matchup.DefenderShieldFraction),
+                };
+            return ShipDuel.Fight(attacker, defence, flat, tuning, MeanRoll.Instance, null, null, true,
+                                  matchup.Attacker, matchup.Defender, shields);
+        }
+
+        /// <summary>How <see cref="ExpectedDuel"/> ends for the attacker: <c>destroyed</c>,
+        /// <c>broke_off</c>, <c>repelled</c> (both stand and the attacker lost the larger share, as
+        /// <see cref="ShipDuel.StandingDefenceRepels"/> reads a meeting) or <c>prevails</c>.</summary>
+        public static string ExpectedOutcome(ShipDuel.Result r, IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning)
+        {
+            if (r.AttackerDestroyed) return "destroyed";
+            if (r.AttackerBrokeOff) return "broke_off";
+            double defenceDps = InRangeDps(defenceBands, 0) + InRangeDps(node != null ? node.StationWeapons : null, 0)
+                              + StationFlat(node, tuning);
+            if (ShipDuel.StandingDefenceRepels(r, defenceDps)) return "repelled";
+            return "prevails";
+        }
+
+        /// <summary>Whether a raid of <paramref name="attackDps"/> expects to win the duel at
+        /// <paramref name="node"/>, by its own estimate (<see cref="ExpectedDuel"/>): neither destroyed,
+        /// nor broken off, nor repelled. True without a matchup, which leaves the decision to
+        /// <see cref="Survives(IReadOnlyList{WeaponBand},SpatialNode,FactionTuning,double,double,DuelMatchup)"/>.
+        ///
+        /// <para>The narrowing of the break-off rule in <c>Survives</c>: a raid a bad roll would drive off
+        /// still commits, as the operator ruled on 2026-09-27, but one whose mean roll drives it off is
+        /// expected to lose and does not. A break-off is a loss of 50 to 80 per cent of what the raid
+        /// brought (<see cref="TacticChoice.BreakOffFraction"/>).</para>
+        /// <para>Provenance: FAC-694.</para></summary>
+        public static bool Prevails(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, double attackDps, DuelMatchup matchup)
+        {
+            if (attackDps <= 0) return false;
+            ShipDuel.Result? r = ExpectedDuel(defenceBands, node, tuning, attackDps, matchup);
+            if (!r.HasValue) return true;
+            return ExpectedOutcome(r.Value, defenceBands, node, tuning) == "prevails";
+        }
+
+        /// <summary>The raid commit gate: <see cref="Survives(IReadOnlyList{WeaponBand},SpatialNode,FactionTuning,double,double,DuelMatchup)"/>
+        /// a bad roll and <see cref="Prevails"/> on the mean one.</summary>
+        public static bool RaidCommits(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, double attackDps, double margin, DuelMatchup matchup)
+        {
+            return Survives(defenceBands, node, tuning, attackDps, margin, matchup)
+                && Prevails(defenceBands, node, tuning, attackDps, matchup);
+        }
+
+        /// <summary><see cref="SurvivalDps"/> for <see cref="RaidCommits"/>: the least squadron DPS, of
+        /// the same make-up, that the commit gate admits; infinity when 1,024 times
+        /// <paramref name="fromDps"/> would not.</summary>
+        public static double CommitDps(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, double fromDps, double margin, DuelMatchup matchup)
+        {
+            return LeastAdmittedDps(d => RaidCommits(defenceBands, node, tuning, d, margin, matchup), fromDps);
+        }
+
+        /// <summary>The least squadron DPS from <paramref name="fromDps"/> up that <paramref name="admits"/>,
+        /// by doubling then bisection; infinity when 1,024 times <paramref name="fromDps"/> is not admitted.
+        /// <see cref="CommitDps"/>'s search, for a gate whose defence also grows with the squadron.</summary>
+        public static double LeastAdmittedDps(Func<double, bool> admits, double fromDps)
+        {
+            if (admits == null || fromDps <= 0) return double.PositiveInfinity;
+            if (admits(fromDps)) return fromDps;
+            double lo = fromDps, hi = fromDps * 2;
+            for (int doublings = 0; !admits(hi); doublings++)
+            {
+                if (doublings >= 10) return double.PositiveInfinity;
+                lo = hi; hi *= 2;
+            }
+            for (int i = 0; i < 30; i++)
+            {
+                double mid = (lo + hi) / 2;
+                if (admits(mid)) hi = mid; else lo = mid;
+            }
+            return hi;
+        }
+
+        /// <summary>Every roll at its mean: <see cref="ShipDuel"/>'s jitter is 1 at 0.5.</summary>
+        private sealed class MeanRoll : IRandom
+        {
+            public static readonly MeanRoll Instance = new MeanRoll();
+            public double NextDouble() { return 0.5; }
         }
 
         /// <summary>The ship DPS still missing before <paramref name="node"/> can hold against

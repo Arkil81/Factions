@@ -52,9 +52,6 @@ namespace Factions.Core.Tests
             // they keep pinning it: one wave, sized to 1.2.
             t.GuardOverwhelmMargin = 1.2;
             t.GuardMaxConvoysPerThreat = 1;
-            // And at the roster-sized wave (fighters + 1) these composition cases were written
-            // against; the squadron-sized wave is pinned in GuardWaveCapTests.
-            t.RaidSquadronMaxHulls = 0;
             return t;
         }
 
@@ -127,19 +124,20 @@ namespace Factions.Core.Tests
             Assert.DoesNotContain(log, l => l.Contains("GUARD_OUTGUNNED"));
         }
 
-        // Fighters alone, no lead: they stack to the convoy cap rather than to a DPS figure, and the
-        // node keeps what the cap left. The cap is what bounds one convoy; the marshal is what sends
-        // the rest, and it is held at one convoy here (see Tuning).
+        // Fighters alone, no lead: with no wave ceiling (FAC-684) they stack past the old roster of
+        // five to what the raid needs, and the node keeps the rest.
         [Fact]
-        public void FightersAloneStackToTheConvoyCap()
+        public void FightersAloneStackToTheBar_NotToARoster()
         {
             FactionState def, rvn;
             WorldModel w = MakeWorld(out def, out rvn, raidDps: 2000, vultures: 0);
             List<string> log = Run(w, Tuning(), def, rvn);
 
-            string line = Assert.Single(log, l => l.Contains("GUARD_DISPATCH"));
-            Assert.Contains("count=5", line);
-            Assert.Equal(9, w.Graph.Nodes["HOME"].ShipStock["Tanto"]);
+            Assert.Single(log, l => l.Contains("GUARD_DISPATCH"));
+            int sent = def.PendingFleets.Where(f => f.Kind == ActionKind.Guard).Sum(f => f.ConvoySize);
+            Assert.True(sent > 5, "past the old roster of five; sent " + sent);
+            Assert.True(sent < 14, "not every parked hull; sent " + sent);
+            Assert.Equal(14 - sent, w.Graph.Nodes["HOME"].ShipStock["Tanto"]);
         }
 
 

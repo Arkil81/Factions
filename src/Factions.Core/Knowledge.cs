@@ -692,6 +692,22 @@ namespace Factions.Core
             return best;
         }
 
+        /// <summary>The defence <paramref name="sources"/> last read at <paramref name="node"/> (station and parked hulls,
+        /// with any Guard standing there, as an armament reading takes it), if that reading is not older than
+        /// <see cref="IntelGrade.StaleAfter"/>. False: not known, which is not none.</summary>
+        public static bool TryKnownDefenceDps(string viewerTag, IList<FactionKnowledge> sources, SpatialNode node,
+            DateTime nowUtc, FactionTuning t, out double dps)
+        {
+            dps = 0;
+            if (sources == null || sources.Count == 0 || node == null || t == null) return false;
+            KnownNode g = GradeOf(viewerTag, sources, node, nowUtc, t.DiscoveryHorizon);
+            if (g.Defence == DefenceBand.Unknown || g.DefenceUtc == default(DateTime) || g.DefenceUtc > nowUtc) return false;
+            TimeSpan stale = IntelGrade.StaleAfter(t);
+            if (stale > TimeSpan.Zero && nowUtc - g.DefenceUtc > stale) return false;
+            dps = Math.Max(0, (double)g.DefenceDps);
+            return true;
+        }
+
         public static HashSet<string> KnownNodeIdsFor(
             SpatialGraph graph, string ownerTag, IList<FactionKnowledge> sources,
             DateTime nowUtc, TimeSpan horizon, double birthrightRangeKm)
@@ -767,12 +783,9 @@ namespace Factions.Core
     }
 
     /// <summary>
-    /// The gate slice C turns on. One place decides what a faction may consider and what values it
-    /// reads while considering it, so a caller cannot accidentally take the omniscient path.
-    ///
-    /// <para><b>With <see cref="FactionTuning.KnowledgeGatedBrains"/> off, every node is yielded with
-    /// live values</b> -- byte-for-byte the behaviour before this existed, which is what makes the
-    /// flag a real revert rather than a different code path that hopefully agrees.</para>
+    /// Slice C's gate. One place decides what a faction may consider and what values it reads while
+    /// considering it, so a caller cannot accidentally take the omniscient path. Unconditional: the
+    /// <c>KnowledgeGatedBrains</c> switch that once turned it off is gone (FAC-696).
     /// </summary>
     public static class KnowledgeGate
     {
@@ -784,7 +797,6 @@ namespace Factions.Core
             DateTime nowUtc, FactionTuning tuning)
         {
             if (graph == null) yield break;
-            bool gated = tuning != null && tuning.KnowledgeGatedBrains;
             TimeSpan horizon = tuning == null ? TimeSpan.Zero : tuning.DiscoveryHorizon;
             double birthright = tuning == null ? 0 : tuning.BirthrightRangeKm;
 
@@ -792,7 +804,6 @@ namespace Factions.Core
             {
                 if (node == null) continue;
                 NodeBelief belief;
-                if (!gated) { belief = Live(node); yield return belief; continue; }
                 if (TryBelief(graph, ownerTag, knowledge, node, nowUtc, horizon, birthright, out belief))
                     yield return belief;
             }

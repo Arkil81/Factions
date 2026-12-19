@@ -81,6 +81,7 @@ namespace Factions.Core.Tests
         private static WorldModel Live(out FactionState exp, out SpatialNode n165)
         {
             WorldModel w = TestSupport.World();
+            w.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             w.UtcNow = T0;
             w.PrefabCatalogue = new LiveCatalogue();
             w.SetTreasury("EXP", 10_000_000_000);
@@ -129,31 +130,29 @@ namespace Factions.Core.Tests
 
         // ---- (a) the census counts what the defence can field -----------------------------------
 
-        /// <summary>One rule for both sides: the census caps parked stock at the marshal's own wave
-        /// count times its own largest wave. At the shipped tuning that is 3 waves of 24 hulls — one
-        /// raid squadron's worth each (FAC-452).</summary>
+        /// <summary>One rule for both sides, and since FAC-684 it has no ceiling: a wave can sail
+        /// every hull the node holds, so the census counts every one of them. FAC-452 had it at three
+        /// 24-hull waves.</summary>
         [Fact]
-        public void TheFieldableCap_IsTheMarshalsWavesTimesItsLargestWave()
+        public void TheFieldableCap_IsUnbounded()
         {
             FactionTuning t = TestSupport.Tuning();
-            Assert.Equal(CombatStrength.GuardMaxWaves(t) * CombatStrength.GuardWaveMaxHulls(t, 1.0),
-                         CombatStrength.FieldableHullCap(t));
-            Assert.Equal(72, CombatStrength.FieldableHullCap(t));
-            // Posture only ever raises the wave, so the attacker prices the largest one.
-            Assert.True(CombatStrength.GuardWaveMaxHulls(t, 0.0) <= CombatStrength.GuardWaveMaxHulls(t, 1.0));
+            Assert.Equal(int.MaxValue, CombatStrength.GuardWaveMaxHulls(t, 1.0));
+            Assert.Equal(int.MaxValue, CombatStrength.FieldableHullCap(t));
         }
 
-        /// <summary>N165's defence is 72 Scimitars, its turret and its floor — ~181k, not the
-        /// 1,041,220 the whole stockpile read as.</summary>
+        /// <summary>N165's defence is all 416 Scimitars, its turret and its floor — 1,041,220, since
+        /// the marshal can now sail every one of them (FAC-684). Under FAC-452's three 24-hull waves
+        /// it read ~181k.</summary>
         [Fact]
-        public void N165sDefence_IsWhatItCanSail_NotEverythingParkedThere()
+        public void N165sDefence_IsEverythingItCanSail()
         {
             FactionState exp; SpatialNode n165;
             WorldModel w = Live(out exp, out n165);
             FactionTuning t = w.Tuning;
 
             double fieldable = CombatStrength.OfNodeDefence(n165, w.PrefabCatalogue, t);
-            Assert.Equal(72 * 2500 + 1200.00012 + 20, fieldable, 1);
+            Assert.Equal(416 * 2500 + 1200.00012 + 20, fieldable, 1);
 
             // Bands and the scalar agree about which hulls are present (bands carry no flat floor).
             Assert.Equal(fieldable - 20,
@@ -163,10 +162,10 @@ namespace Factions.Core.Tests
             Assert.Equal(416, n165.ShipStock["DS_Pirate_Scimitar"]);
         }
 
-        /// <summary>Strongest first: the defence the attacker prices is the best the marshal could
-        /// send, so a depot of weak hulls with a few strong ones counts the strong ones.</summary>
+        /// <summary>Strongest first, and all of them: the defence the attacker prices is everything the
+        /// marshal could send.</summary>
         [Fact]
-        public void TheCensus_TakesTheStrongestHullsUpToTheCap()
+        public void TheCensus_TakesEveryHull_StrongestFirst()
         {
             WorldModel w = TestSupport.World();
             var cat = new LiveCatalogue();
@@ -176,7 +175,7 @@ namespace Factions.Core.Tests
             Assert.Equal("Naginata", fielded[0].Key);
             Assert.Equal(3, fielded[0].Value);
             Assert.Equal("DS_Pirate_Scimitar", fielded[1].Key);
-            Assert.Equal(69, fielded[1].Value);
+            Assert.Equal(100, fielded[1].Value);
         }
 
         /// <summary>The campaign budget reads the same census, so a region's stockpile cannot ask the
@@ -188,16 +187,16 @@ namespace Factions.Core.Tests
             WorldModel w = Live(out exp, out n165);
             n165.FeatureKey = "Belt";
             long census = TerrorCampaigns.RegionCensusDps(w, w.PrefabCatalogue, NodeRegion.Feature("Belt"), "EXP", w.Tuning);
-            Assert.Equal((long)(72 * 2500 + 1200.00012), census);
+            Assert.Equal((long)(416 * 2500 + 1200.00012), census);
         }
 
         // ---- the live case end to end -----------------------------------------------------------
 
-        /// <summary>The live refusal, reproduced from its own numbers: the squadron it logged
-        /// (haveDps 287,160, surviveDmg 229,728) against the whole stockpile is destroyed; against
-        /// what N165 can field it lives.</summary>
+        /// <summary>The live refusal's squadron (haveDps 287,160, surviveDmg 229,728) dies to the whole
+        /// stockpile, and with no wave ceiling the whole stockpile is what N165 fields: the refusal
+        /// is right again. Under FAC-452's cap it lived against ~181k.</summary>
         [Fact]
-        public void TheLoggedSquadron_DiesToTheStockpile_AndLivesAgainstTheFieldableDefence()
+        public void TheLoggedSquadron_DiesToTheStockpile_WhichIsNowTheFieldableDefence()
         {
             FactionState exp; SpatialNode n165;
             WorldModel w = Live(out exp, out n165);
@@ -206,13 +205,13 @@ namespace Factions.Core.Tests
             var stockpile = new List<WeaponBand>(ShipPool.ConvoyWeaponBands(w.PrefabCatalogue, "DS_Pirate_Scimitar", 416));
             Assert.Equal(229728, CombatStrength.DamageToDestroy(287160, t.RaidSurvivalMargin), 0);
             Assert.False(CombatStrength.Survives(stockpile, n165, t, 287160, t.RaidSurvivalMargin));
-            Assert.True(CombatStrength.Survives(CombatStrength.NodeDefenceBands(n165, w.PrefabCatalogue, t, null),
-                                                n165, t, 287160, t.RaidSurvivalMargin));
+            Assert.False(CombatStrength.Survives(CombatStrength.NodeDefenceBands(n165, w.PrefabCatalogue, t, null),
+                                                 n165, t, 287160, t.RaidSurvivalMargin));
         }
 
-        /// <summary>The headline: the same world that refused every minute now commits, and the
-        /// squadron is drawn from more than one node. Its strength is sized to what N165 can field,
-        /// not to the whole stockpile.</summary>
+        /// <summary>The headline: the same world commits, drawn from more than one node, and with no
+        /// hull ceiling the squadron grows to what N165's whole stockpile needs (wantDps 1,239,548):
+        /// fourteen Naginatas and three Tantos, not the 24-hull squadron FAC-452 sized to ~181k.</summary>
         [Fact]
         public void EXPsCampaignOnN165_Commits_WithHullsFromMoreThanOneNode()
         {
@@ -228,12 +227,11 @@ namespace Factions.Core.Tests
             string dispatch = Assert.Single(log, l => l.Contains("FLEET_DISPATCH EXP"));
             Assert.Contains("drewFrom=", dispatch);
             Assert.Contains("drewFrom=N257", dispatch);
-            // The cargo slot is an armed hull with a hold -- a Naginata from N257 -- not a drill ship,
-            // and the squadron is sized against the ~181k N165 can field (three 24-hull waves of
-            // Scimitars, FAC-452), not the whole stockpile.
+            // The cargo slot is an armed hull with a hold -- a Naginata -- not a drill ship.
             Assert.DoesNotContain("WHI-24Drill", fleet.Squadron);
-            Assert.Equal(3, fleet.Squadron.Count(p => p == "Naginata"));
-            Assert.Equal(14, Stock(w, "N257", "Naginata"));
+            Assert.Equal(14, fleet.Squadron.Count(p => p == "Naginata"));
+            Assert.Equal(17, fleet.Squadron.Count);
+            Assert.Contains("wantDps=1239548", dispatch);
             Assert.Equal(5, Stock(w, "N011", "WHI-24Drill"));
         }
 
@@ -252,8 +250,46 @@ namespace Factions.Core.Tests
             new FleetManager().Tick(new List<FactionState> { exp }, w, w.Tuning, log);
 
             Assert.Empty(exp.PendingFleets);
-            Assert.Contains(log, l => l.Contains("RAID_REFUSED") && l.Contains("defenceDps=181220"));
+            Assert.Contains(log, l => l.Contains("RAID_REFUSED") && l.Contains("defenceDps=1041220"));
             Assert.Equal(1, Stock(w, "N011", "Tanto"));
+        }
+
+        /// <summary>FAC-702: with a Raid roster template, the same refusal is remembered with what the gate would
+        /// have admitted, priced on the faction's own reading of N165, and the raid roster is sized to field it
+        /// at the template's proportions.</summary>
+        [Fact]
+        public void AStrengthRefusal_IsRememberedWithTheNeed_AndSizesTheRaidRoster()
+        {
+            FactionState exp; SpatialNode n165;
+            WorldModel w = Live(out exp, out n165);
+            foreach (SpatialNode n in w.Graph.OwnedBy("EXP").ToList()) n.ShipStock.Clear();
+            w.Graph.Nodes["N011"].ShipStock["Tanto"] = 1;
+            exp.PersonalityId = "testraid";
+            w.Tuning.PersonalityRosters["testraid"] = new List<FleetRoster>
+            {
+                new FleetRoster
+                {
+                    Id = "raid", Duty = RosterDuty.Raid, Squadrons = 1,
+                    Slots = new List<FleetRosterSlot> { new FleetRosterSlot { PrefabId = "Tanto", Count = 4 } },
+                },
+            };
+
+            var log = new List<string>();
+            new FleetManager().Tick(new List<FactionState> { exp }, w, w.Tuning, log);
+
+            string line = Assert.Single(log, l => l.Contains("RAID_REFUSED"));
+            RaidShortfallRecord r = Assert.Single(exp.RaidShortfalls);
+            Assert.Equal("node:N165", r.Target);
+            Assert.Equal("SPRT", r.TargetTag);
+            Assert.Equal(7670, r.HaveDps, 0);
+            Assert.True(r.NeedDps > 1041220 && r.NeedDps < 7670 * 1024, "need " + r.NeedDps);
+            Assert.Contains(" needDps=" + r.NeedDps.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
+                            + " awayDps=0 short=weak", line);
+
+            w.UtcNow = w.UtcNow.AddMinutes(1);
+            FleetPlanner.DeriveRosters(exp, w, w.Tuning);
+            FleetRoster raid = FleetPlanner.ActiveRosters(exp, w.Tuning).Single(x => x.Id == "raid");
+            Assert.Equal((int)Math.Ceiling(r.NeedDps / (4 * 7669.84131)), raid.Squadrons);
         }
 
         // ---- (b) one pool, (d) each hull goes home ----------------------------------------------

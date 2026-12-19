@@ -84,11 +84,38 @@ namespace Factions.Core
             Dictionary<string, PendingFleetAction> dwellingHostiles = BuildDwellingHostileIndex(states, world);
             // Carriers in flight and claimed prey, built once for every hunter this pass.
             var huntPass = new HuntPass();
+            // Captures since the last pass onto the player ledgers (the station limit), and the
+            // destructions it held off.
+            StationTakeLimit.Absorb(world, states, tuning);
+            foreach (string held in world.DrainCaptureHeld()) log.Add("CAPTURE_HELD destruction node=" + held);
+            foreach (string line in world.DrainDeferredLines()) log.Add(line);
+            // Player fleets in NPC sensor range, before the muster reads them.
+            if (tuning.NpcSightingIntervalSeconds > 0 && world.UtcNow >= _nextSightingPassUtc)
+            {
+                NpcFleetSightings.Observe(states, world, tuning,
+                    _lastSightingPassUtc == default(DateTime) ? world.UtcNow : _lastSightingPassUtc);
+                _lastSightingPassUtc = world.UtcNow;
+                _nextSightingPassUtc = world.UtcNow.AddSeconds(tuning.NpcSightingIntervalSeconds);
+            }
+
+            // The war bookkeeping reads the ledgers, pacts, fights and sightings, and walks every faction's
+            // ledger per player: rerun when a ledger moved, and otherwise once per WarPassInterval so raids
+            // age out of the window and the muster threat follows fights and sightings.
+            long warRevision = WarLedger.Revision(states);
+            bool warDue = warRevision != _warRevision || world.UtcNow >= _nextWarPassUtc || world.UtcNow < _lastWarPassUtc;
+            if (warDue)
+            {
+                _warRevision = warRevision;
+                _lastWarPassUtc = world.UtcNow;
+                _nextWarPassUtc = world.UtcNow + WarPassInterval;
+            }
 
             foreach (FactionState st in states)
             {
                 if (FactionLifecycle.IsDormant(st, world.UtcNow)) continue;
 
+                // The war a player is waging on it sizes its rosters (FleetPlanner), so first.
+                if (warDue) LogWarTransitions(st, states, world, tuning, log);
                 // Which hulls squadron rosters hold, before anything below draws from the pool.
                 HullRegistry.Refresh(st, world, tuning, log);
                 RosterDispatch.Muster(st, world, tuning, log);
@@ -565,9 +592,12 @@ namespace Factions.Core
                                 && world.UtcNow - objective.LastDispatchUtc < tuning.OffensiveTempo) continue;
                             // A hunter raids nodes seldom: inside its node-raid cooldown a brain-issued
                             // campaign waits, unless it answers an attack or is a terror campaign.
-                            if (!focus.PlayerIssued && objective.Cause != CampaignCause.Retaliation
+                            // An active war (WarLedger) is the exception: its answer is paced by the
+                            // war allowance, so the cooldown only holds targets outside that war.
+                            bool hunterCooling = !focus.PlayerIssued && objective.Cause != CampaignCause.Retaliation
                                 && objective.Cause != CampaignCause.Terror
-                                && HuntPolicy.IsHunter(st) && HuntPolicy.InNodeRaidCooldown(st, world.UtcNow, tuning))
+                                && HuntPolicy.IsHunter(st) && HuntPolicy.InNodeRaidCooldown(st, world.UtcNow, tuning);
+                            if (hunterCooling && !AtWarWithAnyPlayer(st, states, world, tuning))
                             {
                                 objective.Hold = CampaignHold.NoTarget;
                                 continue;
@@ -582,12 +612,18 @@ namespace Factions.Core
                             SpatialNode target = PickCampaignTarget(st, objective, world, tuning, focus.PlayerIssued,
                                                                     states, log);
                             if (target == null) { objective.Hold = CampaignHold.NoTarget; continue; }
+                            FactionState warOwner = FindState(states, target.OwnerFactionTag);
+                            WarStanding war = warOwner != null && warOwner.IsPlayerFaction && !st.IsPlayerFaction
+                                ? WarLedger.Standing(st, warOwner.Tag, states, world.UtcNow, tuning)
+                                : new WarStanding();
+                            if (hunterCooling && !war.AtWar) { objective.Hold = CampaignHold.NoTarget; continue; }
+                            double warLimitDps = WarLedger.SizeLimit(war);
 
                             // Soften, then finish: a conquest sends Raid while its best candidate is
                             // still held above the ceiling, and Conquer once one is at or under it.
                             ActionKind kind;
                             if (objective.Kind == CampaignObjectiveKind.SeizeRegion)
-                                kind = target.HoldStrength <= tuning.ConquerHoldCeiling
+                                kind = BelievedHold(st, target, world, tuning) <= tuning.ConquerHoldCeiling
                                     ? ActionKind.Conquer : ActionKind.Raid;
                             else
                                 kind = objective.Cause == CampaignCause.Retaliation
@@ -616,28 +652,116 @@ namespace Factions.Core
                             // the reinforcement MarshalDefence sends a minute later. Read with the
                             // marshal's own walk, so both sides price one response.
                             FactionState targetOwner = FindState(states, target.OwnerFactionTag);
-                            List<string> responseHulls = ProjectedGuardResponse(world, tuning, target, null,
-                                targetOwner != null ? targetOwner.CentralBankRecentIncome : 0);
-                            if (responseHulls.Count > 0)
-                            {
-                                List<WeaponBand> responseBands = new List<WeaponBand>();
+                            // An NPC prices that response from what it and its pact partners have met
+                            // defending the owner, in proportion to what it sends, and from what they
+                            // have sensed of the owner's parked strength (PartnerGuardMemory.Estimate) --
+                            // never from the owner's parked ships. Knowing none of it, the response is
+                            // unknown, and what it sends is a probe sized to what stands at the node,
+                            // which learns the response for the next. A player's order is sized on the
+                            // owner's estate as before.
+                            ResponseEstimate estimate = st.IsPlayerFaction ? null
+                                : PartnerGuardMemory.Estimate(st, states, target, world, tuning);
+                            List<string> responseHulls = st.IsPlayerFaction
+                                ? ProjectedGuardResponse(world, tuning, target, null,
+                                    targetOwner != null ? targetOwner.CentralBankRecentIncome : 0)
+                                : new List<string>(estimate.Hulls);
+                            bool probe = estimate != null && !estimate.Known && !string.IsNullOrEmpty(target.OwnerFactionTag);
+                            bool tacticSeen = false;
+                            if (estimate != null)
+                                ObservedTactics.Predict(st, states, target.OwnerFactionTag, 0, out tacticSeen);
+                            var censusBands = new List<WeaponBand>(offensiveDefenceBands);
+                            double censusDps = offensiveDefenceDps;
+                            var projectedBands = new List<WeaponBand>();
+                            if (estimate == null)
                                 for (int ri = 0; ri < responseHulls.Count; ri++)
-                                    responseBands.AddRange(ShipPool.ConvoyWeaponBands(world.PrefabCatalogue, responseHulls[ri], 1));
-                                offensiveDefenceBands.AddRange(responseBands);
-                                offensiveDefenceDps += ShipPool.TotalDps(responseBands);
+                                    projectedBands.AddRange(ShipPool.ConvoyWeaponBands(world.PrefabCatalogue, responseHulls[ri], 1));
+                            // The defence a squadron of haveDps meets: the census plus the response it draws.
+                            Func<double, List<WeaponBand>> bandsAt = haveDpsAt =>
+                            {
+                                var b = new List<WeaponBand>(censusBands);
+                                if (estimate == null) b.AddRange(projectedBands);
+                                else if (!probe) b.AddRange(estimate.BandsFor(haveDpsAt, world.PrefabCatalogue));
+                                return b;
+                            };
+                            offensiveDefenceBands = bandsAt(0);
+                            offensiveDefenceDps = censusDps + ShipPool.TotalDps(offensiveDefenceBands) - ShipPool.TotalDps(censusBands);
+                            // The defence's NPC shields are damage the squadron must also deal. An NPC prices
+                            // them on the hulls it has met, not on the owner's parked stock.
+                            double offensiveDefenceShield = 0;
+                            if (world.NpcShields != null && world.NpcShields.NpcShieldsEnabled)
+                            {
+                                List<string> offensiveDefenceHulls = NodeDefenceHulls(target, world.PrefabCatalogue, tuning, states, st.Tag);
+                                offensiveDefenceHulls.AddRange(responseHulls);
+                                offensiveDefenceShield = DefenceShieldFraction(world, target, offensiveDefenceHulls, targetOwner);
                             }
-                            double responseDps = offensiveDefenceDps
-                                - CombatStrength.OfNodeDefence(target, world.PrefabCatalogue, tuning, targetStanding);
+                            List<WeaponBand> refusedBands = offensiveDefenceBands;
+                            double committedHaveDps = 0;
+                            Func<double, string> intelTokens = haveDpsAt => estimate == null ? ""
+                                : estimate.Describe(world.UtcNow, probe ? 0 : haveDpsAt) + " tactic=" + (tacticSeen ? "seen" : "neutral");
                             double offensiveTarget = 0;
+                            // The squadron is sized to the most the reserve lets it send, not to the defence:
+                            // flying below that is no shortfall (RaidShortfall).
+                            bool targetIsRoom = false;
                             if (tuning.RaidOverwhelmMargin > 0 && offensiveDefenceDps > 0)
                                 offensiveTarget = CombatStrength.DpsForDamage(
-                                    CombatStrength.DamageToDestroy(offensiveDefenceDps, tuning.RaidOverwhelmMargin), tuning);
+                                    CombatStrength.DamageToDestroy(offensiveDefenceDps * (1 + offensiveDefenceShield),
+                                                                   tuning.RaidOverwhelmMargin), tuning);
                             // A player's node is attacked by a squadron sized to what stands there,
                             // with no posture floor, as a player site is (FAC-562): a 24-Dps node
                             // drew six hulls and 113k Dps through the posture roster (FAC-564). An
                             // unarmed one draws the weakest single armed hull.
                             bool sizeToDefence = targetOwner != null && targetOwner.IsPlayerFaction;
                             if (sizeToDefence && offensiveTarget < 1) offensiveTarget = 1;
+                            // An owner seen answering a raid at least in kind meets one sized to beat what was met
+                            // with more than it sends, whenever it has more than it showed: only a raid it cannot
+                            // match comes through. So the squadron is the largest the attacker may send -- its
+                            // reserve's room, inside an active war's limit -- and the gate commits it only if that
+                            // beats what the owner is expected to field (FAC-696).
+                            if (estimate != null && !probe && estimate.Ratio >= 1.0)
+                            {
+                                double most = AttackReserve.Applies(st, kind, tuning)
+                                    ? AttackReserve.Read(st, world, world.PrefabCatalogue, tuning).RoomDps
+                                    : double.PositiveInfinity;
+                                most = Math.Min(most, warLimitDps);
+                                // Less two hulls: the squadron is drawn a whole hull at a time up to the target and
+                                // may take an armed hold for the loot past it, and one that overshoots the reserve's
+                                // room is refused outright.
+                                if (!double.IsInfinity(most) && most < double.MaxValue)
+                                    most -= 2 * LargestParkedHullDps(st, world);
+                                if (!double.IsInfinity(most) && most < double.MaxValue && most > offensiveTarget)
+                                {
+                                    offensiveTarget = most;
+                                    targetIsRoom = true;
+                                }
+                            }
+                            // A raid that would take more than RaidFreshLookShare of the attack ships needs a fresh look
+                            // at the owner first -- a meeting, or a sensed reading of the target or of a node in
+                            // response range, inside RaidFreshLookHours. Without one the owner's stock may have grown
+                            // past anything the estimate knows, so what flies is a probe sized to what stands at the
+                            // node; its meeting is the look the next decision reads (FAC-696).
+                            bool scouting = false;
+                            bool staleLook = false;
+                            double freshShareDps = double.PositiveInfinity;
+                            if (estimate != null && estimate.Known && !probe && targetOwner != null && tuning.RaidFreshLookHours > 0)
+                            {
+                                staleLook = estimate.LookUtc == default(DateTime)
+                                    || (world.UtcNow - estimate.LookUtc).TotalHours > tuning.RaidFreshLookHours;
+                                if (staleLook)
+                                    freshShareDps = Math.Max(0, tuning.RaidFreshLookShare)
+                                        * (tuning.NpcAttackStrengthShare > 0 ? tuning.NpcAttackStrengthShare : 1.0)
+                                        * AttackReserve.Read(st, world, world.PrefabCatalogue, tuning).WholeDps;
+                            }
+                            // The probe is a look, not an attack: the weakest single armed hull, sent whatever stands at the
+                            // node. What it meets, and what it sees on arrival, is the look.
+                            Action scout = () =>
+                            {
+                                probe = true;
+                                scouting = true;
+                                offensiveDefenceBands = bandsAt(0);
+                                offensiveDefenceDps = censusDps;
+                                offensiveTarget = 1;
+                            };
+                            bool scoutFirst = false;
 
                             long cost = kind == ActionKind.Conquer ? tuning.ConquerCost : tuning.RaidCost;
                             long offensiveTreasury = world.GetTreasury(st.Tag);
@@ -668,24 +792,52 @@ namespace Factions.Core
                             // `MarshalDefence` has answered the mirror of this question since
                             // FAC-256: a defence that cannot hold is not sent at all.
                             bool refusedByCommit = false;
+                            bool refusedByWarSize = false;
                             double refusedHaveDps = 0;
                             string refusedOrigin = null;
                             CombatStrength.DuelBracket refusedBracket = new CombatStrength.DuelBracket();
                             DuelMatchup refusedMatchup = null;
-                            PendingFleetAction offensiveFleet;
-                            if (!OffensiveDispatch.Dispatch(st, offensiveIntent, world, tuning,
+                            PendingFleetAction offensiveFleet = default(PendingFleetAction);
+                            bool offensiveSent = false;
+                            // Sized to the defence; then, if the duel the gate asks under the learned
+                            // matchup needs more than that, once more to what survives it (FAC-684):
+                            // the size and the gate price one fight.
+                            for (int sizing = 0; sizing < 2; sizing++)
+                            {
+                            refusedByCommit = false;
+                            refusedByWarSize = false;
+                            refusedMatchup = null;
+                            offensiveSent = OffensiveDispatch.Dispatch(st, offensiveIntent, world, tuning,
                                     immediate: false, prefabCatalogue: world.PrefabCatalogue,
                                     itemVolumes: null, itemMasses: null,
                                     blockedReports: _offensiveBlockedReports,
-                                    log: line => log.Add(line), eventWriter: null,
+                                    log: line => log.Add(estimate != null && line.StartsWith("FLEET_DISPATCH ", StringComparison.Ordinal)
+                                        ? line + intelTokens(committedHaveDps) + (probe ? (scouting ? " response=stale" : " response=unknown") : "") : line),
+                                    eventWriter: null,
                                     fleet: out offensiveFleet, objectiveId: focus.Id,
                                     targetDps: offensiveTarget,
-                                    sizeToTarget: sizeToDefence,
+                                    sizeToTarget: sizeToDefence || scouting,
                                     roster: RosterDispatch.ForRaid(st, tuning, target.Id),
+                                    states: states,
                                     commit: candidate =>
                                     {
-                                        if (tuning.RaidCommitRatio <= 0 || offensiveDefenceDps <= 0) return true;
                                         double haveDps = ShipPool.TotalDps(candidate.WeaponBands);
+                                        // An active-war answer is no stronger than the raids it answers
+                                        // (WarLedger.SizeLimit); what it may take from home is the
+                                        // reserve's, asked by Dispatch.
+                                        if (haveDps > warLimitDps)
+                                        {
+                                            refusedByCommit = true;
+                                            refusedByWarSize = true;
+                                            refusedHaveDps = haveDps;
+                                            refusedOrigin = candidate.OriginNodeId;
+                                            return false;
+                                        }
+                                        List<WeaponBand> gateBands = bandsAt(haveDps);
+                                        committedHaveDps = haveDps;
+                                        if (scouting) return true;
+                                        if (tuning.RaidCommitRatio <= 0
+                                            || censusDps + ShipPool.TotalDps(gateBands) - ShipPool.TotalDps(censusBands) <= 0) return true;
                                         // One question, asked in the arithmetic the duel resolves in:
                                         // does the defence's own bracketed output kill this squadron
                                         // before the turns run out. A defence whose guns miss the long
@@ -694,11 +846,27 @@ namespace Factions.Core
                                         // comfortable -- so the totals decide neither case, and a
                                         // ratio admitting on them admits every fight between itself
                                         // and the real bar.
+                                        // And an NPC's squadron must expect to win: a raid whose mean roll
+                                        // drives it off loses most of what it brought for nothing
+                                        // (CombatStrength.Prevails). A bad roll may still drive it off. A
+                                        // player's order keeps the survival rule alone: the player chose it.
                                         DuelMatchup raidMatchup = RaidMatchup(world, states, target, candidate, st, tuning, responseHulls);
-                                        if (CombatStrength.Survives(offensiveDefenceBands, target, tuning,
-                                                                    haveDps, tuning.RaidSurvivalMargin, raidMatchup))
+                                        // Priced from an estimate, the make of what will answer is what was met days ago,
+                                        // or not seen at all: range and tactics read off it do not carry a squadron that is
+                                        // outgunned, so an NPC also out-shoots what it expects to meet (FAC-696).
+                                        if (st.IsPlayerFaction
+                                                ? CombatStrength.Survives(gateBands, target, tuning,
+                                                                          haveDps, tuning.RaidSurvivalMargin, raidMatchup)
+                                                : CombatStrength.RaidCommits(gateBands, target, tuning,
+                                                                             haveDps, tuning.RaidSurvivalMargin, raidMatchup)
+                                                  && (estimate == null || probe || haveDps > ShipPool.TotalDps(gateBands)))
+                                        {
+                                            // A raid this size is committed only on a fresh look: probe first.
+                                            if (staleLook && !probe && haveDps > freshShareDps) { scoutFirst = true; return false; }
                                             return true;
+                                        }
                                         refusedMatchup = raidMatchup;
+                                        refusedBands = gateBands;
                                         refusedByCommit = true;
                                         refusedHaveDps = haveDps;
                                         refusedOrigin = candidate.OriginNodeId;
@@ -706,10 +874,22 @@ namespace Factions.Core
                                         // hand: the refusal path never builds a fleet, so this is
                                         // the last point at which what it would have flown exists.
                                         refusedBracket = CombatStrength.WorstBracketAt(
-                                            candidate.WeaponBands, offensiveDefenceBands, target, tuning,
+                                            candidate.WeaponBands, gateBands, target, tuning,
                                             raidMatchup);
                                         return false;
-                                    }))
+                                    });
+                            if (scoutFirst) { scoutFirst = false; scout(); sizing = -1; continue; }
+                            if (offensiveSent || !refusedByCommit || refusedByWarSize || sizing > 0 || offensiveTarget <= 0) break;
+                            double survivalDps = st.IsPlayerFaction
+                                ? CombatStrength.SurvivalDps(refusedBands, target, tuning,
+                                    refusedHaveDps, tuning.RaidSurvivalMargin, refusedMatchup)
+                                : CombatStrength.CommitDps(refusedBands, target, tuning,
+                                    refusedHaveDps, tuning.RaidSurvivalMargin, refusedMatchup);
+                            if (double.IsInfinity(survivalDps) || survivalDps <= refusedHaveDps) break;
+                            offensiveTarget = survivalDps;
+                            targetIsRoom = false;
+                            }
+                            if (!offensiveSent)
                             {
                                 // A refusal is an outcome of its own (LastOutcome); anything else is
                                 // a squadron that could not be assembled at all.
@@ -726,33 +906,83 @@ namespace Factions.Core
                                     // brain stops nominating this node (FAC-552).
                                     RaidReach.RecordRefusal(st, target.Id, world.UtcNow, tuning);
                                     objective.LastOutcomeUtc = world.UtcNow;
+                                    if (refusedByWarSize)
+                                    {
+                                        log.Add(st.Tag + " RAID_REFUSED kind=" + kind
+                                                + " origin=" + (refusedOrigin ?? "unknown")
+                                                + " targetNode=" + target.Id
+                                                + " targetTag=" + (target.OwnerFactionTag ?? "unknown")
+                                                + " why=war_size haveDps=" + refusedHaveDps.ToString("0", CultureInfo.InvariantCulture)
+                                                + " limitDps=" + warLimitDps.ToString("0", CultureInfo.InvariantCulture)
+                                                + " defenceDps=" + offensiveDefenceDps.ToString("0", CultureInfo.InvariantCulture)
+                                                + " " + WarLedger.Describe(war));
+                                        continue;
+                                    }
                                     objective.LastOutcomeRangeM = refusedBracket.RangeM;
                                     objective.LastOutcomeOwnDps = refusedBracket.AttackerDps;
                                     objective.LastOutcomeOpposedDps = refusedBracket.DefenderDps;
                                     objective.LastOutcomeHullsLost = 0;
                                     objective.LastOutcomeHullsTotal = 0;
+                                    // What the gate would have admitted, priced on the same belief it refused on.
+                                    string shortTokens = "";
+                                    if (RaidShortfall.Tracks(st, tuning))
+                                    {
+                                        double needDps = RaidNeedDps(bandsAt, target, tuning, refusedHaveDps,
+                                            censusDps + ShipPool.TotalDps(refusedBands) - ShipPool.TotalDps(censusBands),
+                                            refusedMatchup, estimate != null && !probe);
+                                        shortTokens = RaidShortfall.Tokens(st, needDps, refusedHaveDps);
+                                        RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
+                                                             needDps, refusedHaveDps, world.UtcNow, tuning);
+                                    }
                                     log.Add(st.Tag + " RAID_REFUSED kind=" + kind
                                             + " origin=" + (refusedOrigin ?? "unknown")
                                             + " targetNode=" + target.Id
                                             + " targetTag=" + (target.OwnerFactionTag ?? "unknown")
                                             + " haveDps=" + refusedHaveDps.ToString("0", CultureInfo.InvariantCulture)
-                                            + " defenceDps=" + offensiveDefenceDps.ToString("0", CultureInfo.InvariantCulture)
-                                            + " responseDps=" + responseDps.ToString("0", CultureInfo.InvariantCulture)
-                                            + " duelDmg=" + CombatStrength.DuelDamage(offensiveDefenceBands, target, tuning,
+                                            + " defenceDps=" + (censusDps + ShipPool.TotalDps(refusedBands) - ShipPool.TotalDps(censusBands)).ToString("0", CultureInfo.InvariantCulture)
+                                            + " responseDps=" + (ShipPool.TotalDps(refusedBands) - ShipPool.TotalDps(censusBands)).ToString("0", CultureInfo.InvariantCulture)
+                                            + " duelDmg=" + CombatStrength.DuelDamage(refusedBands, target, tuning,
                                                                 refusedMatchup).ToString("0", CultureInfo.InvariantCulture)
-                                            + " surviveDmg=" + CombatStrength.DamageToDestroy(refusedHaveDps, tuning.RaidSurvivalMargin).ToString("0", CultureInfo.InvariantCulture)
+                                            + " surviveDmg=" + (CombatStrength.DamageToDestroy(refusedHaveDps, tuning.RaidSurvivalMargin)
+                                                                + CombatStrength.ShieldDamage(refusedHaveDps, tuning.RaidSurvivalMargin, refusedMatchup))
+                                                                .ToString("0", CultureInfo.InvariantCulture)
                                             + " lostAtM=" + refusedBracket.RangeM.ToString("0", CultureInfo.InvariantCulture)
                                             + " lostAtOwn=" + refusedBracket.AttackerDps.ToString("0", CultureInfo.InvariantCulture)
-                                            + " lostAtOpposed=" + refusedBracket.DefenderDps.ToString("0", CultureInfo.InvariantCulture));
+                                            + " lostAtOpposed=" + refusedBracket.DefenderDps.ToString("0", CultureInfo.InvariantCulture)
+                                            + " expected=" + ExpectedRaidOutcome(refusedBands, target, tuning,
+                                                                                 refusedHaveDps, refusedMatchup)
+                                            + ShieldTokens(refusedMatchup)
+                                            + intelTokens(refusedHaveDps)
+                                            + shortTokens);
                                 }
                                 continue;   // no eligible stock: no cost, no tempo stamp
                             }
 
+                            // Flown short of the squadron the defence sized is a shortfall; flown at it, the
+                            // target no longer sizes the raid roster. A probe is a look, sized to nothing.
+                            if (!scouting && !probe && RaidShortfall.Tracks(st, tuning))
+                            {
+                                double gotDps = ShipPool.TotalDps(offensiveFleet.WeaponBands);
+                                if (!targetIsRoom && offensiveTarget > gotDps)
+                                    RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
+                                                         offensiveTarget, gotDps, world.UtcNow, tuning);
+                                else RaidShortfall.Clear(st, RaidShortfall.NodePrefix + target.Id);
+                            }
+
                             world.Spend(st.Tag, cost, MoneyCause.Offensive);
                             _offensiveBudget.Record(st.Tag, world.UtcNow, cost, tuning.SpendBudgetWindowSeconds);
+                            if (war.AtWar)
+                                log.Add(st.Tag + " WAR_RESPONSE target=" + warOwner.Tag + " node=" + target.Id
+                                        + " fleetId=" + offensiveFleet.FleetId
+                                        + " gotDps=" + ShipPool.TotalDps(offensiveFleet.WeaponBands).ToString("0", CultureInfo.InvariantCulture)
+                                        + " limitDps=" + warLimitDps.ToString("0", CultureInfo.InvariantCulture)
+                                        + " " + WarLedger.Describe(war));
                             objective.Hold = CampaignHold.None;
                             objective.LastDispatchUtc = world.UtcNow;
                             objective.LastDispatchFleetId = offensiveFleet.FleetId;
+                            if (st.IsPlayerFaction)
+                                LogPlayerRaidCommit(st, kind, target, offensiveFleet, offensiveDefenceBands,
+                                                    offensiveDefenceDps, responseHulls, states, world, tuning, log);
                         }
                     }
                 }
@@ -904,7 +1134,9 @@ namespace Factions.Core
                             legEnds.Add(patrolOrigin.Position);
                             var fuelCost = new HaulHullCost(world, tuning, patrolOrigin.Id,
                                                             patrolOrigin.Position, lead.Position, 0, 0);
-                            int patrolMax = Math.Max(desiredConvoySize, tuning.RaidSquadronMaxFighters + 1);
+                            // No hull ceiling (FAC-684): a patrol with a threat to meet is sized to it
+                            // and to the stock here; with none it takes the posture count.
+                            int patrolMax = int.MaxValue;
                             patrolSquadron = SquadronAssembler.AssembleByCost(
                                 patrolOrigin, patrolCat, patrolEligible, patrolRoute,
                                 patrolNeed > 0 ? 1 : desiredConvoySize, patrolMax, patrolNeed,
@@ -1302,7 +1534,12 @@ namespace Factions.Core
                     if (string.Equals(PendingFleetResolver.SemanticTargetOf(f), nodeId, StringComparison.Ordinal)) { inbound = true; break; }
                 }
                 if (inbound) continue;
-                string held = NodeRaidGuard.Refusal(st, node, gateKind, states, world.UtcNow, tuning);
+                // A conquest's finishing blow is gated as the Conquer it will be, so the station limit
+                // (capture_limit) holds it; its softening raids above the ceiling are raids and go on.
+                ActionKind nodeKind = objective.Kind == CampaignObjectiveKind.SeizeRegion
+                                      && BelievedHold(st, node, world, tuning) <= tuning.ConquerHoldCeiling
+                    ? ActionKind.Conquer : gateKind;
+                string held = NodeRaidGuard.Refusal(st, node, nodeKind, states, world.UtcNow, tuning);
                 if (held != null)
                 {
                     LogNodeRaidHeld(st, node, held, states, world, tuning, log);
@@ -1312,6 +1549,206 @@ namespace Factions.Core
             }
             return null;
         }
+
+        /// <summary>The hold an NPC believes <paramref name="node"/> stands at, which decides whether a conquest
+        /// softens it with a Raid or finishes it with a Conquer: as it last sensed it (slice C), the live value only
+        /// where it has nothing better (the birthright floor). A node it does not know reads as unbroken, so it is
+        /// raided, and what the raid meets updates the belief. A player's directive reads the live hold.</summary>
+        /// <summary>The strongest single hull <paramref name="st"/> has parked anywhere, by DPS.</summary>
+        private static double LargestParkedHullDps(FactionState st, WorldModel world)
+        {
+            double best = 0;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (SpatialNode n in world.Graph.OwnedBy(st.Tag))
+                foreach (KeyValuePair<string, int> kv in n.ShipStock)
+                {
+                    if (kv.Value <= 0 || !seen.Add(kv.Key)) continue;
+                    double dps = ShipPool.TotalDps(ShipPool.ConvoyWeaponBands(world.PrefabCatalogue, kv.Key, 1));
+                    if (dps > best) best = dps;
+                }
+            return best;
+        }
+
+        private static double BelievedHold(FactionState st, SpatialNode node, IWorldView world, FactionTuning t)
+        {
+            if (node == null) return double.MaxValue;
+            if (st == null || st.IsPlayerFaction) return node.HoldStrength;
+            NodeBelief belief;
+            return KnowledgeGate.TryBelief(world.Graph, st.Tag, st.Knowledge, node, world.UtcNow,
+                                           t.DiscoveryHorizon, t.BirthrightRangeKm, out belief)
+                ? belief.HoldStrength : double.MaxValue;
+        }
+
+        /// <summary>"npc|player" pairs at war at the last pass, for the open and ended lines.</summary>
+        private readonly HashSet<string> _atWar = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>True when any player faction has raided <paramref name="st"/> or its pact partners inside the
+        /// active-war window.</summary>
+        private static bool AtWarWithAnyPlayer(FactionState st, IList<FactionState> states, WorldModel world,
+                                               FactionTuning tuning)
+        {
+            foreach (string player in WarOpponents(st, states))
+                if (WarLedger.Standing(st, player, states, world.UtcNow, tuning).AtWar) return true;
+            return false;
+        }
+
+        private static HashSet<string> WarOpponents(FactionState st, IList<FactionState> states)
+        {
+            var players = new HashSet<string>(StringComparer.Ordinal);
+            if (st == null || st.IsPlayerFaction) return players;
+            for (int si = 0; si < states.Count; si++)
+            {
+                FactionState s = states[si];
+                if (!WarLedger.AreAllies(st, s)) continue;
+                for (int i = 0; i < s.WarRaids.Count; i++)
+                    if (s.WarRaids[i].Incoming) players.Add(s.WarRaids[i].OpponentTag);
+            }
+            return players;
+        }
+
+        /// <summary>Writes WAR_RESPONSE_OPEN when a player's raids first put <paramref name="st"/> at war
+        /// with it, and WAR_RESPONSE_ENDED when they have aged out of the window.</summary>
+        private void LogWarTransitions(FactionState st, IList<FactionState> states, WorldModel world,
+                                       FactionTuning tuning, IList<string> log)
+        {
+            if (st == null || st.IsPlayerFaction) return;
+            WarLedger.Prune(st, world.UtcNow, tuning);
+            PartnerGuardMemory.Prune(st, world.UtcNow, tuning);
+            LogPartnerGuardsNoted(st, world, log);
+            HashSet<string> players = WarOpponents(st, states);
+            string prefix = st.Tag + "|";
+            foreach (string key in _atWar)
+                if (key.StartsWith(prefix, StringComparison.Ordinal)) players.Add(key.Substring(prefix.Length));
+            WarLedger.RefreshAnswerTargets(st, states, world.UtcNow, tuning);
+            foreach (string player in players)
+            {
+                WarStanding w = WarLedger.Standing(st, player, states, world.UtcNow, tuning);
+                string key = prefix + player;
+                if (w.AtWar && _atWar.Add(key))
+                    log.Add(st.Tag + " WAR_RESPONSE_OPEN target=" + player + " " + WarLedger.Describe(w));
+                else if (!w.AtWar && _atWar.Remove(key))
+                    log.Add(st.Tag + " WAR_RESPONSE_ENDED target=" + player + " " + WarLedger.Describe(w));
+            }
+            LogMusterThreat(st, states, world, tuning, log);
+        }
+
+        /// <summary>Sets <see cref="FactionState.MusterThreatDps"/> for an NPC that plans from rosters, and
+        /// writes <c>MUSTER_THREAT</c> when the force it musters against changes player, source or tenth.</summary>
+        private void LogMusterThreat(FactionState st, IList<FactionState> states, WorldModel world,
+                                     FactionTuning tuning, IList<string> log)
+        {
+            MusterThreat.Reading r = FleetPlanner.RostersFor(tuning, st.PersonalityId) != null
+                ? MusterThreat.Strongest(st, states, world, tuning)
+                : new MusterThreat.Reading();
+            st.MusterThreatDps = r.Dps;
+            st.MusterThreatTag = r.PlayerTag;
+            st.MusterThreatSource = r.Source;
+            string sig = r.Dps > 0
+                ? r.PlayerTag + "|" + r.Source + "|" + Math.Round(Math.Log10(r.Dps) * 10).ToString(CultureInfo.InvariantCulture)
+                : null;
+            string prior;
+            _musterSig.TryGetValue(st.Tag, out prior);
+            if (!string.Equals(sig, prior, StringComparison.Ordinal))
+            {
+                if (sig == null) _musterSig.Remove(st.Tag); else _musterSig[st.Tag] = sig;
+                log.Add(MusterThreatLine(st, r));
+            }
+            LogMusterRoster(st, tuning, log);
+        }
+
+        /// <summary>Writes <c>MUSTER_ROSTER</c> when what the last roster derivation did about the threat changes:
+        /// <c>goal</c> (the threat × <see cref="FactionTuning.WarMusterRatio"/>), <c>planned</c> (the rosters' DPS
+        /// before the muster), <c>added</c> (<see cref="FactionState.MusterAddedDps"/>) and whether a Raid roster was
+        /// there to raise. Lags the threat by one derivation.</summary>
+        private void LogMusterRoster(FactionState st, FactionTuning tuning, IList<string> log)
+        {
+            double goal = st.MusterThreatDps * tuning.WarMusterRatio;
+            string sig = goal > 0
+                ? Tenth(goal) + "|" + Tenth(st.MusterPlannedDps) + "|" + Tenth(st.MusterAddedDps) + "|" + st.MusterHasRaidRoster
+                : null;
+            string prior;
+            _musterRosterSig.TryGetValue(st.Tag, out prior);
+            if (string.Equals(sig, prior, StringComparison.Ordinal)) return;
+            if (sig == null) { _musterRosterSig.Remove(st.Tag); return; }
+            _musterRosterSig[st.Tag] = sig;
+            log.Add(MusterRosterLine(st, tuning));
+        }
+
+        /// <summary>The <c>MUSTER_THREAT</c> line for a reading: whose sighting it is (<c>seen_by</c>) and whether
+        /// that faction is <paramref name="st"/> or its pact partner (<c>pact</c>), for a sighting source.</summary>
+        public static string MusterThreatLine(FactionState st, MusterThreat.Reading r)
+        {
+            return st.Tag + " MUSTER_THREAT target=" + (r.PlayerTag ?? "none") + " source=" + (r.Source ?? "none")
+                + " dps=" + ((long)r.Dps).ToString(CultureInfo.InvariantCulture)
+                + (r.SeenBy != null
+                    ? " seen_by=" + r.SeenBy + " pact=" + (r.SeenBy == st.Tag || st.PactWith.Contains(r.SeenBy) ? "1" : "0")
+                    : "");
+        }
+
+        /// <summary>The <c>MUSTER_ROSTER</c> line for <paramref name="st"/>'s last derivation.</summary>
+        public static string MusterRosterLine(FactionState st, FactionTuning tuning)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            double goal = st.MusterThreatDps * tuning.WarMusterRatio;
+            return st.Tag + " MUSTER_ROSTER target=" + (st.MusterThreatTag ?? "none")
+                + " goal=" + ((long)goal).ToString(inv) + " planned=" + ((long)st.MusterPlannedDps).ToString(inv)
+                + " added=" + ((long)st.MusterAddedDps).ToString(inv) + " raid_roster=" + (st.MusterHasRaidRoster ? "1" : "0");
+        }
+
+        private static string Tenth(double v)
+        {
+            return v > 0 ? Math.Round(Math.Log10(v) * 10).ToString(CultureInfo.InvariantCulture) : "0";
+        }
+
+        /// <summary><c>PLAYER_RAID_COMMIT</c>: a player's order that flew under the survival rule although the NPC
+        /// rule (<see cref="CombatStrength.RaidCommits"/>) would have refused it, priced on the same census after
+        /// the dispatch. Player orders are few; one line per such order.</summary>
+        private static void LogPlayerRaidCommit(FactionState st, ActionKind kind, SpatialNode target, PendingFleetAction fleet,
+                                                List<WeaponBand> defenceBands, double defenceDps, List<string> responseHulls,
+                                                IList<FactionState> states, WorldModel world, FactionTuning tuning, IList<string> log)
+        {
+            if (tuning.RaidCommitRatio <= 0 || defenceDps <= 0) return;
+            double haveDps = ShipPool.TotalDps(fleet.WeaponBands);
+            DuelMatchup matchup = RaidMatchup(world, states, target, fleet, st, tuning, responseHulls);
+            if (CombatStrength.RaidCommits(defenceBands, target, tuning, haveDps, tuning.RaidSurvivalMargin, matchup)) return;
+            log.Add(st.Tag + " PLAYER_RAID_COMMIT kind=" + kind + " targetNode=" + target.Id
+                    + " targetTag=" + (target.OwnerFactionTag ?? "unknown")
+                    + " fleetId=" + fleet.FleetId
+                    + " haveDps=" + haveDps.ToString("0", CultureInfo.InvariantCulture)
+                    + " defenceDps=" + defenceDps.ToString("0", CultureInfo.InvariantCulture)
+                    + " gate=survives npc_gate=refuse");
+        }
+
+        /// <summary><c>PARTNER_GUARD_NOTED</c> for each partner meeting <paramref name="st"/> filed since the last
+        /// pass: who, for whom, the DPS met and how long ago (<c>age_s</c>), so a line written again after a restart
+        /// still dates the meeting. Once per meeting per boot.</summary>
+        private void LogPartnerGuardsNoted(FactionState st, WorldModel world, IList<string> log)
+        {
+            DateTime logged;
+            _partnerGuardLogged.TryGetValue(st.Tag, out logged);
+            DateTime newest = logged;
+            var inv = CultureInfo.InvariantCulture;
+            foreach (PartnerGuardSighting s in st.PartnerGuards)
+            {
+                if (s.Utc <= logged || string.IsNullOrEmpty(s.Partner) || !(s.Dps > 0)) continue;
+                log.Add(st.Tag + " PARTNER_GUARD_NOTED partner=" + s.Partner + " for=" + (s.Defended ?? "?")
+                        + " meeting=" + (s.Meeting ?? "?") + " hulls=" + (s.Hulls != null ? s.Hulls.Count : 0).ToString(inv)
+                        + " dps=" + s.Dps.ToString("0", inv)
+                        + " age_s=" + ((long)(world.UtcNow - s.Utc).TotalSeconds).ToString(inv));
+                if (s.Utc > newest) newest = s.Utc;
+            }
+            if (newest > logged) _partnerGuardLogged[st.Tag] = newest;
+        }
+
+        private readonly Dictionary<string, DateTime> _partnerGuardLogged = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _musterSig = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> _musterRosterSig = new Dictionary<string, string>(StringComparer.Ordinal);
+        private static readonly TimeSpan WarPassInterval = TimeSpan.FromSeconds(60);
+        private long _warRevision = -1;
+        private DateTime _nextWarPassUtc;
+        private DateTime _lastWarPassUtc;
+        private DateTime _nextSightingPassUtc;
+        private DateTime _lastSightingPassUtc;
 
         private void LogNodeRaidHeld(FactionState st, SpatialNode node, string why, IList<FactionState> states,
                                      WorldModel world, FactionTuning tuning, IList<string> log)
@@ -1328,6 +1765,14 @@ namespace Factions.Core
             log.Add(st.Tag + " NODE_RAID_HELD " + node.Id
                     + " owner=" + node.OwnerFactionTag
                     + " why=" + why
+                    + (why == "war_allowance"
+                        ? " " + WarLedger.Describe(WarLedger.Standing(st, node.OwnerFactionTag, states, world.UtcNow, tuning))
+                        : "")
+                    + (why == "capture_limit"
+                        ? " " + StationTakeLimit.Describe(FindState(states, node.OwnerFactionTag), world.UtcNow, tuning)
+                          + " inflight=" + StationTakeLimit.ConquersInFlight(node.OwnerFactionTag, states).ToString(CultureInfo.InvariantCulture)
+                        : "")
+                    + (!string.IsNullOrEmpty(node.RetakeBy) ? " retake_by=" + node.RetakeBy : "")
                     + (until != default(DateTime)
                         ? " until=" + until.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)
                         : ""));
@@ -1547,6 +1992,9 @@ namespace Factions.Core
                 if (candidate != null) hulls.AddRange(candidate);
                 return GuardMatchup(world, states, defendNode, defendAgainst, st, hulls);
             };
+            // The attacker's NPC shield is damage the defence must deal on top of its HP; it depends on the
+            // attacker alone, so it is priced once.
+            if (measurable) damageToDestroy += CombatStrength.ShieldDamage(attackDps, tuning.GuardOverwhelmMargin, matchupWith(null));
 
             while (waves.Count < maxWaves
                    && (waves.Count == 0
@@ -1692,12 +2140,15 @@ namespace Factions.Core
                         + " attack=" + attackDps.ToString("0", CultureInfo.InvariantCulture)
                         + " defence=" + defenceDps.ToString("0", CultureInfo.InvariantCulture)
                         + " duelDmg=" + CombatStrength.DuelDamage(force, defendNode, tuning, committedMatchup).ToString("0", CultureInfo.InvariantCulture)
-                        + " needDmg=" + CombatStrength.DamageToDestroy(attackDps * CombatStrength.DefeatShare(committedMatchup),
-                                                                       tuning.GuardOverwhelmMargin).ToString("0", CultureInfo.InvariantCulture)
+                        + " needDmg=" + (CombatStrength.DamageToDestroy(attackDps * CombatStrength.DefeatShare(committedMatchup),
+                                                                        tuning.GuardOverwhelmMargin)
+                                         + CombatStrength.ShieldDamage(attackDps, tuning.GuardOverwhelmMargin, committedMatchup))
+                                         .ToString("0", CultureInfo.InvariantCulture)
                         + " station=" + CombatStrength.OfStation(defendNode, tuning).ToString("0", CultureInfo.InvariantCulture)
                         + " hulls=" + drawn
                         + " waves=" + waves.Count
-                        + " wantDps=" + wantDps.ToString("0", CultureInfo.InvariantCulture));
+                        + " wantDps=" + wantDps.ToString("0", CultureInfo.InvariantCulture)
+                        + ShieldTokens(committedMatchup));
                 return;
             }
 
@@ -2029,14 +2480,41 @@ namespace Factions.Core
         /// slowest hull's pace, against everything that would meet it at <paramref name="target"/> —
         /// the parked hulls its defence can field and every Guard standing on it. A node with neither
         /// is a station and cannot move.</summary>
-        private static DuelMatchup RaidMatchup(WorldModel world, IList<FactionState> states, SpatialNode target,
+        /// <summary>The learned tactic matchup the offensive commit gate asks the duel under: the
+        /// target's defenders and the projected response against <paramref name="squadron"/>. Public
+        /// for the sim's refusal replay.</summary>
+        public static DuelMatchup RaidMatchup(WorldModel world, IList<FactionState> states, SpatialNode target,
             PendingFleetAction squadron, FactionState attacker, FactionTuning tuning, List<string> responseHulls)
         {
             List<string> defenderHulls = NodeDefenceHulls(target, world.PrefabCatalogue, tuning, states, attacker.Tag);
             if (responseHulls != null) defenderHulls.AddRange(responseHulls);
             return Matchup(world, target, squadron.WeaponBands, FleetMunitions.Hulls(squadron), attacker, attacker.Tag,
-                           defenderHulls, FindState(states, target.OwnerFactionTag), target.OwnerFactionTag);
+                           defenderHulls, FindState(states, target.OwnerFactionTag), target.OwnerFactionTag,
+                           attacker, states);
         }
+
+        /// <summary><c> atkShield=<share> defShield=<share></c>, each side's NPC shield pool as a share of its
+        /// duel capacity, when either is above 0; empty otherwise, so a world without NE Shields logs as
+        /// before.</summary>
+        private static string ShieldTokens(DuelMatchup matchup)
+        {
+            if (matchup == null || (matchup.AttackerShieldFraction <= 0 && matchup.DefenderShieldFraction <= 0)) return "";
+            return " atkShield=" + matchup.AttackerShieldFraction.ToString("0.000", CultureInfo.InvariantCulture)
+                   + " defShield=" + matchup.DefenderShieldFraction.ToString("0.000", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>How the raid gate expected a refused squadron's duel to end
+        /// (<see cref="CombatStrength.ExpectedOutcome"/>), or <c>destroyed_on_bad_roll</c> when a bad roll destroys it
+        /// first, for the <c>RAID_REFUSED</c> line.</summary>
+        private static string ExpectedRaidOutcome(List<WeaponBand> defenceBands, SpatialNode target, FactionTuning tuning,
+            double haveDps, DuelMatchup matchup)
+        {
+            if (!CombatStrength.Survives(defenceBands, target, tuning, haveDps, tuning.RaidSurvivalMargin, matchup))
+                return "destroyed_on_bad_roll";
+            ShipDuel.Result? r = CombatStrength.ExpectedDuel(defenceBands, target, tuning, haveDps, matchup);
+            return r.HasValue ? CombatStrength.ExpectedOutcome(r.Value, defenceBands, target, tuning) : "unknown";
+        }
+
 
         /// <summary>The hulls <paramref name="target"/>'s owner can still sail onto it once a raid is
         /// seen: the parked, Guard-suitable, route-feasible stock of its other nodes, nearest first,
@@ -2056,7 +2534,11 @@ namespace Factions.Core
         /// <paramref name="ownerIncomePerPass"/>, one income pass: the raid is answered at contact,
         /// a transit and an engagement dwell away, so at least one pass lands first, and a faction
         /// that spends each pass down to nothing reads as broke at most instants and still pays. Its
-        /// spend-window budget is not read. Pact partners' Guards are not priced.</para></summary>
+        /// spend-window budget is not read. Pact partners' Guards are not priced here.</para>
+        ///
+        /// <para>It reads the owner's true estate and treasury, so only a player's raid gate (and the sim's
+        /// refusal replay) prices with it. An NPC prices the response from what it and its pact partners have
+        /// met (<see cref="PartnerGuardMemory.ExpectedResponse(FactionState, IList{FactionState}, SpatialNode, DateTime, FactionTuning, out bool, List{string})"/>, FAC-696).</para></summary>
         public static List<string> ProjectedGuardResponse(IWorldView world, FactionTuning tuning,
             SpatialNode target, DateTime? deadline, double ownerIncomePerPass = 0)
         {
@@ -2124,28 +2606,45 @@ namespace Factions.Core
             if (marshalled != null) defenderHulls.AddRange(marshalled);
             return Matchup(world, node, threat.WeaponBands, FleetMunitions.Hulls(threat),
                            FindState(states, threat.ActorTag), threat.ActorTag, defenderHulls, defender,
-                           defender != null ? defender.Tag : null);
+                           defender != null ? defender.Tag : null, defender, states);
         }
 
-        /// <summary>Both stances through <see cref="TacticChoice"/> — the learned pick each faction
-        /// would make against the other when <see cref="WorldModel.TacticLearning"/>, in the context
-        /// read from the attacker's bands and the defending hulls' catalogue bands plus the node's
-        /// own turrets and floor.</summary>
+        /// <summary>Both stances, as <paramref name="observer"/> — the side asking the gate — predicts them: its own
+        /// through <see cref="TacticChoice"/> (the learned pick when <see cref="WorldModel.TacticLearning"/>, in the
+        /// context read from the attacker's bands and the defending hulls' catalogue bands plus the node's own turrets
+        /// and floor), the other side's as it has seen that side fight (<see cref="ObservedTactics.Predict"/>), else
+        /// neutral. An NPC observer never reads the other side's learned memory or personality (FAC-696). A player
+        /// observer, or none, predicts both sides through <see cref="TacticChoice"/> as before.</summary>
         private static DuelMatchup Matchup(WorldModel world, SpatialNode node,
             IReadOnlyList<WeaponBand> attackerBands, List<string> attackerHulls, FactionState attacker, string attackerTag,
-            List<string> defenderHulls, FactionState defender, string defenderTag)
+            List<string> defenderHulls, FactionState defender, string defenderTag,
+            FactionState observer = null, IList<FactionState> states = null)
         {
             double density; bool air;
             CombatMobility.EnvironmentAt(world.Planets, node, out density, out air);
             IPrefabCatalogue cat = world.PrefabCatalogue;
             double atkMobility = CombatMobility.OfHulls(cat, attackerHulls, density, air);
             double defMobility = CombatMobility.OfDefence(cat, defenderHulls, defenderHulls.Count > 0, density, air);
+            bool fogged = observer != null && !observer.IsPlayerFaction;
+            bool observerAttacks = fogged && attacker == observer;
+            bool observerDefends = fogged && !observerAttacks;
+            string atkOpponent = defender != null ? defender.Tag : defenderTag;
+            string defOpponent = attacker != null ? attacker.Tag : attackerTag;
+            bool seen;
+            double atkShield = NpcShields.SideFraction(world.NpcShields, cat, attackerHulls, attacker, null, 0, null);
+            double defShield = DefenceShieldFraction(world, node, defenderHulls, defender);
             if (!world.TacticLearning)
                 return new DuelMatchup
                 {
                     AttackerBands = attackerBands,
-                    Attacker = TacticChoice.For(attacker, atkMobility),
-                    Defender = TacticChoice.For(defender, defMobility),
+                    Attacker = observerDefends
+                        ? ObservedTactics.Predict(observer, states, defOpponent, atkMobility, out seen)
+                        : TacticChoice.For(attacker, atkMobility),
+                    Defender = observerAttacks
+                        ? ObservedTactics.Predict(observer, states, atkOpponent, defMobility, out seen)
+                        : TacticChoice.For(defender, defMobility),
+                    AttackerShieldFraction = atkShield,
+                    DefenderShieldFraction = defShield,
                 };
 
             var defenceBands = new List<WeaponBand>();
@@ -2159,14 +2658,31 @@ namespace Factions.Core
             long flat = CombatStrength.StationFlat(node, world.Tuning);
             TacticContext atkCtx = TacticContext.Of(attackerBands, 0, defenceBands, flat, atkMobility, defMobility, world.Tuning);
             TacticContext defCtx = TacticContext.Of(defenceBands, flat, attackerBands, 0, defMobility, atkMobility, world.Tuning);
-            string atkOpponent = defender != null ? defender.Tag : defenderTag;
-            string defOpponent = attacker != null ? attacker.Tag : attackerTag;
             return new DuelMatchup
             {
                 AttackerBands = attackerBands,
-                Attacker = TacticChoice.For(attacker, atkMobility, atkOpponent, atkCtx, true, world.UtcNow, world.Modifiers),
-                Defender = TacticChoice.For(defender, defMobility, defOpponent, defCtx, true, world.UtcNow, world.Modifiers),
+                Attacker = observerDefends
+                    ? ObservedTactics.Predict(observer, states, defOpponent, atkMobility, out seen)
+                    : TacticChoice.For(attacker, atkMobility, atkOpponent, atkCtx, true, world.UtcNow, world.Modifiers),
+                Defender = observerAttacks
+                    ? ObservedTactics.Predict(observer, states, atkOpponent, defMobility, out seen)
+                    : TacticChoice.For(defender, defMobility, defOpponent, defCtx, true, world.UtcNow, world.Modifiers),
+                AttackerShieldFraction = atkShield,
+                DefenderShieldFraction = defShield,
             };
+        }
+
+        /// <summary>The NPC shield share of a defence at <paramref name="node"/> made of
+        /// <paramref name="defenderHulls"/> (<see cref="NpcShields.SideFraction"/>). The station's pool counts
+        /// when <paramref name="defender"/> owns the node; a partner defending another's ground is priced on
+        /// its hulls alone, the conservative reading.</summary>
+        private static double DefenceShieldFraction(WorldModel world, SpatialNode node, List<string> defenderHulls,
+            FactionState defender)
+        {
+            FactionState stationOwner = defender != null && node != null && node.OwnerFactionTag == defender.Tag
+                ? defender : null;
+            return NpcShields.SideFraction(world.NpcShields, world.PrefabCatalogue, defenderHulls, defender, node,
+                                           CombatStrength.StationFlat(node, world.Tuning), stationOwner);
         }
 
         /// <summary>The prefab ids of every hull that meets an attack on <paramref name="node"/>: the

@@ -34,6 +34,11 @@ namespace Factions.Core
         public IReadOnlyList<WeaponBand> AttackerBands;
         public DuelStance Attacker;
         public DuelStance Defender;
+        /// <summary>The attacker's NPC shield pool as a share of its duel capacity (<see cref="NpcShields.SideFraction"/>);
+        /// 0 without NE Shields' NPC shields, for a player faction, or for hulls too small to carry one.</summary>
+        public double AttackerShieldFraction;
+        /// <summary>The defence's NPC shield pool, hulls and station, as a share of its duel capacity.</summary>
+        public double DefenderShieldFraction;
     }
 
     /// <summary>One turn of a contested duel: the range it is fought at and who set it.</summary>

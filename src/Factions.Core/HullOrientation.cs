@@ -4,7 +4,8 @@ namespace Factions.Core
 {
     /// <summary>One seat found on a hull — a cockpit, a passenger seat, a cryo chamber, a desk.
     /// SE models all of them as cockpits, so the flags are what separate a flight station from
-    /// furniture.</summary>
+    /// furniture. An AI Flight block or a fixed gun, which also say which way the hull was built to
+    /// point, is listed the same way under its own flag.</summary>
     public struct HullSeat
     {
         /// <summary>The direction the occupant faces, in grid-local terms.</summary>
@@ -15,11 +16,16 @@ namespace Factions.Core
         /// <summary>The seat's definition enables ship control — false for furniture, passenger
         /// seats and cryo chambers.</summary>
         public bool ControlsShip;
+        /// <summary>Not a seat but an AI Flight block: the drone's pilot, which flies the hull along its
+        /// own forward.</summary>
+        public bool IsFlightBlock;
+        /// <summary>Not a seat but a fixed gun, whose <see cref="Forward"/> is where it fires.</summary>
+        public bool IsGun;
     }
 
     /// <summary>Which signal decided a hull's nose. Carried into the log line so a wrong attitude
     /// can be traced to the evidence that produced it.</summary>
-    public enum HullNoseSource { MainCockpit, ControlSeat, AnySeat, Thrust, Default }
+    public enum HullNoseSource { MainCockpit, ControlSeat, AnySeat, Thrust, Default, FlightBlock, FixedGun }
 
     /// <summary>
     /// Picks the direction a hull is built to fly, from the seats its author placed and the thrust
@@ -46,6 +52,24 @@ namespace Factions.Core
             ThrustDirection.Down, ThrustDirection.Left, ThrustDirection.Right,
         };
 
+        private static readonly HullNoseSource[] EvidenceOrder =
+        {
+            HullNoseSource.MainCockpit, HullNoseSource.ControlSeat, HullNoseSource.FlightBlock,
+            HullNoseSource.AnySeat, HullNoseSource.FixedGun,
+        };
+
+        private static bool IsEvidenceOf(HullSeat s, HullNoseSource tier)
+        {
+            switch (tier)
+            {
+                case HullNoseSource.FlightBlock: return s.IsFlightBlock;
+                case HullNoseSource.FixedGun:    return s.IsGun;
+                case HullNoseSource.MainCockpit: return s.IsMain;
+                case HullNoseSource.ControlSeat: return s.ControlsShip;
+                default:                         return !s.IsFlightBlock && !s.IsGun;
+            }
+        }
+
         public static ThrustDirection Opposite(ThrustDirection d)
         {
             switch (d)
@@ -70,8 +94,10 @@ namespace Factions.Core
         /// The hull's nose, and an up vector square to it.
         ///
         /// <para>The ladder, strongest evidence first: the seat the author marked as main cockpit;
-        /// else the ship-controlling seat with the most thrust behind its facing; else any seat by
-        /// the same rule; else the direction the hull can push hardest. A candidate whose facing
+        /// else the ship-controlling seat with the most thrust behind its facing; else an AI Flight
+        /// block, any seat and a fixed gun in that order, each by the same rule; else the direction
+        /// the hull can push hardest. A drone has no seat and its lift bank is often its strongest
+        /// thrust, so without the last two it would fly with its guns pointing off its nose. A candidate whose facing
         /// carries no thrust at all is skipped — nothing flies nose-first down an axis it cannot
         /// accelerate along.</para>
         /// </summary>
@@ -87,20 +113,16 @@ namespace Factions.Core
                                      out ThrustDirection nose, out ThrustDirection up,
                                      out HullNoseSource source)
         {
-            int main    = BestSeat(seats, forceNByPushDirection, true,  false);
-            int control = main >= 0 ? -1 : BestSeat(seats, forceNByPushDirection, false, true);
-            int any     = (main >= 0 || control >= 0) ? -1 : BestSeat(seats, forceNByPushDirection, false, false);
-
-            int chosen = main >= 0 ? main : (control >= 0 ? control : any);
-            if (chosen >= 0)
+            for (int t = 0; t < EvidenceOrder.Length; t++)
             {
+                int chosen = BestSeat(seats, forceNByPushDirection, EvidenceOrder[t]);
+                if (chosen < 0) continue;
+                source = EvidenceOrder[t];
                 nose   = seats[chosen].Forward;
-                up     = SameAxis(seats[chosen].Up, nose)
+                // A gun's up is however it was bolted on, not the hull's.
+                up     = seats[chosen].IsGun || SameAxis(seats[chosen].Up, nose)
                              ? PerpendicularUp(nose, forceNByPushDirection)
                              : seats[chosen].Up;
-                source = main >= 0 ? HullNoseSource.MainCockpit
-                       : control >= 0 ? HullNoseSource.ControlSeat
-                       : HullNoseSource.AnySeat;
                 return chosen;
             }
 
@@ -140,7 +162,7 @@ namespace Factions.Core
 
         private static int BestSeat(IList<HullSeat> seats,
                                     IReadOnlyDictionary<ThrustDirection, double> forceNByPushDirection,
-                                    bool requireMain, bool requireControl)
+                                    HullNoseSource tier)
         {
             if (seats == null) return -1;
             int best = -1;
@@ -148,8 +170,7 @@ namespace Factions.Core
             for (int i = 0; i < seats.Count; i++)
             {
                 HullSeat s = seats[i];
-                if (requireMain && !s.IsMain) continue;
-                if (requireControl && !s.ControlsShip) continue;
+                if (!IsEvidenceOf(s, tier)) continue;
 
                 // The veto: a facing the hull cannot push along is not its nose, whatever is bolted
                 // there. Everything else is ranked, not refused.

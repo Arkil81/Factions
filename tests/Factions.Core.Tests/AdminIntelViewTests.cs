@@ -22,10 +22,10 @@ namespace Factions.Core.Tests
         public void Choice_SurvivesTheFile_AndTheSteamIdKeepsFullPrecision()
         {
             var v = new AdminIntelView();
-            v.Set(76561198012345679UL, true);
+            v.Set(76561198000000101UL, true);
             AdminIntelView back = AdminIntelView.FromJson(v.ToJson());
-            Assert.True(back.IsOn(76561198012345679UL));
-            Assert.False(back.IsOn(76561198012345678UL));
+            Assert.True(back.IsOn(76561198000000101UL));
+            Assert.False(back.IsOn(76561198000000100UL));
             Assert.Equal(1, back.Count);
         }
 

@@ -195,6 +195,7 @@ namespace Factions
 
             int shipsReady = 0;
             foreach (KeyValuePair<string, int> pair in node.ShipStock) shipsReady += pair.Value;
+            PendingInstall installing = PlayerInstalls.For(node, owner.Tag);
 
             return new WireAssetNode
             {
@@ -218,6 +219,9 @@ namespace Factions
                 ShipsInRepair = node.DamagedHulls.Count,
                 ShipyardPaused = node.ShipyardPaused,
                 Capabilities = caps,
+                InstallCap = installing != null ? installing.Capability.ToString() : null,
+                InstallLevel = installing != null ? installing.Level : 0,
+                InstallUntilUtcTicks = installing != null ? installing.CompletesUtc.Ticks : 0L,
             };
         }
 

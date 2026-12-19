@@ -109,9 +109,9 @@ namespace Factions
 
         /// <summary>Whether this player is taken off the fleet chat whispers: they hear the voice, or
         /// asked for silence. A client that was never granted the voice keeps the whispers.</summary>
-        private bool WhispersOff(ulong steamId)
+        internal bool WhispersOff(ulong steamId)
         {
-            return (_uplink.GrantedFeatures(steamId) & WireFeatures.TrafficVoice) != 0
+            return _uplink != null && (_uplink.GrantedFeatures(steamId) & WireFeatures.TrafficVoice) != 0
                    && PreferenceOf(steamId) != WireTrafficVoicePreference.Whispers;
         }
 

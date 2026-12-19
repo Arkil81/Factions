@@ -44,9 +44,10 @@ namespace Factions
         /// tag, prefab, credits). Null changes nothing.</summary>
         internal static Func<string, string, long, ShipSaleDecrement> ShelfSold;
 
-        /// <summary>On a Nexus agent: the seller's books are the authority's, so the sale goes there
-        /// (seller tag, prefab, buyer identity, credits) instead of <see cref="ShelfSold"/>.</summary>
-        internal static Action<string, string, long, long> ShelfSoldRemote;
+        /// <summary>On a Nexus agent: the sold-ship record and the seller's books are the authority's,
+        /// so every confirmed sale goes there (grid, prefab, buyer identity, shelf seller tag or null,
+        /// credits) instead of <see cref="Store"/> and <see cref="ShelfSold"/>.</summary>
+        internal static Action<long, string, long, string, long> SoldRemote;
 
         internal static bool Bound { get; private set; }
 
@@ -110,15 +111,19 @@ namespace Factions
                 DateTime now = DateTime.UtcNow;
                 PendingShipSale sale;
                 if (!Ledger.TryConfirm(prefabName, now, out sale)) return;
-                if (Store != null) Store.RecordSoldShip(entityId, prefabName, sale.BuyerIdentityId, now);
-
                 string books = "";
-                if (sale.ShelfFactionTag != null && ShelfSoldRemote != null)
+                Action<long, string, long, string, long> remote = SoldRemote;
+                if (remote != null)
                 {
-                    ShelfSoldRemote(sale.ShelfFactionTag, prefabName, sale.BuyerIdentityId, sale.TotalPrice);
-                    books = " seller=" + sale.ShelfFactionTag + " credits=" + sale.TotalPrice + " books=authority";
+                    remote(entityId, prefabName, sale.BuyerIdentityId, sale.ShelfFactionTag, sale.TotalPrice);
+                    books = (sale.ShelfFactionTag != null ? " seller=" + sale.ShelfFactionTag + " credits=" + sale.TotalPrice : "")
+                          + " books=authority";
+                    Log.Info("SHIP_SOLD prefab=" + prefabName + " grid=" + entityId + " buyer=" + sale.BuyerIdentityId + books);
+                    return;
                 }
-                else if (sale.ShelfFactionTag != null)
+
+                if (Store != null) Store.RecordSoldShip(entityId, prefabName, sale.BuyerIdentityId, now);
+                if (sale.ShelfFactionTag != null)
                 {
                     ShipSaleDecrement d = ShelfSold != null
                         ? ShelfSold(sale.ShelfFactionTag, prefabName, sale.TotalPrice)

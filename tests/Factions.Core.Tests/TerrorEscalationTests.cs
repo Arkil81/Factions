@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Factions.Core;
 using Xunit;
 using static Factions.Core.Tests.ArmedYard;
@@ -88,11 +89,24 @@ namespace Factions.Core.Tests
             Assert.Equal(60, mine.AttackerDps);
             Assert.Equal(600, mine.DefenderDps);
             Assert.Equal(0, mine.AttackerRatio);
-            Assert.Equal(3, mine.AttackerHullsLost);
+            // The hulls the intercept actually killed, each taking its own chance — not the convoy.
+            string intercept = log.First(l => l.StartsWith("GUARD_INTERCEPT"));
+            Assert.Contains("hulls_lost=" + mine.AttackerHullsLost + "/3", intercept);
+            Assert.InRange(mine.AttackerHullsLost, 1, 2);
+            Assert.Equal(3, mine.AttackerHulls);
             FightRecord theirs = Assert.Single(defender.Fights);
             Assert.False(theirs.Attacking);
             Assert.True(theirs.Won);
             Assert.Equal("RVN", theirs.OpponentTag);
+        }
+
+        [Fact]
+        public void WarFatigue_CountsTheShareOfTheFleetThatWasLost()
+        {
+            Assert.Equal(200, Diplomacy.LostDps(new FightRecord { AttackerDps = 700, AttackerHulls = 7, AttackerHullsLost = 2 }), 6);
+            Assert.Equal(700, Diplomacy.LostDps(new FightRecord { AttackerDps = 700, AttackerHulls = 7, AttackerHullsLost = 7 }), 6);
+            Assert.Equal(700, Diplomacy.LostDps(new FightRecord { AttackerDps = 700, AttackerHullsLost = 1 }), 6);   // filed before the count
+            Assert.Equal(0, Diplomacy.LostDps(new FightRecord { AttackerDps = 700, AttackerHulls = 7 }), 6);
         }
 
         [Fact]
@@ -165,6 +179,21 @@ namespace Factions.Core.Tests
             Assert.Equal(0, TerrorCampaigns.Budget(s, t, 0));         // nothing seen, nothing met: the hull floor alone
         }
 
+        /// <summary>The census is what the NPC has read, not what is parked: three corvettes it has no reading of add
+        /// nothing, and the budget rests on what it met (FAC-696).</summary>
+        [Fact]
+        public void TryStart_CountsNothingItHasNotRead()
+        {
+            FactionState fctm; FakeWorld w = World(out fctm);
+            var cat = new ArmedCatalogue().Add("Corvette", 2000, "Large");
+            w.Graph.Nodes["R1"].ShipStock["Corvette"] = 3;
+            var t = TestSupport.Tuning();
+            TestSupport.KnowingAll(fctm, w);
+            Assert.True(TerrorCampaigns.TryStart(fctm, t, T0, "HOME", NodeRegion.Feature("Rich Belt"), w, cat));
+            Assert.Equal(0, TerrorCampaigns.Active(fctm).WantedCombatDps);
+            Assert.Equal(6000, TerrorCampaigns.RegionCensusDps(w, cat, NodeRegion.Feature("Rich Belt"), "FCTM", t));
+        }
+
         [Fact]
         public void TryStart_SizesTheObjectiveFromTheRegionCensus_AndSpendsTheRevengeFlag()
         {
@@ -173,6 +202,8 @@ namespace Factions.Core.Tests
             w.Graph.Nodes["R1"].ShipStock["Corvette"] = 3;
             fctm.TerrorRevenge = true;
             var t = TestSupport.Tuning();
+            // The census is what it has read there (FAC-696).
+            TestSupport.KnowingDefence(TestSupport.KnowingAll(fctm, w), w, w.Graph.Nodes["R1"], t, 6000);
 
             Assert.True(TerrorCampaigns.TryStart(fctm, t, T0, "HOME", NodeRegion.Feature("Rich Belt"), w, cat));
             CampaignObjective o = TerrorCampaigns.Active(fctm);
@@ -215,11 +246,11 @@ namespace Factions.Core.Tests
 
             // Revenge: the next target is the same region, which rotation alone would have skipped.
             w.UtcNow = T0 + t.TerrorCampaignCooldown + TimeSpan.FromMinutes(1);
-            TerrorCampaigns.Target next = TerrorCampaigns.ChooseTarget(fctm, w, t);
+            TerrorCampaigns.Target next = TerrorCampaigns.ChooseTarget(TestSupport.KnowingAll(fctm, w), w, t);
             Assert.True(next.Found);
             Assert.Equal(NodeRegion.Feature("Rich Belt"), next.Region);
             fctm.TerrorRevenge = false;
-            Assert.Equal(NodeRegion.Feature("Poor Belt"), TerrorCampaigns.ChooseTarget(fctm, w, t).Region);
+            Assert.Equal(NodeRegion.Feature("Poor Belt"), TerrorCampaigns.ChooseTarget(TestSupport.KnowingAll(fctm, w), w, t).Region);
 
             // And the escalated budget carries what it learned.
             Assert.True(TerrorCampaigns.TryStart(fctm, t, w.UtcNow, "HOME", next.Region, w, cat));

@@ -177,7 +177,7 @@ namespace Factions.Core
 
         public void AppendPendingFleet(PendingFleetAction fleet)
         {
-            FleetMunitions.Arm(ref fleet, _world, _world.Tuning, _log);
+            FleetMunitions.Arm(ref fleet, _world, _world.Tuning, _log, _state);
             _state.PendingFleets.Add(fleet);
         }
 

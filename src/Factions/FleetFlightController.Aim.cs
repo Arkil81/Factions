@@ -17,8 +17,8 @@ namespace Factions
 {
     /// <summary>
     /// Aimed fire: a fighting hull whose fixed guns carry most of its firepower points its nose at a
-    /// lead-predicted intercept and pulls their triggers inside an aim cone; every turret on a
-    /// fighting hull is focused on the hull's combat target. Only while the hull's fight has
+    /// lead-predicted intercept; every fighting hull pulls its nose-aligned guns' triggers inside an
+    /// aim cone, turned or not, and focuses its turrets on its combat target. Only while the hull's fight has
     /// <see cref="CombatState.AimedFire"/>. The geometry is Core's (<see cref="AimedFire"/>); this is
     /// the reading of guns, ammo and grids, and the SE calls.
     ///
@@ -267,10 +267,10 @@ namespace Factions
                 GunGroup was = old[i];
                 if (!was.Firing) continue;
                 GunGroup now = FindGroup(a.Groups, was.LaunchMs, was.DesiredMs, was.AccelMs2, was.Inherits);
-                if (now != null && a.AimsNose) now.Firing = true;
+                if (now != null) now.Firing = true;
                 for (int j = 0; j < was.Guns.Count; j++)
-                    if (now == null || !a.AimsNose || !now.Guns.Contains(was.Guns[j])) SetShooting(was.Guns[j], false);
-                if (now != null && a.AimsNose)
+                    if (now == null || !now.Guns.Contains(was.Guns[j])) SetShooting(was.Guns[j], false);
+                if (now != null)
                     for (int j = 0; j < now.Guns.Count; j++)
                         if (!was.Guns.Contains(now.Guns[j])) SetShooting(now.Guns[j], true);
             }
@@ -303,10 +303,11 @@ namespace Factions
 
         /// <summary>Per tick, for a hull whose fight has aimed fire: faces the primary gun group's
         /// intercept (turning the command's facing only — translation is the manoeuvre's) and gates
-        /// every group's trigger. Returns whether the facing is an aim, which lets the attitude
+        /// every group's trigger. A turret boat, and a hull that is not <paramref name="mayTurn"/>, is
+        /// never turned: its groups fire when the target crosses their cone. Returns whether the facing is an aim, which lets the attitude
         /// pitch. Ends the aim when the hull is not fighting with aimed fire.</summary>
         private bool AimTick(FlightState st, CombatState combat, ManoeuvreKind kind, Vector3 velWorld,
-                             ref FlightCommand cmd, DateTime nowUtc)
+                             ref FlightCommand cmd, bool mayTurn, DateTime nowUtc)
         {
             AimState a = st.Aim;
             // A retreating hull turns its tail to the enemy, so it holds fire: its guns stop and the
@@ -326,7 +327,8 @@ namespace Factions
             if (a.Driven.Count > 0) ZoneFireTick(st, a);
 
             // A target the last read did not see is not aimed at: the guns hold fire.
-            bool mayAim = a.AimsNose && a.Primary >= 0 && a.TargetId == combat.TargetId;
+            bool mayFire = a.Primary >= 0 && a.TargetId == combat.TargetId;
+            bool turns = mayFire && mayTurn && a.AimsNose;
             bool paceAllows = !a.ZonePaced || a.ZoneFireAllowed;
             MyCubeGrid target = combat.Target;
             Vector3D targetPos = target.PositionComp.WorldVolume.Center;
@@ -341,7 +343,7 @@ namespace Factions
                 GunGroup g = a.Groups[i];
                 MyCubeBlock gun = FirstLiveGun(g);
                 bool fire = false;
-                if (mayAim && gun != null)
+                if (mayFire && gun != null)
                 {
                     Vector3D muzzle = gun.WorldMatrix.Translation;
                     Vector3D axis = gun.WorldMatrix.Forward;
@@ -355,7 +357,7 @@ namespace Factions
                     g.Gate = AimedFire.Gate(a.TargetHostile, g.Firing, sol, g.ErrRad, g.ConeRad, g.InterceptRangeM, g.RangeM);
                     fire = g.Gate == FireGate.Fire && paceAllows;
 
-                    if (i == a.Primary && sol.Valid)
+                    if (turns && i == a.Primary && sol.Valid)
                     {
                         Vec3 noseDir = AimedFire.NoseFor(sol.AimDir, ToVec3(axis), ToVec3(ReferenceMatrix(st).Forward));
                         Vector3D pos = st.Grid.PositionComp.GetPosition();
@@ -384,7 +386,7 @@ namespace Factions
                          + " firing=" + FiringGroups(a) + "/" + a.Groups.Count
                          + " refocused=" + a.Refocused);
             }
-            return mayAim;
+            return turns;
         }
 
         private static MyCubeBlock FirstLiveGun(GunGroup g)

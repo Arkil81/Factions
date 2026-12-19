@@ -138,10 +138,11 @@ namespace Factions
 
         private readonly NexusTransferOutbox _transfers = new NexusTransferOutbox();
 
-        /// <summary>A faction-terminal Deposit or Withdraw made here, for the authority's ledger.</summary>
-        public void RecordTransfer(string fromTag, string toTag, long amount)
+        /// <summary>A faction-terminal Deposit or Withdraw made here, for the authority's ledger and,
+        /// when one end is a person, that person's money book.</summary>
+        public void RecordTransfer(string fromTag, string toTag, long amount, long person, ulong steam)
         {
-            if (_transfers.Add(fromTag, toTag, amount))
+            if (_transfers.Add(fromTag, toTag, amount, person, steam))
                 Log.Info("NEXUS_WALLET_TRANSFER from=" + (fromTag ?? "-") + " to=" + (toTag ?? "-")
                          + " amount=" + amount + " pending=" + _transfers.Count);
         }
@@ -172,6 +173,14 @@ namespace Factions
         {
             if (e == null) return;
             _storeEvents.Add(e);
+            if (e.Kind == NexusStoreEventKind.Money)
+            {
+                // A restore relays one every step; the uplink traffic switch shows them.
+                if (UplinkManager.DebugTraffic)
+                    Log.Info("NEXUS_STORE_EVENT kind=Money cause=" + e.Cause + " amount=" + e.Amount + " node=" + (e.Node ?? "-")
+                             + " player=" + e.Buyer + " pending=" + _storeEvents.Count);
+                return;
+            }
             if (e.Kind == NexusStoreEventKind.Diplomacy)
             {
                 Log.Info("NEXUS_STORE_EVENT kind=Diplomacy player=" + e.Seller + " npc=" + e.Key
@@ -180,7 +189,8 @@ namespace Factions
             }
             Log.Info("NEXUS_STORE_EVENT kind=" + e.Kind + " node=" + (e.Node ?? "-")
                      + (e.Key != null ? " key=" + e.Key + " amount=" + e.Amount + (e.Buy ? " buy" : " sell") : "")
-                     + (e.Prefab != null ? " seller=" + e.Seller + " prefab=" + e.Prefab : "")
+                     + (e.Prefab != null ? " seller=" + (e.Seller ?? "-") + " prefab=" + e.Prefab : "")
+                     + (e.Grid != 0 ? " grid=" + e.Grid : "")
                      + " credits=" + e.Credits + " buyer=" + e.Buyer + " pending=" + _storeEvents.Count);
         }
 

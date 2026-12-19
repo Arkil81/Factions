@@ -47,7 +47,7 @@ namespace Factions
         private const double KeepHysteresis = 1.15;
 
 
-        private readonly FactionRuntime _runtime;
+        private readonly Func<FactionTuning> _tuning;
         private readonly UplinkManager _uplink;
 
         /// <summary>Clients deriving their own rock. Static-reachable because the replication gate
@@ -78,8 +78,15 @@ namespace Factions
         public static bool DebugEnabled;
 
         public PlayerRockManager(FactionRuntime runtime, UplinkManager uplink)
+            : this(() => runtime != null ? runtime.Tuning : null, uplink)
         {
-            _runtime = runtime;
+        }
+
+        /// <summary>For a Nexus agent, which has no runtime: the rock is the one
+        /// <c>AgentHands</c> materialises, and the view radius comes from this server's tuning.</summary>
+        public PlayerRockManager(Func<FactionTuning> tuning, UplinkManager uplink)
+        {
+            _tuning = tuning;
             _uplink = uplink;
             if (_uplink != null)
             {
@@ -199,7 +206,8 @@ namespace Factions
         {
             if (_derives.Count == 0) return;
             if (++_frame % TickInterval != 0) return;
-            if (_runtime == null || MySession.Static == null) return;
+            FactionTuning tuning = _tuning != null ? _tuning() : null;
+            if (tuning == null || MySession.Static == null) return;
 
             FeatureRockMaterializer rock = FeatureRockMaterializer.Active;
             if (rock == null) return;
@@ -207,7 +215,7 @@ namespace Factions
             bool forceReset = (_resetFrame += TickInterval) >= ResetInterval;
             if (forceReset) _resetFrame = 0;
 
-            double keepKm = FeatureRockMaterializer.ViewRadiusKm(_runtime.Tuning) * KeepHysteresis;
+            double keepKm = FeatureRockMaterializer.ViewRadiusKm(tuning) * KeepHysteresis;
             int revision = rock.Revision;
 
             foreach (MyPlayer player in MySession.Static.Players.GetOnlinePlayers())

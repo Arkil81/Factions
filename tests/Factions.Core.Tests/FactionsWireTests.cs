@@ -286,13 +286,13 @@ namespace Factions.Core.Tests
         /// this reads <see cref="ScannerGrids.Label"/>'s own output rather than a copy of its format:
         /// a change to the label that moves the owner breaks here, not on a player's screen.</summary>
         [Theory]
-        [InlineData(1L, "Srr", "RaVe", false, "[Srr]")]          // a player in a faction
-        [InlineData(1L, "Srr", "RaVe", true, "[Srr]")]           // with "owner offline" at the end
+        [InlineData(1L, "PLR", "Dave", false, "[PLR]")]          // a player in a faction
+        [InlineData(1L, "PLR", "Dave", true, "[PLR]")]           // with "owner offline" at the end
         [InlineData(1L, "SPRT", null, false, "[SPRT]")]          // an NPC owner: the tag alone
-        [InlineData(1L, null, "RaVe", false, "")]                // a factionless player
+        [InlineData(1L, null, "Dave", false, "")]                // a factionless player
         [InlineData(0L, null, null, false, "")]                  // Unowned
         [InlineData(1L, null, null, false, "")]                  // Unknown owner
-        [InlineData(1L, "Srr", "Ra [V] e", false, "[Srr]")]      // brackets in the player's name
+        [InlineData(1L, "PLR", "Da [v] e", false, "[PLR]")]      // brackets in the player's name
         public void ScannerNames_GridOwnerTag_IsTheOwnersTagFromTheIdentifiedLabel(
             long owner, string tag, string name, bool offline, string expected)
         {
@@ -309,11 +309,11 @@ namespace Factions.Core.Tests
             var tuning = new FactionTuning();
             // Contact tier, and Class tier with and without armament: no owner segment to cut.
             Assert.Equal("", ScannerNames.GridOwnerTag(
-                ScannerGrids.Label(false, false, false, true, 612, 1, "Srr", "RaVe", false, 0, tuning)));
+                ScannerGrids.Label(false, false, false, true, 612, 1, "PLR", "Dave", false, 0, tuning)));
             Assert.Equal("", ScannerNames.GridOwnerTag(
-                ScannerGrids.Label(true, false, false, true, 612, 1, "Srr", "RaVe", false, 0, tuning)));
+                ScannerGrids.Label(true, false, false, true, 612, 1, "PLR", "Dave", false, 0, tuning)));
             Assert.Equal("", ScannerNames.GridOwnerTag(
-                ScannerGrids.Label(true, false, true, true, 612, 1, "Srr", "RaVe", false, 500, tuning)));
+                ScannerGrids.Label(true, false, true, true, 612, 1, "PLR", "Dave", false, 500, tuning)));
             Assert.Equal("", ScannerNames.GridOwnerTag(null));
             Assert.Equal("", ScannerNames.GridOwnerTag(""));
         }

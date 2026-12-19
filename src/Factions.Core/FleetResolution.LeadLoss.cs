@@ -104,7 +104,8 @@ namespace Factions.Core
             for (int i = 0; i < force.Count; i++) defBrought += HullsStanding(states[force[i].si].PendingFleets[force[i].fi]);
             RecordCombatOutcome(states, world, log, raidRef, force.Count > 0 ? force : null, targetNode, node,
                 force.Count > 0 ? CombatMeeting.Guard : CombatMeeting.Station, attack, isSquadron ? 0 : lostHere.Count,
-                false, false, SourcePhysical, brought, defBrought, defenderTag, defenderFleet);
+                false, false, SourcePhysical, brought, defBrought, defenderTag, defenderFleet,
+                TotalDps(defenderBands) + defenderFlat);
         }
     }
 }

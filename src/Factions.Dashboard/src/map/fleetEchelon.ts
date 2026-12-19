@@ -17,7 +17,7 @@
  * | 4-6    | `▮`       |                                                                     |
  * | 7-11   | `▮ ▮`     |                                                                     |
  * | 12-17  | `▮ ▮ ▮`   |                                                                     |
- * | 18+    | `✕`       | the top band is reachable: `RaidSquadronMaxHulls` is 24              |
+ * | 18+    | `✕`       | the top band is reachable: NPC squadrons have no hull ceiling        |
  */
 
 export type EchelonGlyph = 'none' | 'dot' | 'bar' | 'cross'

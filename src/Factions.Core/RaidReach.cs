@@ -13,9 +13,9 @@ namespace Factions.Core
     /// refused, the refusal stamps the tempo, and the next tempo picks the same node. This removes only
     /// the ground no squadron could pass, so every other refusal stays the gate's.</para>
     ///
-    /// <para><b>An upper bound on the attacker.</b> The ceiling is the top
-    /// <see cref="SquadronHullCap"/> combat hulls parked anywhere in the faction's estate — the
-    /// draw pool a squadron is assembled from — with no route, cargo-slot or availability-on-the-day
+    /// <para><b>An upper bound on the attacker.</b> The ceiling is every
+    /// available combat hull parked anywhere in the faction's estate — the draw pool a squadron is
+    /// assembled from, with no hull ceiling — with no route, cargo-slot or availability-on-the-day
     /// discount, and the defence is the node's own (station and fieldable parked stock), without the
     /// guard response the gate adds. So a node this calls contestable can still be refused; a node it
     /// calls uncontestable is one the gate would refuse whatever was sent.</para>
@@ -34,21 +34,12 @@ namespace Factions.Core
     /// <para>Provenance: FAC-552.</para></summary>
     public static class RaidReach
     {
-        /// <summary>The most hulls one Raid/Retaliate/Conquer squadron carries: the fighter roster
-        /// plus its large slot, or the top-up ceiling when that is larger.</summary>
-        public static int SquadronHullCap(FactionTuning tuning)
-        {
-            if (tuning == null) return 0;
-            return Math.Max(tuning.RaidSquadronMaxFighters + 1, tuning.RaidSquadronMaxHulls);
-        }
-
-        /// <summary>Summed DPS of the <see cref="SquadronHullCap"/> strongest available combat hulls
-        /// across <paramref name="owned"/>. 0 when nothing there can fight or no catalogue is wired.</summary>
+        /// <summary>Summed DPS of every available combat hull across <paramref name="owned"/>: the
+        /// strongest squadron the faction could send, since a squadron has no hull ceiling. 0 when
+        /// nothing there can fight or no catalogue is wired.</summary>
         public static double CeilingDps(IEnumerable<SpatialNode> owned, IPrefabCatalogue catalogue, FactionTuning tuning)
         {
             if (owned == null || catalogue == null || tuning == null) return 0;
-            int cap = SquadronHullCap(tuning);
-            if (cap <= 0) return 0;
 
             var byDps = new Dictionary<string, double>(StringComparer.Ordinal);
             var counts = new List<KeyValuePair<double, int>>();
@@ -69,16 +60,8 @@ namespace Factions.Core
                     counts.Add(new KeyValuePair<double, int>(dps, available));
                 }
             }
-            counts.Sort((a, b) => b.Key.CompareTo(a.Key));
-
             double sum = 0;
-            int left = cap;
-            for (int i = 0; i < counts.Count && left > 0; i++)
-            {
-                int take = Math.Min(counts[i].Value, left);
-                sum += counts[i].Key * take;
-                left -= take;
-            }
+            for (int i = 0; i < counts.Count; i++) sum += counts[i].Key * counts[i].Value;
             return sum;
         }
 
@@ -118,9 +101,32 @@ namespace Factions.Core
         {
             if (target == null) return false;
             if (RecentlyRefused(s, target.Id, nowUtc, tuning)) return false;
+            // An NPC weighs the defence it last read there, not the one standing now (FAC-696).
+            if (s != null && !s.IsPlayerFaction && s.Knowledge != null)
+                return CanContestKnown(s, target, ceilingDps, nowUtc, tuning,
+                                       response != null ? response.BandsFor(target) : null);
             return response != null
                 ? CanContest(target, ceilingDps, catalogue, tuning, response.BandsFor(target))
                 : CanContest(target, ceilingDps, catalogue, tuning);
+        }
+
+        /// <summary>As <see cref="CanContest(SpatialNode, double, IPrefabCatalogue, FactionTuning, List{WeaponBand})"/>,
+        /// with the node's own defence as <paramref name="s"/> last read it (<see cref="KnowledgeView.TryKnownDefenceDps"/>),
+        /// one 800 m band of that DPS: what it has no fresh reading of is not ruled out here, the raid gate probes it.</summary>
+        public static bool CanContestKnown(FactionState s, SpatialNode target, double ceilingDps, DateTime nowUtc,
+            FactionTuning tuning, List<WeaponBand> responseBands)
+        {
+            if (s == null || target == null || tuning == null) return true;
+            if (tuning.RaidCommitRatio <= 0) return true;
+            if (ceilingDps <= 0) return true;
+            var bands = new List<WeaponBand>();
+            double known;
+            if (KnowledgeView.TryKnownDefenceDps(s.Tag, new List<FactionKnowledge> { s.Knowledge }, target, nowUtc, tuning, out known)
+                && known > 0)
+                bands.Add(new WeaponBand { Dps = (float)known, RangeM = 800 });
+            if (responseBands != null) bands.AddRange(responseBands);
+            if (ShipPool.TotalDps(bands) <= 0) return true;
+            return CombatStrength.Survives(bands, target, tuning, ceilingDps, tuning.RaidSurvivalMargin);
         }
 
         /// <summary>As <see cref="CanContest(SpatialNode, double, IPrefabCatalogue, FactionTuning)"/>,

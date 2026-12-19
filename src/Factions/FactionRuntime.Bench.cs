@@ -26,6 +26,12 @@ namespace Factions
         private static readonly TimeSpan BenchAwayHold = TimeSpan.FromHours(12);
 
         internal IPrefabCatalogue BenchCatalogue { get { return _prefabCatalogue; } }
+
+        /// <summary>The NE Shields config the duel sizes NPC shields from; null for none (FAC-678).</summary>
+        internal void SetNpcShields(NeShieldsConfig config)
+        {
+            if (_world != null) _world.NpcShields = config;
+        }
         internal FactionTuning BenchTuning { get { return _tuning; } }
         internal WorldModel BenchWorld { get { return _world; } }
 

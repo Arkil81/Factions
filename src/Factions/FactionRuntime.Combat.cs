@@ -24,7 +24,8 @@ namespace Factions
         /// <summary>Called every frame a materialised fleet holds station. A fleet that fights
         /// there (<see cref="TacticalRead.FightsAtHold"/>) has its lead handed to the flight
         /// controller's combat manoeuvres, which fly it only while a hostile grid is in reach; every
-        /// other holding fleet is told to stop, which is a no-op for one that never started.</summary>
+        /// other holding fleet is told to stop, which is a no-op for one that never started, unless it
+        /// is defending itself (<see cref="TickDefence"/>).</summary>
         private void HoldFight(FactionState st, int fi, PendingFleetAction fleet, DateTime now)
         {
             var vanilla = _spawner as VanillaFleetSpawner;
@@ -59,17 +60,13 @@ namespace Factions
             }
             if (!PlayerHunts.IsPlayerHunt(fleet) && !TacticalRead.FightsAtHold(fleet, now, _tuning))
             {
-                vanilla.StopFighting(eid);
+                // One defending itself here is TickDefence's.
+                if (!_defending.Contains(eid)) vanilla.StopFighting(eid);
                 _tacticHints.Observe(fleet.FleetId, null, now);
                 return;
             }
 
-            if (_fleetBandsForGrid == null) _fleetBandsForGrid = FleetBandsForGrid;
-            if (_opponentsForFleet == null) _opponentsForFleet = OpponentsForFleet;
-            if (_zonePacing == null) _zonePacing = ZonePacingFor;
-            vanilla.SetFleetBandsLookup(_fleetBandsForGrid);
-            vanilla.SetOpponentsLookup(_opponentsForFleet);
-            vanilla.SetZonePacing(_zonePacing);
+            WireCombatLookups(vanilla);
             vanilla.FightAtHold(eid, fleet.TargetPosKm, fleet.WeaponBands, fleet.FleetId, true,
                 TargetSelection.ScopeFor(fleet), TacticOverrideFor(fleet), LearnedOrder(st, fi, fleet, now),
                 PursuitFor(fleet, now));
@@ -79,6 +76,75 @@ namespace Factions
         }
 
         private Func<long, double, double, ZoneFireCall> _zonePacing;
+
+        private void WireCombatLookups(VanillaFleetSpawner vanilla)
+        {
+            if (_fleetBandsForGrid == null) _fleetBandsForGrid = FleetBandsForGrid;
+            if (_opponentsForFleet == null) _opponentsForFleet = OpponentsForFleet;
+            if (_zonePacing == null) _zonePacing = ZonePacingFor;
+            vanilla.SetFleetBandsLookup(_fleetBandsForGrid);
+            vanilla.SetOpponentsLookup(_opponentsForFleet);
+            vanilla.SetZonePacing(_zonePacing);
+        }
+
+        /// <summary>Leads of squadrons defending themselves outside a hold fight.</summary>
+        private readonly HashSet<long> _defending = new HashSet<long>();
+        /// <summary>The firepower a squadron under fire was read at, by lead: a convoy carries no bands of
+        /// its own (<see cref="PendingFleetResolver.EffectiveBands"/>). Dropped when the fire stops.</summary>
+        private readonly Dictionary<long, List<WeaponBand>> _defenceBands = new Dictionary<long, List<WeaponBand>>();
+
+        /// <summary>Called every frame for a materialised fleet, before anything asks its lead to
+        /// launch or approach: a squadron another faction's grid has hit inside
+        /// <see cref="IncomingFire.RecentWindow"/> defends itself (<see cref="SelfDefence"/>). Returns
+        /// true while its lead is turned and fighting, when its leg must not fly it.</summary>
+        private bool TickDefence(FactionState st, int fi, PendingFleetAction fleet, DateTime now)
+        {
+            var vanilla = _spawner as VanillaFleetSpawner;
+            long eid = fleet.MaterialisedEntityId;
+            if (vanilla == null || eid <= 0) return false;
+
+            long attacker = 0;
+            if (!SelfDefence.Applies(fleet, now, _tuning) || !SquadronHit(vanilla, fleet, now, out attacker))
+            {
+                _defenceBands.Remove(eid);
+                if (_defending.Remove(eid))
+                {
+                    vanilla.StopDefending(eid, fleet.TargetPosKm);
+                    _log.Write("FLEET_DEFENCE_OVER " + fleet.LogId + " " + fleet.ActorTag + " eid=" + eid);
+                }
+                return false;
+            }
+
+            List<WeaponBand> bands;
+            if (!_defenceBands.TryGetValue(eid, out bands))
+            {
+                if (_defenceBands.Count > 256) _defenceBands.Clear();
+                _defenceBands[eid] = bands = PendingFleetResolver.EffectiveBands(fleet, _world.PrefabCatalogue);
+            }
+            if (bands.Count == 0) return false;
+
+            bool turns = SelfDefence.IsFightingKind(fleet.Kind);
+            if (_defending.Count > 256) _defending.Clear();   // leads that left the world mid-defence
+            if (_defending.Add(eid))
+            {
+                WireCombatLookups(vanilla);
+                _log.Write("FLEET_DEFENDING " + fleet.LogId + " " + fleet.ActorTag + " kind=" + fleet.Kind + " eid=" + eid
+                           + " by=" + attacker + " lead=" + (turns ? "turns" : "holds_course") + " escorts=" + EscortCount(fleet));
+            }
+            return vanilla.Defend(eid, bands, fleet.FleetId, TargetSelection.ScopeFor(fleet),
+                                  TacticOverrideFor(fleet), null, turns, fleet.TargetPosKm);
+        }
+
+        /// <summary>Whether another faction's grid has hit the lead or an escort recently, and which.</summary>
+        private static bool SquadronHit(VanillaFleetSpawner vanilla, PendingFleetAction fleet, DateTime now, out long attacker)
+        {
+            if (vanilla.RecentHostileHit(fleet.MaterialisedEntityId, fleet.ActorTag, now, out attacker).HasValue) return true;
+            if (fleet.EscortEntityIds != null)
+                for (int i = 0; i < fleet.EscortEntityIds.Count; i++)
+                    if (fleet.EscortEntityIds[i] > 0
+                        && vanilla.RecentHostileHit(fleet.EscortEntityIds[i], fleet.ActorTag, now, out attacker).HasValue) return true;
+            return false;
+        }
 
         /// <summary>Per Guard fleet id: when its pursuit was last read, and the grid it pursues (0 for
         /// none). Read once a second; the space test walks every node.</summary>

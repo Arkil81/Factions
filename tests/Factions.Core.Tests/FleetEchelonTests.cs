@@ -35,7 +35,7 @@ namespace Factions.Core.Tests
         [InlineData(12, EchelonGlyph.Bar, 3)]
         [InlineData(17, EchelonGlyph.Bar, 3)]
         [InlineData(18, EchelonGlyph.Cross, 1)]
-        // RaidSquadronMaxHulls is 24, so the top band is reached in play rather than in theory.
+        // NPC squadrons have no hull ceiling (FAC-684), so the top band is reached in play.
         [InlineData(24, EchelonGlyph.Cross, 1)]
         public void LadderBands(int convoySize, EchelonGlyph glyph, int count)
         {

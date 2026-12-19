@@ -162,7 +162,7 @@ namespace Factions.Core.Tests
             Assert.NotNull(meeting);
             Assert.Contains("ratio=1.00 outcome=repelled src=physical (grids T1-T3 atk=1.00 def=1.00", meeting);
             Assert.Equal("COMBAT_OUTCOME [b.f1.atk] SPRT vs [b.f1.def] IMPR @bench:f1 kind=Raid meeting=Guard"
-                         + " attack=Repelled defence=Stood next=withdraw hulls_lost atk=0/2 def=0/1 src=physical bench=f1",
+                         + " attack=Repelled defence=Stood next=withdraw hulls_lost atk=0/2 def=0/1 src=physical opposed_dps=10 bench=f1",
                          Line(log, "COMBAT_OUTCOME"));
             string resolved = Line(log, "BENCH_RESOLVED f1 [b.f1.atk] SPRT");
             Assert.NotNull(resolved);

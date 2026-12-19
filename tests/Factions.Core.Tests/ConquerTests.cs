@@ -66,7 +66,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "A", RngSeed = 1 };
             s.Relations["B"] = -0.7;
 
-            Decision d = brain.Think(s, AggressorPersona(), w, Det(), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), AggressorPersona(), w, Det(), t);
 
             // The hold ceiling is no longer a nomination gate: a conquest campaign against a healthy
             // region is exactly what the softening phase is for, and FleetManager sends Raid until a
@@ -82,7 +82,7 @@ namespace Factions.Core.Tests
             var weakState = new FactionState { Tag = "A", RngSeed = 1 };
             weakState.Relations["B"] = -0.7;
             Candidate broken = CampaignNomination.Conquest(
-                brain.Think(weakState, AggressorPersona(), weakWorld, Det(), t), weakWorld, "B1");
+                brain.Think(TestSupport.KnowingAll(weakState, weakWorld), AggressorPersona(), weakWorld, Det(), t), weakWorld, "B1");
             Assert.NotNull(broken);
             Assert.True(broken.Quality > healthy.Quality,
                 "a broken target must rank above a fully-held one even though both are nominated");
@@ -104,7 +104,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "A", RngSeed = 1 };
             s.Relations["B"] = -0.7;
 
-            Decision d = brain.Think(s, AggressorPersona(), w, Det(), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), AggressorPersona(), w, Det(), t);
 
             Candidate conquest = CampaignNomination.Conquest(d, w, "B1");
             Assert.NotNull(conquest);
@@ -133,7 +133,7 @@ namespace Factions.Core.Tests
             var p = new Personality { Temperature = 0.5, Traits = new Traits { Aggression = 0.95 } };
             p.Weights[Drive.Rivalry] = 2.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.Null(CampaignNomination.Conquest(d, w, "B1"));
         }
 
@@ -200,7 +200,7 @@ namespace Factions.Core.Tests
             for (int i = 0; i < DriveVector.Count; i++) p.Weights[(Drive)i] = 1.0;
             p.Weights[Drive.Rivalry] = 3.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.NotNull(CampaignNomination.Conquest(d, w, "B1"));
         }
@@ -225,7 +225,7 @@ namespace Factions.Core.Tests
             var p = new Personality { Temperature = 0.01, Traits = new Traits { Aggression = 0.95, Xenophobia = 0.9 } };
             for (int i = 0; i < DriveVector.Count; i++) p.Weights[(Drive)i] = 1.0;
             p.Weights[Drive.Rivalry] = 3.0;
-            Decision dA = brain.Think(sA, p, wA, new SeededRandom(1), t);
+            Decision dA = brain.Think(TestSupport.KnowingAll(sA, wA), p, wA, new SeededRandom(1), t);
             Candidate truceConquer = CampaignNomination.Conquest(dA, wA, "B1");
 
             // Scenario B: same setup, no truce
@@ -236,7 +236,7 @@ namespace Factions.Core.Tests
             var b1B = wB.Graph.Add(new Vec3(20, 0, 0), 0.9, "B1"); b1B.OwnerFactionTag = "B"; b1B.HoldStrength = 0.10; b1B.Radius = 40;
             var sB = new FactionState { Tag = "A", RngSeed = 1 };
             sB.Relations["B"] = -0.8;
-            Decision dB = brain.Think(sB, p, wB, new SeededRandom(1), t);
+            Decision dB = brain.Think(TestSupport.KnowingAll(sB, wB), p, wB, new SeededRandom(1), t);
             Candidate normalConquer = CampaignNomination.Conquest(dB, wB, "B1");
 
             Assert.NotNull(truceConquer);
@@ -266,7 +266,7 @@ namespace Factions.Core.Tests
             var sA = new FactionState { Tag = "A", RngSeed = 1 };
             sA.Relations["B"] = -0.7;
             sA.Grudges["B"] = new GrudgeRecord { Kind = GrudgeKind.TruceBreached, ExpiresUtc = wA.UtcNow.AddDays(7) };
-            Decision dA = brain.Think(sA, AggressorPersona(), wA, Det(), t);
+            Decision dA = brain.Think(TestSupport.KnowingAll(sA, wA), AggressorPersona(), wA, Det(), t);
             Candidate conquerWithGrudge = CampaignNomination.Conquest(dA, wA, "B1");
 
             // Scenario B: same setup, no grudge
@@ -276,7 +276,7 @@ namespace Factions.Core.Tests
 
             var sB = new FactionState { Tag = "A", RngSeed = 1 };
             sB.Relations["B"] = -0.7;
-            Decision dB = brain.Think(sB, AggressorPersona(), wB, Det(), t);
+            Decision dB = brain.Think(TestSupport.KnowingAll(sB, wB), AggressorPersona(), wB, Det(), t);
             Candidate conquerNoGrudge = CampaignNomination.Conquest(dB, wB, "B1");
 
             Assert.NotNull(conquerWithGrudge);
@@ -304,14 +304,14 @@ namespace Factions.Core.Tests
             var sA = new FactionState { Tag = "A", RngSeed = 1 };
             sA.Relations["B"] = -0.7;
             sA.TransitDenial.Add("B", FactionBrain.CampaignKeyFor(NodeRegion.Of(b1), b1), 40000, wA.UtcNow);
-            Candidate withLane = CampaignNomination.Conquest(brain.Think(sA, AggressorPersona(), wA, Det(), t), wA, "B1");
+            Candidate withLane = CampaignNomination.Conquest(brain.Think(TestSupport.KnowingAll(sA, wA), AggressorPersona(), wA, Det(), t), wA, "B1");
 
             FakeWorld wB = MakeFakeWorld(influenceSample: 0.5);
             AddNode(wB.Graph, "A1", "A", pos: new Vec3(0, 0, 0)).ShipStock["Raid"] = 1;
             AddNode(wB.Graph, "B1", "B", pos: new Vec3(10, 0, 0), hold: 0.10);
             var sB = new FactionState { Tag = "A", RngSeed = 1 };
             sB.Relations["B"] = -0.7;
-            Candidate without = CampaignNomination.Conquest(brain.Think(sB, AggressorPersona(), wB, Det(), t), wB, "B1");
+            Candidate without = CampaignNomination.Conquest(brain.Think(TestSupport.KnowingAll(sB, wB), AggressorPersona(), wB, Det(), t), wB, "B1");
 
             Assert.NotNull(withLane);
             Assert.NotNull(without);
@@ -346,7 +346,7 @@ namespace Factions.Core.Tests
                 AddNode(w.Graph, "B1", "B", pos: new Vec3(10, 0, 0), hold: 0.3);
                 var s = new FactionState { Tag = "A", RngSeed = 1 };
                 s.Relations["B"] = -0.7;
-                Decision d = brain.Think(s, AggressorPersona(aggression), w, Det(), t);
+                Decision d = brain.Think(TestSupport.KnowingAll(s, w), AggressorPersona(aggression), w, Det(), t);
                 Candidate raid = CampaignNomination.Raid(d, w, "B1");
                 Candidate conquest = CampaignNomination.Conquest(d, w, "B1");
                 Assert.NotNull(raid);
@@ -393,7 +393,7 @@ namespace Factions.Core.Tests
                 DepartedUtc = w.UtcNow, EstimatedArrivalUtc = w.UtcNow.AddMinutes(10), Resolved = false
             });
 
-            Decision d = brain.Think(s, AggressorPersona(), w, Det(), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), AggressorPersona(), w, Det(), t);
 
             Assert.Contains(CampaignNomination.AllConquests(d), c => c.Utility > 0);
         }
@@ -424,7 +424,7 @@ namespace Factions.Core.Tests
                 DepartedUtc = w.UtcNow, EstimatedArrivalUtc = w.UtcNow.AddMinutes(10), Resolved = false
             });
 
-            Decision d = brain.Think(s, AggressorPersona(), w, Det(), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), AggressorPersona(), w, Det(), t);
 
             Assert.Contains(CampaignNomination.AllConquests(d), c => c.Utility > 0);
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Conquer);

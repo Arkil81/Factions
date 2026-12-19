@@ -41,6 +41,9 @@ namespace Factions.Core
         /// <summary><see cref="Decided"/> was the grids' own verdict — a fight flown in waves that one side
         /// ran out of hulls for (<see cref="PendingFleetResolver.DecideWaved"/>) — not a duel segment's.</summary>
         public bool DecidedByGrids;
+        /// <summary>Each side's NPC shield left for the duel's segments; null when neither side has one.
+        /// The grids' own shields are the mod's and are not read back here.</summary>
+        public DuelShields Shields;
     }
 
     /// <summary>One side's measured result of a fight the grids took part in. Capacity figures are
@@ -63,6 +66,9 @@ namespace Factions.Core
         /// <summary>What the target's safe zone absorbed of the attacker's fire
         /// (<see cref="PendingFleetAction.FightZoneHits"/>).</summary>
         public double AttackerZoneHits;
+        /// <summary>What an energy shield absorbed of the attacker's fire
+        /// (<see cref="PendingFleetAction.FightShieldHits"/>).</summary>
+        public double AttackerShieldHits;
         public int AttackerHullsBrought;
         public int AttackerHullsLost;
         public int DefenderHullsBrought;
@@ -291,6 +297,7 @@ namespace Factions.Core
                 AttackerHulls = LiveHulls(raid),
                 DefenderHulls = ForceHulls(states, force),
             };
+            p.Shields = ShieldsFor(world, states, raidRef, force, node, CombatStrength.StationFlat(node, tuning));
             raid = states[raidRef.si].PendingFleets[raidRef.fi];
             raid.Fight = p;
             states[raidRef.si].PendingFleets[raidRef.fi] = raid;
@@ -350,7 +357,8 @@ namespace Factions.Core
                 ? ForceMunitions(states, force[0], force, node != null ? node.StationWeapons : null, world, tuning) : null;
             ShipDuel.Result r = ShipDuel.Fight(raid.WeaponBands, defenderBands, CombatStrength.StationFlat(node, tuning),
                 tuning, rng, raidMunitions, forceMunitions, true, sides.Attacker, sides.Defender,
-                p.TurnsFought, toTurn, p.AttackerBase, PoolNow(p.AttackerBase, atkCap), p.DefenderBase, PoolNow(p.DefenderBase, defCap));
+                p.TurnsFought, toTurn, p.AttackerBase, PoolNow(p.AttackerBase, atkCap), p.DefenderBase, PoolNow(p.DefenderBase, defCap),
+                p.Shields);
             CommitMunitions(raidMunitions, forceMunitions, states, world, log);
             p.TurnsFought = toTurn;
             p.FoughtAbstractly = true;
@@ -629,7 +637,8 @@ namespace Factions.Core
                 raid = states[attackerRef.si].PendingFleets[attackerRef.fi];
                 r = ShipDuel.Fight(raid.WeaponBands, DefenceBands(states, force, node), defenderFlatPower, tuning, rng,
                     attackerMunitions, defenderMunitions, true, sides.Attacker, sides.Defender,
-                    Math.Min(p.TurnsFought, turns), turns, p.AttackerBase, PoolNow(p.AttackerBase, atkCap), p.DefenderBase, PoolNow(p.DefenderBase, defCap));
+                    Math.Min(p.TurnsFought, turns), turns, p.AttackerBase, PoolNow(p.AttackerBase, atkCap), p.DefenderBase, PoolNow(p.DefenderBase, defCap),
+                    p.Shields);
                 if (r.TurnSummary.Length == 0) r.TurnSummary = "no turns left";
                 r.Source = p.FoughtPhysically ? SourceHandoff : SourceDuel;
             }
@@ -667,11 +676,12 @@ namespace Factions.Core
         }
 
         /// <summary>Whether the attacker's grids hit anything in the fight: damage the hook credited
-        /// to them, or rounds the target's safe zone absorbed. Both are the host's measurements; a raid
-        /// that fired at a protected station did no damage, but it did attack.</summary>
+        /// to them, rounds the target's safe zone absorbed, or rounds a shield absorbed. All are the
+        /// host's measurements; a raid that fired at a protected target did no damage, but it did
+        /// attack.</summary>
         internal static bool AttackerHitAnything(PendingFleetAction raid)
         {
-            return raid.FightDamageDealt > 0 || raid.FightZoneHits > 0;
+            return raid.FightDamageDealt > 0 || raid.FightZoneHits > 0 || raid.FightShieldHits > 0;
         }
 
         /// <summary>The meeting read off the grids, in the duel's terms. With
@@ -740,6 +750,7 @@ namespace Factions.Core
                 AttackerDamageDealt = raid.FightDamageDealt,
                 AttackerDamageTaken = raid.FightDamageTaken,
                 AttackerZoneHits = raid.FightZoneHits,
+                AttackerShieldHits = raid.FightShieldHits,
                 AttackerHullsBrought = p.AttackerHulls,
                 AttackerHullsLost = r.AttackerDestroyed ? p.AttackerHulls : Math.Max(0, p.AttackerHulls - LiveHulls(raid)),
                 DefenderHullsBrought = p.DefenderHulls,
@@ -822,7 +833,8 @@ namespace Factions.Core
                    + " def=" + o.DefenderHullsLost + "/" + o.DefenderHullsBrought
                    + " hit atk=" + o.AttackerDamageDealt.ToString("0", CultureInfo.InvariantCulture)
                    + " def=" + o.DefenderDamageDealt.ToString("0", CultureInfo.InvariantCulture)
-                   + (o.AttackerZoneHits > 0 ? " zone atk=" + o.AttackerZoneHits.ToString("0", CultureInfo.InvariantCulture) : "");
+                   + (o.AttackerZoneHits > 0 ? " zone atk=" + o.AttackerZoneHits.ToString("0", CultureInfo.InvariantCulture) : "")
+                   + (o.AttackerShieldHits > 0 ? " shield atk=" + o.AttackerShieldHits.ToString("0", CultureInfo.InvariantCulture) : "");
         }
 
         private static void ClearFightDamage(IList<FactionState> states, (int si, int fi) raidRef, List<(int si, int fi)> force)
@@ -837,6 +849,7 @@ namespace Factions.Core
             f.FightDamageDealt = 0;
             f.FightDamageTaken = 0;
             f.FightZoneHits = 0;
+            f.FightShieldHits = 0;
             states[r.si].PendingFleets[r.fi] = f;
         }
 

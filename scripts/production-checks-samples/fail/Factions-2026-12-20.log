@@ -1,0 +1,29 @@
+10:00:00  mgr FCTM WAR_RESPONSE_OPEN target=NBS received=1 sent=0 allowance=2 attackerDps=50000 victim=FCTM
+10:01:00  mgr FCTM WAR_RESPONSE target=NBS node=P2 fleetId=F1 gotDps=40000 limitDps=50000 received=1 sent=2 allowance=2 attackerDps=50000 victim=FCTM
+10:02:00  mgr FCTM MUSTER_THREAT target=NBS source=fight dps=100000
+10:03:00  mgr FCTM MUSTER_ROSTER target=NBS goal=150000 planned=60000 added=0 raid_roster=1
+10:04:00  mgr MUNITIONS_DRAWN [AB12] FCTM kind=Raid node=N2 loaded=5600/5600 expected_dps=13022 full=24500 target=NBS
+10:05:00  mgr MUNITIONS_DRAWN [AB13] FCTM kind=Raid node=N2 loaded=30000/30000 expected_dps=13022 full=24500 target=IGSL
+10:06:00  t100 DEFENCE_LOST NBS -> IGSL @ N3 share=1.50 rel=-0.150
+10:07:00  t101 SHIP_LOSS_CLOCK IGSL by=NBS trade_window_s=172800 pact_window_s=172800
+10:08:00  mgr TRADE_WARMTH_HELD IGSL partner=NBS lost_ago_s=200000 window_s=172800
+10:09:00  t103 PACT IGSL <-> NBS (formal alliance)
+10:10:00  mgr STATION_TAKE NBS node=P1 by=FCTM destroyed=0 taken=2 allowance=1 playerTook=0
+10:11:00  mgr STATION_TAKE NBS node=S1 from=SPRT destroyed=0 retake_by=SPRT taken=2 allowance=1 playerTook=1
+10:12:00  mgr FLEET_DISPATCH SPRT kind=Raid origin=N7 targetNode=S1 targetTag=NBS fleetId=F9 convoySize=4 etaUtc=2026-12-20T08:20:00Z wantDps=1000 gotDps=1200 retake_by=SPRT revanche=0.00
+10:13:00  mgr SPRT NODE_RAID_HELD S1 owner=NBS why=grace retake_by=SPRT until=2026-12-21T08:11:00Z
+10:40:00  SIEGE_BEGAN node=P5 owner=NBS attacker=Bob pool=500
+11:00:00  STATION_DEVELOP_STARTED_BY_PLAYER NBS N9 cap=Refinery level=2 cost=1000 parts=40 minutes=20
+11:05:00  STATION_DEVELOPED_BY_PLAYER NBS N9 cap=Refinery level=2 cost=1000 parts=40 started=2026-12-20T09:00:00Z due=2026-12-20T09:20:00Z
+11:10:00  runtime loaded: 14 faction(s); speed=0.1 tick/s; running
+11:30:00  mgr SPRT MUSTER_THREAT target=NBS source=ally_sighting dps=250000 seen_by=RVN pact=0
+11:31:00  t104 RAID NBS -> IGSL @ N3
+11:40:00  mgr FCTM PARTNER_GUARD_NOTED partner=IGSL for=NBS meeting=R1 hulls=2 dps=96000 age_s=60
+11:50:00  mgr FCTM RAID_REFUSED kind=Raid origin=H targetNode=P2 targetTag=NBS haveDps=60000 defenceDps=1000 responseDps=0 duelDmg=1 surviveDmg=1 lostAtM=0 lostAtOwn=1 lostAtOpposed=1 expected=destroyed
+12:00:00  mgr NBS RAID_REFUSED kind=Raid origin=H2 targetNode=M1 targetTag=IGSL haveDps=60000 defenceDps=90000 responseDps=0 duelDmg=1 surviveDmg=1 lostAtM=0 lostAtOwn=1 lostAtOpposed=1 expected=broke_off
+12:10:00  mgr FLEET_DISPATCH FCTM kind=Raid origin=H targetNode=P3 targetTag=NBS fleetId=F11 convoySize=1 etaUtc=2026-12-20T10:20:00Z wantDps=1500 gotDps=3100 intel=none age_h=na resp_dps=unknown resp_ratio=0.00 tactic=neutral response=unknown
+12:30:00  mgr FCTM RAID_REFUSED kind=Raid origin=H targetNode=R5 targetTag=RVN haveDps=12000 defenceDps=30000 responseDps=27840 duelDmg=1 surviveDmg=1 lostAtM=0 lostAtOwn=1 lostAtOpposed=1 expected=destroyed intel=own age_h=80.0 resp_dps=27840 resp_ratio=4.65 tactic=seen
+12:40:00  mgr FCTM ROSTER_SPLIT armed=566 guard=524 raid=27 free=15 other=0 drawable=42 guard_dps=1415000 drawable_dps=200000 nests=Ashfall_Nest:40:2:2:91000,Cinder_Nest:190:8:8:521000
+12:10:00  mgr FCTM RAID_REFUSED kind=Raid origin=N048 targetNode=N022 targetTag=NBS haveDps=347426 defenceDps=538159 responseDps=538139 duelDmg=176418 surviveDmg=277940 lostAtM=2000 lostAtOwn=13228 lostAtOpposed=168017 expected=repelled intel=own age_h=0.2 resp_dps=538139 resp_ratio=0.00 tactic=neutral needDps=706333 awayDps=0 short=weak
+13:40:00  mgr FCTM ROSTER_SPLIT armed=600 guard=287 raid=48 free=265 other=0 drawable=300 guard_dps=800000 drawable_dps=720000 raid_wanted=2 raid_floor=2 raid_sq_dps=114030 raid_hulls=48/48 raid_need_dps=0 refused_weak=1 refused_busy=0 nests=Ashfall_Nest:40:1:1:46000,Cinder_Nest:190:4:4:298000
+14:10:00  mgr FCTM RAID_REFUSED kind=Raid origin=N048 targetNode=N022 targetTag=NBS haveDps=347426 defenceDps=538159 responseDps=538139 duelDmg=176418 surviveDmg=277940 lostAtM=2000 lostAtOwn=13228 lostAtOpposed=168017 expected=repelled intel=own age_h=0.2 resp_dps=538139 resp_ratio=0.00 tactic=neutral needDps=706333 awayDps=0 short=weak

@@ -30,6 +30,13 @@ namespace Factions.Core
         /// when false, which is nearly every slot.</summary>
         [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
         public bool SelfSupplied;
+
+        /// <summary>Weapon blocks this slot sums: one magazine each is the least a load sized to a
+        /// known target carries (<see cref="FleetMunitions.TargetLoad"/>). 0 when the catalogue did
+        /// not count them (a slot read from an older <c>prefab_catalogue.json</c>); that slot keeps
+        /// <see cref="FullLoad"/> as its least. Absent from the JSON when 0.</summary>
+        [Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+        public int Guns;
     }
 
     /// <summary>Values of <see cref="FactionTuning.MunitionDrawMode"/>. Plain integers, like
@@ -142,7 +149,22 @@ namespace Factions.Core
             long floor = slot.FullLoad > 0 ? slot.FullLoad : 0;
             if (tuning == null || slot.MagazinesPerSecond <= 0 || tuning.MunitionSortieDuels <= 0) return floor;
             if (fights < 1) fights = 1;
+            double estimate = SortieEstimate(slot, tuning, fights);
+            long wanted = estimate > 0 ? (long)Math.Ceiling(estimate - 1e-6) : 0;
+            return wanted > floor ? wanted : floor;
+        }
 
+        /// <summary>The magazines <paramref name="slot"/> fires sustaining every duel turn its range
+        /// reaches, for <paramref name="fights"/> duels: the estimate a sortie load rounds up.</summary>
+        private static double SortieEstimate(MunitionSlot slot, FactionTuning tuning, int fights)
+        {
+            return slot.MagazinesPerSecond * tuning.CombatTurnFireSeconds * TurnsReached(slot, tuning)
+                   * tuning.MunitionSortieDuels * fights;
+        }
+
+        /// <summary>Duel turns whose range bracket <paramref name="slot"/> reaches.</summary>
+        private static int TurnsReached(MunitionSlot slot, FactionTuning tuning)
+        {
             int turns = tuning.CombatTurns > 0 ? tuning.CombatTurns : 1;
             double[] brackets = tuning.CombatRangeBracketsM != null && tuning.CombatRangeBracketsM.Length == turns
                 ? tuning.CombatRangeBracketsM : null;
@@ -152,10 +174,148 @@ namespace Factions.Core
                 double bracket = brackets != null ? brackets[t] : 0;
                 if (bracket <= 0 || slot.RangeM >= bracket) reached++;
             }
-            double estimate = slot.MagazinesPerSecond * tuning.CombatTurnFireSeconds * reached
-                              * tuning.MunitionSortieDuels * fights;
-            long wanted = estimate > 0 ? (long)Math.Ceiling(estimate - 1e-6) : 0;
-            return wanted > floor ? wanted : floor;
+            return reached;
+        }
+
+        /// <summary>
+        /// The share of a full sortie load (0..1) an attack needs for the defence its faction expects
+        /// at the target, or 1 — the full load, as before — when it cannot say.
+        ///
+        /// <para><b>What it expects.</b> Only what the faction knows: for each node it plans to fight
+        /// at (its Engage stops, else its target node), the freshest Armament reading of its defence
+        /// in the faction's own knowledge, the strongest of them counting
+        /// (<see cref="KnowledgeView.GradeOf"/>, <see cref="KnownNode.DefenceDps"/> — the offensive
+        /// gate's figure, standing Guards included); for a player site, the site book's
+        /// <see cref="PlayerSite.DefenceDps"/>. A defence's capacity in the duel is its DPS, so that
+        /// figure is also the damage that destroys it.</para>
+        ///
+        /// <para><b>The load.</b> <see cref="FactionTuning.MunitionTargetSafety"/> times that, for
+        /// every planned fight, at the lowest damage roll
+        /// (<c>CombatBaseDamageFraction × (1 − CombatVariance)</c>), as a share of the fire a full
+        /// load sustains; <see cref="TargetLoad"/> carries it, never less than one magazine per gun,
+        /// so a very low or zero estimate arms every gun once and no more — or, against a player
+        /// (<see cref="FightsAPlayer"/>), never less than every gun's full inventory. <paramref name="expectedDps"/>
+        /// is 0 or more exactly when the load is to be sized this way, even at a share of 1.</para>
+        ///
+        /// <para><b>Full load</b> for: a kind that is not an attack (a Guard or Patrol meets whatever
+        /// comes), a target the faction has no defence reading for (a hunt flies at a fleet, not a
+        /// node), a reading older than <see cref="FactionTuning.IntelStaleAfterHours"/>, an unknown
+        /// actor, and the safety set to 0 or less. Station and fleet shields are not in the reading;
+        /// the safety factor carries them.</para>
+        /// </summary>
+        public static double TargetLoadScale(PendingFleetAction fleet, IList<string> hulls, int fights,
+                                             WorldModel world, FactionTuning tuning, FactionState actor,
+                                             out double expectedDps)
+        {
+            expectedDps = -1;
+            if (world == null || tuning == null || actor == null || tuning.MunitionTargetSafety <= 0) return 1.0;
+            if (!IsAttack(fleet.Kind)) return 1.0;
+            if (!TryExpectedDefence(fleet, world, tuning, actor, out expectedDps)) { expectedDps = -1; return 1.0; }
+
+            double variance = Math.Max(0, tuning.CombatVariance);
+            if (variance >= 1.0 || tuning.CombatBaseDamageFraction <= 0 || tuning.MunitionSortieDuels <= 0) return 1.0;
+            if (fights < 1) fights = 1;
+
+            // The fire, in Dps-turns, a full load of the hauled slots sustains.
+            double fullFire = 0;
+            List<MunitionSlot> slots = SlotsOf(world.PrefabCatalogue, hulls);
+            for (int i = 0; i < slots.Count; i++)
+                if (slots[i].MagazinesPerSecond > 0 && slots[i].Dps > 0)
+                    fullFire += slots[i].Dps * TurnsReached(slots[i], tuning) * tuning.MunitionSortieDuels * fights;
+            if (fullFire <= 0) return 1.0;
+
+            double needFire = fights * expectedDps * tuning.MunitionTargetSafety
+                              / (tuning.CombatBaseDamageFraction * (1.0 - variance));
+            double scale = needFire / fullFire;
+            return scale >= 1.0 ? 1.0 : Math.Max(0, scale);
+        }
+
+        private static bool IsAttack(ActionKind kind)
+        {
+            return kind == ActionKind.Raid || kind == ActionKind.Retaliate || kind == ActionKind.Conquer;
+        }
+
+        /// <summary>The defence <paramref name="actor"/> knows stands where <paramref name="fleet"/>
+        /// fights; false when it holds no live, fresh reading of every such place. The places are the
+        /// nodes of its <see cref="FleetStopKind.Engage"/> stops (the strongest reading counts), else
+        /// its target node: a raid dispatched onto a staging leg carries no target node until it
+        /// departs for the fight.</summary>
+        private static bool TryExpectedDefence(PendingFleetAction fleet, WorldModel world, FactionTuning tuning,
+                                               FactionState actor, out double dps)
+        {
+            dps = 0;
+            if (!string.IsNullOrEmpty(fleet.TargetSiteId))
+            {
+                PlayerSite site = SiteRaids.FindSite(actor, fleet.TargetSiteId);
+                if (site == null) return false;
+                dps = Math.Max(0, site.DefenceDps);
+                return true;
+            }
+            List<string> places = FightPlaces(fleet);
+            if (places.Count == 0 || actor.Knowledge == null) return false;
+            for (int i = 0; i < places.Count; i++)
+            {
+                double here;
+                if (!TryKnownDefence(places[i], world, tuning, actor, out here)) return false;
+                if (here > dps) dps = here;
+            }
+            return true;
+        }
+
+        /// <summary>The nodes <paramref name="fleet"/> plans to fight at: its
+        /// <see cref="FleetStopKind.Engage"/> stops, else its target node.</summary>
+        private static List<string> FightPlaces(PendingFleetAction fleet)
+        {
+            var places = new List<string>();
+            if (fleet.CurrentStopKind == FleetStopKind.Engage && !string.IsNullOrEmpty(fleet.TargetNodeId))
+                places.Add(fleet.TargetNodeId);
+            if (fleet.RemainingStops != null)
+                for (int i = 0; i < fleet.RemainingStops.Count; i++)
+                    if (fleet.RemainingStops[i].Kind == FleetStopKind.Engage && !string.IsNullOrEmpty(fleet.RemainingStops[i].NodeId)
+                        && !places.Contains(fleet.RemainingStops[i].NodeId))
+                        places.Add(fleet.RemainingStops[i].NodeId);
+            if (places.Count == 0 && !string.IsNullOrEmpty(fleet.TargetNodeId)) places.Add(fleet.TargetNodeId);
+            return places;
+        }
+
+        /// <summary>Whether <paramref name="fleet"/> attacks a player: a player's own base
+        /// (<see cref="PendingFleetAction.TargetSiteId"/>), or a node owned by a player faction at any
+        /// place it plans to fight (<see cref="FightPlaces"/>). Ownership is the graph's, the owner's
+        /// kind the world's player-faction check (<see cref="WorldModel.IsPlayerTag"/>, else the
+        /// owner's <see cref="FactionState.IsPlayerFaction"/> in <see cref="WorldModel.TransitStates"/>).
+        /// A target-sized load against a player arms every gun in full (<see cref="TargetLoad"/>).</summary>
+        public static bool FightsAPlayer(PendingFleetAction fleet, WorldModel world)
+        {
+            if (!string.IsNullOrEmpty(fleet.TargetSiteId)) return true;
+            if (world == null || world.Graph == null) return false;
+            List<string> places = FightPlaces(fleet);
+            for (int i = 0; i < places.Count; i++)
+            {
+                SpatialNode node;
+                if (!world.Graph.Nodes.TryGetValue(places[i], out node) || node == null) continue;
+                string owner = node.OwnerFactionTag;
+                if (string.IsNullOrEmpty(owner)) continue;
+                if (world.IsPlayerTag(owner)) return true;
+                FactionState st = TransitRisk.StateOf(world.TransitStates, owner);
+                if (st != null && st.IsPlayerFaction) return true;
+            }
+            return false;
+        }
+
+        private static bool TryKnownDefence(string nodeId, WorldModel world, FactionTuning tuning, FactionState actor,
+                                            out double dps)
+        {
+            dps = 0;
+            SpatialNode node;
+            if (!world.Graph.Nodes.TryGetValue(nodeId, out node) || node == null) return false;
+            if (string.Equals(node.OwnerFactionTag, actor.Tag, StringComparison.Ordinal)) return false;
+            KnownNode grade = KnowledgeView.GradeOf(actor.Tag, new[] { actor.Knowledge }, node, world.UtcNow,
+                                                    tuning.DiscoveryHorizon);
+            if (grade.Defence == DefenceBand.Unknown || grade.DefenceUtc == default(DateTime)) return false;
+            TimeSpan stale = IntelGrade.StaleAfter(tuning);
+            if (stale > TimeSpan.Zero && world.UtcNow - grade.DefenceUtc > stale) return false;
+            dps = Math.Max(0, grade.DefenceDps);
+            return true;
         }
 
         /// <summary>Duels a fleet's own itinerary plans: one per <see cref="FleetStopKind.Engage"/>
@@ -187,6 +347,53 @@ namespace Factions.Core
                 long held;
                 load.TryGetValue(slots[i].MagazineKey, out held);
                 load[slots[i].MagazineKey] = held + slotLoad;
+            }
+            return load;
+        }
+
+        /// <summary>
+        /// The load of an attack sized to a target its faction holds a fresh reading of: per magazine
+        /// key, <paramref name="scale"/> (<see cref="TargetLoadScale"/>) of the fire every slot sustains
+        /// over <paramref name="fights"/> duels, rounded up once over the whole fleet, never less than
+        /// one magazine per gun (<see cref="MunitionSlot.Guns"/>; a slot whose guns were not counted
+        /// keeps its inventory, <see cref="MunitionSlot.FullLoad"/>) and never more than
+        /// <see cref="FullLoad"/>. With <paramref name="fullGuns"/> — an attack on a player
+        /// (<see cref="FightsAPlayer"/>) — the least is every gun's full inventory instead. A
+        /// self-supplied slot is never drawn.
+        /// </summary>
+        public static Dictionary<string, long> TargetLoad(IPrefabCatalogue catalogue, IList<string> hulls, FactionTuning tuning,
+                                                          int fights, double scale, bool fullGuns = false)
+        {
+            Dictionary<string, long> full = FullLoad(catalogue, hulls, tuning, fights);
+            if (tuning == null || tuning.MunitionSortieDuels <= 0) return full;
+            if (fights < 1) fights = 1;
+            if (!(scale <= 1.0)) scale = 1.0;
+            if (scale < 0) scale = 0;
+            var estimate = new Dictionary<string, double>(StringComparer.Ordinal);
+            var least = new Dictionary<string, long>(StringComparer.Ordinal);
+            List<MunitionSlot> slots = SlotsOf(catalogue, hulls);
+            for (int i = 0; i < slots.Count; i++)
+            {
+                MunitionSlot slot = slots[i];
+                if (!full.ContainsKey(slot.MagazineKey)) continue;
+                double e;
+                estimate.TryGetValue(slot.MagazineKey, out e);
+                if (slot.MagazinesPerSecond > 0) e += SortieEstimate(slot, tuning, fights) * scale;
+                estimate[slot.MagazineKey] = e;
+                long l;
+                least.TryGetValue(slot.MagazineKey, out l);
+                least[slot.MagazineKey] = l + (slot.Guns > 0 && !fullGuns ? slot.Guns : Math.Max(0, slot.FullLoad));
+            }
+            var load = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (KeyValuePair<string, long> cap in full)
+            {
+                double e;
+                estimate.TryGetValue(cap.Key, out e);
+                long l;
+                least.TryGetValue(cap.Key, out l);
+                long wanted = e > 0 ? (long)Math.Ceiling(e - 1e-6) : 0;
+                if (wanted < l) wanted = l;
+                load[cap.Key] = wanted < cap.Value ? wanted : cap.Value;
             }
             return load;
         }
@@ -233,18 +440,33 @@ namespace Factions.Core
         ///
         /// <para>Only a node the fleet's own faction owns is drawn from. Anywhere else the fleet
         /// departs armed with nothing, which is what an ally's or a lost node can offer it.</para></summary>
-        public static void Arm(ref PendingFleetAction fleet, WorldModel world, FactionTuning tuning, IList<string> log)
+        public static void Arm(ref PendingFleetAction fleet, WorldModel world, FactionTuning tuning, IList<string> log,
+                               FactionState actor = null)
         {
-            Arm(ref fleet, world, tuning, log != null ? (Action<string>)log.Add : null);
+            Arm(ref fleet, world, tuning, log != null ? (Action<string>)log.Add : null, actor);
         }
 
-        /// <summary>The same, for a site that writes its log through a callback.</summary>
-        public static void Arm(ref PendingFleetAction fleet, WorldModel world, FactionTuning tuning, Action<string> log)
+        /// <summary>The same, for a site that writes its log through a callback. An attack's load is
+        /// sized to the defence <paramref name="actor"/> — the fleet's own faction, looked up in
+        /// <see cref="WorldModel.TransitStates"/> when not given — expects at its target
+        /// (<see cref="TargetLoadScale"/>, <see cref="TargetLoad"/>); every other fleet takes a full
+        /// load.</summary>
+        public static void Arm(ref PendingFleetAction fleet, WorldModel world, FactionTuning tuning, Action<string> log,
+                               FactionState actor = null)
         {
             if (world == null || tuning == null || tuning.MunitionDrawMode < MunitionDrawModes.Draw) return;
             if (fleet.MunitionsArmed) return;
 
-            Dictionary<string, long> need = FullLoad(world.PrefabCatalogue, Hulls(fleet), tuning, FightsPlanned(fleet));
+            List<string> hulls = Hulls(fleet);
+            int fights = FightsPlanned(fleet);
+            if (actor == null || !string.Equals(actor.Tag, fleet.ActorTag, StringComparison.Ordinal))
+                actor = TransitRisk.StateOf(world.TransitStates, fleet.ActorTag);
+            double expectedDps;
+            double scale = TargetLoadScale(fleet, hulls, fights, world, tuning, actor, out expectedDps);
+            bool fullGuns = expectedDps >= 0 && FightsAPlayer(fleet, world);
+            Dictionary<string, long> need = expectedDps >= 0
+                ? TargetLoad(world.PrefabCatalogue, hulls, tuning, fights, scale, fullGuns)
+                : FullLoad(world.PrefabCatalogue, hulls, tuning, fights);
             if (need.Count == 0) return;
 
             SpatialNode node = null;
@@ -292,6 +514,10 @@ namespace Factions.Core
                 demanded = PostShortfall(world, tuning, fleet.ActorTag, node.Id, need, loaded);
 
             if (log == null) return;
+            // An attack's load (sized to the defence it expects, or every gun full at a player) is
+            // judged against the full sortie, so the full total rides on its line.
+            string sized = expectedDps >= 0 ? ExpectedSuffix(expectedDps, fullGuns) + FullSuffix(world.PrefabCatalogue, hulls, tuning, fights, fleet)
+                                            : "";
             // A combat fleet flying short is the event an operator needs to see; a convoy short of
             // rounds is routine whenever combat holds the stock, and stays behind the debug toggle.
             if (shortKeys != null && (combat || DebugTraces.Munitions))
@@ -302,12 +528,35 @@ namespace Factions.Core
                         + " loaded=" + drawnTotal.ToString(CultureInfo.InvariantCulture)
                         + "/" + needTotal.ToString(CultureInfo.InvariantCulture)
                         + " short=" + shortKeys
-                        + (demanded > 0 ? " demanded=" + demanded.ToString(CultureInfo.InvariantCulture) : ""));
-            else if (DebugTraces.Munitions)
+                        + (demanded > 0 ? " demanded=" + demanded.ToString(CultureInfo.InvariantCulture) : "")
+                        + sized);
+            // An attack's load is written once per departure whether or not it was short; every other
+            // full draw stays behind the debug toggle.
+            else if (expectedDps >= 0 || DebugTraces.Munitions)
                 log("MUNITIONS_DRAWN " + (fleet.LogId ?? "?") + " " + (fleet.ActorTag ?? "?")
                         + " kind=" + fleet.Kind + " node=" + (fleet.OriginNodeId ?? "?")
                         + " loaded=" + drawnTotal.ToString(CultureInfo.InvariantCulture)
-                        + "/" + needTotal.ToString(CultureInfo.InvariantCulture));
+                        + "/" + needTotal.ToString(CultureInfo.InvariantCulture)
+                        + sized);
+        }
+
+        /// <summary><c> full=</c> the rounds a full sortie for these hulls would carry, and <c> target=</c> the
+        /// attacked faction: what a sized load is read against.</summary>
+        private static string FullSuffix(IPrefabCatalogue catalogue, List<string> hulls, FactionTuning tuning, int fights,
+                                         PendingFleetAction fleet)
+        {
+            long full = 0;
+            foreach (KeyValuePair<string, long> kv in FullLoad(catalogue, hulls, tuning, fights)) full += kv.Value;
+            return " full=" + full.ToString(CultureInfo.InvariantCulture) + " target=" + (fleet.TargetTag ?? "?");
+        }
+
+        /// <summary><c> expected_dps=</c> the defence a target-sized load was sized against, and
+        /// <c> full_guns</c> when it attacks a player and so arms every gun in full; empty for a full
+        /// load.</summary>
+        private static string ExpectedSuffix(double expectedDps, bool fullGuns)
+        {
+            if (expectedDps < 0) return "";
+            return " expected_dps=" + expectedDps.ToString("0", CultureInfo.InvariantCulture) + (fullGuns ? " full_guns" : "");
         }
 
         /// <summary>Asks for the magazines a combat departure from <paramref name="nodeId"/> went
@@ -479,6 +728,10 @@ namespace Factions.Core
     /// at that fraction of its Dps. What a side fires beyond its fleets — a station's own weapons,
     /// a fleet that was never armed — fires without limit.</para>
     ///
+    /// <para>A turn need not fire every gun in full: <see cref="Fire(double,double)"/> fires a share
+    /// of the volley and spends that share, and <see cref="ShareToFinish"/> is the share the duel
+    /// asks for — what finishes the other side at the lowest damage roll, after the free fire.</para>
+    ///
     /// <para>Nothing is written to a fleet until <see cref="Commit"/>, so the duel can run to its
     /// end on local counts.</para></summary>
     public sealed class DuelMunitions
@@ -584,10 +837,66 @@ namespace Factions.Core
         }
 
         /// <summary>The Dps this side lands in one turn fought at <paramref name="bracketM"/>, and
-        /// the magazines that turn spends.</summary>
+        /// the magazines that turn spends: every gun in range firing in full.</summary>
         public double Fire(double bracketM)
         {
-            double dps = CombatStrength.InRangeDps(_unlimited, bracketM);
+            return Fire(bracketM, 1.0);
+        }
+
+        /// <summary>The Dps of this side's fire that spends no magazine at <paramref name="bracketM"/>:
+        /// a station's own weapons, a fleet that was never armed, a weapon that makes its own
+        /// ammunition. Nothing is spent.</summary>
+        public double FreeDps(double bracketM)
+        {
+            return CombatStrength.InRangeDps(_unlimited, bracketM);
+        }
+
+        /// <summary>The Dps this side's armed slots in range of <paramref name="bracketM"/> would land
+        /// firing in full from what they hold now. Nothing is spent.</summary>
+        public double ArmedDps(double bracketM)
+        {
+            return FireArmed(bracketM, 1.0, false);
+        }
+
+        /// <summary>One turn at <paramref name="bracketM"/> with the armed slots firing
+        /// <paramref name="share"/> (0..1) of the volley they could fire: every in-range slot at that
+        /// share of what it would fire in full, spending the same share of the magazines a full
+        /// volley would. Free fire (<see cref="FreeDps"/>) always fires in full. At a share of 1 this
+        /// is <see cref="Fire(double)"/>.</summary>
+        public double Fire(double bracketM, double share)
+        {
+            return FreeDps(bracketM) + FireArmed(bracketM, share, true);
+        }
+
+        /// <summary>The share of an armed volley that finishes a target of <paramref name="toKill"/>
+        /// (its remaining capacity plus shield) this turn even at the lowest damage roll, after
+        /// <paramref name="freeDps"/> of fire that costs no magazine has counted: 0 when free fire
+        /// alone finishes it, 1 when the whole volley is needed or cannot guarantee it. Damage is
+        /// <c>Dps × CombatBaseDamageFraction × jitter</c> with jitter no lower than
+        /// <c>1 − CombatVariance</c>, so a share sized for that floor kills on every roll a full
+        /// volley would have killed on, and the duel's outcome is the full volley's.</summary>
+        public static double ShareToFinish(double freeDps, double armedDps, double toKill, FactionTuning tuning)
+        {
+            if (armedDps <= 0 || tuning == null) return 1.0;
+            double variance = Math.Max(0, tuning.CombatVariance);
+            if (variance >= 1.0 || tuning.CombatBaseDamageFraction <= 0) return 1.0;
+            if (toKill <= 0) return 0.0;
+            double needDps = toKill / (tuning.CombatBaseDamageFraction * (1.0 - variance)) * FinishMargin;
+            double fromArmed = needDps - Math.Max(0, freeDps);
+            if (fromArmed <= 0) return 0.0;
+            double share = fromArmed / armedDps;
+            return share >= 1.0 ? 1.0 : share;
+        }
+
+        /// <summary>Headroom on <see cref="ShareToFinish"/> against floating-point rounding: a target
+        /// left at 1e-12 capacity is a target left alive.</summary>
+        private const double FinishMargin = 1.000001;
+
+        private double FireArmed(double bracketM, double share, bool spend)
+        {
+            if (share <= 0) return 0;
+            if (share > 1) share = 1;
+            double dps = 0;
             for (int m = 0; m < _members.Count; m++)
             {
                 Member member = _members[m];
@@ -610,7 +919,8 @@ namespace Factions.Core
                     else if (need.Value <= 0) fraction = 1;
                     else fraction = Math.Min(1.0, have / need.Value);
                     _fractionScratch[need.Key] = fraction;
-                    if (need.Value > 0) member.Remaining[need.Key] = Math.Max(0, have - need.Value * fraction);
+                    if (spend && need.Value > 0)
+                        member.Remaining[need.Key] = Math.Max(0, have - need.Value * fraction * share);
                 }
                 for (int s = 0; s < member.Slots.Count; s++)
                 {
@@ -618,7 +928,7 @@ namespace Factions.Core
                     if (!InRange(slot, bracketM)) continue;
                     double fraction;
                     _fractionScratch.TryGetValue(slot.MagazineKey, out fraction);
-                    dps += slot.Dps * member.Scale * fraction;
+                    dps += slot.Dps * member.Scale * fraction * share;
                 }
             }
             return dps;

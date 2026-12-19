@@ -167,8 +167,14 @@ namespace Factions
                     SendInfo(steamId, entityId, false, null, "That ship is no longer there.");
                     return;
                 }
+                // As the authority's DesignOfShipGrid: the hull a fleet spawned, then a store sale.
                 Func<long, string> prefabOf = CrewPresence.AgentPrefabOf;
                 up.KnownId = prefabOf != null ? prefabOf(grid.EntityId) : null;
+                AgentHands hands = _hands();
+                CustomPrefabStore.SoldShipRecord sale;
+                if (up.KnownId == null && hands != null && hands.CustomPrefabs != null
+                    && hands.CustomPrefabs.TryGetSoldShip(grid.EntityId, out sale))
+                    up.KnownId = sale.PrefabId;
                 up.DisplayName = grid.DisplayName;
             }
             Send(up, new Asked { Steam = steamId, Surface = NexusCaptureSurface.DesignQuery, EntityId = entityId, Station = station });

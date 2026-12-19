@@ -242,6 +242,14 @@ public class Plugin : IPlugin, IHandleInputPlugin
             }
         }
 
+        if (Config.Current.RedrawKey.HasPressed(MyInput.Static, lenient)
+            && Redraw.RedrawComponent.Instance != null
+            && FromGameplay())
+        {
+            Redraw.RedrawComponent.Instance.RedrawNearby();
+            return true;
+        }
+
         if (!Config.Current.MapKey.HasPressed(MyInput.Static, lenient)) return false;
         if (!CanOpenMap())
         {

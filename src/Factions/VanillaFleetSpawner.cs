@@ -79,10 +79,10 @@ namespace Factions
         /// resolved. Polled until it answers; 0 while it is on its way.</summary>
         internal long SpawnOrdered(string fleetKey, ActionKind kind, string factionTag, long factionId,
                                    Vec3 posKm, Vec3 targetKm, string prefabName,
-                                   string munitionsId, IDictionary<string, long> munitions)
+                                   string munitionsId, IDictionary<string, long> munitions, int hulls = 0)
         {
             // A squadron's hulls share one pool under the fleet's key, as on the authority.
-            if (munitionsId != null && munitions != null) StageMunitions(BaseSpawnKey(fleetKey), munitionsId, munitions);
+            if (munitionsId != null && munitions != null) StageMunitions(BaseSpawnKey(fleetKey), munitionsId, munitions, hulls, false);
             return DoSpawn(fleetKey, kind, factionTag, factionId, posKm, targetKm, prefabName);
         }
 
@@ -214,9 +214,7 @@ namespace Factions
         // loads from that pool; a despawn reads what the closing grids still hold into an
         // observation the runtime applies to the fleet. Keyed by the runtime's munitions id, which
         // survives a leg change where the spawn key does not.
-        private readonly Dictionary<string, string> _munitionIdBySpawnKey = new Dictionary<string, string>(StringComparer.Ordinal);
-        private readonly Dictionary<string, Dictionary<string, long>> _stagedMunitions =
-            new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
+        private readonly MunitionStaging _staging = new MunitionStaging();
         private readonly Dictionary<long, string> _munitionIdByEid = new Dictionary<long, string>();
         private readonly Dictionary<string, Dictionary<string, long>> _observedMunitions =
             new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
@@ -289,6 +287,7 @@ namespace Factions
             MyDamageSystem ds = MyDamageSystem.Static;
             if (ds == null) return;
             ds.RegisterAfterDamageHandler(1000, OnAfterDamage);
+            ShieldAbsorption.Ensure();
             _damageHandlerRegistered = true;
             Log.Info("VanillaFleetSpawner: after-damage hook bound.");
         }
@@ -310,6 +309,9 @@ namespace Factions
             MySlimBlock block = target as MySlimBlock;
             if (block == null || block.CubeGrid == null) return;
             long eid = block.CubeGrid.EntityId;
+            // Fire a shield took: who is shooting and whether a fleet fired, never block damage.
+            float absorbed = ShieldAbsorption.Of(target, info);
+            bool hit = info.Amount > 0 || absorbed > 0;
 
             // A station whose zone a player has broken through takes real damage, and that damage is
             // what decides whether their raid succeeds. Routed before the fleet-grid filter below
@@ -322,7 +324,7 @@ namespace Factions
 
             // A station calling for protection is told who hit it. Asked first whether the grid is
             // watched, so a hit on anything else costs one set lookup and no entity walk.
-            if (StationAttackerSink != null && info.Amount > 0 && StationAttackWatched != null)
+            if (StationAttackerSink != null && hit && StationAttackWatched != null)
             {
                 try
                 {
@@ -333,8 +335,9 @@ namespace Factions
 
             if (_lastDamageUtc.Count == 0) return;
             long mountedOn = 0;
-            long attackerGrid = info.Amount > 0 ? WingWorld.AttackerGridOf(info.AttackerId, out mountedOn) : 0;
+            long attackerGrid = hit ? WingWorld.AttackerGridOf(info.AttackerId, out mountedOn) : 0;
             if (info.Amount > 0) CountDealt(attackerGrid, info.Amount);
+            if (absorbed > 0) CountShieldHit(attackerGrid, absorbed);
             if (DebugTraces.Tactics && mountedOn != 0 && mountedOn != attackerGrid) LogMount(mountedOn, attackerGrid);
 
             // Only grids this spawner materialised are tracked, so player structures taking damage
@@ -346,15 +349,18 @@ namespace Factions
                 if (hull == null || hull == block.CubeGrid || !_lastDamageUtc.ContainsKey(hull.EntityId)) return;
                 eid = hull.EntityId;
             }
-            // A zero-amount event is not a hit: stamping it would let an unscathed grid read as
-            // destroyed when it next leaves the world.
-            if (!GridLossRule.Stamps(info.Amount)) return;
+            if (!hit) return;
             DateTime now = DateTime.UtcNow;
-            _lastDamageUtc[eid] = now;
-            double taken;
-            _damageTaken.TryGetValue(eid, out taken);
-            _damageTaken[eid] = taken + info.Amount;
-            _incomingFire.Record(eid, attackerGrid, AttackerIdentityOf(info), info.Amount, now);
+            // A zero-amount event is not a hit: stamping it would let an unscathed grid read as
+            // destroyed when it next leaves the world. Fire a shield absorbed is not one either.
+            if (GridLossRule.Stamps(info.Amount))
+            {
+                _lastDamageUtc[eid] = now;
+                double taken;
+                _damageTaken.TryGetValue(eid, out taken);
+                _damageTaken[eid] = taken + info.Amount;
+            }
+            _incomingFire.Record(eid, attackerGrid, AttackerIdentityOf(info), info.Amount + absorbed, now);
         }
 
         // Weapon subgrids already reported by LogMount; debug only.
@@ -380,6 +386,9 @@ namespace Factions
         // integrity. One entry per tracked grid at most; dropped on despawn.
         private readonly Dictionary<long, double> _damageDealt = new Dictionary<long, double>();
         private readonly Dictionary<long, double> _damageTaken = new Dictionary<long, double>();
+        // Each materialised fleet grid's fire a shield absorbed since it was last read
+        // (ShieldAbsorption); dropped on despawn.
+        private readonly Dictionary<long, double> _shieldHits = new Dictionary<long, double>();
 
         /// <summary>Credits <paramref name="amount"/> to the fleet grid that fired it
         /// (<see cref="WingWorld.AttackerGridOf"/>); a hit from anything that is not one of our fleet grids is
@@ -390,6 +399,26 @@ namespace Factions
             double dealt;
             _damageDealt.TryGetValue(grid, out dealt);
             _damageDealt[grid] = dealt + amount;
+        }
+
+        /// <summary>Credits <paramref name="amount"/> a shield absorbed to the fleet grid that fired
+        /// it, on the same terms as <see cref="CountDealt"/>.</summary>
+        private void CountShieldHit(long grid, float amount)
+        {
+            if (grid == 0 || !_lastDamageUtc.ContainsKey(grid)) return;
+            double hits;
+            _shieldHits.TryGetValue(grid, out hits);
+            _shieldHits[grid] = hits + amount;
+        }
+
+        /// <summary>The fire of grid <paramref name="entityId"/> a shield absorbed since the last
+        /// call, and resets it.</summary>
+        public double TakeShieldHits(long entityId)
+        {
+            if (IsRemote(entityId)) return Remote.TakeShieldHits(entityId);
+            double hits;
+            if (_shieldHits.TryGetValue(entityId, out hits)) _shieldHits.Remove(entityId);
+            return hits;
         }
 
         /// <summary>The damage grid <paramref name="entityId"/> dealt and took since the last call,
@@ -695,6 +724,7 @@ namespace Factions
                 // This hull is wanted again, so a pending reap of an older attempt on the same
                 // sub-key must not carry over and close the grid this one is about to produce.
                 _reapSubKeys.Remove(subKey);
+                // Squadron[0] is the lead; the rest escort it.
                 long eid = DoSpawn(subKey, kind, factionTag, factionId, posKm, targetKm, prefabIds[i]);
                 if (eid > 0)
                 {
@@ -719,6 +749,14 @@ namespace Factions
                 allDone = false;
             }
             if (!allDone) return 0;
+
+            // A convoy is its cargo hull: an escort never takes its place.
+            if (state.Eids[0] <= 0 && !SelfDefence.IsFightingKind(kind))
+            {
+                _squadrons.Remove(fleetKey);
+                ReleaseSquadron(fleetKey, state, now);
+                return 0;
+            }
 
             long lead = 0;
             for (int i = 0; i < state.Eids.Length; i++)
@@ -877,6 +915,7 @@ namespace Factions
             _lastDamageUtc[eid] = damagedUtc ?? DateTime.MinValue;
             if (prefab != null) _prefabByEid[eid] = prefab;
             if (munitionsId != null) _munitionIdByEid[eid] = munitionsId;
+            if (IsEscortedConvoyHull(kind, fleetKey)) _paced.Add(eid);
             SimGridMarks.MarkAssembly(new List<MyCubeGrid> { grid }, fleetKey, factionTag, kind.ToString(), DateTime.UtcNow);
             return true;
         }
@@ -1019,7 +1058,9 @@ namespace Factions
             _incomingFire.Forget(entityId);
             _damageDealt.Remove(entityId);
             _damageTaken.Remove(entityId);
+            _shieldHits.Remove(entityId);
             _prefabByEid.Remove(entityId);
+            _paced.Remove(entityId);
             _integrityWatch.Remove(entityId);
             CancelIntegrityJob(entityId);
             _thrustLost.Forget(entityId);
@@ -1070,8 +1111,9 @@ namespace Factions
             }
             _munitionIdByEid.Remove(entityId);
             for (int i = 0; i < victims.Count; i++) if (victims[i] != null) _munitionIdByEid.Remove(victims[i].EntityId);
-            // The next spawn stages afresh from the fleet, which by then carries this reading.
-            UnstageMunitions(munitionsId);
+            // The pool's remainder went into the reading with what the grids held; the fleet's next
+            // spawn, a wave or a later leg, stages from that reading (MunitionStaging.Stage).
+            _staging.HullGone(munitionsId);
             if (DebugTraces.Munitions)
                 Log.Info("MUNITIONS_READ id=" + munitionsId + " eid=" + entityId + " grids=" + victims.Count
                          + " aboard=" + found);
@@ -1098,16 +1140,20 @@ namespace Factions
         }
 
         /// <summary>Stages an armed fleet's magazines for the grids <paramref name="spawnKey"/> is
-        /// about to produce. A key already staged is left alone: the runtime polls a spawn every
-        /// tick until it lands, and a squadron's hulls draw from one pool as they arrive.</summary>
-        public void StageMunitions(string spawnKey, string munitionsId, IDictionary<string, long> load)
+        /// about to produce, in the fleet's one pool (<see cref="MunitionStaging"/>): a squadron's hulls,
+        /// a later leg and a fight site's waves all draw from it, each hull its share. A reading taken
+        /// from grids closed since the fleet was last staged, and not yet applied to it, is the pool.</summary>
+        /// <param name="hulls">The fleet's hulls (0 when one grid takes it all), so each landing hull
+        /// takes an even share of what is left rather than the first taking it all.</param>
+        /// <param name="fromReading">False on a Nexus agent, whose readings go back to the authority.</param>
+        public void StageMunitions(string spawnKey, string munitionsId, IDictionary<string, long> load, int hulls = 0,
+                                   bool fromReading = true)
         {
             if (string.IsNullOrEmpty(spawnKey) || string.IsNullOrEmpty(munitionsId) || load == null) return;
-            string staged;
-            if (_munitionIdBySpawnKey.TryGetValue(spawnKey, out staged)
-                && staged == munitionsId && _stagedMunitions.ContainsKey(munitionsId)) return;
-            _munitionIdBySpawnKey[spawnKey] = munitionsId;
-            _stagedMunitions[munitionsId] = new Dictionary<string, long>(load, StringComparer.Ordinal);
+            if (_staging.IdOf(spawnKey) == munitionsId) return;
+            Dictionary<string, long> reading = null;
+            if (fromReading && _observedMunitions.TryGetValue(munitionsId, out reading)) _observedMunitions.Remove(munitionsId);
+            _staging.Stage(spawnKey, munitionsId, load, hulls, reading);
         }
 
         /// <summary>What an armed fleet's grids held when they were despawned, summed over every
@@ -1128,6 +1174,21 @@ namespace Factions
                     }
                 return true;
             }
+            // A pool staged from a reading no staged hull has landed from yet is that reading: the
+            // fleet books it here, or a fleet that resolves before its wave lands never would.
+            Dictionary<string, long> unapplied = _staging.TakeUnappliedReading(munitionsId);
+            if (unapplied != null)
+            {
+                if (fromAgent)
+                    foreach (KeyValuePair<string, long> kv in remote)
+                    {
+                        long prior;
+                        unapplied.TryGetValue(kv.Key, out prior);
+                        unapplied[kv.Key] = prior + kv.Value;
+                    }
+                observed = unapplied;
+                return true;
+            }
             observed = remote;
             return fromAgent;
         }
@@ -1136,9 +1197,9 @@ namespace Factions
         public void RetainMunitions(ICollection<string> liveIds)
         {
             if (Remote != null) Remote.RetainMunitions(liveIds);
-            if (_stagedMunitions.Count == 0 && _observedMunitions.Count == 0 && _unplacedMunitions.Count == 0) return;
+            if (_staging.Ids.Count == 0 && _observedMunitions.Count == 0 && _unplacedMunitions.Count == 0) return;
             List<string> gone = null;
-            foreach (string id in _stagedMunitions.Keys) if (!liveIds.Contains(id)) (gone ?? (gone = new List<string>())).Add(id);
+            foreach (string id in _staging.Ids) if (!liveIds.Contains(id)) (gone ?? (gone = new List<string>())).Add(id);
             foreach (string id in _observedMunitions.Keys) if (!liveIds.Contains(id)) (gone ?? (gone = new List<string>())).Add(id);
             foreach (string id in _unplacedMunitions.Keys) if (!liveIds.Contains(id)) (gone ?? (gone = new List<string>())).Add(id);
             if (gone == null) return;
@@ -1152,11 +1213,7 @@ namespace Factions
 
         private void UnstageMunitions(string munitionsId)
         {
-            _stagedMunitions.Remove(munitionsId);
-            List<string> keys = null;
-            foreach (KeyValuePair<string, string> kv in _munitionIdBySpawnKey)
-                if (kv.Value == munitionsId) (keys ?? (keys = new List<string>())).Add(kv.Key);
-            if (keys != null) for (int i = 0; i < keys.Count; i++) _munitionIdBySpawnKey.Remove(keys[i]);
+            _staging.Remove(munitionsId);
         }
 
         /// <summary>Replaces the prefab's magazines on a freshly spawned assembly with the fleet's
@@ -1164,10 +1221,8 @@ namespace Factions
         /// keeps what its prefab carries, as before.</summary>
         private void LoadStagedMunitions(string spawnKey, string fleetKey)
         {
-            string munitionsId;
-            if (!_munitionIdBySpawnKey.TryGetValue(spawnKey, out munitionsId)) return;
-            Dictionary<string, long> pool;
-            if (!_stagedMunitions.TryGetValue(munitionsId, out pool)) return;
+            string munitionsId = _staging.IdOf(spawnKey);
+            if (munitionsId == null) return;
 
             var eids = new List<long>();
             SimGridMarks.CopyEidsForFleet(fleetKey, eids);
@@ -1181,7 +1236,10 @@ namespace Factions
             }
 
             long stripped, loaded;
-            FleetMunitionLoader.StripAndLoad(grids, pool, out stripped, out loaded);
+            Dictionary<string, long> share = _staging.TakeShare(munitionsId);
+            FleetMunitionLoader.StripAndLoad(grids, share, out stripped, out loaded);
+            _staging.Return(munitionsId, share);
+            Dictionary<string, long> pool = _staging.PoolOf(munitionsId);
 
             // A squadron's hulls draw from one pool as they land, so what is left now may still fit
             // aboard a later hull. It is only unplaced once the pool is not staged any more, which a
@@ -1678,6 +1736,29 @@ namespace Factions
             _flight.StopFighting(entityId);
         }
 
+        /// <summary>Defends a squadron under fire outside a hold fight; see
+        /// <see cref="FleetFlightController.Defend"/>. Call every frame it is under fire. A lead that
+        /// turned to fight and has lost its target is wired back onto
+        /// <paramref name="fleetTargetKm"/>. Returns true while the lead is turned and fighting.</summary>
+        public bool Defend(long leadId, IReadOnlyList<WeaponBand> ownBands, string fleetLabel, TargetScope scope,
+                           TacticOrder? tacticOverride, TacticOrder? learned, bool turns, Vec3 fleetTargetKm)
+        {
+            if (IsRemote(leadId))
+                return Remote.AskDefend(leadId, ownBands, fleetLabel, scope, tacticOverride, learned, turns, fleetTargetKm,
+                                        DateTime.UtcNow);
+            if (_flight.Defend(leadId, ownBands, fleetLabel, scope, tacticOverride, learned, turns)) return true;
+            if (_flight.TakeDefenceHandback(leadId)) Retarget(leadId, fleetTargetKm);
+            return false;
+        }
+
+        /// <summary>Ends a squadron's defence; a lead taken off its autopilot for it is wired back onto
+        /// <paramref name="fleetTargetKm"/>.</summary>
+        public void StopDefending(long leadId, Vec3 fleetTargetKm)
+        {
+            if (IsRemote(leadId)) { Remote.StopFighting(leadId); return; }
+            if (_flight.StopDefending(leadId)) Retarget(leadId, fleetTargetKm);
+        }
+
         /// <summary>Asks the native controller to shadow <paramref name="targetId"/> with a lead holding
         /// station at <paramref name="anchorKm"/>; see <see cref="FleetFlightController.Shadow"/>. Call
         /// every frame it shadows.</summary>
@@ -1744,7 +1825,8 @@ namespace Factions
         /// <see cref="FleetFlightController.Escort"/>. Call every frame for every escort while escort
         /// control is on. An escort the controller has stopped holding — refused by the bubble cap,
         /// or dropped for lost braking — is re-wired onto <paramref name="fleetTargetKm"/> on the
-        /// cruise autopilot, the waypoint escorts fly without the controller.</summary>
+        /// cruise autopilot, the waypoint escorts fly without the controller, and fires at its anchor's
+        /// target from there (<see cref="FleetFlightController.FireLoose"/>).</summary>
         public bool FlyEscort(long entityId, long anchorId, int slotIndex, Vec3 fleetTargetKm)
         {
             if (IsRemote(entityId)) return Remote.AskEscort(entityId, anchorId, slotIndex, fleetTargetKm, DateTime.UtcNow);
@@ -1754,6 +1836,7 @@ namespace Factions
                 return true;
             }
             if (_escortsFlown.Remove(entityId)) Retarget(entityId, fleetTargetKm);
+            _flight.FireLoose(entityId, anchorId);
             return false;
         }
 
@@ -1838,7 +1921,26 @@ namespace Factions
         /// <summary>Hands the native controller the gravity it needs to model a manoeuvre's burn
         /// for its FUEL_OBSERVED line. Separate from <see cref="SetTuning"/> because the planet
         /// catalogue is built after this spawner is.</summary>
-        public void SetPlanets(Factions.Core.IPlanetCatalogue planets) { _flight.SetPlanets(planets); }
+        public void SetPlanets(Factions.Core.IPlanetCatalogue planets) { _planets = planets; _flight.SetPlanets(planets); }
+
+        /// <summary>Read for the ground under a spawn (<see cref="SpawnGroundClearanceKm"/>); null leaves
+        /// spawn heights as the sim placed them.</summary>
+        private Factions.Core.IPlanetCatalogue _planets;
+
+        /// <summary>The least height above the ground under it at which a fleet grid's centre
+        /// materialises in gravity (<see cref="PlanetGeometry.AboveGround"/>): the radius of the sphere
+        /// <see cref="TrySpawnPos"/> probes for a free place. The runtime weighs the hull's lift at this
+        /// height before it asks for the spawn.</summary>
+        internal const double SpawnGroundClearanceKm = SpawnCheckRadiusM / 1000.0;
+
+        private Vector3D AboveGround(Vector3D worldPos)
+        {
+            if (_planets == null) return worldPos;
+            double raisedKm;
+            Vec3 km = PlanetGeometry.AboveGround(_planets, new Vec3(worldPos.X / 1000.0, worldPos.Y / 1000.0, worldPos.Z / 1000.0),
+                                                 SpawnGroundClearanceKm, out raisedKm);
+            return raisedKm > 0 ? KmToWorld(km) : worldPos;
+        }
 
         // ---- internals ---------------------------------------------------------------------
 
@@ -1862,7 +1964,8 @@ namespace Factions
                 {
                     // The agent loaded the magazines; a later spawn stages afresh from the fleet.
                     string landedId;
-                    if (_munitionIdBySpawnKey.TryGetValue(BaseSpawnKey(fleetKey), out landedId)) UnstageMunitions(landedId);
+                    landedId = _staging.IdOf(BaseSpawnKey(fleetKey));
+                    if (landedId != null) UnstageMunitions(landedId);
                     return remoteEid;
                 }
                 if (Remote.IsSpawning(fleetKey))
@@ -1899,22 +2002,20 @@ namespace Factions
             if (route < 0) return 0;
             if (route > 0)
             {
-                string stagedId;
-                Dictionary<string, long> staged = null;
-                if (_munitionIdBySpawnKey.TryGetValue(BaseSpawnKey(fleetKey), out stagedId)
-                    && _stagedMunitions.TryGetValue(stagedId, out staged))
-                    staged = new Dictionary<string, long>(staged, StringComparer.Ordinal);
-                else stagedId = null;
+                string stagedId = _staging.IdOf(BaseSpawnKey(fleetKey));
+                Dictionary<string, long> staged = stagedId != null
+                    ? new Dictionary<string, long>(_staging.PoolOf(stagedId), StringComparer.Ordinal) : null;
                 Remote.Spawn((byte)route, new NexusFleetOrder
                 {
                     Key = fleetKey, Kind = (int)kind, Tag = factionTag, FactionId = factionId, Prefab = prefabName,
                     X = posKm.X, Y = posKm.Y, Z = posKm.Z, Tx = targetKm.X, Ty = targetKm.Y, Tz = targetKm.Z,
                     MunitionsId = stagedId, Munitions = staged,
+                    Hulls = _staging.HullsOf(stagedId),
                 }, DateTime.UtcNow);
                 return 0;
             }
 
-            Vector3D center      = KmToWorld(posKm);
+            Vector3D center      = AboveGround(KmToWorld(posKm));
             Vector3D targetWorld = KmToWorld(targetKm);
 
             // One Factions spawn at a time, a spacing apart (SpawnPacing). Refused: this key waits its
@@ -1957,6 +2058,13 @@ namespace Factions
 
             var resultList = new List<MyCubeGrid>();
             var callbacks  = new Stack<Action>();
+            // Turrets the object-builder pass restricted; the old-way fallbacks reset it, since they
+            // spawn from SE's prefab rather than from the prepared grids.
+            int builderHostileOnly = 0;
+            // Of those, the combat blocks' search components.
+            int builderHostileOnlyAi = 0;
+            // Combat blocks the builder pass switched off.
+            int builderCombatAiOff = 0;
 
             // Capture locals for the closure.
             string capturedKey       = fleetKey;
@@ -1992,9 +2100,24 @@ namespace Factions
                 // hull will never have otherwise.
                 int propulsionOn = FleetHullPropulsion.SwitchOn(resultList);
 
+                // Before any turret or combat block picks a target: a fleet hull fires on its faction's
+                // enemies only.
+                int liveHostileOnlyAi;
+                int hostileOnly = builderHostileOnly + NpcTurretTargeting.HostileOnly(resultList, out liveHostileOnlyAi);
+                int hostileOnlyAi = builderHostileOnlyAi + liveHostileOnlyAi;
+
                 // Wire autopilot.
-                WireAutopilot(grid, capturedTarget);
+                bool escortedConvoy = IsEscortedConvoyHull(capturedKind, capturedKey);
+                if (escortedConvoy) _paced.Add(grid.EntityId);
+                bool wired = WireAutopilot(grid, capturedTarget);
                 if (costTrace) StepMs(steps, "ap", ref tStep);
+
+                // A fleet hull's fixed guns are fired by the flight controller alone
+                // (FleetFlightController.Aim): its prefab's combat AI goes off, and so do its task and
+                // movement AI when the autopilot is the remote control rather than them.
+                int aiTaskOff;
+                int combatAiOff = builderCombatAiOff
+                                  + NpcTurretTargeting.SwitchOffAi(resultList, wired && !_lastWireViaAiBlocks, out aiTaskOff);
 
                 // Combat fleets get their turrets armed for a real fight when observed — magic ammo
                 // for now (see docs/todo.md "Wire ammo loading to fleet dispatch").
@@ -2006,7 +2129,8 @@ namespace Factions
                     || capturedKind == ActionKind.Conquer || capturedKind == ActionKind.Trade
                     || capturedKind == ActionKind.Gift
                     || capturedKind == ActionKind.Guard || capturedKind == ActionKind.Patrol
-                    || capturedKind == ActionKind.Reinforce)
+                    || capturedKind == ActionKind.Reinforce
+                    || escortedConvoy)
                     ArmTurretsForCombat(grid);
                 if (costTrace) StepMs(steps, "arm", ref tStep);
 
@@ -2044,6 +2168,10 @@ namespace Factions
                              + " broadcasts=" + broadcasts
                              + (projectionsCleared > 0 ? " projectionsCleared=" + projectionsCleared : "")
                              + (propulsionOn > 0 ? " propulsionOn=" + propulsionOn : "")
+                             + (hostileOnly > 0 ? " hostileOnly=" + hostileOnly : "")
+                             + (hostileOnlyAi > 0 ? " hostileOnlyAi=" + hostileOnlyAi : "")
+                             + (combatAiOff > 0 ? " combatAiOff=" + combatAiOff : "")
+                             + (aiTaskOff > 0 ? " aiTaskOff=" + aiTaskOff : "")
                              + (pacedWait >= 0.05 ? " waited=" + pacedWait.ToString("F1") + "s" : "");
                 Log.Info(msg);
                 bool kindDebug = (capturedKind == ActionKind.Trade   && DebugTrade)
@@ -2105,6 +2233,8 @@ namespace Factions
                 StallWatchdog.Enter(callerSection);
                 if (prepared != null)
                 {
+                    builderHostileOnly = NpcTurretTargeting.HostileOnly(prepared, out builderHostileOnlyAi);
+                    builderCombatAiOff = NpcTurretTargeting.SwitchOffCombatAi(prepared);
                     Action landed = callbacks.Pop();
                     StallWatchdog.Enter("spawn.begin");
                     bool begun = GridAssembler.Instance.Begin(fleetKey, prepared, true,
@@ -2115,6 +2245,9 @@ namespace Factions
                             Log.Warn("VanillaFleetSpawner: assembly of prefab=" + prefabName + " failed, " + why
                                      + "; spawning it the old way from now on.");
                             resultList.Clear();
+                            builderHostileOnly = 0;
+                            builderHostileOnlyAi = 0;
+                            builderCombatAiOff = 0;
                             callbacks.Push(landed);
                             SpawnTheOldWay();
                         });
@@ -2129,6 +2262,9 @@ namespace Factions
                                  + " begun=" + begun);
                     if (begun) return 0; // caller polls _completed next tick
                     _assemblyRefused.Add(prefabName);
+                    builderHostileOnly = 0;
+                    builderHostileOnlyAi = 0;
+                    builderCombatAiOff = 0;
                     callbacks.Push(landed);
                 }
             }
@@ -2186,6 +2322,9 @@ namespace Factions
             if (prepared == null)
                 return "assemble: '" + prefabName + "' is not a prefab or capture, or SE has not loaded its definition yet.";
             foreach (MyObjectBuilder_CubeGrid g in prepared) g.DisplayName = "Assembly test " + prefabName;
+            int builderHostileOnlyAi;
+            int builderHostileOnly = NpcTurretTargeting.HostileOnly(prepared, out builderHostileOnlyAi);
+            int builderCombatAiOff = NpcTurretTargeting.SwitchOffCombatAi(prepared);
             int grids = prepared.Length, blocks = 0;
             foreach (MyObjectBuilder_CubeGrid g in prepared) blocks += g.CubeBlocks != null ? g.CubeBlocks.Count : 0;
             bool begun = GridAssembler.Instance.Begin("test:" + prefabName, prepared, true,
@@ -2194,7 +2333,18 @@ namespace Factions
                     var ids = new List<string>();
                     int stillStatic = 0;
                     foreach (MyCubeGrid g in done) { ids.Add(g.EntityId.ToString()); if (g.IsStatic) stillStatic++; }
+                    int liveHostileOnlyAi;
+                    int liveHostileOnly = NpcTurretTargeting.HostileOnly(done, out liveHostileOnlyAi);
+                    string combatLocks;
+                    int nonHostileCombat = NpcTurretTargeting.NonHostileCombatBlocks(done, out combatLocks);
+                    int liveTaskOff, liveCombatAiOff = NpcTurretTargeting.SwitchOffAi(done, false, out liveTaskOff);
                     Log.Info("ASSEMBLY_TEST done prefab=" + prefabName + " grids=" + done.Count + " stillStatic=" + stillStatic
+                             + " hostileOnly=" + builderHostileOnly + "+" + liveHostileOnly
+                             + " hostileOnlyAi=" + builderHostileOnlyAi + "+" + liveHostileOnlyAi
+                             + " nonHostileTurrets=" + NpcTurretTargeting.NonHostile(done)
+                             + " nonHostileCombatBlocks=" + nonHostileCombat + " combatLocks=" + combatLocks
+                             + " combatAiOff=" + builderCombatAiOff + "+" + liveCombatAiOff
+                             + " combatAiOn=" + NpcTurretTargeting.CombatAiOn(done)
                              + " eids=" + string.Join(",", ids));
                     foreach (MyCubeGrid g in done) ScheduleHullProbes(g.EntityId, "assembled " + prefabName, 0, 1, 3, 10);
                 },
@@ -2219,7 +2369,17 @@ namespace Factions
                     ids.Add(g.EntityId.ToString());
                     ScheduleHullProbes(g.EntityId, "oneframe " + prefabName, 0, 1, 3, 10);
                 }
-                Log.Info("ASSEMBLY_TEST oneframe prefab=" + prefabName + " grids=" + grids.Count + " eids=" + string.Join(",", ids));
+                int hostileOnlyAi;
+                int hostileOnly = NpcTurretTargeting.HostileOnly(grids, out hostileOnlyAi);
+                string combatLocks;
+                int nonHostileCombat = NpcTurretTargeting.NonHostileCombatBlocks(grids, out combatLocks);
+                int taskOff, combatAiOff = NpcTurretTargeting.SwitchOffAi(grids, false, out taskOff);
+                Log.Info("ASSEMBLY_TEST oneframe prefab=" + prefabName + " grids=" + grids.Count
+                         + " hostileOnly=" + hostileOnly + " hostileOnlyAi=" + hostileOnlyAi
+                         + " nonHostileTurrets=" + NpcTurretTargeting.NonHostile(grids)
+                         + " nonHostileCombatBlocks=" + nonHostileCombat + " combatLocks=" + combatLocks
+                         + " combatAiOff=" + combatAiOff + " combatAiOn=" + NpcTurretTargeting.CombatAiOn(grids)
+                         + " eids=" + string.Join(",", ids));
             });
             MyPrefabManager.Static.SpawnPrefab(grids, prefabName, spawnPos, Vector3.Forward, Vector3.Up,
                 spawningOptions: SpawningOptions.SetAuthorship | SpawningOptions.UseOnlyWorldMatrix | SpawningOptions.SetNpcSpawnedGrid,
@@ -2434,7 +2594,7 @@ namespace Factions
                 if (len > 1) up = new Vec3(u.X / len, u.Y / len, u.Z / len);
             }
             Vec3 d = SpawnSearch.Direction(fleetKey.GetHashCode(), attempt, up);
-            Vector3D candidate = center + new Vector3D(d.X, d.Y, d.Z) * SpawnSearch.DistanceM(attempt, fromM);
+            Vector3D candidate = AboveGround(center + new Vector3D(d.X, d.Y, d.Z) * SpawnSearch.DistanceM(attempt, fromM));
             // FindFreePlaceCustom rejects positions inside grids, voxels, and safezones (allowSafezones=false default).
             return MyEntities.FindFreePlaceCustom(candidate, SpawnCheckRadiusM, SpawnProbes, SpawnProbes);
         }
@@ -2470,6 +2630,21 @@ namespace Factions
         /// 500.</para></summary>
         public static float AutopilotSpeedMs = 100f;
 
+        /// <summary>Cruise speed of an escorted Haul or Trade, m/s, on every leg. An escort in formation is
+        /// held to <see cref="AutopilotSpeedMs"/> until it has shown it can brake, and accelerates slower
+        /// than many a cargo hull: the margin is what it closes on its slot with.</summary>
+        private const float ConvoyPaceMs = 70f;
+
+        /// <summary>Live hulls of escorted convoys (<see cref="IsEscortedConvoyHull"/>).</summary>
+        private readonly HashSet<long> _paced = new HashSet<long>();
+
+        /// <summary>Whether a spawn key is one hull of a squadron (<see cref="SubKey"/>) flying a Haul or
+        /// Trade.</summary>
+        private static bool IsEscortedConvoyHull(ActionKind kind, string key)
+        {
+            return (kind == ActionKind.Haul || kind == ActionKind.Trade) && BaseSpawnKey(key) != key;
+        }
+
         /// <summary>Whether any player is within the given km of a point. Set by the host; null means
         /// unknown, and every leg keeps the braking cap.</summary>
         public Func<Vec3, double, bool> PlayerWithinKm { get; set; }
@@ -2488,6 +2663,11 @@ namespace Factions
         private float SpeedLimitFor(MyCubeGrid grid, Vector3D? targetWorld = null)
         {
             if (_flight == null || grid == null) return AutopilotSpeedMs;
+            if (_paced.Contains(grid.EntityId))
+            {
+                double own = _flight.CruiseSpeedCapMs(grid);
+                return own > 0 && own < ConvoyPaceMs ? (float)own : ConvoyPaceMs;
+            }
             if (targetWorld.HasValue && TargetOutOfSight(targetWorld.Value))
             {
                 double ceiling = _flight.CruiseCeilingMs(grid);
@@ -2509,8 +2689,13 @@ namespace Factions
         // patrol destination node; the "loop" is at the brain level (it keeps dispatching new
         // patrols), not the grid autopilot level. Returns whether an autopilot was successfully
         // wired (used both at spawn time and by Retarget to rewire an already-flying grid).
+        /// <summary>Whether the last <see cref="WireAutopilot"/> that succeeded flew the hull through its
+        /// AI Basic and AI Flight blocks (<see cref="WireAiAutopilot"/>) rather than a remote control.</summary>
+        private bool _lastWireViaAiBlocks;
+
         private bool WireAutopilot(MyCubeGrid grid, Vector3D targetWorld, bool collisionAvoidance = true)
         {
+            _lastWireViaAiBlocks = false;
             // Try legacy RemoteControl first (most vanilla cargo ships pre-2025 updates).
             // A working one first: a hull that lost an earlier RC keeps the dead block, and a later
             // injected one sits beside it.
@@ -2527,7 +2712,7 @@ namespace Factions
             if (rc != null && WireRemoteControl(rc, targetWorld, collisionAvoidance)) return true;
 
             // Fall back to new AI-block system (vanilla ships with "AI Basic (Task)" + "AI Flight (Move)").
-            if (WireAiAutopilot(grid, targetWorld)) return true;
+            if (WireAiAutopilot(grid, targetWorld)) { _lastWireViaAiBlocks = true; return true; }
 
             // Fallbacks 3-5: put an RC on the hull (see InjectRc).
             string donor;
@@ -2634,11 +2819,9 @@ namespace Factions
         /// behavior — the only two things blocking it on a materialised grid are the live engagement
         /// <see cref="MyLargeTurretBase.ShootRangeSimple"/> defaulting to 800m regardless of the
         /// weapon's real range, and (defensively) the block possibly pasted in a disabled state.
-        /// Deliberately does NOT touch <c>TargetNeutrals</c> — that's a blanket flag that would also
-        /// make the turret treat any neutral entity (including a squadron-mate mid-spawn, before its
-        /// ownership has settled) as a valid target. Hostility toward the specific victim/intercepting
-        /// player is handled via SE faction/player reputation, not turret target flags — see the
-        /// "Player Overhaul" coordination note in docs/todo.md.
+        /// Sets no target flags: <see cref="NpcTurretTargeting"/> has already restricted every turret to
+        /// the faction's enemies, and hostility toward a particular player comes from SE faction/player
+        /// reputation — see the "Player Overhaul" coordination note in docs/todo.md.
         /// </summary>
         private static void ArmTurretsForCombat(MyCubeGrid grid)
         {
@@ -2739,6 +2922,13 @@ namespace Factions
                     IsMain       = false,
                     ControlsShip = true,
                 });
+                scan.Blocks.Add(null);
+            }
+            foreach (MyCubeBlock b in grid.GetFatBlocks())
+            {
+                HullSeat evidence;
+                if (!NoseEvidence.TryRead(b.BlockDefinition, b.SlimBlock.Orientation, out evidence)) continue;
+                scan.Seats.Add(evidence);
                 scan.Blocks.Add(null);
             }
             return scan;

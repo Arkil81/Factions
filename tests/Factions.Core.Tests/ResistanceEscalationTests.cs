@@ -172,7 +172,7 @@ namespace Factions.Core.Tests
 
             Assert.True(size > t.RaidSquadronMaxFighters + 1,
                 "sized past the roster cap; got " + size + " cap+lead=" + (t.RaidSquadronMaxFighters + 1));
-            Assert.True(size <= t.RaidSquadronMaxHulls, "and still bounded; got " + size);
+            Assert.True(size < 30, "and sized to the defence, not the whole stock; got " + size);
         }
 
         private static int DispatchAt(WorldModel w, SpatialNode target, FactionTuning t)

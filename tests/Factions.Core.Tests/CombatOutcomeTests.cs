@@ -182,6 +182,15 @@ namespace Factions.Core.Tests
                          Repelled().LogLine());
         }
 
+        /// <summary>What the attack met, beside what its dispatch line said it expected (FAC-696).</summary>
+        [Fact]
+        public void TheLogLineCarriesTheDpsTheAttackMet_WhenKnown()
+        {
+            CombatOutcome o = Repelled();
+            o.OpposedDps = 12345.4;
+            Assert.Contains(" src=physical opposed_dps=12345 bench=W1", o.LogLine());
+        }
+
         // ---- who is told ------------------------------------------------------------------------------
 
         [Fact]

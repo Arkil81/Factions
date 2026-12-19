@@ -46,6 +46,7 @@ namespace Factions.Core.Tests
         private static FactionTuning ManagerTuning()
         {
             FactionTuning t = TestSupport.Tuning();
+            t.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             t.FleetSpeedKmPerMin = 1200.0;
             t.RaidCost = 1000;
             t.ConquerCost = 2000;
@@ -174,7 +175,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "US", RngSeed = 1 };
             s.Relations["THEM"] = -0.9;
 
-            Decision d = new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Raider(), w, new SeededRandom(1), t);
 
             Candidate rich = CampaignNomination.Raid(d, w, "RICH0");
             Candidate poor = CampaignNomination.Raid(d, w, "POOR0");
@@ -189,6 +190,30 @@ namespace Factions.Core.Tests
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Raid
                                               || c.Intent.Kind == ActionKind.Retaliate
                                               || c.Intent.Kind == ActionKind.Conquer);
+        }
+
+        /// <summary>FAC-685: a pact partner strikes back at a player it stands friendly with. Conquest is gated on
+        /// hostility outright, so it is the discriminating nomination: none without the answer, one with it.</summary>
+        [Fact]
+        public void Nominator_AFriendlyPlayerItMayStrikeBackAt_IsATargetLikeAHostileOne()
+        {
+            var t = TestSupport.Tuning();
+            t.RaidReachThreshold = 0;
+
+            FakeWorld calmWorld = TwoRegionWorld();
+            var calm = new FactionState { Tag = "US", RngSeed = 1 };
+            calm.Relations["THEM"] = 1.0;
+            Decision dCalm = new FactionBrain().Think(TestSupport.KnowingAll(calm, calmWorld), Raider(), calmWorld, new SeededRandom(1), t);
+            Assert.Null(CampaignNomination.Conquest(dCalm, calmWorld, "RICH0"));
+
+            FakeWorld warWorld = TwoRegionWorld();
+            var war = new FactionState { Tag = "US", RngSeed = 1 };
+            war.Relations["THEM"] = 1.0;
+            war.WarAnswerTargets.Add("THEM");
+            Decision dWar = new FactionBrain().Think(TestSupport.KnowingAll(war, warWorld), Raider(), warWorld, new SeededRandom(1), t);
+            Assert.NotNull(CampaignNomination.Conquest(dWar, warWorld, "RICH0"));
+            Assert.NotNull(CampaignNomination.Raid(dWar, warWorld, "RICH0"));
+            Assert.Equal(1.0, war.RelationTo("THEM"));
         }
 
         // The cause a fight ledger produces. The attacker's standing is deliberately ABOVE the
@@ -212,7 +237,7 @@ namespace Factions.Core.Tests
                 NodeId = "H",
             }, 32);
 
-            Decision d = new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Raider(), w, new SeededRandom(1), t);
 
             Candidate answer = Assert.Single(CampaignNomination.AllRetaliations(d));
             Assert.Equal(CampaignCause.Retaliation, answer.Intent.Cause);
@@ -229,14 +254,14 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "US", RngSeed = 1 };
             s.Relations["THEM"] = -0.9;
 
-            Decision implacable = new FactionBrain().Think(s, Raider(implacable: true), w, new SeededRandom(1), t);
+            Decision implacable = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Raider(implacable: true), w, new SeededRandom(1), t);
             Assert.Empty(CampaignNomination.AllConquests(implacable));
 
             // The same world and the same standings for an ordinary raider DO produce one, so the
             // trait is what decided it and not some other gate this fixture happens to trip.
             var ordinary = new FactionState { Tag = "US", RngSeed = 1 };
             ordinary.Relations["THEM"] = -0.9;
-            Decision plain = new FactionBrain().Think(ordinary, Raider(), TwoRegionWorld(), new SeededRandom(1), t);
+            Decision plain = new FactionBrain().Think(TestSupport.KnowingAll(ordinary, TwoRegionWorld()), Raider(), TwoRegionWorld(), new SeededRandom(1), t);
             Assert.NotEmpty(CampaignNomination.AllConquests(plain));
         }
 
@@ -263,7 +288,7 @@ namespace Factions.Core.Tests
             w.Graph.Nodes["RICH0"].ResourceValue = 0.2;
             w.Graph.Nodes["RICH1"].ResourceValue = 0.95;
 
-            new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
+            new FactionBrain().Think(TestSupport.KnowingAll(s, w), Raider(), w, new SeededRandom(1), t);
 
             Assert.Equal(new[] { "RICH1", "RICH0" }, objective.Candidates.ToArray());
             Assert.DoesNotContain("STALE", objective.Candidates);
@@ -466,6 +491,62 @@ namespace Factions.Core.Tests
             Assert.Single(softSt.PendingFleets.Where(f => f.Kind == ActionKind.Conquer && f.TargetNodeId == "T1"));
         }
 
+        /// <summary>The finishing blow is chosen on the hold the NPC last saw (FAC-696): seen above the ceiling, the
+        /// node is softened although it has since fallen under it; seen under it, the Conquer goes whatever the
+        /// node holds now, and its arrival is what finds out.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Conquest_ChoosesRaidOrConquer_OnTheHoldItLastSaw(bool seenHard)
+        {
+            FactionTuning t = ManagerTuning();
+            FactionState st; Cat cat;
+            WorldModel w = CampaignWorld(out st, out cat);
+            SpatialNode t1 = w.Graph.Nodes["T1"];
+            double hard = t.ConquerHoldCeiling + 0.1, soft = t.ConquerHoldCeiling;
+            t1.HoldStrength = seenHard ? hard : soft;
+            st.Knowledge.Touch(t1, w.UtcNow.AddHours(-1));
+            t1.HoldStrength = seenHard ? soft : hard;
+            GiveObjective(st, CampaignObjectiveKind.SeizeRegion, CampaignCause.Predation, w.UtcNow, "T1");
+
+            new FleetManager().Tick(new[] { st }, w, t, new List<string>());
+
+            Assert.Single(st.PendingFleets.Where(f => f.Kind == (seenHard ? ActionKind.Raid : ActionKind.Conquer)
+                                                       && f.TargetNodeId == "T1"));
+            Assert.Empty(st.PendingFleets.Where(f => f.Kind == (seenHard ? ActionKind.Conquer : ActionKind.Raid)));
+        }
+
+        /// <summary>FAC-685: the station limit holds a conquest's finishing Conquer, never the raids that soften
+        /// the node first. The player has lost one station today and taken none, so the limit is spent.</summary>
+        [Fact]
+        public void Conquest_WithTheStationLimitSpent_StillSoftensWithRaids_AndHoldsTheConquer()
+        {
+            FactionTuning t = ManagerTuning();
+            t.NpcCaptureWindowMinutes = 1440; t.NpcCaptureFloor = 1;
+
+            FactionState hardSt; Cat hardCat;
+            WorldModel hard = CampaignWorld(out hardSt, out hardCat);
+            var hardThem = new FactionState { Tag = "THEM", IsPlayerFaction = true, RngSeed = 2 };
+            hardThem.StationTakes.Add(new StationTake { Utc = hard.UtcNow.AddHours(-1), NodeId = "X", OtherTag = "US", ByPlayer = false });
+            hard.Graph.Nodes["T1"].HoldStrength = t.ConquerHoldCeiling + 0.1;
+            GiveObjective(hardSt, CampaignObjectiveKind.SeizeRegion, CampaignCause.Predation, hard.UtcNow, "T1");
+            var hardLog = new List<string>();
+            new FleetManager().Tick(new[] { hardSt, hardThem }, hard, t, hardLog);
+            Assert.Single(hardSt.PendingFleets.Where(f => f.Kind == ActionKind.Raid && f.TargetNodeId == "T1"));
+            Assert.DoesNotContain(hardLog, l => l.Contains("why=capture_limit"));
+
+            FactionState softSt; Cat softCat;
+            WorldModel soft = CampaignWorld(out softSt, out softCat);
+            var softThem = new FactionState { Tag = "THEM", IsPlayerFaction = true, RngSeed = 2 };
+            softThem.StationTakes.Add(new StationTake { Utc = soft.UtcNow.AddHours(-1), NodeId = "X", OtherTag = "US", ByPlayer = false });
+            soft.Graph.Nodes["T1"].HoldStrength = t.ConquerHoldCeiling;
+            GiveObjective(softSt, CampaignObjectiveKind.SeizeRegion, CampaignCause.Predation, soft.UtcNow, "T1");
+            var softLog = new List<string>();
+            new FleetManager().Tick(new[] { softSt, softThem }, soft, t, softLog);
+            Assert.Empty(softSt.PendingFleets.Where(f => f.Kind == ActionKind.Conquer || f.Kind == ActionKind.Raid));
+            Assert.Contains(softLog, l => l.Contains("NODE_RAID_HELD T1") && l.Contains("why=capture_limit"));
+        }
+
         // ---- the close --------------------------------------------------------------------------
 
         [Fact]
@@ -566,12 +647,34 @@ namespace Factions.Core.Tests
             t.RaidReachThreshold = 0;
             var s = new FactionState { Tag = "US", RngSeed = 1 };
             s.Relations["THEM"] = -0.9;
+            // It has read the fortresses' guns: a node it has no reading of is not ruled out (FAC-696).
+            TestSupport.KnowingAll(s, w);
+            TestSupport.KnowingDefence(s, w, w.Graph.Nodes["RICH0"], t);
+            TestSupport.KnowingDefence(s, w, w.Graph.Nodes["RICH1"], t);
 
             Decision d = new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
 
             Assert.Null(CampaignNomination.Raid(d, w, "RICH0"));
             Assert.Null(CampaignNomination.Conquest(d, w, "RICH0"));
             Assert.NotNull(CampaignNomination.Raid(d, w, "POOR0"));
+        }
+
+        // The fortress it has never read is not ruled out: unknown is not too strong, and the raid gate probes it
+        // (FAC-696).
+        [Fact]
+        public void Nominator_DoesNotRuleOutAFortressItHasNotRead()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            Fortify(w.Graph.Nodes["RICH0"]);
+            Fortify(w.Graph.Nodes["RICH1"]);
+            var t = TestSupport.Tuning();
+            t.RaidReachThreshold = 0;
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Raider(), w, new SeededRandom(1), t);
+
+            Assert.NotNull(CampaignNomination.Raid(d, w, "RICH0"));
         }
 
         // The control on the fixture: the same world without the fortress nominates the rich body,
@@ -585,7 +688,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "US", RngSeed = 1 };
             s.Relations["THEM"] = -0.9;
 
-            Decision d = new FactionBrain().Think(s, Raider(), w, new SeededRandom(1), t);
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Raider(), w, new SeededRandom(1), t);
 
             Assert.NotNull(CampaignNomination.Raid(d, w, "RICH0"));
             Assert.NotNull(CampaignNomination.Conquest(d, w, "RICH0"));
@@ -612,10 +715,37 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "US", RngSeed = 1 };
             s.Relations["THEM"] = -0.9;
             CampaignObjective objective = RichObjective();
+            TestSupport.KnowingAll(s, w);
+            TestSupport.KnowingDefence(s, w, w.Graph.Nodes["RICH1"], t);
 
             FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
 
             Assert.Equal(new[] { "RICH0" }, objective.Candidates.ToArray());
+        }
+
+        /// <summary>The ranking asks about the owner it believes holds a node, not the live one (FAC-696): RICH1 was
+        /// seen as THEM's, and has since passed to an ally it has not seen it pass to, so it is still a target;
+        /// RICH0 was seen as the ally's, and has since passed to THEM unseen, so it is still not one.</summary>
+        [Fact]
+        public void Ranking_ReadsTheOwnerItLastSaw_NotTheLiveOne()
+        {
+            FakeWorld w = ArmedTwoRegionWorld();
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "US", RngSeed = 1 };
+            s.Relations["THEM"] = -0.9;
+            s.Relations["ALLY"] = 0.9;
+            s.PactWith.Add("ALLY");
+            SpatialNode rich0 = w.Graph.Nodes["RICH0"], rich1 = w.Graph.Nodes["RICH1"];
+            rich0.OwnerFactionTag = "ALLY";
+            TestSupport.KnowingAll(s, w);
+            rich0.OwnerFactionTag = "THEM";
+            rich1.OwnerFactionTag = "ALLY";
+            CampaignObjective objective = RichObjective();
+
+            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+
+            Assert.Contains("RICH1", objective.Candidates);
+            Assert.DoesNotContain("RICH0", objective.Candidates);
         }
 
         // A player chose the node: their directive keeps it, and the commit gate's refusal is what
@@ -629,7 +759,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "US", RngSeed = 1 };
             CampaignObjective objective = RichObjective();
 
-            FactionBrain.RankCampaignCandidates(s, objective, true, w, t);
+            FactionBrain.RankCampaignCandidates(TestSupport.KnowingAll(s, w), objective, true, w, t);
 
             Assert.Contains("RICH1", objective.Candidates);
             Assert.Contains("RICH0", objective.Candidates);
@@ -648,7 +778,7 @@ namespace Factions.Core.Tests
             s.Relations["THEM"] = -0.9;
             CampaignObjective objective = RichObjective();
 
-            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+            FactionBrain.RankCampaignCandidates(TestSupport.KnowingAll(s, w), objective, false, w, t);
 
             Assert.Contains("RICH1", objective.Candidates);
         }
@@ -664,11 +794,11 @@ namespace Factions.Core.Tests
             RaidReach.RecordRefusal(s, "RICH1", w.UtcNow, t);
             CampaignObjective objective = RichObjective();
 
-            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+            FactionBrain.RankCampaignCandidates(TestSupport.KnowingAll(s, w), objective, false, w, t);
             Assert.Equal(new[] { "RICH0" }, objective.Candidates.ToArray());
 
             w.UtcNow = w.UtcNow + t.RaidRefusalMemory;
-            FactionBrain.RankCampaignCandidates(s, objective, false, w, t);
+            FactionBrain.RankCampaignCandidates(TestSupport.KnowingAll(s, w), objective, false, w, t);
             Assert.Contains("RICH1", objective.Candidates);
         }
     }

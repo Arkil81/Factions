@@ -92,6 +92,7 @@ namespace Factions.Core.Tests
             List<FactionState> states)
         {
             var log = new List<string>();
+            foreach (FactionState s in states) TestSupport.KnowingAll(s, world);
             manager.Tick(states, world, tuning, log);
             return log;
         }
@@ -380,6 +381,30 @@ namespace Factions.Core.Tests
             Assert.Equal(5000L, world.Graph.Nodes["A1"].Inventory["Iron"]);          // the whole hold came home
         }
 
+        /// <summary>After the buyer lost ships to the seller, the trade still settles, the seller (the
+        /// destroyer) still warms toward the buyer, and the buyer warms nothing toward the seller until
+        /// <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/> has run from the loss.</summary>
+        [Theory]
+        [InlineData(1.0, false)]     // an hour after the loss: suspended
+        [InlineData(49.0, true)]     // past the 48 h window: warms again
+        public void SellSettlement_AfterTheBuyerLostShipsToTheSeller_SettlesButTheBuyerWarmsNothing(double hoursSinceLoss, bool buyerWarms)
+        {
+            WorldModel world; FactionTuning tuning; FactionState a, b; TradeTest.NodeScarcityOracle oracle;
+            SellFixture(out world, out tuning, out a, out b, out oracle);
+            Assert.Equal(48.0 * 3600.0, tuning.TradeWarmthLossWindowSeconds);
+            TradeManager manager = TradeTest.Manager(oracle);
+            var states = new List<FactionState> { a, b };
+            var log = new List<string>();
+            manager.Tick(states, world, tuning, log);
+            b.LastShipLossUtc["A"] = world.UtcNow.AddHours(-hoursSinceLoss);
+            double aToB = a.RelationTo("B"), bToA = b.RelationTo("A");
+
+            TradeTest.ResolveOneLeg(states, world, tuning, log, oracle, manager);
+            Assert.Equal(100L, world.Graph.Nodes["B1"].Inventory["Iron"]);   // trade itself goes on
+            Assert.True(a.RelationTo("B") > aToB);                          // the destroyer's view is unchanged by the rule
+            Assert.Equal(buyerWarms, b.RelationTo("A") > bToA);
+        }
+
         /// <summary>The control: the identical fixture, unbarred, settles and warms both sides.</summary>
         [Fact]
         public void SellSettlement_Unbarred_SettlesAndWarms()
@@ -405,6 +430,7 @@ namespace Factions.Core.Tests
             MethodInfo m = typeof(FactionBrain).GetMethod("ComputeTradePriority",
                 BindingFlags.NonPublic | BindingFlags.Static);
             Assert.NotNull(m);
+            TestSupport.KnowingAll(s, world);
             m.Invoke(null, new object[] { s, world, t, true });
         }
 

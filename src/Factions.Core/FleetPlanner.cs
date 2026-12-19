@@ -199,6 +199,8 @@ namespace Factions.Core
                 st.DerivedRosters = null;
                 st.DerivedRostersFrom = null;
                 st.NestGuards.Clear();
+                st.NestGuardSizes.Clear();
+                st.RaidSizing = null;
                 return;
             }
             if (ReferenceEquals(st.DerivedRostersFrom, templates) && st.DerivedRostersUtc == world.UtcNow) return;
@@ -211,8 +213,11 @@ namespace Factions.Core
             List<NestEstate> nests = anyGuard ? NestsOf(st, world, tuning) : null;
             if (nests == null || nests.Count == 0)
             {
-                st.DerivedRosters = null;
                 st.NestGuards.Clear();
+                st.NestGuardSizes.Clear();
+                var plain = new List<FleetRoster>(templates);
+                bool sized = SizeRaid(st, plain, world, tuning);
+                st.DerivedRosters = MusterForWar(st, plain, world, tuning) || sized ? plain : null;
                 return;
             }
 
@@ -223,6 +228,7 @@ namespace Factions.Core
 
             var derived = new List<FleetRoster>(templates.Count + nests.Count);
             st.NestGuards.Clear();
+            st.NestGuardSizes.Clear();
             foreach (FleetRoster t in templates)
             {
                 if (!IsInstancedGuard(t)) { derived.Add(t); continue; }
@@ -241,10 +247,180 @@ namespace Factions.Core
                         Slots = t.Slots,
                     };
                     derived.Add(instance);
-                    if (!st.NestGuards.ContainsKey(nest.Key)) st.NestGuards[nest.Key] = instance;
+                    if (!st.NestGuards.ContainsKey(nest.Key))
+                    {
+                        st.NestGuards[nest.Key] = instance;
+                        st.NestGuardSizes[nest.Key] = new NestGuardSizing
+                        {
+                            Nodes = nest.Nodes.Count,
+                            FloorSquadrons = GuardSquadrons(t.Squadrons, nest.Nodes.Count, 0, squadronDps, tuning),
+                        };
+                    }
                 }
             }
+            SizeRaid(st, derived, world, tuning);
+            MusterForWar(st, derived, world, tuning);
             st.DerivedRosters = derived;
+        }
+
+        /// <summary>The first Raid template of <paramref name="templates"/> that is switched on, or null.</summary>
+        public static FleetRoster RaidTemplate(List<FleetRoster> templates)
+        {
+            if (templates == null) return null;
+            foreach (FleetRoster t in templates)
+                if (t != null && t.Squadrons > 0 && string.Equals(t.Duty, RosterDuty.Raid, StringComparison.Ordinal)) return t;
+            return null;
+        }
+
+        /// <summary>The squadrons a Raid roster keeps: the template's count, or as many squadrons of the
+        /// template's make-up as field <paramref name="needDps"/>, whichever is more. No maximum;
+        /// <see cref="int.MaxValue"/> is the type's.</summary>
+        public static int RaidSquadrons(int templateSquadrons, double needDps, double squadronDps)
+        {
+            int floor = Math.Max(0, templateSquadrons);
+            if (needDps <= 0 || squadronDps <= 0 || double.IsInfinity(needDps) || double.IsNaN(needDps)) return floor;
+            double need = Math.Ceiling(needDps / squadronDps);
+            int n = need >= int.MaxValue ? int.MaxValue : (int)need;
+            return Math.Max(floor, n);
+        }
+
+        /// <summary>Sizes the first Raid roster of <paramref name="rosters"/> to field the least demanding raid
+        /// the faction could not (<see cref="RaidShortfall.Least"/>), at the template's proportions: the template
+        /// is the shape of one squadron and the floor, the count is derived (operator, 2026-12-19). Records the
+        /// reading on <see cref="FactionState.RaidSizing"/>. True when the roster was replaced by a larger
+        /// instance. Provenance: FAC-702.</summary>
+        private static bool SizeRaid(FactionState st, List<FleetRoster> rosters, WorldModel world, FactionTuning tuning)
+        {
+            st.RaidSizing = null;
+            int at = -1;
+            for (int i = 0; i < rosters.Count; i++)
+            {
+                FleetRoster r = rosters[i];
+                if (r != null && r.Squadrons > 0 && string.Equals(r.Duty, RosterDuty.Raid, StringComparison.Ordinal)) { at = i; break; }
+            }
+            if (at < 0) return false;
+            FleetRoster t = rosters[at];
+            double squadronDps = SquadronDps(t, world.PrefabCatalogue);
+            RaidShortfall.Prune(st, world.UtcNow, tuning);
+            RaidShortfallRecord least = RaidShortfall.Least(st, world.UtcNow, tuning);
+            int squadrons = RaidSquadrons(t.Squadrons, least != null ? least.NeedDps : 0, squadronDps);
+            st.RaidSizing = new RaidRosterSizing
+            {
+                FloorSquadrons = t.Squadrons,
+                Squadrons = squadrons,
+                SquadronDps = squadronDps,
+                Least = least,
+                Shortfalls = RaidShortfall.LiveCount(st, world.UtcNow, tuning),
+            };
+            if (squadrons == t.Squadrons) return false;
+            rosters[at] = new FleetRoster
+            {
+                Id = t.Id, Name = t.Name, Duty = t.Duty, Priority = t.Priority,
+                HomeNodeId = t.HomeNodeId, TargetNodeId = t.TargetNodeId,
+                Squadrons = squadrons, Slots = t.Slots,
+            };
+            return true;
+        }
+
+        /// <summary>While <paramref name="st"/> knows of a player force stronger than its plan
+        /// (<see cref="FactionState.MusterThreatDps"/>, set by the fleet pass from <see cref="MusterThreat"/>),
+        /// enlarges its first Raid roster until the plan matches <see cref="FactionTuning.WarMusterRatio"/>
+        /// times that force. Once for the faction, not per nest, so one threat is not multiplied by every
+        /// nest's Guard.
+        ///
+        /// <para><b>Drones fill the gap; large ships come as parts allow</b> (operator, 2026-12-16). The
+        /// roster gains template squadrons, so every line's target rises and the large ships keep building
+        /// at the yards and the rate their parts allow. The roster's bulk hull — its slot with the largest
+        /// count — is then raised until the bulk hulls planned plus the <b>other hulls that exist</b> reach
+        /// the target: a large ship not yet built is not counted as strength, and each one that comes out
+        /// lowers the bulk target. Hulls already built are never removed.</para>
+        ///
+        /// <para>When the threat goes the roster falls back to its template; nothing is scrapped, the lines
+        /// stop building. True when it changed a roster. Provenance: FAC-686.</para></summary>
+        public static bool MusterForWar(FactionState st, List<FleetRoster> rosters, WorldModel world, FactionTuning tuning)
+        {
+            if (st != null) { st.MusterAddedDps = 0; st.MusterPlannedDps = 0; st.MusterHasRaidRoster = false; }
+            if (st == null || rosters == null || world == null || tuning == null) return false;
+            double threat = st.MusterThreatDps * tuning.WarMusterRatio;
+            if (threat <= 0) return false;
+            IPrefabCatalogue cat = world.PrefabCatalogue;
+            double planned = 0;
+            int raidAt = -1;
+            for (int i = 0; i < rosters.Count; i++)
+            {
+                FleetRoster r = rosters[i];
+                if (r == null || r.Squadrons <= 0) continue;
+                planned += r.Squadrons * SquadronDps(r, cat);
+                if (raidAt < 0 && string.Equals(r.Duty, RosterDuty.Raid, StringComparison.Ordinal)) raidAt = i;
+            }
+            st.MusterPlannedDps = planned;
+            st.MusterHasRaidRoster = raidAt >= 0;
+            if (raidAt < 0 || planned >= threat) return false;
+            FleetRoster raid = rosters[raidAt];
+            double squadronDps = SquadronDps(raid, cat);
+            if (squadronDps <= 0 || raid.Slots == null) return false;
+            double addSq = Math.Ceiling((threat - planned) / squadronDps);
+            double squadronsD = raid.Squadrons + addSq;
+            int squadrons = squadronsD >= int.MaxValue ? int.MaxValue : (int)squadronsD;
+
+            // The bulk hull: the slot with the largest count, ties to the cheaper gun line.
+            FleetRosterSlot bulk = null;
+            double bulkDps = 0;
+            foreach (FleetRosterSlot s in raid.Slots)
+            {
+                if (s == null || string.IsNullOrEmpty(s.PrefabId) || s.Count <= 0) continue;
+                double d = ShipPool.TotalDps(cat != null ? cat.WeaponBands(s.PrefabId) : null);
+                if (d <= 0) continue;
+                if (bulk == null || s.Count > bulk.Count || (s.Count == bulk.Count && d < bulkDps)) { bulk = s; bulkDps = d; }
+            }
+
+            var slots = new List<FleetRosterSlot>(raid.Slots.Count);
+            foreach (FleetRosterSlot s in raid.Slots) slots.Add(s);
+            if (bulk != null)
+            {
+                // Strength the plan stands on: every other hull that exists, every bulk hull planned
+                // outside this roster, and this roster's bulk hulls.
+                double other = 0;
+                long bulkElsewhere = 0;
+                var counted = new HashSet<string>(StringComparer.Ordinal);
+                for (int i = 0; i < rosters.Count; i++)
+                {
+                    FleetRoster r = rosters[i];
+                    if (r == null || r.Squadrons <= 0 || r.Slots == null) continue;
+                    foreach (FleetRosterSlot s in r.Slots)
+                    {
+                        if (s == null || string.IsNullOrEmpty(s.PrefabId) || s.Count <= 0) continue;
+                        if (PrefabVersions.SameFamily(cat, s.PrefabId, bulk.PrefabId))
+                        {
+                            if (i != raidAt) bulkElsewhere += (long)s.Count * r.Squadrons;
+                            continue;
+                        }
+                        if (!counted.Add(s.PrefabId)) continue;
+                        long have = ShipyardManager.CountDoctrineHave(world, st, new DoctrineLine { PrefabId = s.PrefabId });
+                        other += have * ShipPool.TotalDps(cat != null ? cat.WeaponBands(s.PrefabId) : null);
+                    }
+                }
+                double bulkNeeded = Math.Ceiling((threat - other) / bulkDps) - bulkElsewhere;
+                double perSquadron = Math.Ceiling(bulkNeeded / Math.Max(1, squadrons));
+                if (perSquadron > bulk.Count)
+                {
+                    int idx = slots.IndexOf(bulk);
+                    slots[idx] = new FleetRosterSlot
+                    {
+                        PrefabId = bulk.PrefabId, Concurrent = bulk.Concurrent,
+                        Count = perSquadron >= int.MaxValue ? int.MaxValue : (int)perSquadron,
+                    };
+                }
+            }
+            var mustered = new FleetRoster
+            {
+                Id = raid.Id, Name = raid.Name, Duty = raid.Duty, Priority = raid.Priority,
+                HomeNodeId = raid.HomeNodeId, TargetNodeId = raid.TargetNodeId,
+                Squadrons = squadrons, Slots = slots,
+            };
+            st.MusterAddedDps = squadrons * SquadronDps(mustered, cat) - raid.Squadrons * squadronDps;
+            rosters[raidAt] = mustered;
+            return true;
         }
 
         private static bool IsInstancedGuard(FleetRoster t)
@@ -381,6 +557,146 @@ namespace Factions.Core
             return best;
         }
 
+        /// <summary>How often <c>ROSTER_SPLIT</c> is written per faction.</summary>
+        public static readonly TimeSpan RosterSplitInterval = TimeSpan.FromHours(1);
+
+        /// <summary>Writes <c>ROSTER_SPLIT</c> for an NPC with nest guards, at most once per
+        /// <see cref="RosterSplitInterval"/>: its armed hulls held by the guards against those a raid can
+        /// draw (parked, in no roster or in a Raid roster), and each nest's node count, squadrons, floor
+        /// squadrons (what it keeps with no threat) and the guard DPS its hulls carry. Default on: one line
+        /// an hour from each faction that has nests.
+        ///
+        /// <para>Provenance: FAC-697, where the guards held about 93 % of FCTM's armed hulls.</para></summary>
+        public static void LogRosterSplit(FactionState st, IPrefabCatalogue catalogue, DateTime now, List<string> log)
+        {
+            if (st == null || log == null || catalogue == null || (st.NestGuards.Count == 0 && st.RaidSizing == null)) return;
+            if (st.RosterSplitLoggedUtc != DateTime.MinValue && now - st.RosterSplitLoggedUtc < RosterSplitInterval) return;
+            st.RosterSplitLoggedUtc = now;
+            log.Add(st.Tag + " ROSTER_SPLIT " + DescribeSplit(st, catalogue));
+            st.RaidRefusedWeak = 0;
+            st.RaidRefusedBusy = 0;
+        }
+
+        /// <summary><c>&lt;TAG&gt; RAID_ROSTER_RESIZED squadrons= was= floor= squadron_dps= target= target_tag= need_dps= shortfalls=</c>
+        /// whenever the raid roster's derived squadrons differ from the last line's: the least demanding raid
+        /// the faction could not field, which set the size (<c>target=none</c> when the size is the template's).
+        /// The first pass after a restart writes one only when the roster is above its template.</summary>
+        public static void LogRaidRoster(FactionState st, List<string> log)
+        {
+            if (st == null || log == null || st.RaidSizing == null) return;
+            RaidRosterSizing s = st.RaidSizing;
+            int was = st.RaidSizingLoggedSquadrons < 0 ? s.FloorSquadrons : st.RaidSizingLoggedSquadrons;
+            st.RaidSizingLoggedSquadrons = s.Squadrons;
+            if (was == s.Squadrons) return;
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            log.Add(st.Tag + " RAID_ROSTER_RESIZED squadrons=" + s.Squadrons.ToString(inv)
+                    + " was=" + was.ToString(inv)
+                    + " floor=" + s.FloorSquadrons.ToString(inv)
+                    + " squadron_dps=" + Math.Round(s.SquadronDps).ToString("0", inv)
+                    + " target=" + (s.Least != null ? s.Least.Target : "none")
+                    + " target_tag=" + (s.Least != null && !string.IsNullOrEmpty(s.Least.TargetTag) ? s.Least.TargetTag : "none")
+                    + " need_dps=" + (s.Least != null ? Math.Round(s.Least.NeedDps).ToString("0", inv) : "0")
+                    + " shortfalls=" + s.Shortfalls.ToString(inv));
+        }
+
+        /// <summary>The <c>ROSTER_SPLIT</c> body. Nest names have their spaces replaced by underscores so
+        /// every token stays one <c>key=value</c>.</summary>
+        public static string DescribeSplit(FactionState st, IPrefabCatalogue catalogue)
+        {
+            var duty = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (st.DerivedRosters != null)
+                foreach (FleetRoster r in st.DerivedRosters)
+                    if (r != null && r.Id != null) duty[r.Id] = r.Duty;
+            var byDps = new Dictionary<string, double>(StringComparer.Ordinal);
+            var nestDps = new Dictionary<string, double>(StringComparer.Ordinal);
+            int armed = 0, guard = 0, raid = 0, free = 0, other = 0, drawable = 0;
+            double guardDps = 0, drawableDps = 0;
+            foreach (Hull h in st.Hulls)
+            {
+                if (h == null || h.PrefabId == null) continue;
+                double dps;
+                if (!byDps.TryGetValue(h.PrefabId, out dps))
+                    byDps[h.PrefabId] = dps = ShipPool.TotalDps(catalogue.WeaponBands(h.PrefabId));
+                if (dps <= 0) continue;
+                armed++;
+                string d = null;
+                if (h.RosterId != null) duty.TryGetValue(h.RosterId, out d);
+                bool parked = h.State == HullState.Parked;
+                if (h.RosterId == null)
+                {
+                    free++;
+                    if (parked) { drawable++; drawableDps += dps; }
+                }
+                else if (string.Equals(d, RosterDuty.Guard, StringComparison.Ordinal))
+                {
+                    guard++;
+                    guardDps += dps;
+                    double x;
+                    nestDps.TryGetValue(h.RosterId, out x);
+                    nestDps[h.RosterId] = x + dps;
+                }
+                else if (string.Equals(d, RosterDuty.Raid, StringComparison.Ordinal))
+                {
+                    raid++;
+                    if (parked) { drawable++; drawableDps += dps; }
+                }
+                else other++;
+            }
+            CultureInfo inv = CultureInfo.InvariantCulture;
+            var sb = new StringBuilder();
+            RaidRosterSizing rs = st.RaidSizing;
+            long raidWanted = 0;
+            if (rs != null && st.DerivedRosters != null)
+                foreach (FleetRoster r in st.DerivedRosters)
+                    if (r != null && r.Slots != null && string.Equals(r.Duty, RosterDuty.Raid, StringComparison.Ordinal))
+                    {
+                        foreach (FleetRosterSlot slot in r.Slots)
+                            if (slot != null && slot.Count > 0) raidWanted += (long)slot.Count * r.Squadrons;
+                        break;
+                    }
+            if (rs != null && raidWanted == 0)
+            {
+                FleetRoster t = RaidTemplate(st.DerivedRostersFrom);
+                if (t != null && t.Slots != null)
+                    foreach (FleetRosterSlot slot in t.Slots)
+                        if (slot != null && slot.Count > 0) raidWanted += (long)slot.Count * rs.Squadrons;
+            }
+            sb.Append("armed=").Append(armed.ToString(inv))
+              .Append(" guard=").Append(guard.ToString(inv))
+              .Append(" raid=").Append(raid.ToString(inv))
+              .Append(" free=").Append(free.ToString(inv))
+              .Append(" other=").Append(other.ToString(inv))
+              .Append(" drawable=").Append(drawable.ToString(inv))
+              .Append(" guard_dps=").Append(Math.Round(guardDps).ToString("0", inv))
+              .Append(" drawable_dps=").Append(Math.Round(drawableDps).ToString("0", inv));
+            if (rs != null)
+                sb.Append(" raid_wanted=").Append(rs.Squadrons.ToString(inv))
+                  .Append(" raid_floor=").Append(rs.FloorSquadrons.ToString(inv))
+                  .Append(" raid_sq_dps=").Append(Math.Round(rs.SquadronDps).ToString("0", inv))
+                  .Append(" raid_hulls=").Append(raid.ToString(inv)).Append('/').Append(raidWanted.ToString(inv))
+                  .Append(" raid_need_dps=").Append(rs.Least != null ? Math.Round(rs.Least.NeedDps).ToString("0", inv) : "0")
+                  .Append(" refused_weak=").Append(st.RaidRefusedWeak.ToString(inv))
+                  .Append(" refused_busy=").Append(st.RaidRefusedBusy.ToString(inv));
+            sb.Append(" nests=");
+            var keys = new List<string>(st.NestGuards.Keys);
+            keys.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < keys.Count; i++)
+            {
+                FleetRoster r = st.NestGuards[keys[i]];
+                NestGuardSizing s;
+                st.NestGuardSizes.TryGetValue(keys[i], out s);
+                double x;
+                nestDps.TryGetValue(r.Id ?? "", out x);
+                if (i > 0) sb.Append(',');
+                sb.Append(keys[i].Replace(' ', '_'))
+                  .Append(':').Append((s != null ? s.Nodes : 0).ToString(inv))
+                  .Append(':').Append(r.Squadrons.ToString(inv))
+                  .Append(':').Append((s != null ? s.FloorSquadrons : 0).ToString(inv))
+                  .Append(':').Append(Math.Round(x).ToString("0", inv));
+            }
+            return sb.ToString();
+        }
+
         /// <summary>Rebuilds <see cref="FactionState.PlannedDoctrine"/> from the faction's rosters and
         /// writes <c>FLEET_PLAN</c> when the plan changes. A player's rosters are the player's whole fleet
         /// plan.</summary>
@@ -499,5 +815,30 @@ namespace Factions.Core
             }
             return sb.ToString();
         }
+    }
+
+    /// <summary>How <see cref="FleetPlanner.DeriveRosters"/> sized a faction's raid roster this pass.</summary>
+    public sealed class RaidRosterSizing
+    {
+        /// <summary>The template's squadrons.</summary>
+        public int FloorSquadrons;
+        /// <summary>The squadrons the roster keeps.</summary>
+        public int Squadrons;
+        /// <summary>One template squadron's catalogue DPS.</summary>
+        public double SquadronDps;
+        /// <summary>The least demanding shortfall in memory, which set the size; null when none.</summary>
+        public RaidShortfallRecord Least;
+        /// <summary>Shortfalls inside the memory window.</summary>
+        public int Shortfalls;
+    }
+
+    /// <summary>How a nest's Guard instance was sized this pass (<see cref="FactionState.NestGuardSizes"/>).
+    /// Not persisted.</summary>
+    public sealed class NestGuardSizing
+    {
+        /// <summary>The faction's nodes in the nest.</summary>
+        public int Nodes;
+        /// <summary>The squadrons the template and estate floors alone give, with no threat.</summary>
+        public int FloorSquadrons;
     }
 }

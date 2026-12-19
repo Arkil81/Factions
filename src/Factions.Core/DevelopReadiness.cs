@@ -49,7 +49,10 @@ namespace Factions.Core
         PrerequisiteMissing, InsufficientTreasury, InsufficientItemStock,
         /// <summary>The capability exists but is not a player's to install — see
         /// <see cref="CapabilityTokens.PlayerDevelopable"/>.</summary>
-        NotPlayerDevelopable
+        NotPlayerDevelopable,
+        /// <summary>The station is already installing an upgrade this faction paid for
+        /// (<see cref="PlayerInstalls"/>): one at a time per station, refused rather than queued.</summary>
+        InstallInProgress
     }
 
     /// <summary>Magnate-tier player-triggered Develop readiness check (see
@@ -86,6 +89,8 @@ namespace Factions.Core
                 return DevelopStationResult.NotOwned;
             if (node.StableStationId == 0)
                 return DevelopStationResult.NotFounded;
+            if (PlayerInstalls.For(node, factionTag) != null)
+                return DevelopStationResult.InstallInProgress;
 
             int level;
             node.Capabilities.TryGetValue(capability, out level);
@@ -103,9 +108,8 @@ namespace Factions.Core
 
             // Item-stock gate — mirrors FactionRuntime.Enact's Develop branch: BOM-backed
             // capabilities check exact component keys; otherwise flat Ore/Ingot/ProcessedGood/
-            // Hydrogen via InstallCostFor. No explicit deduction happens here or in Enact itself —
-            // this mirrors the NPC path's own (check-only) behavior rather than introducing new
-            // consumption semantics.
+            // Hydrogen via InstallCostFor. Both pools count (reserved and routable), and the install
+            // spends from both through InstallMaterials.Consume once this gate has passed.
             Dictionary<string, long> bom;
             if (tuning.TryGetInstallBom(capability, out bom))
             {
@@ -215,7 +219,8 @@ namespace Factions.Core
         public long TreasuryCost;
         public DevelopStationResult Result;
         /// <summary>The prerequisite's name for <see cref="DevelopStationResult.PrerequisiteMissing"/>,
-        /// the item key for <see cref="DevelopStationResult.InsufficientItemStock"/>, empty otherwise
+        /// the item key for <see cref="DevelopStationResult.InsufficientItemStock"/>, the capability
+        /// being installed for <see cref="DevelopStationResult.InstallInProgress"/>, empty otherwise
         /// — a treasury shortfall is named by its two numbers alone.</summary>
         public string BlockKey;
         public long BlockHave;
@@ -281,6 +286,11 @@ namespace Factions.Core
                 if (result == DevelopStationResult.PrerequisiteMissing && missingPrereq.HasValue)
                 {
                     option.BlockKey = missingPrereq.Value.ToString();
+                }
+                else if (result == DevelopStationResult.InstallInProgress)
+                {
+                    // Every row at a busy station is blocked by the same upgrade, so each names it.
+                    option.BlockKey = node.PendingInstall.Capability.ToString();
                 }
                 else if (result == DevelopStationResult.InsufficientItemStock)
                 {

@@ -911,6 +911,53 @@ namespace Factions.Core.Tests
             Assert.False(gone.HullsSettled);
         }
 
+        /// <summary>A convoy of four the guard duel cut to two lands on its target and files the fight:
+        /// two lost of the four that sailed, so war fatigue books half its DPS. The count had already
+        /// shrunk to the survivors, and the record read two of two.</summary>
+        [Fact]
+        public void AConvoyCutDownOnTheWay_FilesTheHullsThatSailed()
+        {
+            Catalogue cat = Cat();
+            WorldModel w = World(cat);
+            Home(w);
+            SpatialNode target = w.Graph.Add(new Vec3(500, 0, 0), 0.6, "N68");
+            target.OwnerFactionTag = "IGSL"; target.HoldStrength = 0.5;
+            PendingFleetAction convoy = DuelRaid("c3", null, "Gunship", 4);
+            convoy.WeaponBands = new List<WeaponBand> { new WeaponBand { Dps = 20000, RangeM = 2000 } };
+            var log = new List<string>();
+            Assert.Equal(2, PendingFleetResolver.SettleDuelHulls(ref convoy, 0.46, 0.46, PendingFleetResolver.SourceDuel,
+                                                                 "guard_duel", w, log));
+            convoy.ForcedRatio = 0.46;
+            var st = State("FCTM");
+            st.PendingFleets.Add(convoy);
+            PendingFleetResolver.ResolveArrivals(new List<FactionState> { st, State("IGSL") }, w, w.Tuning,
+                                                 new SeededRandom(1), log);
+
+            FightRecord filed = Assert.Single(st.Fights);
+            Assert.Equal(2, filed.AttackerHullsLost);
+            Assert.Equal(4, filed.AttackerHulls);
+            Assert.Equal(filed.AttackerDps / 2.0, Diplomacy.LostDps(filed), 6);
+            Assert.All(st.PendingFleets, f => Assert.Equal(0, f.HullsSailedUnfiled));
+        }
+
+        /// <summary>A squadron's losses count toward the next filed fight with what sailed; a Patrol's
+        /// and a Guard's do not, since neither files a fight of its own.</summary>
+        [Fact]
+        public void OnlyAnAttackCountsItsLossesForTheLedger()
+        {
+            foreach (ActionKind kind in new[] { ActionKind.Raid, ActionKind.Patrol, ActionKind.Guard })
+            {
+                PendingFleetAction f = DuelRaid("k" + kind, new List<string> { "Gunship", "Scout", "Gunship" }, "Gunship", 0);
+                f.Kind = kind;
+                f.MarkHullLost("Scout");
+                f.MarkHullLostAt(0);
+                bool attack = kind == ActionKind.Raid;
+                Assert.Equal(1, f.HullsToReturn.Count);
+                Assert.Equal(attack ? 2 : 0, f.HullsLostUnfiled);
+                Assert.Equal(attack ? 3 : 0, f.HullsSailedUnfiled);
+            }
+        }
+
         /// <summary>A duel-repelled squadron at or under the threshold that was never settled hull by
         /// hull — persisted before <see cref="PendingFleetAction.HullsSettled"/> existed — is still
         /// written off whole, by one line and one event that count its hulls.</summary>

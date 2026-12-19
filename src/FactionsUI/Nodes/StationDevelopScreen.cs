@@ -301,7 +301,7 @@ internal sealed class StationDevelopScreen : FactionsWindow
             row.AddCell(new MyGuiControlTable.Cell(CostText(o)));
             row.AddCell(new MyGuiControlTable.Cell(o.Reserved ? "on" : "off"));
             row.AddCell(new MyGuiControlTable.Cell(o.Priority == 0 ? "-" : o.Priority.ToString()));
-            row.AddCell(new MyGuiControlTable.Cell(ShortStatus(o), null, LongStatus(o)));
+            row.AddCell(new MyGuiControlTable.Cell(ShortStatus(o, detail), null, LongStatus(o, detail)));
             _capabilities.Add(row);
         }
         RestoreSelection();
@@ -340,7 +340,7 @@ internal sealed class StationDevelopScreen : FactionsWindow
         if (purpose.Length > 0) AppendLine(purpose);
         AppendLine("Installed here: level " + selected.Level + " of " + selected.MaxLevel);
         AppendLine("");
-        AppendLine(LongStatus(selected));
+        AppendLine(LongStatus(selected, detail));
         if (selected.Cost > 0) AppendLine("Cost: " + UiText.Credits(selected.Cost));
         AppendLine(Factions.Wire.CostText.TreasuryLine(detail.Treasury));
         if (selected.Bill != null && selected.Bill.Length > 0)
@@ -511,10 +511,13 @@ internal sealed class StationDevelopScreen : FactionsWindow
         return option.Cost > 0 ? UiText.Number(option.Cost) : "-";
     }
 
-    private static string ShortStatus(WireNodeCapabilityOption option)
+    private static string ShortStatus(WireNodeCapabilityOption option, WireNodeDetail detail)
     {
         switch ((WireDevelopBlock)option.Block)
         {
+            case WireDevelopBlock.Installing:
+                return Factions.Wire.InstallText.Short(option.Cap, option.BlockKey, detail.InstallUntilUtcTicks,
+                    DateTime.UtcNow.Ticks);
             case WireDevelopBlock.None:                return "Ready";
             case WireDevelopBlock.AtMaxLevel:          return "At max";
             case WireDevelopBlock.PrerequisiteMissing: return "Needs " + UiText.Capability(option.BlockKey);
@@ -526,10 +529,13 @@ internal sealed class StationDevelopScreen : FactionsWindow
         }
     }
 
-    private static string LongStatus(WireNodeCapabilityOption option)
+    private static string LongStatus(WireNodeCapabilityOption option, WireNodeDetail detail)
     {
         switch ((WireDevelopBlock)option.Block)
         {
+            case WireDevelopBlock.Installing:
+                return Factions.Wire.InstallText.Long(option.BlockKey, detail.InstallLevel,
+                    detail.InstallUntilUtcTicks, DateTime.UtcNow.Ticks);
             case WireDevelopBlock.None:
                 return "Ready to install.";
             case WireDevelopBlock.AtMaxLevel:

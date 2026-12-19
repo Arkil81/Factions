@@ -1170,9 +1170,12 @@ internal sealed class NodeDetailScreen : FactionsWindow
             return;
         }
         WireAssetCapability[] caps = detail.Capabilities ?? new WireAssetCapability[0];
+        string installing = Factions.Wire.InstallText.Line(detail.InstallCap, detail.InstallLevel,
+            detail.InstallUntilUtcTicks, DateTime.UtcNow.Ticks);
         if (caps.Length == 0)
         {
-            _installed.AppendText(detail.HasStation ? "Nothing installed." : "Found a station to install anything.");
+            _installed.AppendText(installing.Length > 0 ? "Installing " + installing + "."
+                                  : detail.HasStation ? "Nothing installed." : "Found a station to install anything.");
             return;
         }
         var text = new StringBuilder();
@@ -1182,6 +1185,7 @@ internal sealed class NodeDetailScreen : FactionsWindow
             text.Append(UiText.Capability(caps[i].Cap));
             if (caps[i].Level > 1) text.Append(" level ").Append(caps[i].Level);
         }
+        if (installing.Length > 0) text.Append(". Installing ").Append(installing).Append('.');
         _installed.AppendText(text.ToString());
     }
 

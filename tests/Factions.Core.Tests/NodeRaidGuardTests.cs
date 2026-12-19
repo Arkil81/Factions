@@ -41,6 +41,7 @@ namespace Factions.Core.Tests
         private static FactionTuning ManagerTuning()
         {
             FactionTuning t = TestSupport.Tuning();
+            t.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             t.FleetSpeedKmPerMin = 1200.0;
             t.RaidCost = 1000;
             t.ConquerCost = 2000;

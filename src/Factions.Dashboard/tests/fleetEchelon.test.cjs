@@ -52,7 +52,7 @@ test('bands change only at their own boundary', () => {
 })
 
 test('the top band is where a squadron at the hull ceiling lands, and it does not grow past it', () => {
-  // RaidSquadronMaxHulls is 24, so the cross is reachable rather than decorative.
+  // NPC squadrons have no hull ceiling, so the cross is reachable rather than decorative.
   assert.deepEqual(fleetEchelon(24), { glyph: 'cross', count: 1 })
   assert.deepEqual(fleetEchelon(500), { glyph: 'cross', count: 1 })
   assert.equal(echelonMark(500), echelonMark(18))

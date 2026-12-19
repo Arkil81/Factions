@@ -90,6 +90,47 @@ namespace Factions.Core
             return rows;
         }
 
+        /// <summary>Spends one level's install materials for <paramref name="cap"/> out of
+        /// <paramref name="factionTag"/>'s stock: reserved stock first, because that is what was staged
+        /// for an install, then routable stock, <paramref name="atNodeId"/> first. The same two pools
+        /// <see cref="DevelopStationValidator"/> and the brain's Develop gate sum, so whatever passed
+        /// the gate is what is taken. Returns the units removed.
+        ///
+        /// <para>The one charge both install paths make. Before it the player path charged no
+        /// materials at all, and the brain path took only the reserved share of a BOM key, so the part
+        /// of a BOM the gate had passed on routable stock was installed for nothing. The flat-cost
+        /// branch already fell back to routable stock (<see cref="WorldModel.AddReservedInventory"/>).</para></summary>
+        public static long Consume(WorldModel world, FactionTuning tuning, string factionTag,
+            NodeCapabilityKind cap, string atNodeId)
+        {
+            if (world == null || tuning == null || string.IsNullOrEmpty(factionTag)) return 0;
+            long taken = 0;
+            Dictionary<string, long> bom;
+            if (tuning.TryGetInstallBom(cap, out bom))
+            {
+                foreach (KeyValuePair<string, long> kv in bom)
+                {
+                    if (kv.Value <= 0) continue;
+                    long fromReserved = world.ConsumeFactionReservedInventoryByKey(factionTag, kv.Key, kv.Value);
+                    long fromRoutable = world.ConsumeFactionInventoryByKey(factionTag, kv.Key,
+                        kv.Value - fromReserved, atNodeId);
+                    taken += fromReserved + fromRoutable;
+                }
+                return taken;
+            }
+
+            foreach (ItemKind kind in FlatCostKinds)
+            {
+                long need = tuning.InstallCostFor(cap, kind);
+                if (need <= 0) continue;
+                long before = world.GetInventory(factionTag, kind) + world.GetReservedInventory(factionTag, kind);
+                world.AddReservedInventory(factionTag, kind, -need);
+                long after = world.GetInventory(factionTag, kind) + world.GetReservedInventory(factionTag, kind);
+                taken += before - after;
+            }
+            return taken;
+        }
+
         /// <summary>Fraction of the whole install's material need that is covered, 0..1. Summed over
         /// need rather than averaged over rows, so a 500-unit key short by half outweighs a 4-unit
         /// key that is already met. 1 when nothing is needed.</summary>

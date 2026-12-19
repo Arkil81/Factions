@@ -49,10 +49,15 @@ namespace Factions.Core
         /// <summary>The attacker's surviving fraction: <see cref="PendingFleetAction.ForcedRatio"/>
         /// or the elapsed ratio at resolution, 0 when it was destroyed before landing.</summary>
         public double AttackerRatio;
-        /// <summary>Hulls the attacker lost: its whole convoy when it was intercepted or came out at
-        /// or under the return threshold, otherwise none — the same rule <c>FinalizeReturn</c>
-        /// brings the ships home by.</summary>
+        /// <summary>Hulls the attacker lost in this fight: the hulls written off or shot down since
+        /// its last filed fight (<see cref="PendingFleetAction.HullsLostUnfiled"/>), plus every hull
+        /// its terminal will write off when it lands at or under the return threshold. A repelled
+        /// attack whose hulls flew home lost none.</summary>
         public int AttackerHullsLost;
+        /// <summary>Hulls the attacker sailed into the fights this record covers: its hulls when the
+        /// first of <see cref="AttackerHullsLost"/> went down (<see cref="PendingFleetAction.HullsSailedUnfiled"/>),
+        /// or its hulls now when it lost none. 0 in a record written before it existed.</summary>
+        public int AttackerHulls;
         /// <summary>The arms both sides fought with and the brackets fought, from the duel that
         /// decided this fight; null when range was not contested or no duel was fought.</summary>
         public DuelTactic Tactic;
@@ -73,12 +78,15 @@ namespace Factions.Core
         /// unowned node); the other still gets its copy.</summary>
         /// <param name="regionKey">Files the fight under this key instead of the target node's region; a
         /// hunt passes <c>hunt:&lt;preyFleetId&gt;</c>. Null keeps the node's.</param>
+        /// <param name="hullsLost">The hulls the attacker lost in this fight, as its caller counted them.</param>
+        /// <param name="hullsSailed">The hulls that sailed into it, as its caller counted them; 0 reads the
+        /// attacker's hull count, which a convoy's write-off has already shrunk.</param>
         public static FightRecord Record(IList<FactionState> states, PendingFleetAction attacker, string defenderTag,
             SpatialNode targetNode, double attackerRatio, bool intercepted, long opposedDps, DateTime nowUtc, int cap,
-            string regionKey = null)
+            int hullsLost, string regionKey = null, int hullsSailed = 0)
         {
             double ratio = intercepted ? 0 : Math.Max(0, Math.Min(1, attackerRatio));
-            int convoy = Math.Max(1, attacker.ConvoySize);
+            int lost = Math.Max(0, hullsLost);
             var record = new FightRecord
             {
                 Utc = nowUtc,
@@ -93,7 +101,8 @@ namespace Factions.Core
                 AttackerDps = (long)TotalDps(attacker.WeaponBands),
                 DefenderDps = Math.Max(0, opposedDps),
                 AttackerRatio = ratio,
-                AttackerHullsLost = ratio > 0.5 ? 0 : convoy,
+                AttackerHullsLost = lost,
+                AttackerHulls = Math.Max(hullsSailed > 0 ? hullsSailed : attacker.HullCount, lost),
                 Tactic = attacker.DuelTactic,
             };
             Append(Find(states, attacker.ActorTag), record, cap);

@@ -131,6 +131,31 @@ namespace Factions.Core
             return f;
         }
 
+        /// <summary>How far ahead of its spawn point a bench fleet under way is bound.</summary>
+        public const double UnderWayKm = 60.0;
+
+        /// <summary>A side that is not at a fight of its own, to be shot at: a fleet of a fighting kind
+        /// under way to a point <see cref="UnderWayKm"/> along <paramref name="heading"/> (unit), as is
+        /// any other with <paramref name="underWay"/>, or any other kind held in an interception window (<see cref="FleetStopKind.Intercept"/>) at
+        /// <paramref name="posKm"/>, for <paramref name="seconds"/>. For watching
+        /// <see cref="SelfDefence"/>.</summary>
+        public static PendingFleetAction Target(string label, string side, ActionKind kind, string actorTag, string nodeId,
+            Vec3 posKm, Vec3 heading, IList<string> prefabs, IPrefabCatalogue catalogue, DateTime now, double seconds,
+            BenchFlags flags, bool underWay = false)
+        {
+            PendingFleetAction f = Common(label, side, kind, actorTag, nodeId, posKm, prefabs, catalogue, flags);
+            f.DepartedUtc = now;
+            f.EstimatedArrivalUtc = now.AddSeconds(seconds);
+            if (underWay || SelfDefence.IsFightingKind(kind))
+            {
+                f.CurrentStopKind = FleetStopKind.Service;
+                f.TargetPosKm = new Vec3(posKm.X + heading.X * UnderWayKm, posKm.Y + heading.Y * UnderWayKm,
+                                         posKm.Z + heading.Z * UnderWayKm);
+            }
+            else f.CurrentStopKind = FleetStopKind.Intercept;
+            return f;
+        }
+
         private static PendingFleetAction Common(string label, string side, ActionKind kind, string actorTag,
             string nodeId, Vec3 posKm, IList<string> prefabs, IPrefabCatalogue catalogue, BenchFlags flags)
         {
@@ -238,6 +263,7 @@ namespace Factions.Core
             fleet.FightDamageDealt = 0;
             fleet.FightDamageTaken = 0;
             fleet.FightZoneHits = 0;
+            fleet.FightShieldHits = 0;
             fleet.BenchAftermathSinceUtc = now;
             return true;
         }
@@ -466,11 +492,22 @@ namespace Factions.Core
         /// for two squadrons named by prefab, each side's bands built the way a dispatch builds them
         /// (<see cref="SquadronAssembler.WeaponBandsOf"/>).</summary>
         public static BenchDuelReport Duel(IPrefabCatalogue catalogue, IList<string> attackerPrefabs,
-            IList<string> defenderPrefabs, long defenderFlatPower, FactionTuning tuning, int runs, int seed)
+            IList<string> defenderPrefabs, long defenderFlatPower, FactionTuning tuning, int runs, int seed,
+            NeShieldsConfig npcShields = null)
         {
-            return Duel(SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(attackerPrefabs)),
-                        SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(defenderPrefabs)),
-                        defenderFlatPower, tuning, runs, seed);
+            List<WeaponBand> atk = SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(attackerPrefabs));
+            List<WeaponBand> def = SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(defenderPrefabs));
+            return Duel(atk, def, defenderFlatPower, tuning, runs, seed, false, default(DuelStance), default(DuelStance),
+                        BenchShield(npcShields, catalogue, attackerPrefabs, atk),
+                        BenchShield(npcShields, catalogue, defenderPrefabs, def));
+        }
+
+        /// <summary>A bench side's NPC shield pool: both sides are fought as NPC squadrons, so each gets
+        /// one when <paramref name="c"/> has NPC shields on. The defender's flat power has no prefab and no shield.</summary>
+        private static double BenchShield(NeShieldsConfig c, IPrefabCatalogue catalogue, IList<string> prefabs, List<WeaponBand> bands)
+        {
+            if (c == null || !c.NpcShieldsEnabled) return 0;
+            return NpcShields.Pool(c, SumDps(bands), NpcShields.FleetFraction(c, catalogue, new List<string>(prefabs)));
         }
 
         /// <summary>A side's stance for a contested bench duel: <paramref name="arm"/> and
@@ -492,11 +529,13 @@ namespace Factions.Core
         /// (<see cref="Stance"/>).</summary>
         public static BenchDuelReport Duel(IPrefabCatalogue catalogue, IList<string> attackerPrefabs,
             IList<string> defenderPrefabs, long defenderFlatPower, FactionTuning tuning, int runs, int seed,
-            DuelStance attacker, DuelStance defender)
+            DuelStance attacker, DuelStance defender, NeShieldsConfig npcShields = null)
         {
-            return Duel(SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(attackerPrefabs)),
-                        SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(defenderPrefabs)),
-                        defenderFlatPower, tuning, runs, seed, true, attacker, defender);
+            List<WeaponBand> atk = SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(attackerPrefabs));
+            List<WeaponBand> def = SquadronAssembler.WeaponBandsOf(catalogue, new List<string>(defenderPrefabs));
+            return Duel(atk, def, defenderFlatPower, tuning, runs, seed, true, attacker, defender,
+                        BenchShield(npcShields, catalogue, attackerPrefabs, atk),
+                        BenchShield(npcShields, catalogue, defenderPrefabs, def));
         }
 
         /// <summary>
@@ -509,7 +548,8 @@ namespace Factions.Core
         /// </summary>
         public static BenchDuelReport Duel(List<WeaponBand> attackerBands, List<WeaponBand> defenderBands,
             long defenderFlatPower, FactionTuning tuning, int runs, int seed,
-            bool contested = false, DuelStance attacker = default(DuelStance), DuelStance defender = default(DuelStance))
+            bool contested = false, DuelStance attacker = default(DuelStance), DuelStance defender = default(DuelStance),
+            double attackerShield = 0, double defenderShield = 0)
         {
             var report = new BenchDuelReport
             {
@@ -521,12 +561,16 @@ namespace Factions.Core
                 Contested = contested,
                 AttackerStance = attacker,
                 DefenderStance = defender,
+                AttackerShield = attackerShield,
+                DefenderShield = defenderShield,
             };
             var rng = new SeededRandom(seed);
             for (int i = 0; i < report.Runs; i++)
             {
                 ShipDuel.Result r = ShipDuel.Fight(attackerBands, defenderBands, defenderFlatPower, tuning, rng,
-                    null, null, contested, attacker, defender);
+                    null, null, contested, attacker, defender,
+                    attackerShield > 0 || defenderShield > 0
+                        ? new DuelShields { Attacker = attackerShield, Defender = defenderShield } : null);
                 report.AttackerRatios.Add(r.AttackerRatio);
                 report.DefenderRatios.Add(r.DefenderRatio);
                 if (r.DefenderDestroyed && !r.AttackerDestroyed) report.AttackerWins++;
@@ -562,6 +606,9 @@ namespace Factions.Core
         public double AttackerDps;
         public double DefenderDps;
         public long DefenderFlat;
+        /// <summary>Each side's NPC shield pool at the start of every run; 0 without one.</summary>
+        public double AttackerShield;
+        public double DefenderShield;
         /// <summary>Whether range was contested, and with which stances.</summary>
         public bool Contested;
         public DuelStance AttackerStance;
@@ -600,6 +647,9 @@ namespace Factions.Core
                 .Append(" atk_dps=").Append(AttackerDps.ToString("0", CultureInfo.InvariantCulture))
                 .Append(" def_dps=").Append(DefenderDps.ToString("0", CultureInfo.InvariantCulture));
             if (DefenderFlat > 0) sb.Append(" def_flat=").Append(DefenderFlat);
+            if (AttackerShield > 0 || DefenderShield > 0)
+                sb.Append(" atk_shield=").Append(AttackerShield.ToString("0", CultureInfo.InvariantCulture))
+                  .Append(" def_shield=").Append(DefenderShield.ToString("0", CultureInfo.InvariantCulture));
             if (Contested)
                 sb.Append(" | contested atk=").Append(StanceText(AttackerStance))
                   .Append(" def=").Append(StanceText(DefenderStance));

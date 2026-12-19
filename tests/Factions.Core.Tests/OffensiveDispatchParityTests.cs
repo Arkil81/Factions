@@ -53,6 +53,7 @@ namespace Factions.Core.Tests
         private static WorldModel BuildWorld(out FactionState actor, out FactionIntent intent, out Cat cat)
         {
             WorldModel world = TestSupport.World(7);
+            world.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             cat = new Cat();
             world.PrefabCatalogue = cat;
 

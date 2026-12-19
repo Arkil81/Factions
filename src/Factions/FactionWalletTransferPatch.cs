@@ -55,8 +55,9 @@ namespace Factions
 
         /// <summary>A Nexus agent's route: it has no ledger, so the transfer goes to the authority's.
         /// Set by the plugin there, null elsewhere. Takes the debited and credited faction tags (null
-        /// for a person) and the amount.</summary>
-        internal static Action<string, string, long> AgentSink;
+        /// for a person), the amount, and the person end's identity (zero when neither end is one),
+        /// which the authority books in that person's money book.</summary>
+        internal static Action<string, string, long, long> AgentSink;
 
         /// <summary>Registers the suffix with Torch, which commits it when the server starts. Never
         /// throws: Torch does not catch a plugin's Init.</summary>
@@ -108,8 +109,12 @@ namespace Factions
             if (world == null)
             {
                 // Every faction end goes: which factions the authority tracks is its question.
-                Action<string, string, long> sink = AgentSink;
-                if (sink != null) sink(AnyFactionTag(fromIdentifier), AnyFactionTag(toIdentifier), amount);
+                Action<string, string, long, long> sink = AgentSink;
+                if (sink == null) return;
+                string fromAny = AnyFactionTag(fromIdentifier), toAny = AnyFactionTag(toIdentifier);
+                long person = fromAny != null && toAny == null ? toIdentifier
+                            : toAny != null && fromAny == null ? fromIdentifier : 0L;
+                sink(fromAny, toAny, amount, person);
                 return;
             }
 

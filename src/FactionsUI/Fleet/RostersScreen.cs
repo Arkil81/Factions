@@ -404,6 +404,19 @@ internal sealed class RostersScreen : FactionsWindow
         if (have < want)
             text.Append(". ").Append(want - have).Append(" short: ships of these designs in no roster are taken first, then your yards build the rest.");
         else text.Append('.');
+        // The server's count of the parked ships the home station can arm now, each at the full load for
+        // one fight: a roster names no target, so this is the load an unscouted target takes.
+        if (r.HasArmament)
+        {
+            text.Append("\nAmmunition: ").Append(r.Armable).Append(" of ").Append(r.ArmShips)
+                .Append(r.ArmShips == 1 ? " parked ship" : " parked ships").Append(" can be armed at ")
+                .Append(UiText.Place(r.HomeLabel, r.HomeNodeId))
+                .Append(" now with a full load for one fight, what a raid on an unscouted target takes (a scouted target takes less)");
+            if (!string.IsNullOrEmpty(r.ArmShortKey))
+                text.Append("; ").Append(r.ArmShortKey).Append(" is short: ").Append(r.ArmHeld).Append(" held, ")
+                    .Append(r.ArmNeeded).Append(" needed to arm them all.");
+            else text.Append('.');
+        }
         // Mine rosters: the server's check of each design against the deposits the roster works.
         foreach (WireRosterSlot slot in r.Slots)
             if (!string.IsNullOrEmpty(slot.FitText))

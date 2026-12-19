@@ -256,20 +256,13 @@ namespace Factions
             return site;
         }
 
+        /// <summary>Over this process's node graph: the authority's own, or on a Nexus agent the
+        /// authority's snapshot (FAC-693).</summary>
         private static double? NearestNodeKm(Vector3D position)
         {
-            WorldModel world = FactionsPlugin.Instance == null || FactionsPlugin.Instance.Runtime == null
-                ? null : FactionsPlugin.Instance.Runtime.World;
-            if (world == null || world.Graph == null || world.Graph.Nodes == null) return null;
-
-            var here = new Vec3(position.X / 1000.0, position.Y / 1000.0, position.Z / 1000.0);
-            double best = double.MaxValue;
-            foreach (SpatialNode n in world.Graph.Nodes.Values)
-            {
-                double d2 = n.Position.DistanceSquaredTo(here);
-                if (d2 < best) best = d2;
-            }
-            return best == double.MaxValue ? (double?)null : Math.Sqrt(best);
+            SpatialGraph graph = FactionsPlugin.Instance != null ? FactionsPlugin.Instance.NodeGraph : null;
+            return ShardNodeGraph.NearestNodeKm(graph,
+                new Vec3(position.X / 1000.0, position.Y / 1000.0, position.Z / 1000.0));
         }
 
         private static MyPlanetAnimalSpawnInfo Build(FaunaRule rule, MyPlanetGeneratorDefinition generator)

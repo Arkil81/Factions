@@ -81,6 +81,9 @@ namespace Factions.Core
         public string Source;
         /// <summary>The bench scenario the attacker belongs to, or null.</summary>
         public string BenchLabel;
+        /// <summary>The defence's DPS the attack met, Guards and station together; 0 when not known. An NPC raid's
+        /// <c>FLEET_DISPATCH</c> says what it expected (<c>resp_dps=</c>), this says what it met.</summary>
+        public double OpposedDps;
         /// <summary>Why an attack that broke through is leaving anyway, or null while it carries on.
         /// Set by the resolution that ends its stay (<see cref="WorldModel.MarkCombatOutcomeWithdrawal"/>),
         /// which runs in the same pass as the meeting: "out of ammunition", "worn down", "the node's
@@ -209,6 +212,7 @@ namespace Factions.Core
               .Append(" def=").Append(DefenderHullsLost.ToString(CultureInfo.InvariantCulture))
               .Append('/').Append(DefenderHulls.ToString(CultureInfo.InvariantCulture))
               .Append(" src=").Append(Source ?? "?");
+            if (OpposedDps > 0) sb.Append(" opposed_dps=").Append(OpposedDps.ToString("0", CultureInfo.InvariantCulture));
             if (BenchLabel != null) sb.Append(" bench=").Append(BenchLabel);
             return sb.ToString();
         }

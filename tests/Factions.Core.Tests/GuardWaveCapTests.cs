@@ -6,7 +6,8 @@ using Xunit;
 
 namespace Factions.Core.Tests
 {
-    /// <summary>FAC-452: a defensive wave carries as many hulls as one raid squadron.
+    /// <summary>FAC-452, then FAC-684: a defensive wave carries what the attack needs, with no hull
+    /// ceiling, as a raid squadron has none.
     ///
     /// <para>Live 2026-10-07, 16:54:32 box-local: <c>EXP GUARD_OUTGUNNED N257 -> N257 vs=IMPR
     /// attack=1686483 defence=1409479 duelDmg=1347377 needDmg=1370268 station=808 hulls=15 waves=3</c>.
@@ -60,7 +61,6 @@ namespace Factions.Core.Tests
             t.GuardOverwhelmMargin = 1.25;
             t.GuardMaxConvoysPerThreat = 3;
             t.RaidSquadronMaxFighters = 4;
-            t.RaidSquadronMaxHulls = 24;
             return t;
         }
 
@@ -107,15 +107,11 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void AWave_CarriesOneRaidSquadronsWorthOfHulls()
+        public void AWave_HasNoHullCeiling()
         {
             FactionTuning t = Tuning();
-            Assert.Equal(24, CombatStrength.GuardWaveMaxHulls(t, 0.0));
-            Assert.Equal(72, CombatStrength.FieldableHullCap(t));
-
-            // With the raid top-up off, the roster bounds both sides, as it did before the top-up.
-            t.RaidSquadronMaxHulls = 0;
-            Assert.Equal(5, CombatStrength.GuardWaveMaxHulls(t, 0.0));
+            Assert.Equal(int.MaxValue, CombatStrength.GuardWaveMaxHulls(t, 0.0));
+            Assert.Equal(int.MaxValue, CombatStrength.FieldableHullCap(t));
         }
 
         /// <summary>The live failure, reproduced: the depot can beat the raider with what is parked
@@ -136,35 +132,33 @@ namespace Factions.Core.Tests
             Assert.Equal(60 - sent, w.Graph.Nodes["N257"].ShipStock["Gunship"]);
         }
 
-        /// <summary>Control: the same world under the roster-sized wave is the logged refusal. If this
-        /// stops refusing, the test above no longer proves the cap is what changed.</summary>
+        /// <summary>Control: a depot that holds fewer hulls than the raid needs still refuses, so the
+        /// test above is about the stock the wave may draw, not a gate that simply opened.</summary>
         [Fact]
-        public void UnderTheRosterSizedWave_TheSameDepotRefusesWithFifteen()
+        public void ADepotWithTooFewHulls_Refuses()
         {
             FactionState d, r;
-            WorldModel w = MakeWorld(60, 4000, out d, out r);
-            FactionTuning t = Tuning();
-            t.RaidSquadronMaxHulls = 0;
-
-            List<string> log = Run(w, t, d, r);
-
-            string refusal = Assert.Single(log, l => l.Contains("GUARD_OUTGUNNED"));
-            Assert.Contains("hulls=15 waves=3", refusal);
-            Assert.Equal(0, HullsSent(d));
-        }
-
-        /// <summary>A defence that still loses with every hull it can sail keeps refusing: the cap
-        /// is the bug, falling back is not.</summary>
-        [Fact]
-        public void ADepotThatCannotWinEvenAtTheNewCap_StillRefuses()
-        {
-            FactionState d, r;
-            WorldModel w = MakeWorld(100, 20000, out d, out r);
+            WorldModel w = MakeWorld(15, 4000, out d, out r);
 
             List<string> log = Run(w, Tuning(), d, r);
 
             string refusal = Assert.Single(log, l => l.Contains("GUARD_OUTGUNNED"));
-            Assert.Contains("hulls=72 waves=3", refusal);
+            Assert.Contains("hulls=15 waves=", refusal);
+            Assert.Equal(0, HullsSent(d));
+        }
+
+        /// <summary>A defence that still loses with every hull it holds keeps refusing, and offers
+        /// all of them in the reckoning: no wave ceiling holds any back.</summary>
+        [Fact]
+        public void ADepotThatCannotWinWithEverything_StillRefuses()
+        {
+            FactionState d, r;
+            WorldModel w = MakeWorld(100, 40000, out d, out r);
+
+            List<string> log = Run(w, Tuning(), d, r);
+
+            string refusal = Assert.Single(log, l => l.Contains("GUARD_OUTGUNNED"));
+            Assert.Contains("hulls=100 waves=", refusal);
             Assert.Equal(0, HullsSent(d));
             Assert.Equal(100, w.Graph.Nodes["N257"].ShipStock["Gunship"]);
         }

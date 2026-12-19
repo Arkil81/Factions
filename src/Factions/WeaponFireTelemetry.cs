@@ -119,6 +119,7 @@ namespace Factions
             MyDamageSystem ds = MyDamageSystem.Static;
             if (ds == null) return;   // null until the session component loads; retried on next Load
             ds.RegisterAfterDamageHandler(1000, OnAfterDamage);
+            ShieldAbsorption.Ensure();
             _damageHandlerRegistered = true;
         }
 
@@ -157,12 +158,15 @@ namespace Factions
 
         private static void OnAfterDamage(object target, MyDamageInformation info)
         {
-            if (!Enabled || info.Amount <= 0 || info.IsDeformation) return;
+            if (!Enabled || info.IsDeformation) return;
             try
             {
+                // A round a shield absorbed was delivered; the shield, not the weapon, stopped it.
+                float delivered = info.Amount + ShieldAbsorption.Of(target, info);
+                if (delivered <= 0) return;
                 string key;
                 if (!KeyByLauncher.TryGetValue(info.AttackerId, out key)) return;
-                Ledger.RecordDamage(key, info.Amount, DateTime.UtcNow);
+                Ledger.RecordDamage(key, delivered, DateTime.UtcNow);
             }
             catch { }
         }

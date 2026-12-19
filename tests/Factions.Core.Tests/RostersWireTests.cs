@@ -39,6 +39,34 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void TheLaunchableLoadout_RoundTrips_AndARosterWithoutOneStillReads()
+        {
+            var s = new WireRosters
+            {
+                Ok = true, Reason = "", RosterCap = 512,
+                Rosters = new[]
+                {
+                    new WireRoster
+                    {
+                        Id = "R-001", Duty = "Raid", Slots = new[] { new WireRosterSlot { PrefabId = "F16x", Count = 700 } },
+                        HasArmament = true, ArmShips = 700, Armable = 434, ArmShortKey = "NATO_25x184mm", ArmNeeded = 22400, ArmHeld = 13900,
+                    },
+                    new WireRoster { Id = "R-002", Duty = "Guard", Slots = new WireRosterSlot[0] },
+                },
+            };
+
+            WireRosters back;
+            Assert.True(FactionsWire.TryReadRosters(FactionsWire.WriteRosters(s), out back));
+
+            WireRoster r = back.Rosters[0];
+            Assert.True(r.HasArmament);
+            Assert.Equal("700|434|NATO_25x184mm|22400|13900", r.ArmShips + "|" + r.Armable + "|" + r.ArmShortKey + "|" + r.ArmNeeded + "|" + r.ArmHeld);
+            Assert.Equal(700, Assert.Single(r.Slots).Count);
+            Assert.False(back.Rosters[1].HasArmament);
+            Assert.Equal("R-002|Guard", back.Rosters[1].Id + "|" + back.Rosters[1].Duty);
+        }
+
+        [Fact]
         public void ASlotsFitWarnings_RoundTrip_AndTheNextRosterStillReads()
         {
             var s = new WireRosters

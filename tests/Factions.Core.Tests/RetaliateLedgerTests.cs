@@ -90,7 +90,7 @@ namespace Factions.Core.Tests
 
         private static Decision Think(FakeWorld w, FactionState s, FactionTuning t)
         {
-            return new FactionBrain().Think(s, Merchant(), w, new SeededRandom(1), t);
+            return new FactionBrain().Think(TestSupport.KnowingAll(s, w), Merchant(), w, new SeededRandom(1), t);
         }
 
         // The headline: a civilian that beat off a raid may answer it, with no standing quarrel and

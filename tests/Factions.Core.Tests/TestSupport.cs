@@ -11,6 +11,31 @@ namespace Factions.Core.Tests
             return TuningWithOverride(null);
         }
 
+
+        /// <summary>Has <paramref name="s"/> detect every node of <paramref name="world"/>'s graph now, as it stands,
+        /// and returns it. Brains read only what they know (slice C, unconditional since FAC-696); a test about
+        /// how a brain scores what it can see, rather than about what it can see, gives it the fixture's whole
+        /// map this way, right before the think, so what it believes is what is there.</summary>
+        public static FactionState KnowingAll(FactionState s, IWorldView world)
+        {
+            if (s == null || world == null || world.Graph == null) return s;
+            foreach (SpatialNode n in world.Graph.Nodes.Values)
+                if (n != null) s.Knowledge.Touch(n, world.UtcNow);
+            return s;
+        }
+
+        /// <summary>An armament reading of <paramref name="node"/> at <paramref name="dps"/>, taken now, in
+        /// <paramref name="s"/>'s store: what an NPC's region census, raid reach and transit risk read instead of the
+        /// world (FAC-696). Without <paramref name="dps"/>, the node's defence as it stands.</summary>
+        public static FactionState KnowingDefence(FactionState s, IWorldView world, SpatialNode node, FactionTuning t,
+                                                  double dps = -1)
+        {
+            if (dps < 0) dps = CombatStrength.OfNodeDefence(node, world.PrefabCatalogue, t);
+            s.Knowledge.Touch(node, world.UtcNow, IntelTier.Armament, NodeStage.None, IntelGrade.StaleAfter(t),
+                new DefenceReading { Band = NodeDefence.Band(dps, node, t), Dps = (float)dps });
+            return s;
+        }
+
         /// <summary>The shipped defaults, read once. <see cref="FactionStore.LoadTuning"/> parses this
         /// text per call either way; re-reading the file per call only adds I/O.</summary>
         private static string _defaultsJson;

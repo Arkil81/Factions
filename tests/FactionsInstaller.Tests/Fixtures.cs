@@ -58,8 +58,8 @@ namespace FactionsInstaller.Tests
     public static class Sample
     {
         public const string Steam = @"C:\Program Files (x86)\Steam";
-        public const string AccountId = "12345678";
-        public const string SteamId64 = "76561197972611406"; // 76561197960265728 + 12345678
+        public const string AccountId = "39734372";
+        public const string SteamId64 = "76561198000000100"; // 76561197960265728 + 39734372
         public static readonly string LocalConfig = Paths.Join(Steam, "userdata", AccountId, "config", "localconfig.vdf");
 
         /// <summary>A localconfig.vdf in Steam's layout: tabs, CRLF-free, escaped quotes and backslashes.</summary>

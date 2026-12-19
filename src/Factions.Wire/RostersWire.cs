@@ -35,6 +35,19 @@ namespace Factions.Wire
         public string TargetLabel;
         public int Priority;
         public WireRosterSlot[] Slots;
+        /// <summary>Whether the armament fields below were sent and apply: a roster with a home
+        /// station it owns and parked ships whose guns load from magazines. False from a server that
+        /// predates them. Appended at the roster record's end.</summary>
+        public bool HasArmament;
+        /// <summary>Parked ships, and how many of them the home station's stock arms for one fight now.</summary>
+        public int ArmShips;
+        public int Armable;
+        /// <summary>The magazine furthest short of arming every parked ship; empty when none is.</summary>
+        public string ArmShortKey;
+        /// <summary>Magazines of <see cref="ArmShortKey"/> arming every parked ship takes, and how many
+        /// the home station holds.</summary>
+        public long ArmNeeded;
+        public long ArmHeld;
     }
 
     /// <summary>One named hull.</summary>
@@ -207,6 +220,16 @@ namespace Factions.Wire
                         w.Write(RosterCap(x.Slots[j].Fit));
                         w.Write(RosterCap(x.Slots[j].FitText));
                     }
+                    // Appended: the launchable loadout, after the fits, so an older reader stops before it.
+                    w.Write(x.HasArmament);
+                    if (x.HasArmament)
+                    {
+                        w.Write(x.ArmShips);
+                        w.Write(x.Armable);
+                        w.Write(RosterCap(x.ArmShortKey));
+                        w.Write(x.ArmNeeded);
+                        w.Write(x.ArmHeld);
+                    }
                     WireFrame.End(w, row);
                 }
 
@@ -352,6 +375,19 @@ namespace Factions.Wire
                                 e.Slots[j].Fit = r.ReadString();
                                 e.Slots[j].FitText = r.ReadString();
                             }
+                        // Absent from a server that predates the launchable loadout.
+                        if (!r.AtEnd)
+                        {
+                            e.HasArmament = r.ReadBoolean();
+                            if (e.HasArmament)
+                            {
+                                e.ArmShips = r.ReadInt32();
+                                e.Armable = r.ReadInt32();
+                                e.ArmShortKey = r.ReadString();
+                                e.ArmNeeded = r.ReadInt64();
+                                e.ArmHeld = r.ReadInt64();
+                            }
+                        }
                         r.Leave();
                         x.Rosters[i] = e;
                     }

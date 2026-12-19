@@ -17,6 +17,7 @@ Factions UI is the client plugin that shows you what Factions is doing. To insta
 | Market key (unset) | Opens the market window. |
 | Expand key (unset) | Shows or hides the readout for creating a node where you are. |
 | Expand commit key (unset) | Creates a node where you are, after asking you to confirm. |
+| **Ctrl+Shift+R** | Draws every grid and the terrain within 10 km again. Use it when you bump into a ship you cannot see, or rock looks solid where it has been dug out. |
 
 The keys marked *unset* do nothing until you choose a key for them in the settings; the map's
 **Expand here** and **Create node...** buttons do the same as the two Expand keys. All keys only
@@ -49,6 +50,7 @@ its settings. In game, **Ctrl+Alt+/** opens Pulsar's plugin settings.
 | Expand | Placement readout | Unset | The Expand key: shows or hides the site readout. |
 | Expand | Create node here | Unset | The Expand commit key: creates a node where you are, after asking you to confirm. |
 | Radio | Voice volume | Full | The traffic-control voice's volume. |
+| Drawing | Redraw nearby | Ctrl+Shift+R | The redraw key. |
 | Diagnostics | Log diagnostics | Off | Writes extra detail to the game log. Leave it off unless asked. |
 | Diagnostics | Rock collision on contact | Off | Saves memory by giving asteroids collision only near moving objects. |
 

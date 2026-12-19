@@ -13,6 +13,7 @@ using Sandbox.Game.World;              // MySession, MyFaction — a fleet's opp
 using VRage.Game.Entity;               // MyEntity — the avoidance neighbourhood query
 using VRage.ModAPI;                    // IMyEntity — the clearance probe's ignore filter
 using VRageMath;
+using SpaceEngineers.Game.Entities.Blocks;       // MyFlightMovementBlock
 
 namespace Factions
 {
@@ -60,6 +61,12 @@ namespace Factions
         /// controller.</summary>
         private const double RotationGain = 0.5;
 
+        /// <summary>The same two for a hull aiming its guns. The dead zone has to lie well inside the
+        /// firing cone (<see cref="AimedFire.MinConeRad"/>, 0.5 degrees), or the nose comes to rest
+        /// outside it and the guns stay silent on a target they are pointed at.</summary>
+        private const double AimDeadzoneRad = 0.0015;   // ~0.1 degrees
+        private const double AimRotationGain = 3.0;
+
         private sealed class FlightState
         {
             public long EntityId;
@@ -67,7 +74,7 @@ namespace Factions
             public MyEntityThrustComponent Thrust;
             public MyGridGyroSystem Gyros;
 
-            /// <summary>The remote control the cruise autopilot flies from, whose forward is the hull's
+            /// <summary>The remote control (or AI Flight block) the cruise autopilot flies from, whose forward is the hull's
             /// nose and whose up is its lift side. Null when the grid has none; the grid's own axes
             /// stand in.</summary>
             public MyCubeBlock Reference;
@@ -247,6 +254,10 @@ namespace Factions
             /// <summary>The standing override the owner set for this fleet, handed to
             /// <see cref="TacticResolver"/> as its player-override rung; null for none.</summary>
             public TacticOrder? Override;
+
+            /// <summary>A defending lead's read (<see cref="Defend"/>): its plan is flown by its
+            /// escorts and not by the hull that made it.</summary>
+            public bool FireOnly;
 
             /// <summary>A plan is being flown. False while there is no target.</summary>
             public bool Active;
@@ -756,7 +767,7 @@ namespace Factions
                          + " obs=" + obsMs2.ToString("F2") + "/" + obsN
                          + " cap=" + CruiseSpeedCapMs(grid).ToString("F0")
                          + " mass=" + grid.Physics.Mass.ToString("F0") + "kg"
-                         + " nose=" + (st.Reference != null ? "rc" : "grid"));
+                         + " nose=" + NoseToken(st));
             }
 
             // The fuel calibration's opening read (docs/fuel-plan.md, "Verification and balance").
@@ -807,6 +818,7 @@ namespace Factions
             // don't fight our commands. The controller itself needs no remote control. Their prior
             // state is kept so Release can restore it.
             List<KeyValuePair<MyAiBlockComponent, bool>> aiBlocks = DeactivateAiBlocks(grid);
+            DropLoose(entityId, "taken");
 
             var st = new FlightState
             {
@@ -818,7 +830,7 @@ namespace Factions
                 Kind        = kind,
                 EngagedUtc  = DateTime.UtcNow,
                 AiBlocks    = aiBlocks,
-                Reference   = apc != null ? apc.Entity as MyCubeBlock : null,
+                Reference   = NoseBlock(grid, apc),
                 LaunchOriginWorld = grid.PositionComp.GetPosition(),
             };
             _controlled[entityId] = st;
@@ -1056,7 +1068,7 @@ namespace Factions
                          + " dist=" + (pos - anchor.PositionComp.GetPosition()).Length().ToString("F0") + "m"
                          + " decel=" + decel.ToString("F2") + "m/s2"
                          + " nearby=" + nearby
-                         + " nose=" + (st.Reference != null ? "rc" : "grid"));
+                         + " nose=" + NoseToken(st));
             return true;
         }
 
@@ -1101,8 +1113,7 @@ namespace Factions
                 st.AnchorReference = anchorSt.Reference;
             else
             {
-                MyAutopilotComponent apc = FindAutopilot(found);
-                st.AnchorReference = apc != null ? apc.Entity as MyCubeBlock : null;
+                st.AnchorReference = NoseBlock(found, FindAutopilot(found));
             }
         }
 
@@ -1118,15 +1129,14 @@ namespace Factions
 
         /// <summary>An escort's once-a-second read: the formation's spacing — one number for every
         /// escort on the anchor, from the largest hull among them and the anchor — and whether it
-        /// fights. It fights while its anchor does, from the anchor's own acquisition.</summary>
+        /// fights. It fights while its anchor does, or while its anchor defends itself on its way
+        /// (<see cref="CombatOf"/>), from the anchor's own acquisition.</summary>
         private void ReadEscort(FlightState st, DateTime nowUtc)
         {
             ReadFormationSpacing(st);
 
-            MyCubeGrid anchor = st.Anchor;
-            FlightState anchorSt;
-            CombatState lead = anchor != null && _controlled.TryGetValue(st.AnchorId, out anchorSt) ? anchorSt.Combat : null;
-            if (lead == null || !lead.Active || !TargetLive(lead))
+            CombatState lead = st.Anchor != null ? CombatOf(st.AnchorId) : null;
+            if (lead == null)
             {
                 EndEscortFight(st, "fight_over");
                 return;
@@ -1292,7 +1302,8 @@ namespace Factions
             if (!TargetLive(c))
             {
                 if (c.Active && DebugFlight)
-                    Log.Info("FLIGHT_ENGAGE eid=" + st.EntityId + " kind=" + st.Kind + " reason=no_target");
+                    Log.Info("FLIGHT_ENGAGE eid=" + st.EntityId + " kind=" + st.Kind + " reason=no_target"
+                             + (c.FireOnly ? " flown=no" : ""));
                 c.Active = false;
                 c.Target = null;
                 c.TargetId = 0;
@@ -1321,7 +1332,8 @@ namespace Factions
                 Log.Info("FLIGHT_ENGAGE eid=" + st.EntityId + " kind=" + plan.Kind
                          + " target=" + c.TargetId
                          + " sep=" + sepM.ToString("F0") + "m"
-                         + " hold=" + plan.HoldRangeM.ToString("F0") + "m");
+                         + " hold=" + plan.HoldRangeM.ToString("F0") + "m"
+                         + (c.FireOnly ? " flown=no" : ""));
 
             if (DebugTactics
                 && (c.LoggedTargetId != c.TargetId || c.LoggedArm != plan.Arm
@@ -1651,6 +1663,7 @@ namespace Factions
         /// <summary>Advances every controlled grid. Called once per host frame.</summary>
         public void Tick()
         {
+            TickFireOnly();
             if (_controlled.Count == 0) return;
 
             _gridTicks += _controlled.Count;
@@ -2103,7 +2116,7 @@ namespace Factions
             st.PrevBrakeCommanded = !analogue && cmdLocal == Vector3.Zero && kind == ManoeuvreKind.ApproachAndStop;
             ObserveBraking(st, velWorld.Length(), nowUtc, rawEstimate, sample.ArriveSpeedMs);
 
-            bool aimed = AimTick(st, combat, kind, velWorld, ref cmd, nowUtc);
+            bool aimed = AimTick(st, combat, kind, velWorld, ref cmd, true, nowUtc);
             ApplyFacing(st, cmd, posWorld, ref toLocal, aimed);
 
             // Debug-gated, throttled approach telemetry — the profile's inputs and its decision,
@@ -2627,7 +2640,7 @@ namespace Factions
             Vector3D errWorld = AngleVelocity(current, target);
             double angle = errWorld.Length();
 
-            if (angle < RotationDeadzoneRad)
+            if (angle < (aimed ? AimDeadzoneRad : RotationDeadzoneRad))
             {
                 // Good enough — hand the remaining spin to SE's own angular damping rather than
                 // fighting it, which is what would make the ship oscillate.
@@ -2637,7 +2650,7 @@ namespace Factions
             }
 
             Vector3 errLocal = Vector3.Transform((Vector3)errWorld, ref toLocal);
-            Vector3 torque = errLocal * (float)RotationGain;
+            Vector3 torque = errLocal * (float)(aimed ? AimRotationGain : RotationGain);
             gyros.ControlTorque = Vector3.Clamp(torque, -Vector3.One, Vector3.One);
             gyros.MarkDirty();
         }
@@ -2796,8 +2809,7 @@ namespace Factions
             liftLevelTwr = 0;
             if (_tuning == null || _tuning.FlightGravityAlignEnabled)
             {
-                MyAutopilotComponent apc = FindAutopilot(grid);
-                MyCubeBlock rc = apc != null ? apc.Entity as MyCubeBlock : null;
+                MyCubeBlock rc = NoseBlock(grid, FindAutopilot(grid));
                 Vector3 refUp = rc != null && !rc.Closed && rc.CubeGrid == grid
                     ? (Vector3)rc.PositionComp.WorldMatrixRef.Up
                     : (Vector3)grid.PositionComp.WorldMatrixRef.Up;
@@ -3164,6 +3176,21 @@ namespace Factions
                          + " probeR=" + radius.ToString("F0"));
         }
 
+        /// <summary>The block whose forward is the hull's nose: the remote control of its autopilot,
+        /// else the AI Flight block that flies a hull without one, else null (the grid's own axes).</summary>
+        private static MyCubeBlock NoseBlock(MyCubeGrid grid, MyAutopilotComponent apc)
+        {
+            MyCubeBlock rc = apc != null ? apc.Entity as MyCubeBlock : null;
+            if (rc != null) return rc;
+            foreach (MyFlightMovementBlock ai in grid.GetFatBlocks<MyFlightMovementBlock>()) return ai;
+            return null;
+        }
+
+        private static string NoseToken(FlightState st)
+        {
+            return st.Reference == null ? "grid" : st.Reference is MyFlightMovementBlock ? "ai" : "rc";
+        }
+
         private static MyAutopilotComponent FindAutopilot(MyCubeGrid grid)
         {
             foreach (MyRemoteControl rc in grid.GetFatBlocks<MyRemoteControl>())
@@ -3217,10 +3244,22 @@ namespace Factions
             return saved;
         }
 
+        /// <summary>Puts each AI block back as <see cref="DeactivateAiBlocks"/> found it. A combat block's
+        /// target lock is restricted to enemies first (<see cref="NpcTurretTargeting.HostileOnlyLock"/>),
+        /// so a release never hands the hull to a combat block that locks neutrals, whatever set it since
+        /// the spawn pass; and a block the spawn switched off (<see cref="NpcTurretTargeting.IsHeldOff"/>)
+        /// is never switched back on.</summary>
         private static void RestoreAiBlocks(List<KeyValuePair<MyAiBlockComponent, bool>> saved)
         {
             if (saved == null) return;
-            for (int i = 0; i < saved.Count; i++) saved[i].Key.IsActivated = saved[i].Value;
+            for (int i = 0; i < saved.Count; i++)
+            {
+                var block = saved[i].Key.Entity as MyCubeBlock;
+                NpcTurretTargeting.HostileOnlyLock(block);
+                // An AI block the spawn switched off stays off.
+                if (saved[i].Value && NpcTurretTargeting.IsHeldOff(block)) continue;
+                saved[i].Key.IsActivated = saved[i].Value;
+            }
         }
 
         private static Vec3 ToVec3(Vector3D v) { return new Vec3(v.X, v.Y, v.Z); }

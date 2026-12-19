@@ -232,7 +232,9 @@ namespace Factions
         {
             bool offline;
             if (_ownerOfflineScratch.TryGetValue(owner, out offline)) return offline;
-            offline = _offlineRaidMonitor != null && _offlineRaidMonitor.IsProtectedOwner(owner);
+            // An agent's scanner grids go to the authority, which judges the mark against its own index
+            // (NexusScannerGrid.ToCandidate); the wire carries no offline flag, so it is not worked out here.
+            offline = _nexusRole != NexusRole.Agent && _offlineRaidMonitor != null && _offlineRaidMonitor.IsProtectedOwner(owner);
             _ownerOfflineScratch[owner] = offline;
             return offline;
         }

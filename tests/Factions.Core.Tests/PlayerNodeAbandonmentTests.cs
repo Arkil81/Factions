@@ -282,8 +282,10 @@ namespace Factions.Core.Tests
             Assert.Equal(0.8, read.ForeignFeeLimit);
 
             // A server from before the field ends the message four bytes sooner: no count, which the
-            // window reads as "cannot abandon here", and the field before it is untouched.
-            byte[] older = data.Take(data.Length - 4).ToArray();
+            // window reads as "cannot abandon here", and the field before it is untouched. The
+            // install fields appended after it (an empty name, a level, a finish time: 13 bytes) go
+            // with it.
+            byte[] older = data.Take(data.Length - 4 - 13).ToArray();
             Assert.True(FactionsWire.TryReadNodeDetailSnapshot(older, out read));
             Assert.Equal(0, read.OwnedNodes);
             Assert.Equal(0.8, read.ForeignFeeLimit);

@@ -10,8 +10,8 @@ namespace Factions.Core.Tests
     /// (FAC-560). These tests read the rewritten list the way the plugin does.</summary>
     public class VoterListNamesTests
     {
-        private const ulong Alice = 76561198038986398UL;
-        private const ulong Bob = 76561198888000060UL;
+        private const ulong Alice = 76561198000000011UL;
+        private const ulong Bob = 76561198000000012UL;
 
         // The plugin's own model: VoteRewards' Voter / VoterResponse.
         private sealed class Voter { public string Nickname { get; set; } public int Votes { get; set; } }
@@ -19,8 +19,8 @@ namespace Factions.Core.Tests
 
         private static string NameOf(ulong id)
         {
-            if (id == Alice) return "VasillisGr";
-            if (id == Bob) return "Kuzuri";
+            if (id == Alice) return "Alice";
+            if (id == Bob) return "Bob";
             return null;
         }
 
@@ -37,27 +37,27 @@ namespace Factions.Core.Tests
         {
             string json = "{\"name\":\"AWL\",\"month\":\"202610\",\"voters\":[{\"nickname\":\"" + Alice + "\",\"votes\":\"14\"},"
                         + "{\"nickname\":\"" + Bob + "\",\"votes\":3}]}";
-            Assert.Equal(0, VotesFor(json, "VasillisGr"));
+            Assert.Equal(0, VotesFor(json, "Alice"));
 
             int rewritten;
             string fixedJson = VoterListNames.Rewrite(json, NameOf, out rewritten);
 
             Assert.Equal(2, rewritten);
-            Assert.Equal(14, VotesFor(fixedJson, "VasillisGr"));
-            Assert.Equal(3, VotesFor(fixedJson, "Kuzuri"));
+            Assert.Equal(14, VotesFor(fixedJson, "Alice"));
+            Assert.Equal(3, VotesFor(fixedJson, "Bob"));
         }
 
         [Fact]
         public void A_separate_steamid_field_replaces_a_site_nickname_that_differs_from_the_game_name()
         {
-            string json = "{\"voters\":[{\"nickname\":\"vasillis_on_the_site\",\"steamid\":\"" + Alice + "\",\"votes\":\"9\"}]}";
-            Assert.Equal(0, VotesFor(json, "VasillisGr"));
+            string json = "{\"voters\":[{\"nickname\":\"alice_on_the_site\",\"steamid\":\"" + Alice + "\",\"votes\":\"9\"}]}";
+            Assert.Equal(0, VotesFor(json, "Alice"));
 
             int rewritten;
             string fixedJson = VoterListNames.Rewrite(json, NameOf, out rewritten);
 
             Assert.Equal(1, rewritten);
-            Assert.Equal(9, VotesFor(fixedJson, "VasillisGr"));
+            Assert.Equal(9, VotesFor(fixedJson, "Alice"));
         }
 
         [Fact]
@@ -69,7 +69,7 @@ namespace Factions.Core.Tests
 
             Assert.Equal(1, rewritten);
             Assert.Equal(5, VotesFor(fixedJson, "76561198000000001"));
-            Assert.Equal(2, VotesFor(fixedJson, "Kuzuri"));
+            Assert.Equal(2, VotesFor(fixedJson, "Bob"));
         }
 
         [Fact]
@@ -97,7 +97,7 @@ namespace Factions.Core.Tests
 
         [Theory]
         [InlineData("1234")]
-        [InlineData("765611980389863980")]
+        [InlineData("765611980000000110")]
         [InlineData("00000000000000001")]
         public void A_number_that_is_not_a_steamid_is_not_resolved(string nickname)
         {

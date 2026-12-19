@@ -337,6 +337,8 @@ namespace Factions.Core
             // decides what the proactive pass below may post.
             HullRegistry.Refresh(st, world, tuning, log);
             FleetPlanner.Refresh(st, tuning, log);
+            FleetPlanner.LogRaidRoster(st, log);
+            FleetPlanner.LogRosterSplit(st, world.PrefabCatalogue, world.UtcNow, log);
 
             // Proactively post Ship:{role} demands for any role that has zero stock
             // across the entire faction network. This replaces the old fail-and-demand
@@ -1859,6 +1861,18 @@ namespace Factions.Core
             return new List<DoctrineLine>(st.PlannedDoctrine);
         }
 
+        /// <summary>One doctrine line's counts and yards for one pass of <see cref="ServiceDoctrine"/>.</summary>
+        private sealed class LineEval
+        {
+            public DoctrineLine Line;
+            public string BuildId;
+            public long Have, Flying, Repair;
+            public int Building, RouteBlocked, Unsourced;
+            public string UnsourcedKey;
+            public List<SpatialNode> Placeable;
+            public long Shortfall { get { return Line.TargetCount - Have - Building; } }
+        }
+
         private void ServiceDoctrine(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
         {
             List<DoctrineLine> lines = DoctrineLinesToService(st);
@@ -1868,6 +1882,7 @@ namespace Factions.Core
             bool checkSourcing = !st.IsPlayerFaction && CapabilityRecipes != null && world.Recipes != null;
             Dictionary<string, long> networkStock = null;
 
+            var evals = new List<LineEval>(lines.Count);
             foreach (DoctrineLine line in lines)
             {
                 if (line.Paused) continue;
@@ -1880,16 +1895,14 @@ namespace Factions.Core
                 string buildId = PrefabVersions.LatestFor(world.PrefabCatalogue, line.PrefabId, st.Tag);
                 if (world.PrefabExclusion(buildId) != null) continue;
 
-                long flying = CountDoctrineHullsInFlight(st, line, world.PrefabCatalogue);
-                long repair = CountDoctrineHullsInRepair(world, st.Tag, line);
-                long have = CountDoctrineParkedStock(world, st.Tag, line) + flying + repair;
+                var ev = new LineEval { Line = line, BuildId = buildId, Placeable = new List<SpatialNode>() };
+                ev.Flying = CountDoctrineHullsInFlight(st, line, world.PrefabCatalogue);
+                ev.Repair = CountDoctrineHullsInRepair(world, st.Tag, line);
+                ev.Have = CountDoctrineParkedStock(world, st.Tag, line) + ev.Flying + ev.Repair;
                 // Through the shared helper, not a second count in this loop: the Fleet window shows
                 // this number beside the line, and a window counting differently would say a line was
                 // busy while the evaluator placed another build.
-                int building = CountDoctrineBuildsInProgress(world, st.Tag, line);
-                int routeBlocked = 0;
-                int unsourced = 0;
-                string unsourcedKey = null;
+                ev.Building = CountDoctrineBuildsInProgress(world, st.Tag, line);
                 Dictionary<string, long> lineBom = null;
                 if (checkSourcing)
                 {
@@ -1897,7 +1910,6 @@ namespace Factions.Core
                     lineBom = ProductionManager.GetPrefabBom(world.Recipes, buildId, out hasRecipe);
                     if (!hasRecipe) lineBom = null;
                 }
-                var placeable = new List<SpatialNode>();
 
                 foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
                 {
@@ -1912,7 +1924,7 @@ namespace Factions.Core
                     // The hull the player named must be able to leave this yard. Counted rather than
                     // skipped silently: "no placeable yard" and "no yard this hull can fly from" are
                     // different problems and only one of them is fixed by building a shipyard.
-                    if (!CanFlyFromYard(world, tuning, node, buildId)) { routeBlocked++; continue; }
+                    if (!CanFlyFromYard(world, tuning, node, buildId)) { ev.RouteBlocked++; continue; }
 
                     if (lineBom != null)
                     {
@@ -1920,14 +1932,44 @@ namespace Factions.Core
                         string missing = YardSourcing.FirstUnsourceable(node, lineBom, networkStock, CapabilityRecipes);
                         if (missing != null)
                         {
-                            unsourced++;
-                            if (unsourcedKey == null) unsourcedKey = missing;
+                            ev.Unsourced++;
+                            if (ev.UnsourcedKey == null) ev.UnsourcedKey = missing;
                             continue;
                         }
                     }
 
-                    placeable.Add(node);
+                    ev.Placeable.Add(node);
                 }
+                evals.Add(ev);
+            }
+
+            // While an NPC musters (FleetPlanner.MusterForWar) its bulk line's target runs far ahead of
+            // the rest, and that line can build at every yard. The yards a short line can use only for
+            // want of a capability elsewhere -- a prototech hull at the forge yards -- are left to it, so
+            // the bulk hull does not take their slots (operator, 2026-12-16, FAC-686).
+            HashSet<SpatialNode> reserved = null;
+            if (!st.IsPlayerFaction && st.MusterAddedDps > 0)
+                foreach (LineEval ev in evals)
+                    if (ev.Unsourced > 0 && ev.Shortfall > 0 && ev.Placeable.Count > 0)
+                    {
+                        if (reserved == null) reserved = new HashSet<SpatialNode>();
+                        foreach (SpatialNode n in ev.Placeable) reserved.Add(n);
+                    }
+
+            foreach (LineEval ev in evals)
+            {
+                DoctrineLine line = ev.Line;
+                string buildId = ev.BuildId;
+                List<SpatialNode> placeable = ev.Placeable;
+                int yielded = 0;
+                if (reserved != null && ev.Unsourced == 0)
+                {
+                    int before = placeable.Count;
+                    var open = placeable.FindAll(n => !reserved.Contains(n));
+                    if (open.Count > 0) { yielded = before - open.Count; placeable = open; }
+                }
+                long have = ev.Have;
+                int building = ev.Building;
 
                 // Placement order: yards not yet building this line first, then the least-loaded,
                 // then node id. The id tiebreak keeps it deterministic, since world.Graph.OwnedBy's
@@ -1970,14 +2012,15 @@ namespace Factions.Core
                     + " prefab=" + buildId
                     + " scope=" + scope
                     + " have=" + have
-                    + " flying=" + flying
-                    + " repair=" + repair
+                    + " flying=" + ev.Flying
+                    + " repair=" + ev.Repair
                     + " building=" + building
                     + " target=" + line.TargetCount
                     + " concurrency=" + concurrency
                     + " placeable=" + placeable.Count
                     + " placed=" + placed
-                    + (unsourced > 0 ? " unsourced=" + unsourced + " missing=" + unsourcedKey : "");
+                    + (ev.Unsourced > 0 ? " unsourced=" + ev.Unsourced + " missing=" + ev.UnsourcedKey : "")
+                    + (yielded > 0 ? " yielded=" + yielded : "");
                 // Log-on-change, same rule as MINE_AUTO_SCAN: a satisfied line is re-evaluated every
                 // Shipyard tick and must stay silent while nothing about it moves.
                 if (placed > 0 || !string.Equals(signature, line.LastLogSignature, StringComparison.Ordinal))
@@ -1990,7 +2033,7 @@ namespace Factions.Core
                 // time an unrelated count moves. Only when the route check is the WHOLE reason there
                 // is nowhere to place: a line whose yards are merely busy is not blocked, it is
                 // waiting.
-                string blocked = placeable.Count == 0 && routeBlocked > 0
+                string blocked = placeable.Count == 0 && ev.RouteBlocked > 0
                     ? "line=" + line.Id + " prefab=" + line.PrefabId + " reason=route"
                     : null;
                 if (!string.Equals(blocked, line.LastBlockedLogSignature, StringComparison.Ordinal))
@@ -2867,6 +2910,67 @@ namespace Factions.Core
             });
             if (isNew)
                 log.Add(st.Tag + " INVEST_REQUEST Shipyard urgency=0.80");
+            RequestMissingPrerequisite(st, world, NodeCapabilityKind.Shipyard, 0.8, log);
+        }
+
+        /// <summary>Posts a request, at <paramref name="urgency"/>, for the lowest missing link of
+        /// <paramref name="cap"/>'s prerequisite chain (<see cref="CapabilityPrerequisites"/>,
+        /// <see cref="ProductionManager.FirstMissingPrerequisite"/>), when that chain is incomplete
+        /// network-wide. A request whose prerequisite is missing resolves to
+        /// <see cref="InvestmentTargetBlock.PrereqMissing"/> and yields no Develop candidate, and the
+        /// only other poster of a Manufactory request waits for ingots to be flowing already
+        /// (<c>ProductionManager.DecideThroughputInvestments</c>' bootstrap), so the yard request alone
+        /// can stand unanswerable for days. Only the lowest link is asked for, as the capability-gap
+        /// pass does: a request is an install claim on components, and one for a capability that
+        /// cannot land yet would hold them for nothing.
+        ///
+        /// <para>A link that already carries a stronger unscoped request is left alone: a 1.0
+        /// bootstrap posted by another pass must not be replaced by this one, since the register
+        /// replaces outright across ticks. A weaker or equal one is refreshed, which keeps this
+        /// request alive past its TTL while the gap stands. The link goes through the same opt-in gate as
+        /// the request it unblocks.</para>
+        ///
+        /// <para>Provenance: SPRT lost its last yard on production on 2026-12-09 and asked for one at
+        /// 0.80 for 5.7 days while a Manufactory was requested on only a handful of passes a day; its
+        /// damaged combat hulls waited in repair queues the whole time (FAC-680).</para></summary>
+        private static void RequestMissingPrerequisite(FactionState st, WorldModel world, NodeCapabilityKind cap,
+                                                       double urgency, List<string> log)
+        {
+            if (!CapabilityPrerequisites.For(cap).HasValue) return;
+
+            var installed = new HashSet<NodeCapabilityKind>();
+            foreach (SpatialNode n in world.Graph.OwnedBy(st.Tag))
+                foreach (KeyValuePair<NodeCapabilityKind, int> c in n.Capabilities)
+                    if (c.Value >= 1) installed.Add(c.Key);
+
+            NodeCapabilityKind wanted = ProductionManager.FirstMissingPrerequisite(cap, installed);
+            if (wanted == cap) return;   // the chain is complete; the request itself can resolve
+            if (!FactionLifecycle.CanPostInvestmentFor(st, wanted)) return;
+            if (HasStrongerUnscopedRequest(world.Investments.SnapshotFor(st.Tag), wanted, urgency)) return;
+
+            bool isNew = world.Investments.Post(new InvestmentRequest
+            {
+                FactionTag = st.Tag,
+                Cap        = wanted,
+                Urgency    = urgency,
+                ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world.Tuning)),
+            });
+            if (isNew)
+                log.Add(st.Tag + " INVEST_REQUEST " + wanted
+                        + " urgency=" + urgency.ToString("F2", CultureInfo.InvariantCulture)
+                        + " for=" + cap);
+        }
+
+        private static bool HasStrongerUnscopedRequest(List<InvestmentRequest> requests, NodeCapabilityKind cap,
+                                                       double urgency)
+        {
+            for (int i = 0; i < requests.Count; i++)
+            {
+                InvestmentRequest r = requests[i];
+                if (r.Cap == cap && r.TargetPlanetId == null && r.TargetFeature == null && r.Urgency > urgency)
+                    return true;
+            }
+            return false;
         }
 
         private static bool NetworkHasCapability(WorldModel world, string factionTag, NodeCapabilityKind cap)

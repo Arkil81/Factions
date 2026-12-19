@@ -213,7 +213,7 @@ namespace Factions.Core
                 if (id == null || !eligible.Contains(id) || !f.World.Graph.Nodes.TryGetValue(id, out n) || n == null) continue;
                 if (!string.Equals(n.OwnerFactionTag, target, StringComparison.Ordinal)) continue;
                 RecordAct(a, act + ":" + id);
-                if (d.Kind == ShockKind.Defector) f.World.CaptureNode(to, id);
+                if (d.Kind == ShockKind.Defector) f.World.CaptureNode(to, id, false);   // a defection, not a capture
                 else f.World.Withdraw(from, id);
                 if (string.Equals(n.OwnerFactionTag, target, StringComparison.Ordinal)) continue;
                 done.Add(id);

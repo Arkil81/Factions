@@ -44,7 +44,7 @@ namespace Factions
         }
 
         /// <summary>The lead of <paramref name="fleet"/> lost its thrust. When hostile fire did it the
-        /// fleet is written off as destroyed under <see cref="DisabledHull.Cause"/>, its escorts close,
+        /// fleet is written off as destroyed under <see cref="DisabledHull.Cause"/>, its escorts close (a convoy's fly out),
         /// and its grid is left as a wreck; answers whether that happened. Otherwise the caller
         /// dematerialises the fleet.</summary>
         private bool TryDisableLead(FactionState st, int fi, PendingFleetAction fleet, DateTime now)
@@ -63,6 +63,7 @@ namespace Factions
             fleet = SettleHulls(fleet, eid, DisabledHull.Cause);
             // An attack that lost its lead keeps its escorts: they are its survivors, and fly out.
             bool attackLost = PendingFleetResolver.MissionHangsOnLead(fleet);
+            int escortsLeaving = DepartConvoyEscorts(fleet, now);
             int escortsClosed = attackLost ? 0 : DespawnEscorts(fleet.EscortEntityIds, out _);
             var written = fleet;
             DisabledHull.WriteOffLead(ref written, slot, prefab, _world.PrefabCatalogue, now);
@@ -75,7 +76,8 @@ namespace Factions
                        + " last_damage=" + hitUtc.Value.ToString("HH:mm:ss")
                        + " stop=" + fleet.CurrentStopKind
                        + EscortsToken(escortsClosed)
-                       + (attackLost ? " survivors_leave=" + EscortCount(written) : "")
+                       + (attackLost ? " survivors_leave=" + EscortCount(written)
+                          : escortsLeaving > 0 ? " survivors_leave=" + escortsLeaving : "")
                        + " why=disabled shotBy=" + attackerGrid + " by=" + by + " told=" + told
                        + " wreck_for=" + (int)DisabledHull.DespawnDelay.TotalSeconds + "s"
                        + " -> force-resolve next tick (ratio="

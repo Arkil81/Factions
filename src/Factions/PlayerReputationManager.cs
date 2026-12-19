@@ -227,6 +227,10 @@ namespace Factions
             // PlayerMade target), so trade at a player's station -- their own included -- earns
             // nothing and accrues nothing.
             if (IsPlayerFactionTag(factionTag)) return;
+            // A member's record feeds this NPC's standing toward the member's faction (the aggregate
+            // Diplomacy.Drift reads), so while the NPC is inside the window after losing ships to that
+            // faction, trade earns the member nothing with it — the rule the fleet trade lift follows.
+            if (TradeWarmthSuspendedFor(identityId, factionTag)) return;
 
             double magnitude = Math.Abs((double)creditsDelta);
             if (magnitude <= 0.0) return;
@@ -444,6 +448,21 @@ namespace Factions
                 tags.Add(f.Tag);
             }
             return tags;
+        }
+
+        /// <summary>True when <paramref name="identityId"/> belongs to a registered player faction the
+        /// NPC <paramref name="npcTag"/> lost ships to inside
+        /// <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/> (<see cref="Diplomacy.TradeWarmthSuspended"/>).</summary>
+        private bool TradeWarmthSuspendedFor(long identityId, string npcTag)
+        {
+            if (_runtime == null || MySession.Static == null || MySession.Static.Factions == null) return false;
+            string memberOf = RegisteredPlayerFactionOf(identityId);
+            if (memberOf == null) return false;
+            DateTime now = _runtime.World != null ? _runtime.World.UtcNow : DateTime.UtcNow;
+            if (!Diplomacy.TradeWarmthSuspended(_runtime.FindFaction(npcTag), memberOf, now, _tuning)) return false;
+            if (DebugEnabled)
+                Log.Info("REP_TRADE identity=" + identityId + " faction=" + npcTag + " suspended lost_ships_to=" + memberOf);
+            return true;
         }
 
         /// <summary>The registered player faction this identity belongs to, or null.</summary>

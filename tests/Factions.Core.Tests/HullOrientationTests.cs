@@ -197,6 +197,46 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void ASeatlessDroneFliesTheWayItsFlightBlockFaces()
+        {
+            // DS_Sentinel: no seat, guns and AI Flight block facing Forward, strongest thrust Up.
+            var force = new Dictionary<ThrustDirection, double>
+            {
+                { ThrustDirection.Forward, 100_000 }, { ThrustDirection.Backward, 100_000 }, { ThrustDirection.Up, 400_000 },
+            };
+            var gun = new HullSeat { Forward = ThrustDirection.Backward, Up = ThrustDirection.Left, IsGun = true };
+            var pilot = new HullSeat { Forward = ThrustDirection.Forward, Up = ThrustDirection.Up, IsFlightBlock = true };
+            ThrustDirection nose, up;
+            HullNoseSource source;
+
+            Assert.Equal(1, HullOrientation.SelectNose(new List<HullSeat> { gun, pilot }, force, out nose, out up, out source));
+            Assert.Equal(ThrustDirection.Forward, nose);
+            Assert.Equal(ThrustDirection.Up, up);
+            Assert.Equal(HullNoseSource.FlightBlock, source);
+
+            // With guns alone they decide the nose, and the lift bank the up.
+            HullOrientation.SelectNose(new List<HullSeat> { gun }, force, out nose, out up, out source);
+            Assert.Equal(ThrustDirection.Backward, nose);
+            Assert.Equal(ThrustDirection.Up, up);
+            Assert.Equal(HullNoseSource.FixedGun, source);
+        }
+
+        [Fact]
+        public void AFlightStationStillOutranksTheFlightBlockAndTheGuns()
+        {
+            var seats = new List<HullSeat>
+            {
+                new HullSeat { Forward = ThrustDirection.Up, Up = ThrustDirection.Forward, IsFlightBlock = true },
+                new HullSeat { Forward = ThrustDirection.Up, Up = ThrustDirection.Forward, IsGun = true },
+                Seat(ThrustDirection.Down, ThrustDirection.Left, control: true),
+            };
+            ThrustDirection nose, up;
+            HullNoseSource source;
+            Assert.Equal(2, HullOrientation.SelectNose(seats, AngurvadalForce(), out nose, out up, out source));
+            Assert.Equal(HullNoseSource.ControlSeat, source);
+        }
+
+        [Fact]
         public void WithNeitherSeatsNorThrustTheGuessIsFlagged()
         {
             ThrustDirection nose, up;

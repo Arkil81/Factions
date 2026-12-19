@@ -32,6 +32,7 @@ namespace Factions.Core
         private readonly long _thresholdTicks;
         private readonly long _repeatTicks;
         private readonly double _msPerTick;
+        private readonly long[] _stackAtTicks;
 
         // Written by the game thread only.
         private string _section = Outside;
@@ -59,12 +60,54 @@ namespace Factions.Core
         private int _gc2AtStuck;
         private long _lastPoll;
         private int _lastGc2;
+        private int _stackShots;
 
         public StallWatch(double thresholdMs, double repeatMs, long ticksPerSecond)
+            : this(thresholdMs, repeatMs, ticksPerSecond, null)
+        {
+        }
+
+        /// <param name="stackAtMs">Ascending stall ages at which the watchdog reads the game thread's
+        /// stack, once each per stall (see <see cref="StackDue"/>). Null or empty: never.</param>
+        public StallWatch(double thresholdMs, double repeatMs, long ticksPerSecond, double[] stackAtMs)
         {
             _msPerTick = 1000.0 / ticksPerSecond;
             _thresholdTicks = (long)(thresholdMs / _msPerTick);
             _repeatTicks = (long)(repeatMs / _msPerTick);
+            int n = stackAtMs == null ? 0 : stackAtMs.Length;
+            _stackAtTicks = new long[n];
+            for (int i = 0; i < n; i++) _stackAtTicks[i] = (long)(stackAtMs[i] / _msPerTick);
+        }
+
+        /// <summary>How many stack reads one stall can take.</summary>
+        public int StackShots { get { return _stackAtTicks.Length; } }
+
+        /// <summary>Watchdog, after <see cref="Poll"/> with the same <paramref name="now"/>: the 1-based
+        /// number of the stack read due now in the stall in progress, or 0 (no stall, none due, or all
+        /// taken). Each is due once per stall; when the poll arrives past several at once only the latest
+        /// is returned and the earlier ones are spent, so one poll never takes two. The out values name
+        /// the stall: <paramref name="stallSeq"/> for <see cref="StillIn"/>, its section, and its age.</summary>
+        public int StackDue(long now, out long stallSeq, out string section, out double elapsedMs)
+        {
+            stallSeq = _stuckSeq;
+            section = _stuckSection;
+            elapsedMs = 0;
+            if (_stuckSeq < 0 || _stackShots >= _stackAtTicks.Length) return 0;
+            long age = now - _stuckStart;
+            if (age < _stackAtTicks[_stackShots]) return 0;
+            int shot = _stackShots + 1;
+            while (shot < _stackAtTicks.Length && age >= _stackAtTicks[shot]) shot++;
+            _stackShots = shot;
+            elapsedMs = Ms(age);
+            return shot;
+        }
+
+        /// <summary>Either thread: the game thread has not crossed a section boundary since the stall
+        /// <paramref name="stallSeq"/> began. One volatile read, no allocation, no lock: safe to call
+        /// while the game thread is suspended.</summary>
+        public bool StillIn(long stallSeq)
+        {
+            return stallSeq >= 0 && Volatile.Read(ref _seq) == stallSeq;
         }
 
         /// <summary>Game thread: <paramref name="section"/> starts now. Pass string literals, so
@@ -156,6 +199,7 @@ namespace Factions.Core
             _stuckSection = section;
             _lastReport = now;
             _gc2AtStuck = gc2Before;
+            _stackShots = 0;
             // The game thread may already have left this section; then the end is the poll that sees it.
             Volatile.Write(ref _flaggedSeq, s1);
             return new StallEvent(StallEventKind.Stall, section, Ms(now - start), Ms(gap), gc2 - gc2Before, false);

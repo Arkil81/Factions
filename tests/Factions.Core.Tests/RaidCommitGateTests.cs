@@ -186,15 +186,16 @@ namespace Factions.Core.Tests
 
         /// <summary>A Guard standing at the target is counted by the attacker's census. Dispatch takes
         /// its hulls out of <see cref="SpatialNode.ShipStock"/>, so a garrison that has sailed is
-        /// absent from the parked census while being exactly what the raid meets — the station alone
-        /// deals 700 a turn at 800 m, short of the 800 that destroys this squadron before it can
-        /// leave, and the Guard's 1,000 carries it to 1,050.</summary>
+        /// absent from the parked census while being exactly what the raid meets — three Fighters beat
+        /// the station alone (700 a turn at 800 m against their 3,000), and with the Guard's 1,000 the
+        /// defence takes them below their break-off fraction in the second turn (FAC-694: a raid
+        /// expected to break off is not sent).</summary>
         [Fact]
         public void AGuardStandingAtTheTarget_IsCountedByTheAttackersCensus()
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 2000, defenceRangeM: 800);
-            origin.ShipStock["Fighter"] = 1;
+            origin.ShipStock["Fighter"] = 3;
             FactionState defender = GarrisonedBy("B", target, dps: 1000, rangeM: 800, intercepted: false);
 
             var log = new List<string>();
@@ -212,7 +213,7 @@ namespace Factions.Core.Tests
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 2000, defenceRangeM: 800);
-            origin.ShipStock["Fighter"] = 1;
+            origin.ShipStock["Fighter"] = 3;
             FactionState defender = GarrisonedBy("B", target, dps: 1000, rangeM: 800, intercepted: true);
 
             var log = new List<string>();
@@ -251,6 +252,7 @@ namespace Factions.Core.Tests
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 0);
+            AsPlayerOrder(st);   // an NPC prices what it has met instead (FogOfWarRaidTests)
             origin.ShipStock["Fighter"] = 1;
             SpatialNode depot = Depot(world, target, offsetKm: 1, hulls: 30);
             world.SetTreasury("B", 10_000_000);
@@ -272,6 +274,7 @@ namespace Factions.Core.Tests
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 0);
+            AsPlayerOrder(st);
             origin.ShipStock["Fighter"] = 1;
             double farKm = 1;
             while (world.Tuning.TransitTimeMins(farKm) <= world.Tuning.GuardResponseMaxTransitMinutes) farKm *= 2;
@@ -292,6 +295,7 @@ namespace Factions.Core.Tests
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 0);
+            AsPlayerOrder(st);
             origin.ShipStock["Fighter"] = 1;
             Depot(world, target, offsetKm: 1, hulls: 30);
             world.Tuning.GuardCost = 1000;
@@ -313,6 +317,7 @@ namespace Factions.Core.Tests
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 0);
+            AsPlayerOrder(st);
             origin.ShipStock["Fighter"] = 1;
             Depot(world, target, offsetKm: 1, hulls: 30);
             world.Tuning.GuardCost = 100_000;
@@ -341,10 +346,10 @@ namespace Factions.Core.Tests
             Assert.NotEmpty(FleetManager.ProjectedGuardResponse(world, world.Tuning, target, null, 149_961));
         }
 
-        /// <summary>The response is bounded by what the marshal can sail against one threat:
-        /// <see cref="CombatStrength.FieldableHullCap"/> hulls, however many are parked nearby.</summary>
+        /// <summary>The response is what the marshal can sail against one threat, and a wave has no
+        /// hull ceiling (FAC-684): every hull parked within reach.</summary>
         [Fact]
-        public void TheProjectedResponse_IsCappedAtWhatTheMarshalCanSail()
+        public void TheProjectedResponse_IsEveryHullTheMarshalCanSail()
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 0);
@@ -353,7 +358,15 @@ namespace Factions.Core.Tests
 
             List<string> response = FleetManager.ProjectedGuardResponse(world, world.Tuning, target, null);
 
-            Assert.Equal(CombatStrength.FieldableHullCap(world.Tuning), response.Count);
+            Assert.Equal(10000, response.Count);
+        }
+
+        /// <summary>A player's order: priced on the owner's estate (<see cref="FleetManager.ProjectedGuardResponse"/>),
+        /// which an NPC's raid no longer reads (FAC-696).</summary>
+        private static void AsPlayerOrder(FactionState st)
+        {
+            st.IsPlayerFaction = true;
+            foreach (CampaignFocus f in st.CampaignFoci) f.PlayerIssued = true;
         }
 
         /// <summary>A second node of <paramref name="target"/>'s owner, <paramref name="offsetKm"/>
@@ -383,11 +396,12 @@ namespace Factions.Core.Tests
             return defender;
         }
 
-        private static WorldModel Campaign(out SpatialNode origin, out SpatialNode target,
+        internal static WorldModel Campaign(out SpatialNode origin, out SpatialNode target,
                                            out FactionState st, double defenceDps, double defenceRangeM = 800)
         {
             var cat = new ArmedCatalogue().Add("Fighter", 1000, "Small");
             WorldModel world = TestSupport.World();
+            world.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             world.UtcNow = T0;
             world.PrefabCatalogue = cat;
             world.SetTreasury("A", 10_000_000);
@@ -423,7 +437,7 @@ namespace Factions.Core.Tests
         {
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 60000);
-            origin.ShipStock["Fighter"] = 30;                // 30,000 Dps: refused at MARK
+            origin.ShipStock["Fighter"] = 20;                // 20,000 Dps: refused at MARK
             SpatialNode soft = world.Graph.Add(new Vec3(4000, 100, 0), 0.6, "SOFT");
             soft.OwnerFactionTag = "B"; soft.HoldStrength = 1.0; soft.Radius = 40;
             soft.StationWeapons = new List<WeaponBand> { new WeaponBand { Dps = 1000, RangeM = 800 } };
@@ -445,6 +459,24 @@ namespace Factions.Core.Tests
             Assert.Contains(st.PendingFleets, f => f.TargetNodeId == "SOFT");
         }
 
+        // The size the gate's duel needs (FAC-684): the least DPS that survives, found from below.
+        [Fact]
+        public void SurvivalDps_IsTheLeastThatSurvives_AndAlreadyEnoughIsLeftAlone()
+        {
+            SpatialNode origin, target; FactionState st;
+            WorldModel world = Campaign(out origin, out target, out st, defenceDps: 60000);
+            FactionTuning t = world.Tuning;
+            List<WeaponBand> bands = CombatStrength.NodeDefenceBands(target, world.PrefabCatalogue, t, null);
+            Assert.False(CombatStrength.Survives(bands, target, t, 5000, t.RaidSurvivalMargin));
+
+            double need = CombatStrength.SurvivalDps(bands, target, t, 5000, t.RaidSurvivalMargin, null);
+
+            Assert.True(CombatStrength.Survives(bands, target, t, need, t.RaidSurvivalMargin));
+            Assert.False(CombatStrength.Survives(bands, target, t, need * 0.99, t.RaidSurvivalMargin));
+            Assert.Equal(need * 2, CombatStrength.SurvivalDps(bands, target, t, need * 2, t.RaidSurvivalMargin, null));
+            Assert.True(double.IsPositiveInfinity(CombatStrength.SurvivalDps(bands, target, t, 0, t.RaidSurvivalMargin, null)));
+        }
+
         // The control: with the memory off the manager re-draws the refused node, which is the
         // behaviour the test above must be distinguishable from.
         [Fact]
@@ -453,7 +485,7 @@ namespace Factions.Core.Tests
             SpatialNode origin, target; FactionState st;
             WorldModel world = Campaign(out origin, out target, out st, defenceDps: 60000);
             world.Tuning.RaidRefusalMemory = TimeSpan.Zero;
-            origin.ShipStock["Fighter"] = 30;
+            origin.ShipStock["Fighter"] = 20;
             SpatialNode soft = world.Graph.Add(new Vec3(4000, 100, 0), 0.6, "SOFT");
             soft.OwnerFactionTag = "B"; soft.HoldStrength = 1.0; soft.Radius = 40;
             CampaignObjective objective = st.CampaignFoci[0].Objectives[0];

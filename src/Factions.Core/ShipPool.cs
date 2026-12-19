@@ -45,14 +45,30 @@ namespace Factions.Core
             /// gravity anywhere outside an atmosphere on this leg. The higher of the two crossings
             /// when the leg leaves one atmosphere and enters another.</summary>
             public double ExitGravityG;
+            /// <summary>True when the leg crosses a mapped body's ground inside one atmosphere
+            /// (<see cref="ITerrainCatalogue"/>): both ends stand in it, and the route flies over the
+            /// pass between them at the heights the planner flies it
+            /// (<see cref="PlanetRoutePlanner.PassHeightsKm"/>). The three <c>Pass</c> fields are
+            /// sampled at its vertices, where the air is thinnest, and the three <c>PassFloor</c>
+            /// fields at its floor, where gravity and air are strongest; a hull must hold itself up
+            /// at both, as the planner asks.</summary>
+            public bool HasPass;
+            public double PassGravityG;
+            public double PassAirDensity;
+            public bool PassInAtmosphere;
+            public double PassFloorGravityG;
+            public double PassFloorAirDensity;
+            public bool PassFloorInAtmosphere;
 
             /// <summary>Samples real gravity/atmosphere at both ends via <see
             /// cref="IPlanetCatalogue"/> — the one shared way every dispatch call site should build
             /// a <see cref="RouteEnvironment"/>, so the sampling logic lives in exactly one place.
             /// <paramref name="gravityFloorG"/> is optional — only cargo-mass-trim call sites need to
             /// pass <c>tuning.OrbitGravityMin</c>; the dry-TWR route gate ignores it entirely.</summary>
+            /// <param name="maxWaypoints"><see cref="FactionTuning.PlanetRouteMaxWaypoints"/>, which
+            /// bounds how many turns the pass route may take; 0 reads the planner's default.</param>
             public static RouteEnvironment From(IPlanetCatalogue planets, Vec3 originPosKm, Vec3 destPosKm,
-                double minDryTwr, double gravityFloorG = 0)
+                double minDryTwr, double gravityFloorG = 0, int maxWaypoints = 0)
             {
                 double originG = planets.GravityAt(originPosKm);
                 PlanetRecord originAtmo = ThrustPhysics.AtmosphereAt(planets, originPosKm);
@@ -77,9 +93,12 @@ namespace Factions.Core
                     MinDryTwr          = minDryTwr,
                     GravityFloorG      = gravityFloorG,
                 };
-                if (samePoint
-                    || PlanetRoutePlanner.BodyKey(originAtmo) == PlanetRoutePlanner.BodyKey(destAtmo))
+                if (samePoint) return env;
+                if (PlanetRoutePlanner.BodyKey(originAtmo) == PlanetRoutePlanner.BodyKey(destAtmo))
+                {
+                    if (originAtmo != null) SamplePass(planets, originAtmo, originPosKm, destPosKm, maxWaypoints, ref env);
                     return env;
+                }
 
                 env.LeavesAtmosphere = true;
                 if (originAtmo != null)
@@ -87,6 +106,41 @@ namespace Factions.Core
                 if (destAtmo != null)
                     env.ExitGravityG = Math.Max(env.ExitGravityG, planets.GravityAt(AtmosphereEdge(destAtmo, destPosKm)));
                 return env;
+            }
+
+            /// <summary>Gravity and air where a leg across <paramref name="body"/>'s ground is
+            /// hardest to hold up on: the pass route's floor and vertices, at the heights the route
+            /// planner flies them with its vertex budget. A leg whose turns do not fit the budget is
+            /// sampled at the lowest pass plus the clearance and vertex lift the planner keeps above
+            /// it. Nothing when the body is unmapped.</summary>
+            private static void SamplePass(IPlanetCatalogue planets, PlanetRecord body, Vec3 originPosKm,
+                                           Vec3 destPosKm, int maxWaypoints, ref RouteEnvironment env)
+            {
+                var terrain = planets as ITerrainCatalogue;
+                TerrainGrid grid = terrain == null ? null : terrain.TerrainFor(body);
+                if (grid == null) return;
+                double floorKm, vertexKm;
+                if (!PlanetRoutePlanner.PassHeightsKm(originPosKm, destPosKm, grid,
+                        PlanetRoutePlanner.PassBudget(maxWaypoints), out floorKm, out vertexKm))
+                {
+                    floorKm = grid.PassGroundKm(originPosKm, destPosKm) + grid.ClearanceKm;
+                    vertexKm = floorKm + TerrainGrid.VertexInflationKm;
+                }
+                if (double.IsInfinity(vertexKm) || double.IsNaN(vertexKm)) return;
+                Vec3 up = PlanetGeometry.RadialUnit(body, originPosKm);
+                env.HasPass = true;
+                env.PassGravityG = planets.GravityAt(Above(body, up, vertexKm));
+                env.PassInAtmosphere = vertexKm < body.AtmosphereRadius;
+                env.PassAirDensity = env.PassInAtmosphere ? ThrustPhysics.AirDensity(body, vertexKm) : 0;
+                env.PassFloorGravityG = planets.GravityAt(Above(body, up, floorKm));
+                env.PassFloorInAtmosphere = floorKm < body.AtmosphereRadius;
+                env.PassFloorAirDensity = env.PassFloorInAtmosphere ? ThrustPhysics.AirDensity(body, floorKm) : 0;
+            }
+
+            private static Vec3 Above(PlanetRecord body, Vec3 up, double radiusKm)
+            {
+                return new Vec3(body.Center.X + up.X * radiusKm, body.Center.Y + up.Y * radiusKm,
+                                body.Center.Z + up.Z * radiusKm);
             }
 
             private static double AirDensityIn(PlanetRecord atmosphere, Vec3 posKm)
@@ -103,7 +157,7 @@ namespace Factions.Core
             }
 
             /// <summary>Maximum additional cargo mass (kg) <paramref name="prefabId"/> can carry on
-            /// this route — the binding (lower) limit of both ends — while still clearing <see
+            /// this route — the binding (lower) limit of both ends and the pass between them, when sampled — while still clearing <see
             /// cref="MinDryTwr"/>, gravity-floored at <see cref="GravityFloorG"/>. See <see
             /// cref="ThrustPhysics.MaxCargoMassKg"/> for the per-end math and the floor's rationale.
             /// +Infinity ("don't constrain") when <paramref name="cat"/> is null or the prefab is
@@ -118,7 +172,14 @@ namespace Factions.Core
                                                              OriginInAtmosphere, MinDryTwr, GravityFloorG, lift);
                 double dest   = ThrustPhysics.MaxCargoMassKg(bands, dryMassKg, DestGravityG, DestAirDensity,
                                                              DestInAtmosphere, MinDryTwr, GravityFloorG, lift);
-                return origin < dest ? origin : dest;
+                double ends = origin < dest ? origin : dest;
+                if (!HasPass) return ends;
+                double pass = Math.Min(
+                    ThrustPhysics.MaxCargoMassKg(bands, dryMassKg, PassGravityG, PassAirDensity,
+                                                 PassInAtmosphere, MinDryTwr, GravityFloorG, lift),
+                    ThrustPhysics.MaxCargoMassKg(bands, dryMassKg, PassFloorGravityG, PassFloorAirDensity,
+                                                 PassFloorInAtmosphere, MinDryTwr, GravityFloorG, lift));
+                return pass < ends ? pass : ends;
             }
         }
 
@@ -668,8 +729,10 @@ namespace Factions.Core
         /// <summary>True when <paramref name="route"/> is absent, the prefab has never been
         /// thrust-scanned (<c>DryMassKg == 0</c> — "unknown, don't gate"), or its real dry-TWR clears
         /// <see cref="RouteEnvironment.MinDryTwr"/> at both the origin and destination gravity/
-        /// atmosphere sample, and — on a leg that <see cref="RouteEnvironment.LeavesAtmosphere"/> —
-        /// at the atmosphere's edge with no air, which is where an atmospheric hull stops flying.
+        /// atmosphere sample, at the pass over the ground between them when the leg crosses
+        /// a mapped body inside its atmosphere (<see cref="RouteEnvironment.HasPass"/>), and — on a
+        /// leg that <see cref="RouteEnvironment.LeavesAtmosphere"/> — at the atmosphere's edge with
+        /// no air, which is where an atmospheric hull stops flying.
         /// A scanned prefab with zero <c>Down</c>-facing thrust (e.g. a
         /// deep-space-only hull) is a genuine, intentional gate failure — distinct from "unknown."
         /// Public so other pool-adjacent selection logic (e.g. <see cref="SquadronAssembler"/>, which
@@ -689,6 +752,12 @@ namespace Factions.Core
             double originTwr = ThrustPhysics.DryTwr(bands, dryMassKg, r.OriginGravityG, r.OriginAirDensity, r.OriginInAtmosphere, lift);
             double destTwr   = ThrustPhysics.DryTwr(bands, dryMassKg, r.DestGravityG, r.DestAirDensity, r.DestInAtmosphere, lift);
             if (originTwr < r.MinDryTwr || destTwr < r.MinDryTwr) return false;
+            if (r.HasPass
+                && (ThrustPhysics.DryTwr(bands, dryMassKg, r.PassGravityG, r.PassAirDensity, r.PassInAtmosphere, lift)
+                       < r.MinDryTwr
+                    || ThrustPhysics.DryTwr(bands, dryMassKg, r.PassFloorGravityG, r.PassFloorAirDensity,
+                                            r.PassFloorInAtmosphere, lift) < r.MinDryTwr))
+                return false;
             if (!r.LeavesAtmosphere) return true;
 
             // Every hull that clears the ends clears this point unless its lift needs air.

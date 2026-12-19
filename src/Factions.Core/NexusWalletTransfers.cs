@@ -23,8 +23,39 @@ namespace Factions.Core
         /// <summary>The faction tag credited; null when that end is a person.</summary>
         public string To;
         public long Amount;
+        /// <summary>The person's identity on the agent, when one end is a person; zero otherwise or
+        /// from an agent built before it was carried.</summary>
+        public long Person;
+        /// <summary>The person's Steam id, from which the authority resolves its own identity.</summary>
+        public ulong Steam;
 
         long INexusSequenced.Sequence { get { return Seq; } set { Seq = value; } }
+
+        /// <summary>The person's money-book entry, by the rule the authority applies to a transfer made
+        /// on it: a withdrawal from a tracked faction arrives in the person's wallet, a deposit into one
+        /// leaves it. False when no end is a person, or the faction end is not tracked.</summary>
+        public bool TryPersonEntry(System.Func<string, bool> tracked, out MoneyCause cause, out long amount, out string otherTag)
+        {
+            cause = MoneyCause.Unattributed;
+            amount = 0;
+            otherTag = null;
+            if (Amount <= 0 || tracked == null) return false;
+            if (From != null && To == null && tracked(From))
+            {
+                cause = MoneyCause.MemberWithdrawal;
+                amount = Amount;
+                otherTag = From;
+                return true;
+            }
+            if (To != null && From == null && tracked(To))
+            {
+                cause = MoneyCause.MemberDeposit;
+                amount = -Amount;
+                otherTag = To;
+                return true;
+            }
+            return false;
+        }
     }
 
     /// <summary>
@@ -101,8 +132,15 @@ namespace Factions.Core
         /// <summary>Queues a transfer with at least one faction end; false when neither end is one.</summary>
         public bool Add(string from, string to, long amount)
         {
+            return Add(from, to, amount, 0, 0UL);
+        }
+
+        /// <summary>As <see cref="Add(string, string, long)"/>, naming the person end so the authority
+        /// can book it in that person's money book.</summary>
+        public bool Add(string from, string to, long amount, long person, ulong steam)
+        {
             if (amount <= 0 || (from == null && to == null)) return false;
-            Add(new NexusWalletTransfer { From = from, To = to, Amount = amount });
+            Add(new NexusWalletTransfer { From = from, To = to, Amount = amount, Person = person, Steam = steam });
             return true;
         }
     }

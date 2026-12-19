@@ -72,20 +72,21 @@ namespace Factions
         private static readonly Dictionary<long, string> SplitWatch = new Dictionary<long, string>();
 
         internal const string Usage =
-            "bench: usage 'factions bench fight <label> <atkTag> <atkPrefab,..> <defTag> <defPrefab,..> [sepM] [distM] [dwell=S] [ledger=1] [hostile=any]'"
+            "bench: usage 'factions bench fight <label> <atkTag> <atkPrefab,..> <defTag> <defPrefab,..> [sepM] [distM] [dwell=S] [ledger=1] [hostile=any] [def=<kind> [way=1]]'"
             + " | 'factions bench raid <label> <atkTag> <prefab,..> <nodeId|here> [dwell=S] [ledger=1] [react=1] [hostile=any]'"
-            + " | 'factions bench duel <atkPrefab,..> <defPrefab,..> [n] [seed] [flat=N] [atkArm=A] [defArm=A] [atkBreak=L] [defBreak=L] [contested=0]'"
+            + " | 'factions bench duel <atkPrefab,..> <defPrefab,..> [n] [seed] [flat=N] [atkArm=A] [defArm=A] [atkBreak=L] [defBreak=L] [contested=0] [shields=0]'"
             + " | 'factions bench leave|return|status <label>' | 'factions bench damage <label> <integrity 0..1>'"
             + " | 'factions bench tactics <tag> [opponentTag]'"
             + " | 'factions bench arm <label> <atk|def|raid|all> <Brawl|Standoff|Kite|AttackRun|clear> [Low|Mid|High]'"
             + " | 'factions bench wing <label> <form|focus|hold|breakoff|return|release|cut|status> [steamId]'"
             + " | 'factions bench protect <label|nodeId> [npc|status|antenna on|off]'"
-            + " | 'factions bench spawn <label> <prefabId> <distanceM> <speedMs>' | 'factions bench rc <label>' | 'factions bench clear [label]' | 'factions bench list'"
+            + " | 'factions bench spawn <label> <prefabId> <distanceM> <speedMs> [near=<phantom>|at=<nodeId>] [off=x,y,z] [owner=<TAG>] [keeptargeting=1]' | 'factions bench rc <label>' | 'factions bench combat <label>' | 'factions bench clear [label]' | 'factions bench list'"
             + " | 'factions bench motion <label> <speedMs> <turnDegreesPerSecond>'"
             + " | 'factions bench restore-plan <gridEntityId|looking> [prefab=<id>]' | 'factions bench register-design <gridEntityId|looking> [force=1]'"
             + " | 'factions bench restore <gridEntityId|looking> [confirm]'"
             + " | 'factions bench phantom add|clear|list ...' (stand-in players; 'factions bench phantom help' for its usage)"
             + " | 'factions bench gc' (blocking full collection; heap before/after with entity and voxel counts)"
+            + " | 'factions bench freeze <1..45 seconds> [spin]' (holds the game thread asleep or busy; a known stall for the stall watchdog)"
             + " | 'factions bench roots [depth=N] [all=1]' (static-field paths that still reach closed voxel maps and grids; seconds on the game thread)"
             + " | 'factions bench dump [path]' (full collection, then a full memory dump from a process snapshot, written in the background)";
 
@@ -109,10 +110,12 @@ namespace Factions
                 case "phantom": return BenchPhantoms.Handle(t);
                 case "rock": return BenchRocks.Handle(t);
                 case "gc": return BenchGc.Run();
+                case "freeze": return BenchFreeze.Run(t);
                 case "roots": return BenchRoots.Run(t);
                 case "dump": return BenchDump.Run(t);
                 case "motion": return Motion(t);
                 case "rc":    return t.Length > 3 ? Rc(t[3]) : Usage;
+                case "combat": return t.Length > 3 ? Combat(t[3]) : Usage;
                 case "clear": return Clear(t.Length > 3 ? t[3] : null);
                 case "list": return List();
                 case "restore-plan": return RestorePlan(t);
@@ -174,12 +177,58 @@ namespace Factions
                 return Usage;
             if (Spawned.ContainsKey(label)) return "bench: '" + label + "' is already out; clear it first.";
 
+            string nearPhantom = null, ownerTag = null, atNode = null;
+            bool keepTargeting = false;
+            Vector3D offset = Vector3D.Zero;
+            for (int i = 7; i < t.Length; i++)
+            {
+                if (t[i].StartsWith("near=", StringComparison.OrdinalIgnoreCase)) nearPhantom = t[i].Substring(5);
+                else if (t[i].StartsWith("at=", StringComparison.OrdinalIgnoreCase)) atNode = t[i].Substring(3);
+                else if (t[i].StartsWith("off=", StringComparison.OrdinalIgnoreCase))
+                {
+                    // World-axis metres added to the origin: lands a hull on a point a trace named.
+                    string[] xyz = t[i].Substring(4).Split(',');
+                    double ox, oy, oz;
+                    if (xyz.Length != 3
+                        || !double.TryParse(xyz[0], NumberStyles.Float, CultureInfo.InvariantCulture, out ox)
+                        || !double.TryParse(xyz[1], NumberStyles.Float, CultureInfo.InvariantCulture, out oy)
+                        || !double.TryParse(xyz[2], NumberStyles.Float, CultureInfo.InvariantCulture, out oz))
+                        return "bench: off= takes x,y,z in metres.";
+                    offset = new Vector3D(ox, oy, oz);
+                }
+                else if (t[i].StartsWith("owner=", StringComparison.OrdinalIgnoreCase)) ownerTag = t[i].Substring(6);
+                // The prefab's own target filters, as a hull had before the hostile-only pass: the control
+                // for a test that a neutral is not shot.
+                else if (string.Equals(t[i], "keeptargeting=1", StringComparison.OrdinalIgnoreCase)) keepTargeting = true;
+            }
+            long ownerId = 0;
+            if (ownerTag != null)
+            {
+                var faction = MySession.Static != null ? MySession.Static.Factions.TryGetFactionByTag(ownerTag) : null;
+                if (faction == null) return "bench: no faction tagged '" + ownerTag + "'.";
+                ownerId = faction.FounderId;
+            }
+
             Vector3D origin;
-            if (!TryFirstPlayerPosition(out origin)) return "bench: no online player to spawn beside.";
+            if (atNode != null)
+            {
+                // The node's own point, where a space station stands: a hull placed at a known offset
+                // from a station, for its spawn clearance.
+                FactionRuntime rt = Runtime();
+                SpatialNode node;
+                if (rt == null || rt.BenchWorld == null || !rt.BenchWorld.Graph.Nodes.TryGetValue(atNode, out node))
+                    return "bench: no node '" + atNode + "'.";
+                origin = new Vector3D(node.Position.X * 1000.0, node.Position.Y * 1000.0, node.Position.Z * 1000.0);
+            }
+            else if (nearPhantom != null)
+            {
+                if (!BenchPhantoms.TryCharacterPosition(nearPhantom, out origin)) return "bench: phantom '" + nearPhantom + "' has no live character.";
+            }
+            else if (!TryFirstPlayerPosition(out origin)) return "bench: no online player to spawn beside.";
 
             // Labels fan out on different axes so two hulls never share a path.
             Vector3D dir = DirectionFor(Spawned.Count);
-            Vector3D pos = origin + dir * distance;
+            Vector3D pos = origin + offset + dir * distance;
             var grids = new List<MyCubeGrid>();
             Spawned[label] = grids;
             Drift[label] = (Vector3)(dir * speed);
@@ -192,18 +241,27 @@ namespace Factions
                     if (g == null) continue;
                     g.DisplayName = "bench:" + label;
                 }
+                // An owned bench hull targets like a fleet hull of that faction.
+                int hostileOnlyAi = 0;
+                int hostileOnly = ownerId != 0 && !keepTargeting ? NpcTurretTargeting.HostileOnly(grids, out hostileOnlyAi) : 0;
+                string combatLocks;
+                NpcTurretTargeting.NonHostileCombatBlocks(grids, out combatLocks);
                 FactionsPlugin.Log.Info("Bench: spawned '" + label + "' (" + prefab + "), " + grids.Count
-                                        + " grid(s), " + BlockCount(grids) + " blocks, " + distance + " m out at "
+                                        + " grid(s), owner=" + (ownerTag ?? "nobody") + " hostileOnly=" + hostileOnly
+                                        + " hostileOnlyAi=" + hostileOnlyAi + " combatLocks=" + combatLocks
+                                        + (keepTargeting ? " keeptargeting=1" : "") + ", "
+                                        + BlockCount(grids) + " blocks, " + distance + " m out at "
                                         + speed + " m/s.");
             });
             MyPrefabManager.Static.SpawnPrefab(
                 grids, prefab, pos, Vector3.Forward, Vector3.Up,
                 initialLinearVelocity: (Vector3)(dir * speed),
                 spawningOptions: SpawningOptions.DisableDampeners | SpawningOptions.DisableSave | SpawningOptions.UseOnlyWorldMatrix,
-                ownerId: 0,
+                ownerId: ownerId,
                 updateSync: true,
                 callbacks: callbacks);
-            return "bench: spawning '" + label + "' (" + prefab + ") " + distance + " m from the player, drifting at " + speed + " m/s.";
+            return "bench: spawning '" + label + "' (" + prefab + ") " + distance + " m from " + (atNode != null ? "node " + atNode : nearPhantom != null ? "phantom '" + nearPhantom + "'" : "the player")
+                   + (ownerTag != null ? ", owned by " + ownerTag : "") + ", drifting at " + speed + " m/s.";
         }
 
         /// <summary>
@@ -527,7 +585,7 @@ namespace Factions
         private const double MinDwellSeconds = 30;
         private const double MaxDwellSeconds = 3600;
 
-        private const string NoPlayer = "bench: no online player to stage it beside; fight and raid are placed relative to one. 'factions bench duel' needs none.";
+        private const string NoPlayer = "bench: no online player or phantom to stage it beside; fight and raid are placed relative to one. 'factions bench duel' needs none.";
 
         private static FactionRuntime Runtime()
         {
@@ -620,7 +678,8 @@ namespace Factions
         /// <summary>
         /// <c>bench fight</c>: two hostile squadrons at a free point <c>distM</c> ahead of the first
         /// online player, <c>sepM</c> apart across the line of sight -- the attacker a Raid already
-        /// on its Engage dwell, the defender a Guard standing its duty, both at the bench node
+        /// on its Engage dwell, the defender a Guard standing its duty (or, with <c>def=</c>, a
+        /// <see cref="BenchScenario.Target"/> of that kind), both at the bench node
         /// <c>bench:&lt;label&gt;</c>. When the dwell ends the ordinary meeting duel runs between
         /// them and <c>BENCH_RESOLVED</c> writes it up.
         /// </summary>
@@ -664,8 +723,15 @@ namespace Factions
             string node = BenchScenario.FightNodeId(label);
             PendingFleetAction attacker = BenchScenario.Attacker(label, "atk", atk.Tag, def.Tag, node, atkPos,
                 atkPrefabs, rt.BenchCatalogue, now, dwell, flags);
-            PendingFleetAction defender = BenchScenario.Defender(label, "def", def.Tag, node, defPos,
-                defPrefabs, rt.BenchCatalogue, now, dwell, tuning, flags);
+            ActionKind defKind = ActionKind.Guard;
+            string defArg;
+            if (options.TryGetValue("def", out defArg) && !Enum.TryParse(defArg, true, out defKind))
+                return "bench: def must be a fleet kind, e.g. Haul or Patrol.";
+            PendingFleetAction defender = defKind == ActionKind.Guard
+                ? BenchScenario.Defender(label, "def", def.Tag, node, defPos,
+                    defPrefabs, rt.BenchCatalogue, now, dwell, tuning, flags)
+                : BenchScenario.Target(label, "def", defKind, def.Tag, node, defPos, new Vec3(forward.X, forward.Y, forward.Z),
+                    defPrefabs, rt.BenchCatalogue, now, dwell, flags, options.ContainsKey("way"));
 
             string until = attacker.EstimatedArrivalUtc.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
             string staged = "BENCH_STAGED " + label + " fight " + attacker.LogId + " " + atk.Tag
@@ -785,13 +851,14 @@ namespace Factions
                 || (err = ParseOption(options, "atkbreak", out atkBreak)) != null
                 || (err = ParseOption(options, "defbreak", out defBreak)) != null) return err;
             bool contested = !(options.TryGetValue("contested", out v) && v == "0");
+            NeShieldsConfig shields = options.TryGetValue("shields", out v) && v == "0" ? null : NeShieldsWorld.Config;
             if (!contested && (atkArm.HasValue || defArm.HasValue || atkBreak.HasValue || defBreak.HasValue))
                 return "bench: contested=0 fights the fixed bracket order, which takes no arm or break-off.";
             BenchDuelReport r = contested
                 ? BenchScenario.Duel(rt.BenchCatalogue, atk, def, (long)flat, rt.BenchTuning, (int)runs, (int)seed,
                     BenchScenario.Stance(rt.BenchCatalogue, atk, atkArm, atkBreak),
-                    BenchScenario.Stance(rt.BenchCatalogue, def, defArm, defBreak))
-                : BenchScenario.Duel(rt.BenchCatalogue, atk, def, (long)flat, rt.BenchTuning, (int)runs, (int)seed);
+                    BenchScenario.Stance(rt.BenchCatalogue, def, defArm, defBreak), shields)
+                : BenchScenario.Duel(rt.BenchCatalogue, atk, def, (long)flat, rt.BenchTuning, (int)runs, (int)seed, shields);
             return r.Format();
         }
 
@@ -921,6 +988,17 @@ namespace Factions
             return rt.BenchProtect(t[3], word, arg);
         }
 
+        /// <summary><c>bench combat &lt;label&gt;</c>: the combat AI of a spawned bench hull, read live
+        /// (<see cref="NpcTurretTargeting.DescribeCombat"/>). Also logged, so a watch can be read back.</summary>
+        private static string Combat(string label)
+        {
+            List<MyCubeGrid> grids;
+            if (!Spawned.TryGetValue(label, out grids)) return "bench: no spawned hull '" + label + "'.";
+            string line = "Bench: combat '" + label + "' " + NpcTurretTargeting.DescribeCombat(grids);
+            FactionsPlugin.Log.Info(line);
+            return line;
+        }
+
         private static string Status(string label)
         {
             FactionRuntime rt = Runtime();
@@ -928,8 +1006,9 @@ namespace Factions
             return rt.BenchStatus(label) ?? "bench: no scenario '" + label + "'.";
         }
 
-        /// <summary>The first online player's position and facing: forward is where the character
-        /// looks, right the direction the two sides of a fight are spread along.</summary>
+        /// <summary>The first online player's position and facing, or with nobody online the first
+        /// phantom's: forward is where the character looks, right the direction the two sides of a
+        /// fight are spread along.</summary>
         private static bool TryFirstPlayerFrame(out Vector3D pos, out Vector3D forward, out Vector3D right)
         {
             pos = forward = right = Vector3D.Zero;
@@ -943,20 +1022,13 @@ namespace Factions
                 right = Vector3D.Normalize(m.Right);
                 return true;
             }
-            return false;
+            return BenchPhantoms.TryFirstCharacterFrame(out pos, out forward, out right);
         }
 
         private static bool TryFirstPlayerPosition(out Vector3D pos)
         {
-            pos = Vector3D.Zero;
-            if (MySession.Static == null || MySession.Static.Players == null) return false;
-            foreach (MyPlayer p in MySession.Static.Players.GetOnlinePlayers())
-            {
-                if (p == null || p.IsBot || p.Character == null) continue;
-                pos = p.Character.PositionComp.GetPosition();
-                return true;
-            }
-            return false;
+            Vector3D forward, right;
+            return TryFirstPlayerFrame(out pos, out forward, out right);
         }
     }
 }

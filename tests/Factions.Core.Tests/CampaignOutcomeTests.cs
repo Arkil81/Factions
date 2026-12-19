@@ -301,6 +301,7 @@ namespace Factions.Core.Tests
                                            out FactionState st, double defenceDps, double defenceRangeM = 800)
         {
             WorldModel world = TestSupport.World();
+            world.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             world.UtcNow = T0;
             world.PrefabCatalogue = new ArmedCatalogue().Add("Fighter", 1000, "Small");
             world.SetTreasury("A", 10_000_000);

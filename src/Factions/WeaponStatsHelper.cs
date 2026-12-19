@@ -188,6 +188,7 @@ namespace Factions
                 MagazinesPerSecond = roundsPerSecond / magDef.Capacity,
                 FullLoad           = fullLoad,
                 SelfSupplied       = GeneratesOwnMagazine(blockDef, magId),
+                Guns               = 1,
             };
             return true;
         }
@@ -258,6 +259,7 @@ namespace Factions
                     g.Dps += slot.Dps;
                     g.MagazinesPerSecond += slot.MagazinesPerSecond;
                     g.FullLoad += slot.FullLoad;
+                    g.Guns += slot.Guns;
                     grouped[i] = g;
                     merged = true;
                     break;

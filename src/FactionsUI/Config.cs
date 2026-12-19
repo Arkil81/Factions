@@ -33,6 +33,7 @@ public class Config : INotifyPropertyChanged
     private Binding marketKey = new Binding();
     private Binding expandKey = new Binding();
     private Binding expandCommitKey = new Binding();
+    private Binding redrawKey = new Binding(MyKeys.R, ctrl: true, shift: true);
     private bool mapShowLabels = true;
     private bool mapShowRoutes = true;
     private bool mapShowEmptyNodes = false;
@@ -189,6 +190,15 @@ public class Config : INotifyPropertyChanged
     {
         get => blockPrediction;
         set => SetField(ref blockPrediction, value);
+    }
+
+    [Separator("Drawing")]
+
+    [Keybind(label: "Redraw nearby", description: "Draw every grid and the terrain within 10 km again. For a ship you can bump into but not see, or rock that looks solid where it has been dug out. Nothing but the picture changes.")]
+    public Binding RedrawKey
+    {
+        get => redrawKey;
+        set => SetField(ref redrawKey, value);
     }
 
     [Separator("Diagnostics")]

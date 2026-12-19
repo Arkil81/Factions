@@ -308,6 +308,9 @@ namespace Factions
         // session not to assume away.
         private DateTime _unknPruneNextUtc = DateTime.MinValue;
         private const double UnknPruneIntervalMinutes = 3.0;
+        /// <summary>Expired UNKN nodes held by a player near them at the last sweep, so the hold is
+        /// logged when it starts rather than every sweep.</summary>
+        private readonly HashSet<string> _unknHeld = new HashSet<string>(StringComparer.Ordinal);
         private const int MaxUnknRemovalsPerSweep = 500;
         // Null when no pass is in flight. Non-null between DrainGlobalPass calls that span more
         // than one frame -- only the BuildingSnapshot phase can actually take more than one call
@@ -869,6 +872,9 @@ namespace Factions
                 loadedDocs.Add(doc);
             }
             RestoreCarriedEvents(carriedRings, carriedPending);
+            // The answer permits a war grants (WarLedger.MayAnswer) are not persisted; rebuilt from the
+            // loaded ledgers so the brain's first think after a restart sees them.
+            WarLedger.RefreshAll(_states, _world.UtcNow, _tuning);
 
             int topologyLinksRestored = FactionStore.RestoreTopology(loadedDocs, _world.Graph);
             if (topologyLinksRestored > 0)
@@ -923,6 +929,29 @@ namespace Factions
             _lastPerfFlushUtc   = DateTime.UtcNow;
             _log.Write("runtime loaded: " + _states.Count + " faction(s); speed=" + Speed.ToString("0.###")
                        + " tick/s; " + (Speed > 0 ? "running" : "paused"));
+            LogLoadedCarryOver();
+        }
+
+        /// <summary>What a restart must carry, read back as loaded: one <c>SIEGE_STATE_LOADED</c> per node with
+        /// siege state and one <c>STATION_DEVELOP_PENDING_LOADED</c> per player upgrade under way. Bounded by
+        /// the nodes under siege or installing, once per load.</summary>
+        private void LogLoadedCarryOver()
+        {
+            if (_world == null) return;
+            var inv = CultureInfo.InvariantCulture;
+            foreach (SpatialNode n in _world.Graph.Nodes.Values)
+            {
+                if (n == null) continue;
+                if (n.ZoneIntegrity >= 0 || n.SiegeStartedUtc != default(DateTime))
+                    _log.Write("SIEGE_STATE_LOADED node=" + n.Id + " owner=" + (n.OwnerFactionTag ?? "?")
+                        + " pool=" + n.ZoneIntegrity.ToString("0", inv)
+                        + " started=" + (n.SiegeStartedUtc != default(DateTime) ? n.SiegeStartedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", inv) : "none"));
+                PendingInstall p = n.PendingInstall;
+                if (p != null)
+                    _log.Write("STATION_DEVELOP_PENDING_LOADED " + p.OwnerTag + " " + n.Id + " cap=" + p.Capability
+                        + " level=" + p.Level + " started=" + p.StartedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", inv)
+                        + " due=" + p.CompletesUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", inv));
+            }
         }
 
         /// <summary>Persist in-memory state, then rebuild from disk (picks up external changes from init).</summary>
@@ -978,6 +1007,7 @@ namespace Factions
             {
                 _playerSiege = new PlayerSiegeManager(_world, _tuning, _stationMaterializer);
                 _playerSiege.CreditRaidZoneHit = CreditRaidZoneHit;
+                _playerSiege.DecisionLine = WriteDecisionLine;
                 _playerSiege.RaidDwellingAt = RaidDwellingAt;
                 _playerSiege.FactionByTag = FindState;
                 _playerSiege.Panel = _statusPanel;
@@ -1284,6 +1314,13 @@ namespace Factions
             {
                 if (!dueUnsafe) _deadlineNotDueFrames++;
                 return;
+            }
+
+            if (now >= _playerInstallsNextUtc)
+            {
+                _playerInstallsNextUtc = now.AddSeconds(PlayerInstallCheckSeconds);
+                _world.UtcNow = _activeUtc = now;
+                AdvancePlayerInstalls(now);
             }
 
             if (!_tuning.FrameSchedulerEnabled)
@@ -2507,6 +2544,7 @@ namespace Factions
                         LogBrainDecision("step", st, d);
                 }
             }
+            AdvancePlayerInstalls(now);
             // Reschedule per-faction timers so the first real-time drain doesn't double-fire.
             double factionInterval = GetFactionTickIntervalSeconds();
             foreach (FactionState st in _states) st.NextTickRealUtc = now.AddSeconds(factionInterval);
@@ -2762,6 +2800,9 @@ namespace Factions
         {
             if (_world == null || newOwner == null || string.IsNullOrEmpty(nodeId)) return false;
             if (_world.CaptureNode(newOwner.Tag, nodeId) == null) return false;
+            // Onto the player's station ledger and open to the NPC's retake now: a save before the next
+            // fleet pass would otherwise lose both.
+            StationTakeLimit.Absorb(_world, _states, _tuning);
             RenameStationForNewOwner(nodeId, newOwner, "STATION_CONQUERED");
             return true;
         }
@@ -3123,10 +3164,30 @@ namespace Factions
                 case DevelopStationResult.InsufficientItemStock:
                     return capability + " needs more " + missingItemKey + " — have " + missingItemHave
                         + ", need " + missingItemNeed + ".";
+                case DevelopStationResult.InstallInProgress:
+                {
+                    SpatialNode busy;
+                    _world.Graph.Nodes.TryGetValue(nodeId, out busy);
+                    return nodeId + " is already installing "
+                        + PlayerInstalls.Describe(PlayerInstalls.For(busy, owner.Tag), _world.UtcNow)
+                        + ". A station runs one upgrade at a time.";
+                }
             }
 
-            _world.Develop(owner.Tag, nodeId, capability);
-            _world.Spend(owner.Tag, cost, MoneyCause.CapabilityDeveloped, nodeId);
+            long parts;
+            PendingInstall pending = PlayerInstalls.Start(_world, _tuning, owner, nodeId, capability, cost,
+                _world.UtcNow, out parts);
+            string spent = " (" + cost + " credits" + (parts > 0 ? " and " + parts + " parts" : "") + " spent).";
+            if (pending != null)
+            {
+                Flush();
+                _log.Write("STATION_DEVELOP_STARTED_BY_PLAYER " + owner.Tag + " " + nodeId + " cap=" + capability
+                    + " level=" + pending.Level + " cost=" + cost + " parts=" + parts
+                    + " minutes=" + (pending.CompletesUtc - pending.StartedUtc).TotalMinutes.ToString("0", CultureInfo.InvariantCulture));
+                return nodeId + ": " + capability + " level " + pending.Level + " is being installed, ready in "
+                    + PlayerInstalls.DescribeWait(pending.SecondsLeft(_world.UtcNow)) + spent;
+            }
+
             _oracle?.InvalidateNode(nodeId);   // parity with Enact's Develop case -- capability set changed
             Flush();
 
@@ -3134,10 +3195,43 @@ namespace Factions
             SpatialNode node;
             if (_world.Graph.Nodes.TryGetValue(nodeId, out node)) node.Capabilities.TryGetValue(capability, out newLevel);
             _log.Write("STATION_DEVELOPED_BY_PLAYER " + owner.Tag + " " + nodeId + " cap=" + capability
-                + " level=" + newLevel + " cost=" + cost);
+                + " level=" + newLevel + " cost=" + cost + " parts=" + parts);
             return newLevel > 1
-                ? nodeId + " now has " + capability + " at level " + newLevel + " (" + cost + " credits spent)."
-                : nodeId + " now has " + capability + " installed (" + cost + " credits spent).";
+                ? nodeId + " now has " + capability + " at level " + newLevel + spent
+                : nodeId + " now has " + capability + " installed" + spent;
+        }
+
+        /// <summary>How often <see cref="AdvancePlayerInstalls"/> looks for upgrades that have fallen
+        /// due. An O(nodes) scan; five seconds keeps a 10-minute install landing within a few seconds of
+        /// its time without scanning every frame.</summary>
+        private const double PlayerInstallCheckSeconds = 5.0;
+        private DateTime _playerInstallsNextUtc;
+
+        /// <summary>Lands the player upgrades that have fallen due and drops the ones whose station
+        /// changed hands (<see cref="PlayerInstalls.Advance"/>), and writes what happened.</summary>
+        private void AdvancePlayerInstalls(DateTime now)
+        {
+            List<PlayerInstallEvent> settled = PlayerInstalls.Advance(_world, now);
+            if (settled == null) return;
+            foreach (PlayerInstallEvent e in settled)
+            {
+                PendingInstall p = e.Install;
+                if (e.LostReason == null)
+                {
+                    _oracle?.InvalidateNode(e.NodeId);
+                    _log.Write("STATION_DEVELOPED_BY_PLAYER " + p.OwnerTag + " " + e.NodeId + " cap=" + p.Capability
+                        + " level=" + p.Level + " cost=" + p.Credits + " parts=" + p.Parts
+                        + " started=" + p.StartedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)
+                        + " due=" + p.CompletesUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
+                }
+                else
+                {
+                    _log.Write("STATION_DEVELOP_LOST " + p.OwnerTag + " " + e.NodeId + " cap=" + p.Capability
+                        + " level=" + p.Level + " reason=" + e.LostReason
+                        + " started=" + p.StartedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
+                }
+            }
+            Flush();
         }
 
         /// <summary>Operator-driven capability grant — the admin form of `develop`, reached from
@@ -6457,26 +6551,7 @@ namespace Factions
                     break;
                 case ActionKind.Develop:
                     if (it.TargetCapability.HasValue)
-                    {
-                        NodeCapabilityKind cap = it.TargetCapability.Value;
-                        Dictionary<string, long> bom;
-                        if (_tuning.TryGetInstallBom(cap, out bom))
-                        {
-                            foreach (var kv in bom)
-                                _world.ConsumeFactionReservedInventoryByKey(st.Tag, kv.Key, kv.Value);
-                        }
-                        else
-                        {
-                            long oreDeduct   = _tuning.InstallCostFor(cap, ItemKind.Ore);
-                            long ingotDeduct = _tuning.InstallCostFor(cap, ItemKind.Ingot);
-                            long pgDeduct    = _tuning.InstallCostFor(cap, ItemKind.ProcessedGood);
-                            long h2Deduct    = _tuning.InstallCostFor(cap, ItemKind.Hydrogen);
-                            if (oreDeduct   > 0) _world.AddReservedInventory(st.Tag, ItemKind.Ore,          -oreDeduct);
-                            if (ingotDeduct > 0) _world.AddReservedInventory(st.Tag, ItemKind.Ingot,        -ingotDeduct);
-                            if (pgDeduct    > 0) _world.AddReservedInventory(st.Tag, ItemKind.ProcessedGood, -pgDeduct);
-                            if (h2Deduct    > 0) _world.AddReservedInventory(st.Tag, ItemKind.Hydrogen,      -h2Deduct);
-                        }
-                    }
+                        InstallMaterials.Consume(_world, _tuning, st.Tag, it.TargetCapability.Value, it.TargetNodeId);
                     break;
                 case ActionKind.Found:
                     _world.AddInventory(st.Tag, ItemKind.ProcessedGood, -_tuning.FoundItemCostProcessedGood);
@@ -6538,11 +6613,7 @@ namespace Factions
                  + " learned=" + live + "/" + stored + " live"
                  + " known=" + known.Count + "/" + graphNodes
                  + " (" + pct.ToString("0.0") + "% of graph)"
-                 + " horizon=" + (int)horizon.TotalDays + "d"
-                 // Whether the brains are actually gated on any of this. Without it the verb reports
-                 // the same numbers whether slice C is on or off, and those numbers are the record,
-                 // not the behaviour.
-                 + " gated=" + (_tuning.KnowledgeGatedBrains ? "on" : "off");
+                 + " horizon=" + (int)horizon.TotalDays + "d";
         }
 
         /// <summary>Faction state by tag, for the map's viewer union. Read-only use.</summary>
@@ -6933,7 +7004,8 @@ namespace Factions
                     _log.Write("DIPLOMACY_PEACE_CONCLUDED " + a + " <-> " + b
                              + " (truce settled; SE relation table follows on this pass's projection)");
                 },
-                onPact:  (a, b) => _log.Write("t" + _simTick + " PACT "  + a + " <-> " + b + " (formal alliance)"));
+                onPact:  (a, b) => _log.Write("t" + _simTick + " PACT "  + a + " <-> " + b + " (formal alliance)"),
+                log: line => _log.Write("t" + _simTick + " " + line));
 
             ProjectRelationsToSe("diplomacy");
             ReconcileVanillaRequests();
@@ -8352,6 +8424,10 @@ namespace Factions
                             continue;
                         }
                         if (gate == MaterialiseDecision.Wait && HoldCombat(st, fi, fleet, now)) continue;
+
+                        // A hull that could not hold itself up where its grid would appear is left in
+                        // the sim, a player chasing it included (FactionRuntime.SpawnLift.cs).
+                        if (LiftRefuses(fleet, currentPos, now)) continue;
                         _heldOffScreen.Remove(fleet.FleetId ?? "");
                         _combatHolds.Release(fleet.FleetId);
 
@@ -8512,7 +8588,7 @@ namespace Factions
                             // out of the fight rather than closing here. Escorts already gone are
                             // settled first, so only the ones still flying are counted as survivors.
                             bool attackLost = destroyedInCombat && PendingFleetResolver.MissionHangsOnLead(fleet);
-                            if (attackLost) fleet = SweepEscorts(st, fi, fleet, now);
+                            if (attackLost || (destroyedInCombat && IsConvoy(fleet.Kind))) fleet = SweepEscorts(st, fi, fleet, now);
 
                             // Read the escorts' integrity before they close; a lead lost in combat
                             // gives up its own hull slot here.
@@ -8520,7 +8596,8 @@ namespace Factions
                                                 destroyedInCombat ? goneEid : 0, leadPrefab);
 
                             // Escorts exist only while the lead does: otherwise the rest of the
-                            // squadron leaves the world with it.
+                            // squadron leaves the world with it. A convoy's fly out when it was shot down.
+                            int escortsLeaving = destroyedInCombat ? DepartConvoyEscorts(fleet, now) : 0;
                             int escortsClosed = attackLost ? 0 : DespawnEscorts(fleet.EscortEntityIds, out _);
 
                             if (!destroyedInCombat)
@@ -8558,7 +8635,8 @@ namespace Factions
                                        + " last_damage=" + lastDamage.Value.ToString("HH:mm:ss")
                                        + " stop=" + fleet.CurrentStopKind
                                        + EscortsToken(escortsClosed)
-                                       + (attackLost ? " survivors_leave=" + EscortCount(updated) : "")
+                                       + (attackLost ? " survivors_leave=" + EscortCount(updated)
+                                          : escortsLeaving > 0 ? " survivors_leave=" + escortsLeaving : "")
                                        + " -> force-resolve next tick (ratio=0.00)");
                             // Guard-via-PvEBounty success signal: any confirmed-destroyed grid is
                             // reported here, whether or not it ever had a bounty -- the torch-host
@@ -8610,6 +8688,7 @@ namespace Factions
                                 // standing in: the escorts leave with it and stay creditable.
                                 captured = SettleHulls(captured, capturedEid, "grid_captured", capturedEid,
                                                        _spawner.GridPrefabId(capturedEid) ?? fleet.ShipPrefabId);
+                                int escortsLeaving = DepartConvoyEscorts(captured, now);
                                 int capturedEscorts = attackLost ? 0 : DespawnEscorts(fleet.EscortEntityIds, out _);
                                 if (!attackLost) captured.EscortEntityIds = null;
                                 st.PendingFleets[fi] = captured;
@@ -8619,7 +8698,8 @@ namespace Factions
                                 _spawner.ReleaseControl(capturedEid);   // the player owns it now
                                 _log.Write("FLEET_CAPTURED " + fleet.LogId + " " + fleet.ActorTag + " eid=" + capturedEid
                                            + " new_owner=" + ownerTag + EscortsToken(capturedEscorts)
-                                           + (attackLost ? " survivors_leave=" + EscortCount(captured) : "") + " (ratio=0)");
+                                           + (attackLost ? " survivors_leave=" + EscortCount(captured)
+                                              : escortsLeaving > 0 ? " survivors_leave=" + escortsLeaving : "") + " (ratio=0)");
                                 DismissSiblings(st, fi, fleet, now);
                                 continue;
                             }
@@ -8662,15 +8742,18 @@ namespace Factions
                             // asks for no approach, and does not complete its leg here.
                             Vec3 steerTo;
                             Steer steer = SteerTraffic(fleet, checkPos, now, out steerTo);
-                            bool steered = steer != Steer.None;
+                            // A squadron under fire outside a hold fight defends itself. While its lead
+                            // has turned to fight it is flown by that and by nothing here.
+                            bool turned = TickDefence(st, fi, fleet, now);
+                            bool steered = steer != Steer.None || turned;
 
                             Vec3 holdSlot = default(Vec3);
                             bool holding = !steered && HoldsLiveAt(st, fi, fleet, now, out holdSlot);
                             if (holding) fleet = st.PendingFleets[fi];
-                            Vec3 flyTo = holding ? holdSlot : steered ? steerTo : fleet.TargetPosKm;
+                            Vec3 flyTo = holding ? holdSlot : steer != Steer.None ? steerTo : fleet.TargetPosKm;
                             // A wandering miner may still need the launch to get off the mark; a fleeing
                             // ship is already rewired onto its run.
-                            bool launching = !holding && steer != Steer.Flee
+                            bool launching = !holding && steer != Steer.Flee && !turned
                                              && _spawner.BeginLaunch(fleet.MaterialisedEntityId, flyTo, flyThrough || steered);
 
                             // --- Outcome 0: the launch ladder gave up on flying this grid ---
@@ -8754,7 +8837,7 @@ namespace Factions
                                 continue;
                             }
 
-                            bool manoeuvring = launching
+                            bool manoeuvring = launching || turned
                                 || (!steered && (!flyThrough || holding)
                                     && _spawner.BeginManoeuvre(fleet.MaterialisedEntityId, flyTo));
 
@@ -9277,7 +9360,9 @@ namespace Factions
                 st.PendingFleets[fi] = updated;
                 _spawnsInFlight[fleetKey] = now; // keep for timeout tracking only
                 // No hold runs on a pending spawn: one that was holding the fleet keeps it here instead.
-                if (HeldWhenOrdered(fleet.FleetId, now)) _spawnHolds.Hold(fleetKey, fleet.CurrentPosKm(now, _tuning));
+                // A squadron's hulls land seconds apart while its schedule covers kilometres a second,
+                // so it is kept too, or each escort would appear tens of kilometres past its lead.
+                if (SpawnsAsSquadron(fleet) || HeldWhenOrdered(fleet.FleetId, now)) _spawnHolds.Hold(fleetKey, fleet.CurrentPosKm(now, _tuning));
                 ProbeSpawnAdmission(fleet, fleetKey, now);
             }
         }
@@ -9286,7 +9371,8 @@ namespace Factions
         /// fight: set as its spawn begins, read by every poll of that spawn, dropped when it lands.</summary>
         private readonly Dictionary<string, Vec3> _meetingSpawnAt = new Dictionary<string, Vec3>(StringComparer.Ordinal);
 
-        /// <summary>Where a fleet that was held when its spawn was ordered waits for it, by fleet key.</summary>
+        /// <summary>Where a squadron, or a fleet that was held when its spawn was ordered, waits for it,
+        /// by fleet key.</summary>
         private readonly SpawnHoldPositions _spawnHolds = new SpawnHoldPositions();
         private Func<string, bool> _spawnPending;
 
@@ -9460,9 +9546,10 @@ namespace Factions
         /// <see cref="SpatialNode.AbandonedUtc"/> is older than <see cref="FactionTuning.UnknGraceDuration"/>
         /// (default 8h) -- a time-based upper bound on UNKN's territory independent of whether
         /// Claim-based reclaim is keeping pace. Skips (leaves for a later sweep, no timer reset) any
-        /// candidate with a player currently nearby, using the same <paramref name="isPlayerNear"/>
-        /// delegate <see cref="UpdateStationObservation"/> already uses, so a station a player is
-        /// standing near never simply vanishes out from under them. Runs on a coarse cadence (see
+        /// candidate with a player currently nearby -- on this server, or on an agent by its last report or,
+        /// for an agent gone silent, its last known one (FAC-691) -- so a station a player is standing
+        /// near never simply vanishes out from under them. The hold is logged once as
+        /// <c>UNKN_EXPIRY_HELD</c>. Runs on a coarse cadence (see
         /// <see cref="_unknPruneNextUtc"/>), not every tick, and processes at most
         /// <see cref="MaxUnknRemovalsPerSweep"/> nodes per call -- any remaining eligible candidates
         /// are simply found again by the next sweep (no cursor/state needed, GetExpiredUnknNodeIds is
@@ -9474,16 +9561,23 @@ namespace Factions
             _unknPruneNextUtc = _world.UtcNow.AddMinutes(UnknPruneIntervalMinutes);
 
             IList<string> candidates = _world.GetExpiredUnknNodeIds();
-            if (candidates.Count == 0) return;
+            if (candidates.Count == 0) { _unknHeld.Clear(); return; }
 
             int removed = 0;
+            var heldNow = new HashSet<string>(StringComparer.Ordinal);
             foreach (string nodeId in candidates)
             {
                 if (removed >= MaxUnknRemovalsPerSweep) break;
 
                 SpatialNode node;
                 if (!_world.Graph.Nodes.TryGetValue(nodeId, out node)) continue;
-                if (isPlayerNear(node.Position)) continue; // leave it for a later sweep
+                if (isPlayerNear(node.Position))
+                {
+                    // Leave it for a later sweep; logged once per hold, not per sweep.
+                    heldNow.Add(nodeId);
+                    if (_unknHeld.Add(nodeId)) _log.Write("UNKN_EXPIRY_HELD node=" + nodeId + " reason=player_near");
+                    continue;
+                }
 
                 bool founded = node.StableStationId != 0;
                 if (founded)
@@ -9498,6 +9592,7 @@ namespace Factions
                            + " damaged=" + destroyed.DamagedHulls + " forgotten=" + forgotten);
             }
 
+            _unknHeld.IntersectWith(heldNow);
             if (removed > 0) Flush();
             if (candidates.Count > removed)
                 _log.Write("UNKN_EXPIRED_DEFERRED " + (candidates.Count - removed) + " candidate(s) left for the next sweep");
@@ -10470,7 +10565,11 @@ namespace Factions
                 if (vanilla != null)
                 {
                     ApplyMunitionReading(vanilla, fleet);
-                    vanilla.StageMunitions(key, MunitionsId(fleet), fleet.Munitions);
+                    // Each hull of a squadron takes its share of the load as it lands, whether in the
+                    // few a combat fleet flies in transit (SpawnHullsFor) or in a fight site's waves,
+                    // which draw from the same pool; any other fleet lands one grid that takes it all.
+                    vanilla.StageMunitions(key, MunitionsId(fleet), fleet.Munitions,
+                                           SpawnsAsSquadron(fleet) ? fleet.HullSlotCount : 0);
                 }
             }
 
@@ -10505,8 +10604,8 @@ namespace Factions
         }
 
         /// <summary>True when this fleet materialises as several grids: one of the kinds that fly a
-        /// squadron, carrying more than one hull. Guard and Patrol name one since FAC-312; Trade/Haul
-        /// convoys never do, so they keep flying the single grid they always have.</summary>
+        /// squadron, carrying more than one hull. A Haul or Trade carries one only when it was given an
+        /// escort (<see cref="TransitPlanner"/>): the cargo hull leads.</summary>
         private static bool SpawnsAsSquadron(PendingFleetAction fleet)
         {
             if (fleet.Squadron == null || fleet.Squadron.Count <= 1) return false;
@@ -10515,8 +10614,11 @@ namespace Factions
                 || fleet.Kind == ActionKind.Conquer
                 || fleet.Kind == ActionKind.Guard
                 || fleet.Kind == ActionKind.Patrol
-                || fleet.Kind == ActionKind.Reinforce;
+                || fleet.Kind == ActionKind.Reinforce
+                || IsConvoy(fleet.Kind);
         }
+
+        private static bool IsConvoy(ActionKind kind) { return kind == ActionKind.Haul || kind == ActionKind.Trade; }
 
         /// <summary>Kinds the per-faction materialisation cap and SPAWN_DEDUP apply to: everything
         /// that flies an armed grid at somewhere, plus the patrol pair. Both gates count fleet
@@ -10743,6 +10845,7 @@ namespace Factions
                 vanilla.TakeFightDamage(eids[k], out dealt, out taken);
                 fleet.FightDamageDealt += dealt;
                 fleet.FightDamageTaken += taken;
+                fleet.FightShieldHits += vanilla.TakeShieldHits(eids[k]);
             }
         }
 
@@ -10928,15 +11031,41 @@ namespace Factions
         /// <param name="fleetTraffic">True for the grid-lifecycle messages (spawn, arrival, departure,
         /// pre-despawn). A player whose client speaks station traffic (FAC-419) is skipped for those:
         /// the voice replaces them. Combat outcomes and tactic hints are not traffic and always go.</param>
-        private void SendNearbyFleetMessage(Vec3 posKm, string message, bool fleetTraffic = false)
+        /// <param name="toAgents">False when the message reaches agents' players by another relay, as
+        /// combat outcomes do through <see cref="CombatRelaySink"/>.</param>
+        private void SendNearbyFleetMessage(Vec3 posKm, string message, bool fleetTraffic = false, bool toAgents = true)
         {
-            if (_chat == null || _playersWithin == null || message == null) return;
-            Func<ulong, bool> speaks = fleetTraffic ? SpeaksTraffic : null;
-            foreach (ulong steamId in _playersWithin(posKm, FleetMessageRadiusKm))
+            if (message == null) return;
+            if (_chat != null && _playersWithin != null)
             {
-                if (speaks != null && speaks(steamId)) continue;
-                _chat.SendMessageAsOther(FleetWhisperAuthor, message, Color.CornflowerBlue, steamId);
+                Func<ulong, bool> speaks = fleetTraffic ? SpeaksTraffic : null;
+                foreach (ulong steamId in _playersWithin(posKm, FleetMessageRadiusKm))
+                {
+                    if (speaks != null && speaks(steamId)) continue;
+                    _chat.SendMessageAsOther(FleetWhisperAuthor, message, Color.CornflowerBlue, steamId);
+                }
             }
+            if (toAgents) WhisperAgentPlayers(posKm, FleetMessageRadiusKm, FleetWhisperAuthor, message, fleetTraffic);
+        }
+
+        /// <summary>Authority on a Nexus cluster: the Steam ids of the players on agents within range of
+        /// a point, by their servers' last reports (FAC-691). Null on a standalone server.</summary>
+        internal Func<Vec3, double, IList<ulong>> RemotePlayersWithin { get; set; }
+
+        /// <summary>Authority on a Nexus cluster: a chat line for a player on an agent -- Steam id,
+        /// author, text, and whether it is station traffic, which that agent drops for a player whose
+        /// client speaks it. Their own server shows it.</summary>
+        internal Action<ulong, string, string, bool> RemoteWhisper { get; set; }
+
+        /// <summary>Whispers the players on agents within <paramref name="radiusKm"/>, as the local
+        /// loops beside each call whisper this server's own.</summary>
+        private void WhisperAgentPlayers(Vec3 posKm, double radiusKm, string author, string message, bool traffic)
+        {
+            Func<Vec3, double, IList<ulong>> within = RemotePlayersWithin;
+            Action<ulong, string, string, bool> whisper = RemoteWhisper;
+            if (within == null || whisper == null || message == null) return;
+            IList<ulong> remote = within(posKm, radiusKm);
+            for (int i = 0; i < remote.Count; i++) whisper(remote[i], author, message, traffic);
         }
 
         private static string SpawnMessageFor(PendingFleetAction f)

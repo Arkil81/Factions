@@ -50,12 +50,13 @@ namespace Factions.Core
     }
 
     /// <summary>What the authority's observation loop asked of a fleet grid's weapons: fight or
-    /// shadow at a hold, with the same arguments a local grid gets.</summary>
+    /// shadow at a hold, or defend itself on its way, with the same arguments a local grid gets.</summary>
     public enum NexusCombat
     {
         None = 0,
         Fight = 1,
         Shadow = 2,
+        Defend = 3,
     }
 
     public sealed class NexusFleetOrder
@@ -79,6 +80,10 @@ namespace Factions.Core
         /// <summary>Spawn: the fleet's staged magazines, which replace the prefab's. Adopt: the id only.</summary>
         public string MunitionsId;
         public Dictionary<string, long> Munitions;
+        /// <summary>Hulls the fleet's munitions are shared by, so the agent gives each landing hull
+        /// an even share (<c>VanillaFleetSpawner.StageMunitions</c>). 0, and absent from the frame,
+        /// when unknown; an older agent ignores it and fills hulls in landing order.</summary>
+        public int Hulls;
         /// <summary>Leave only: the clearance to reach, and why.</summary>
         public double ClearM;
         public string Reason;
@@ -107,7 +112,8 @@ namespace Factions.Core
         /// <summary>Turrets off while true.</summary>
         public bool Hold;
         public NexusCombat Combat;
-        /// <summary>The hold anchor in km, fight and shadow.</summary>
+        /// <summary>The hold anchor in km, fight and shadow; a defence's waypoint, where its lead is
+        /// wired back to when it has turned to fight.</summary>
         public double Hx, Hy, Hz;
         public string Label;
         public List<WeaponBand> FightBands;
@@ -116,6 +122,8 @@ namespace Factions.Core
         public TacticOrder? Tactic;
         public TacticOrder? Learned;
         public long Pursue;
+        /// <summary>Defend: the lead turns and fights rather than keeping its course.</summary>
+        public bool Turns;
         /// <summary>What the authority's opponents lookup answered for <see cref="Label"/>.</summary>
         public string OpponentsLabel;
         public List<long> Opponents;
@@ -163,6 +171,8 @@ namespace Factions.Core
         public bool Winged;
         /// <summary>Damage dealt and taken in fights, summed since the grid spawned.</summary>
         public double Dealt, Taken;
+        /// <summary>Its fire a shield absorbed, summed since the grid spawned (<see cref="AbsorbedFire"/>).</summary>
+        public double ShieldHits;
         /// <summary>The last hit from a grid outside the fleet's faction: when, and the grid that
         /// fired it, its owner and faction, and where it was.</summary>
         public DateTime Hit;
@@ -235,7 +245,7 @@ namespace Factions.Core
             public int ThrustConsumed, GaveUpConsumed;
             public NexusFleetAsk Ask;
             public DateTime LaunchAskUtc, ApproachAskUtc, EscortAskUtc, HoldAskUtc, CombatAskUtc;
-            public double DealtTaken, TakenTaken;
+            public double DealtTaken, TakenTaken, ShieldHitsTaken;
         }
 
         private struct Contact
@@ -476,7 +486,7 @@ namespace Factions.Core
             g.LeaveSeq = 0;
             // The new home counts these from zero.
             g.ThrustConsumed = g.GaveUpConsumed = 0;
-            g.DealtTaken = g.TakenTaken = 0;
+            g.DealtTaken = g.TakenTaken = g.ShieldHitsTaken = 0;
             QueueAdopt(g, nowUtc);
         }
 
@@ -604,6 +614,17 @@ namespace Factions.Core
             g.TakenTaken = Math.Max(g.TakenTaken, g.Last.Taken);
         }
 
+        /// <summary>Shield-absorbed fire since the last take, as <see cref="TakeFightDamage"/> answers
+        /// damage.</summary>
+        public double TakeShieldHits(long eid)
+        {
+            Grid g;
+            if (!_grids.TryGetValue(eid, out g) || g.Last == null) return 0;
+            double hits = Math.Max(0, g.Last.ShieldHits - g.ShieldHitsTaken);
+            g.ShieldHitsTaken = Math.Max(g.ShieldHitsTaken, g.Last.ShieldHits);
+            return hits;
+        }
+
         /// <summary>A grid an agent reported firing on one of ours: where it was, and who owns it.</summary>
         public Vec3? ContactPositionKm(long eid) { Contact c; return _contacts.TryGetValue(eid, out c) ? c.PosKm : null; }
         public long ContactOwner(long eid) { Contact c; return _contacts.TryGetValue(eid, out c) ? c.Owner : 0; }
@@ -713,6 +734,22 @@ namespace Factions.Core
             a.Tactic = tacticOverride; a.Learned = learned; a.Pursue = pursueTargetId;
             g.CombatAskUtc = nowUtc;
             return g.Last != null && g.Last.Fighting;
+        }
+
+        /// <summary>This frame's self-defence ask for a lead; answers the agent's last word on whether
+        /// the lead has turned to fight.</summary>
+        public bool AskDefend(long eid, IReadOnlyList<WeaponBand> ownBands, string label, TargetScope scope,
+                              TacticOrder? tacticOverride, TacticOrder? learned, bool turns, Vec3 fleetTargetKm, DateTime nowUtc)
+        {
+            Grid g;
+            if (!_grids.TryGetValue(eid, out g) || g.Gone) return false;
+            NexusFleetAsk a = AskOf(g);
+            a.Combat = NexusCombat.Defend;
+            a.Hx = fleetTargetKm.X; a.Hy = fleetTargetKm.Y; a.Hz = fleetTargetKm.Z;
+            a.FightBands = ownBands != null ? new List<WeaponBand>(ownBands) : null;
+            a.Label = label; a.Scope = scope; a.Tactic = tacticOverride; a.Learned = learned; a.Turns = turns;
+            g.CombatAskUtc = nowUtc;
+            return turns && g.Last != null && g.Last.Fighting;
         }
 
         public bool AskShadow(long eid, Vec3 anchorKm, long targetId, double standoffM, double leashM, string label,
@@ -916,10 +953,12 @@ namespace Factions.Core
                 if (combat != NexusCombat.None)
                 {
                     sent.Hx = a.Hx; sent.Hy = a.Hy; sent.Hz = a.Hz; sent.Label = a.Label;
-                    if (combat == NexusCombat.Fight)
+                    if (combat != NexusCombat.Shadow)
                     {
                         sent.FightBands = a.FightBands; sent.Aimed = a.Aimed; sent.Scope = a.Scope;
-                        sent.Tactic = a.Tactic; sent.Learned = a.Learned; sent.Pursue = a.Pursue;
+                        sent.Tactic = a.Tactic; sent.Learned = a.Learned;
+                        if (combat == NexusCombat.Fight) sent.Pursue = a.Pursue;
+                        else sent.Turns = a.Turns;
                         if (OpponentsOf != null)
                         {
                             var found = new HashSet<long>();

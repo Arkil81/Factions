@@ -1491,12 +1491,13 @@ namespace Factions
             Sandbox.Game.GameSystems.MyDamageSystem ds = Sandbox.Game.GameSystems.MyDamageSystem.Static;
             if (ds == null) return;
             ds.RegisterAfterDamageHandler(1000, OnAfterDamage);
+            ShieldAbsorption.Ensure();
             _damageHooked = true;
         }
 
         private void OnAfterDamage(object target, MyDamageInformation info)
         {
-            if (_jobs.Count == 0 || info.Amount <= 0) return;
+            if (_jobs.Count == 0 || (info.Amount <= 0 && ShieldAbsorption.Of(target, info) <= 0)) return;
             var block = target as MySlimBlock;
             if (block == null || block.CubeGrid == null) return;
             Job job = JobCovering(block.CubeGrid.EntityId);

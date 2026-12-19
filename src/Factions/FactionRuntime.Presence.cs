@@ -343,10 +343,15 @@ namespace Factions
 
         /// <summary>Players without the traffic voice get the queue in chat (T7): one line from the
         /// station's controller when its queue changes, at most once a minute per player and station,
-        /// and nothing while it is empty.</summary>
+        /// and nothing while it is empty. A player on an agent is sent it through
+        /// <see cref="RemoteWhisper"/> as traffic, which their server drops if their client speaks it.</summary>
         private void WhisperQueues(DateTime now)
         {
-            if (_chat == null || _playersWithin == null) return;
+            bool local = _chat != null && _playersWithin != null;
+            Func<Vec3, double, IList<ulong>> remoteWithin = RemotePlayersWithin;
+            Action<ulong, string, string, bool> remoteWhisper = RemoteWhisper;
+            bool remote = remoteWithin != null && remoteWhisper != null;
+            if (!local && !remote) return;
             foreach (KeyValuePair<string, Vec3> station in _queuedStations)
             {
                 int holding = 0, departing = 0;
@@ -357,18 +362,34 @@ namespace Factions
                 SpatialNode node;
                 string name = _world.Graph.Nodes.TryGetValue(station.Key, out node) && !string.IsNullOrEmpty(node.DisplayName)
                     ? node.DisplayName : station.Key;
-                foreach (ulong steamId in _playersWithin(station.Value, _queueRadiusKm))
+                if (local)
+                    foreach (ulong steamId in _playersWithin(station.Value, _queueRadiusKm))
+                    {
+                        if (SpeaksTraffic != null && SpeaksTraffic(steamId)) continue;
+                        if (!QueueLineDue(steamId, station.Key, text, now)) continue;
+                        if (text != null) _chat.SendMessageAsOther(name + " control", text, VRageMath.Color.CornflowerBlue, steamId);
+                    }
+                if (remote)
                 {
-                    if (SpeaksTraffic != null && SpeaksTraffic(steamId)) continue;
-                    string key = steamId.ToString(CultureInfo.InvariantCulture) + "|" + station.Key;
-                    KeyValuePair<DateTime, string> last;
-                    bool had = _queueWhispered.TryGetValue(key, out last);
-                    if (had && string.Equals(last.Value, text, StringComparison.Ordinal)) continue;
-                    if (had && now - last.Key < QueueWhisperInterval) continue;
-                    if (text != null) _chat.SendMessageAsOther(name + " control", text, VRageMath.Color.CornflowerBlue, steamId);
-                    _queueWhispered[key] = new KeyValuePair<DateTime, string>(now, text);
+                    IList<ulong> agents = remoteWithin(station.Value, _queueRadiusKm);
+                    for (int i = 0; i < agents.Count; i++)
+                        if (QueueLineDue(agents[i], station.Key, text, now) && text != null)
+                            remoteWhisper(agents[i], name + " control", text, true);
                 }
             }
+        }
+
+        /// <summary>Whether this player is owed this station's queue line now, and if so marks it sent:
+        /// a changed line, and not within a minute of the last one.</summary>
+        private bool QueueLineDue(ulong steamId, string stationKey, string text, DateTime now)
+        {
+            string key = steamId.ToString(CultureInfo.InvariantCulture) + "|" + stationKey;
+            KeyValuePair<DateTime, string> last;
+            bool had = _queueWhispered.TryGetValue(key, out last);
+            if (had && string.Equals(last.Value, text, StringComparison.Ordinal)) return false;
+            if (had && now - last.Key < QueueWhisperInterval) return false;
+            _queueWhispered[key] = new KeyValuePair<DateTime, string>(now, text);
+            return true;
         }
 
         /// <summary>A held arrival holds where it joined: it joins as it comes within the hold radius of

@@ -159,7 +159,7 @@ namespace Factions.Core
             if (region.IsNone && !nodeScoped) return false;
             if (Covers(s, kind, region, targetNodeId)) return false;
 
-            long census = TerrorCampaigns.RegionCensusDps(world, catalogue, region, s.Tag, t);
+            long census = TerrorCampaigns.RegionCensusDps(world, catalogue, region, s, t);
             var objective = new CampaignObjective
             {
                 Kind = kind,
@@ -271,8 +271,16 @@ namespace Factions.Core
             DateTime nowUtc, bool playerIssued)
         {
             if (s == null || n == null) return false;
-            if (!playerIssued) return TerrorCampaigns.IsRaidable(s, n, t, nowUtc);
-            string owner = n.OwnerFactionTag;
+            return IsCampaignTarget(s, n.OwnerFactionTag, t, nowUtc, playerIssued);
+        }
+
+        /// <summary>As above for a node <paramref name="s"/> believes <paramref name="owner"/> holds
+        /// (<see cref="NodeBelief.OwnerTag"/>).</summary>
+        public static bool IsCampaignTarget(FactionState s, string owner, FactionTuning t,
+            DateTime nowUtc, bool playerIssued)
+        {
+            if (s == null) return false;
+            if (!playerIssued) return TerrorCampaigns.IsRaidable(s, owner, t, nowUtc);
             if (owner == s.Tag) return false;
             if (owner == NeutralFaction.Tag) return false;
             return !Diplomacy.InPactWith(s, owner);
@@ -563,8 +571,8 @@ namespace Factions.Core
             if (v.Raids == 0) return v;
 
             // Repelled when more of its attacks failed than landed — an attack fails when it was
-            // destroyed before landing or came out at or under the return threshold, which is the
-            // same event that loses its hulls.
+            // stopped before landing or came out at or under the return threshold. The hulls it lost
+            // are counted apart (FightRecord.AttackerHullsLost): a repelled raid can bring them all home.
             bool repelled = v.Raids - v.Won > v.Won;
             if (repelled) v.Outcome = "repelled";
             else if (objective.Kind == CampaignObjectiveKind.SeizeRegion) v.Outcome = "expired";
@@ -586,7 +594,7 @@ namespace Factions.Core
             if (s.TerrorEscalation != before) s.TerrorEscalationUtc = nowUtc;
             s.TerrorMetDps = v.MetDps;
             s.TerrorStandingDps = s.TerrorEscalation > 0
-                ? TerrorCampaigns.Budget(s, t, TerrorCampaigns.RegionCensusDps(world, catalogue, region, s.Tag, t)) : 0;
+                ? TerrorCampaigns.Budget(s, t, TerrorCampaigns.RegionCensusDps(world, catalogue, region, s, t)) : 0;
             return v;
         }
 
@@ -609,7 +617,7 @@ namespace Factions.Core
         {
             NodeRegion region;
             if (s.LastTerrorRegionKey == null || !NodeRegion.TryFromKey(s.LastTerrorRegionKey, out region)) return 0;
-            return TerrorCampaigns.RegionCensusDps(world, catalogue, region, s.Tag, t);
+            return TerrorCampaigns.RegionCensusDps(world, catalogue, region, s, t);
         }
     }
 }

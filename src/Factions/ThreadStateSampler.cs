@@ -24,7 +24,7 @@ namespace Factions
         private const double StartAfterMs = 30;
 
         [DllImport("kernel32.dll")]
-        private static extern int GetCurrentThreadId();
+        internal static extern int GetCurrentThreadId();
 
         private static readonly object Gate = new object();
         private static readonly Dictionary<string, int> Tally = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -86,7 +86,9 @@ namespace Factions
             }
         }
 
-        private static string Read(int nativeId)
+        /// <summary>The Windows thread's state, as <c>Running</c> or <c>Wait/&lt;reason&gt;</c>; null if no such
+        /// thread. Read only: nothing is suspended.</summary>
+        internal static string Read(int nativeId)
         {
             using (Process p = Process.GetCurrentProcess())
             {

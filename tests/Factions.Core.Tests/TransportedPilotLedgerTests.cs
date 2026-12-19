@@ -9,11 +9,11 @@ namespace Factions.Core.Tests
         public void PilotSentWithAShip_IsMatchedByEntity()
         {
             var ledger = new TransportedPilotLedger();
-            ledger.Record(2510324540301277366, 144, 100.0);
+            ledger.Record(2000000000000000001, 144, 100.0);
 
             double age;
             bool byEntity;
-            Assert.True(ledger.TryMatch(2510324540301277366, 144, 102.0, out age, out byEntity));
+            Assert.True(ledger.TryMatch(2000000000000000001, 144, 102.0, out age, out byEntity));
             Assert.True(byEntity);
             Assert.Equal(2.0, age, 6);
         }

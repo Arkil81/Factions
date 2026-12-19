@@ -149,8 +149,8 @@ namespace Factions.Core.Tests
 
             var shipless = new FactionState { Tag = "F", RngSeed = 1 };
             var stocked = new FactionState { Tag = "F", RngSeed = 1 };
-            brain.Think(shipless, Persona(0.0), World(false), new SeededRandom(1), tuning);
-            brain.Think(stocked, Persona(0.0), World(true), new SeededRandom(1), tuning);
+            brain.Think(TestSupport.KnowingAll(shipless, World(false)), Persona(0.0), World(false), new SeededRandom(1), tuning);
+            brain.Think(TestSupport.KnowingAll(stocked, World(true)), Persona(0.0), World(true), new SeededRandom(1), tuning);
 
             Assert.True(stocked.Drives[Drive.Growth] < shipless.Drives[Drive.Growth],
                 "growth " + stocked.Drives[Drive.Growth] + " with hulls vs " + shipless.Drives[Drive.Growth] + " without");
@@ -176,7 +176,7 @@ namespace Factions.Core.Tests
                 foreach (string h in hulls) home.ShipStock[h] = 2;
                 w.SetTreasury("F", 300000);
                 var st = new FactionState { Tag = "F", RngSeed = 1 };
-                brain.Think(st, Persona(0.0), w, new SeededRandom(1), w.Tuning);
+                brain.Think(TestSupport.KnowingAll(st, w), Persona(0.0), w, new SeededRandom(1), w.Tuning);
                 return st.Drives[Drive.Growth];
             }
 
@@ -216,12 +216,12 @@ namespace Factions.Core.Tests
 
             var attacking = new FactionState { Tag = "F", RngSeed = 1 };
             for (int i = 0; i < 4; i++) attacking.CampaignFoci.Add(Focus("E" + i, CampaignObjectiveKind.Terrorise));
-            Decision d = brain.Think(attacking, Persona(0.9), World(), new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(attacking, World()), Persona(0.9), World(), new SeededRandom(1), tuning);
             Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.Campaign);
 
             var full = new FactionState { Tag = "F", RngSeed = 1 };
             full.CampaignFoci.Add(Focus("X1", CampaignObjectiveKind.DefendRegion));
-            Decision control = brain.Think(full, Persona(0.9), World(), new SeededRandom(1), tuning);
+            Decision control = brain.Think(TestSupport.KnowingAll(full, World()), Persona(0.9), World(), new SeededRandom(1), tuning);
             Assert.DoesNotContain(control.Scored, c => c.Intent.Kind == ActionKind.Campaign);
         }
 
@@ -250,7 +250,7 @@ namespace Factions.Core.Tests
 
             var tuning = new FactionTuning { CampaignFocusBaseCapacity = 2, CampaignFocusMaxConcurrent = 2 };
             var bare = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(bare, Persona(0.0), World(), new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(bare, World()), Persona(0.0), World(), new SeededRandom(1), tuning);
             Assert.True(Calm(bare), "precondition: no drive clears the pressure gate: security "
                 + bare.Drives[Drive.Security] + " caution " + bare.Drives[Drive.Caution] + " growth " + bare.Drives[Drive.Growth]);
             Candidate picket = d.Scored.FirstOrDefault(c => c.Intent.Kind == ActionKind.Campaign);
@@ -267,7 +267,7 @@ namespace Factions.Core.Tests
             focus.RegionMembers.Add("X1");
             focus.Objectives.Add(new CampaignObjective { Kind = CampaignObjectiveKind.DefendRegion, TargetNodeId = "X1" });
             holding.CampaignFoci.Add(focus);
-            Decision second = brain.Think(holding, Persona(0.0), World(), new SeededRandom(1), tuning);
+            Decision second = brain.Think(TestSupport.KnowingAll(holding, World()), Persona(0.0), World(), new SeededRandom(1), tuning);
             Assert.DoesNotContain(second.Scored, c => c.Intent.Kind == ActionKind.Campaign);
         }
 
@@ -290,8 +290,8 @@ namespace Factions.Core.Tests
 
             var xeno = new FactionState { Tag = "F", RngSeed = 1 };
             var tolerant = new FactionState { Tag = "F", RngSeed = 1 };
-            brain.Think(xeno, Persona(0.9), World(), new SeededRandom(1), tuning);
-            brain.Think(tolerant, Persona(0.0), World(), new SeededRandom(1), tuning);
+            brain.Think(TestSupport.KnowingAll(xeno, World()), Persona(0.9), World(), new SeededRandom(1), tuning);
+            brain.Think(TestSupport.KnowingAll(tolerant, World()), Persona(0.0), World(), new SeededRandom(1), tuning);
 
             Assert.True(xeno.Drives[Drive.Security] > 0.3, "xenophobe should feel threatened by neutral presence");
             Assert.True(tolerant.Drives[Drive.Security] < 0.05, "tolerant faction should not");
@@ -320,7 +320,7 @@ namespace Factions.Core.Tests
             w.Graph.Connect("H", "A");
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.0, exp: 1.0), w, new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, exp: 1.0), w, new SeededRandom(1), tuning);
 
             Assert.Equal(ActionKind.Idle, d.Intent.Kind);
         }
@@ -344,7 +344,7 @@ namespace Factions.Core.Tests
             // StableStationId == 0 (default) ÔÇö not yet founded
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.0, exp: 1.0), w, new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, exp: 1.0), w, new SeededRandom(1), tuning);
 
             Assert.True(d.Scored.TrueForAll(c => c.Intent.Kind != ActionKind.Develop),
                 "Develop must not be generated for nodes that have no SE station yet");
@@ -368,7 +368,7 @@ namespace Factions.Core.Tests
             node.HoldStrength = 0.3; // below FoundHoldThreshold=0.6
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.0, exp: 1.0), w, new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, exp: 1.0), w, new SeededRandom(1), tuning);
 
             Assert.NotEqual(ActionKind.Found, d.Intent.Kind);
             Assert.True(d.Scored.TrueForAll(c => c.Intent.Kind != ActionKind.Found),
@@ -404,7 +404,7 @@ namespace Factions.Core.Tests
             node.HoldStrength = 0.7;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = new FactionBrain().Think(s, Persona(0.0, exp: 1.0), w, new SeededRandom(1), FoundTuning());
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Persona(0.0, exp: 1.0), w, new SeededRandom(1), FoundTuning());
 
             Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.Found && c.Intent.TargetNodeId == "N001");
         }
@@ -428,7 +428,7 @@ namespace Factions.Core.Tests
             deep.HoldStrength = 0.7;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = new FactionBrain().Think(s, Persona(0.0, exp: 1.0), w, new SeededRandom(1), FoundTuning());
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Persona(0.0, exp: 1.0), w, new SeededRandom(1), FoundTuning());
 
             Candidate found = d.Scored.Find(c => c.Intent.Kind == ActionKind.Found);
             Assert.NotNull(found);
@@ -457,8 +457,8 @@ namespace Factions.Core.Tests
 
             var s1 = new FactionState { Tag = "F", RngSeed = 7 };
             var s2 = new FactionState { Tag = "F", RngSeed = 7 };
-            Decision d1 = brain.Think(s1, Persona(0.0, exp: 1.0), World(), new SeededRandom(7), tuning);
-            Decision d2 = brain.Think(s2, Persona(0.0, exp: 1.0), World(), new SeededRandom(7), tuning);
+            Decision d1 = brain.Think(TestSupport.KnowingAll(s1, World()), Persona(0.0, exp: 1.0), World(), new SeededRandom(7), tuning);
+            Decision d2 = brain.Think(TestSupport.KnowingAll(s2, World()), Persona(0.0, exp: 1.0), World(), new SeededRandom(7), tuning);
 
             Assert.Equal(d1.Intent.ToString(), d2.Intent.ToString());
         }
@@ -490,13 +490,13 @@ namespace Factions.Core.Tests
             }
 
             var fresh = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision dFresh = brain.Think(fresh, Persona(0.0, exp: 1.0), World(), new SeededRandom(1), tuning);
+            Decision dFresh = brain.Think(TestSupport.KnowingAll(fresh, World()), Persona(0.0, exp: 1.0), World(), new SeededRandom(1), tuning);
             Candidate freshClaim = dFresh.Scored.Find(c => c.Intent.Kind == ActionKind.Claim);
 
             var repeated = new FactionState { Tag = "F", RngSeed = 1 };
             repeated.ActionRepetition[ActionKind.Claim] = 4.0;
             repeated.ActionRepetition[ActionKind.Expand] = 10.0;
-            Decision dRepeated = brain.Think(repeated, Persona(0.0, exp: 1.0), World(), new SeededRandom(1), tuning);
+            Decision dRepeated = brain.Think(TestSupport.KnowingAll(repeated, World()), Persona(0.0, exp: 1.0), World(), new SeededRandom(1), tuning);
             Candidate repeatedClaim = dRepeated.Scored.Find(c => c.Intent.Kind == ActionKind.Claim);
 
             Assert.NotNull(freshClaim);
@@ -540,7 +540,7 @@ namespace Factions.Core.Tests
             w.InvestmentRegister.Post(new InvestmentRequest { FactionTag = "F", Cap = NodeCapabilityKind.Refinery, Urgency = 1.0 });
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), tuning);
 
             double securityStrength = s.Drives[Drive.Security] * p.Weights[Drive.Security];
             double growthStrength = s.Drives[Drive.Growth] * p.Weights[Drive.Growth];
@@ -582,7 +582,7 @@ namespace Factions.Core.Tests
             w.InvestmentRegister.Post(new InvestmentRequest { FactionTag = "F", Cap = NodeCapabilityKind.Refinery, Urgency = 1.0 });
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), tuning);
 
             double securityStrength = s.Drives[Drive.Security] * p.Weights[Drive.Security];
             double growthStrength = s.Drives[Drive.Growth] * p.Weights[Drive.Growth];
@@ -613,7 +613,7 @@ namespace Factions.Core.Tests
             nHighRv.StableStationId = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5), w, new SeededRandom(1), t);
 
             // Campaign generates exactly one candidate per tick.
             var cCampaign = System.Linq.Enumerable.FirstOrDefault(d.Scored,
@@ -651,7 +651,7 @@ namespace Factions.Core.Tests
                 ExpiresAtUtc = DateTime.UtcNow.AddHours(1)
             });
 
-            Decision d = brain.Think(s, Persona(0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5), w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.Campaign
                 && c.Intent.TargetNodeId == lowerThreat.Id);
@@ -681,7 +681,7 @@ namespace Factions.Core.Tests
             nClose.HoldStrength = 0.6;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5), w, new SeededRandom(1), t);
 
             // Campaign should have exactly one candidate; it targets the highest-threat node.
             Candidate cCampaign = System.Linq.Enumerable.FirstOrDefault(d.Scored,
@@ -714,7 +714,7 @@ namespace Factions.Core.Tests
             eWeak.StableStationId = 123456789012345678;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5), w, new SeededRandom(1), t);
 
             // Campaign generates exactly one candidate targeting one of the owned
             // nodes (the one with highest perceived threat).  With no foreign presences
@@ -752,7 +752,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution]  = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             // eNode (hold=0.6) is a scan-backed node with rv=0.9 → high threat.
             // It should be the Campaign target.
@@ -790,7 +790,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution]  = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Candidate cWorst = System.Linq.Enumerable.FirstOrDefault(d.Scored,
                 c => c.Intent.Kind == ActionKind.Campaign && c.Intent.TargetNodeId == eWorst.Id);
@@ -828,7 +828,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution]  = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             // Campaign targets the highest-threat node regardless of hold strength.
             // FleetManager's dispatch logic applies the hold threshold (>= 0.8 skip) operationally.
@@ -869,7 +869,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored,
                 c => c.Intent.Kind == ActionKind.Develop
@@ -907,7 +907,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.DoesNotContain(d.Scored,
                 c => c.Intent.Kind == ActionKind.Develop
@@ -937,7 +937,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             var gated = new[]
             {
@@ -975,7 +975,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Develop
                 && (c.Intent.TargetCapability == NodeCapabilityKind.PrototechForge
@@ -1003,7 +1003,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.Develop
                 && c.Intent.TargetCapability == NodeCapabilityKind.PrototechForge);
@@ -1060,7 +1060,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored,
                 c => c.Intent.Kind == ActionKind.Develop
@@ -1104,7 +1104,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored,
                 c => c.Intent.Kind == ActionKind.Develop && c.Intent.TargetCapability == NodeCapabilityKind.Shipyard);
@@ -1165,7 +1165,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution] = 0;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored,
                 c => c.Intent.Kind == ActionKind.Develop
@@ -1201,7 +1201,7 @@ namespace Factions.Core.Tests
             w.Graph.Connect(home.Id, virgin.Id);
 
             var state = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision decision = new FactionBrain().Think(state, p, w, new SeededRandom(1), tuning);
+            Decision decision = new FactionBrain().Think(TestSupport.KnowingAll(state, w), p, w, new SeededRandom(1), tuning);
 
             Assert.Contains(decision.Scored, c => c.Intent.Kind == ActionKind.Claim && c.Intent.TargetNodeId == derelict.Id);
             Assert.DoesNotContain(decision.Scored, c => c.Intent.Kind == ActionKind.Claim && c.Intent.TargetNodeId == virgin.Id);
@@ -1242,7 +1242,7 @@ namespace Factions.Core.Tests
             home.Presences.Add(new Presence { ActorId = "PLY", Kind = ActorKind.Player, Hostile = false });
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), tuning);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), tuning);
 
             double secStr = s.Drives[Drive.Security] * p.Weights[Drive.Security];
             double groStr = s.Drives[Drive.Growth]   * p.Weights[Drive.Growth];
@@ -1292,7 +1292,7 @@ namespace Factions.Core.Tests
             n.BuildQueue.Add(entry);
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5), w, new SeededRandom(1), t);
 
             Assert.Contains(d.Scored,
                 c => c.Intent.Kind == ActionKind.FinishBuild && c.Intent.TargetNodeId == "N001" && c.Utility > 0);
@@ -1316,7 +1316,7 @@ namespace Factions.Core.Tests
             n.BuildQueue.Add(entry);
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5), w, new SeededRandom(1), t);
 
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.FinishBuild);
         }
@@ -1356,7 +1356,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["G"] = -0.2; // cold-war band ÔÇö Gift is generated targeting G
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Candidate fbCand = d.Scored.Find(c => c.Intent.Kind == ActionKind.FinishBuild);
             Candidate giftCand = d.Scored.Find(c => c.Intent.Kind == ActionKind.Gift);
@@ -1412,7 +1412,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["G"] = -0.5;
 
-            Decision d = brain.Think(s, Persona(0.01, aggr: 1.0), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.01, aggr: 1.0), w, new SeededRandom(1), t);
             Candidate near = CampaignNomination.Raid(d, w, "NEAR");
             Candidate far  = CampaignNomination.Raid(d, w, "FAR");
 
@@ -1495,7 +1495,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             Assert.Equal(0.0, s.RelationTo("G"));   // the precondition: nothing to hate
 
-            Decision d = brain.Think(s, Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
             Candidate raid = CampaignNomination.Raid(d, w, "T0");
 
             Assert.NotNull(raid);
@@ -1515,7 +1515,7 @@ namespace Factions.Core.Tests
             FakeWorld w = PreyWorld("G");
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.5, merc: 1.0, aggr: 0.1), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, merc: 1.0, aggr: 0.1), w, new SeededRandom(1), t);
 
             Assert.Empty(CampaignNomination.AllRaids(d));
         }
@@ -1532,7 +1532,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["E"] = -0.5;             // below HostileRelationThreshold
 
-            Decision d = brain.Think(s, Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
             Candidate neutral = CampaignNomination.Raid(d, w, "T0");
             Candidate hostile = CampaignNomination.Raid(d, w, "T1");
 
@@ -1556,7 +1556,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["W"] = 0.86;             // SPRT's live standing toward IMPR, 2026-09-06
 
-            Decision d = brain.Think(s, Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
             Candidate warm    = CampaignNomination.Raid(d, w, "T0");
             Candidate neutral = CampaignNomination.Raid(d, w, "T1");
 
@@ -1578,7 +1578,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.PactWith.Add("G");
 
-            Decision d = brain.Think(s, Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.9), w, new SeededRandom(1), t);
 
             Assert.Null(CampaignNomination.Raid(d, w, "T0"));
         }
@@ -1617,7 +1617,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["G"] = -0.5; // hostile (below HostileRelationThreshold=-0.25)
 
-            Decision d = brain.Think(s, Persona(0.5, aggr: 0.7), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.7), w, new SeededRandom(1), t);
 
             Assert.Contains(CampaignNomination.AllRetaliations(d), c => c.Utility > 0);
         }
@@ -1650,7 +1650,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["G"] = -0.5;
 
-            Decision d = brain.Think(s, Persona(0.5, aggr: 0.7), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.7), w, new SeededRandom(1), t);
 
             Assert.Empty(CampaignNomination.AllRetaliations(d));
         }
@@ -1682,12 +1682,12 @@ namespace Factions.Core.Tests
             s.Relations["C"] = -0.5; s.Fatigue["C"] = t.PeaceThreshold + 0.05;
 
             // Run brain once to get drives with drift correction
-            brain.Think(s, p, w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             // Compare against a state with the same enemies but only 1 (below threshold)
             var sBaseline = new FactionState { Tag = "F", RngSeed = 1 };
             sBaseline.Relations["A"] = -0.5; sBaseline.Fatigue["A"] = t.PeaceThreshold + 0.05;
-            brain.Think(sBaseline, p, w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(sBaseline, w), p, w, new SeededRandom(1), t);
 
             Assert.True(s.Drives[Drive.Caution] >= sBaseline.Drives[Drive.Caution],
                 "Caution must be at least as high for a settler over-extended in war vs. one fighting fewer enemies");
@@ -1718,8 +1718,8 @@ namespace Factions.Core.Tests
             var sBase = new FactionState { Tag = "F", RngSeed = 1 };
             sBase.Relations["A"] = -0.5; sBase.Fatigue["A"] = t.PeaceThreshold + 0.05;
 
-            brain.Think(sOver, p, w, new SeededRandom(1), t);
-            brain.Think(sBase, p, w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(sOver, w), p, w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(sBase, w), p, w, new SeededRandom(1), t);
 
             // Drives may differ due to war-fatigue scaling of rivalry/caution, but the drift
             // multiplier must not have been applied (Caution should not be boosted beyond what
@@ -1756,11 +1756,11 @@ namespace Factions.Core.Tests
 
             var sCooldown = new FactionState { Tag = "F", RngSeed = 1 };
             sCooldown.CentralBankGrantCooldownUntilUtc = w.UtcNow.AddMinutes(1); // grant issued ~now
-            brain.Think(sCooldown, Persona(0.0), w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(sCooldown, w), Persona(0.0), w, new SeededRandom(1), t);
 
             var sNoCooldown = new FactionState { Tag = "F", RngSeed = 1 };
             // CentralBankGrantCooldownUntilUtc = MinValue (default) ÔÇö no recent grant
-            brain.Think(sNoCooldown, Persona(0.0), w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(sNoCooldown, w), Persona(0.0), w, new SeededRandom(1), t);
 
             Assert.True(sCooldown.Drives[Drive.Wealth] < sNoCooldown.Drives[Drive.Wealth],
                 "Wealth drive must be lower when a recent grant halves the bleed component");
@@ -1809,7 +1809,7 @@ namespace Factions.Core.Tests
             p.Weights[Drive.Caution]  = 0.3;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             // All drives should be stable (below 0.30)
             bool stable = s.Drives[Drive.Security] < t.StabilityThreshold
@@ -1910,7 +1910,7 @@ namespace Factions.Core.Tests
             home.HoldStrength = 0.9;
 
             var s = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = brain.Think(s, Persona(0.0), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0), w, new SeededRandom(1), t);
 
             Candidate idleCand = d.Scored.Find(c => c.Intent.Kind == ActionKind.Idle);
             Assert.NotNull(idleCand);
@@ -1960,7 +1960,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["E"] = -0.5; // hostile → raid campaign nominated
 
-            Decision d = brain.Think(s, Persona(0.0, aggr: 0.8), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, aggr: 0.8), w, new SeededRandom(1), t);
 
             Candidate raid = CampaignNomination.Raid(d, w, "R");
             Assert.NotNull(raid);
@@ -1977,7 +1977,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["E"] = -0.5;
 
-            Decision d = brain.Think(s, Persona(0.0, aggr: 0.8), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, aggr: 0.8), w, new SeededRandom(1), t);
 
             Candidate raid = CampaignNomination.Raid(d, w, "R");
             Assert.NotNull(raid);
@@ -2003,7 +2003,7 @@ namespace Factions.Core.Tests
                 DepartedUtc = w.UtcNow, EstimatedArrivalUtc = w.UtcNow.AddMinutes(10), Resolved = false
             });
 
-            Decision d = brain.Think(s, Persona(0.0, aggr: 0.8), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, aggr: 0.8), w, new SeededRandom(1), t);
 
             Candidate raid = CampaignNomination.Raid(d, w, "R");
             Assert.NotNull(raid);
@@ -2027,7 +2027,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["N"] = -0.15; // in cold-war band → Gift target
 
-            Decision d = brain.Think(s, Persona(0.0, aggr: 0.1), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, aggr: 0.1), w, new SeededRandom(1), t);
 
             Candidate gift = d.Scored.Find(c => c.Intent.Kind == ActionKind.Gift);
             if (gift != null)
@@ -2050,7 +2050,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1 };
             s.Relations["N"] = -0.15;
 
-            Decision d = brain.Think(s, Persona(0.0, aggr: 0.1), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, aggr: 0.1), w, new SeededRandom(1), t);
 
             Candidate gift = d.Scored.Find(c => c.Intent.Kind == ActionKind.Gift);
             if (gift != null)
@@ -2073,7 +2073,7 @@ namespace Factions.Core.Tests
             s.Relations["E"] = -0.9; // at war → Negotiate candidate generated
             s.Fatigue["E"] = 0.8;
 
-            Decision d = brain.Think(s, Persona(0.0, aggr: 0.5), w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.0, aggr: 0.5), w, new SeededRandom(1), t);
 
             Candidate neg = d.Scored.Find(c => c.Intent.Kind == ActionKind.Negotiate);
             if (neg != null)
@@ -2102,7 +2102,7 @@ namespace Factions.Core.Tests
             w.Graph.Connect(home.Id, derelict.Id);
 
             var state = new FactionState { Tag = "F", RngSeed = 1 };
-            Decision d = new FactionBrain().Think(state, Persona(0.0, exp: 1.0), w,
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(state, w), Persona(0.0, exp: 1.0), w,
                 new SeededRandom(1), tuning);
 
             Candidate claim = d.Scored.Find(c => c.Intent.Kind == ActionKind.Claim && c.Intent.TargetNodeId == "N001");

@@ -269,6 +269,11 @@ namespace Factions
         /// <summary>Puts a notice's combat line on the player's FactionsUI HUD: identity, tone, text.</summary>
         internal static Action<long, CombatTone, string> CombatSink;
 
+        /// <summary>Whether a player here, by Steam id, is off the station-traffic chat lines: their
+        /// client speaks them, or they asked for silence (<see cref="TrafficCallouts.WhispersOff"/>).
+        /// Null when this server has no traffic voice, and then every traffic line is shown.</summary>
+        internal static Func<ulong, bool> TrafficWhispersOff;
+
         private static void Show(NexusNotice n)
         {
             if (n.Identity == 0 || string.IsNullOrEmpty(n.Text)) return;
@@ -278,11 +283,20 @@ namespace Factions
             {
                 string font = n.Font ?? "White";
                 if (n.HudMs > 0) MyVisualScriptLogicProvider.ShowNotification(n.Text, n.HudMs, font, n.Identity);
-                if (n.Chat) MyVisualScriptLogicProvider.SendChatMessage(n.Text, n.Author ?? NoticeAuthor, n.Identity, font);
+                if (n.Chat && !(n.Traffic && WhispersOff(n.Identity)))
+                    MyVisualScriptLogicProvider.SendChatMessage(n.Text, n.Author ?? NoticeAuthor, n.Identity, font);
                 Action<long, CombatTone, string> combat = CombatSink;
                 if (n.Combat > 0 && combat != null) combat(n.Identity, (CombatTone)(n.Combat - 1), n.Text);
             }
             catch (Exception ex) { Log.Warn(ex, "AgentSiege: notice to " + n.Identity + " threw."); }
+        }
+
+        private static bool WhispersOff(long identity)
+        {
+            Func<ulong, bool> off = TrafficWhispersOff;
+            if (off == null) return false;
+            ulong steamId = MySession.Static.Players.TryGetSteamId(identity);
+            return steamId != 0UL && off(steamId);
         }
 
         private static void ChargeReputation(long attacker, long gridId, double damage)

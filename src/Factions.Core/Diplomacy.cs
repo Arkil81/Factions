@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 
 namespace Factions.Core
@@ -312,9 +313,9 @@ namespace Factions.Core
 
         /// <summary>Combat power this faction spent attacking <paramref name="otherTag"/> and did not
         /// get back, since <paramref name="sinceUtc"/>. A fleet's own summed Dps is its effective HP
-        /// in the duel (<c>PendingFleetResolver.ResolveShipDuel</c>), so the Dps of a convoy that came
-        /// home in a body bag is exactly what the war took — one currency for the loss and for the
-        /// fleet it is measured against.</summary>
+        /// in the duel (<c>PendingFleetResolver.ResolveShipDuel</c>), so the Dps of the hulls that did
+        /// not come home is exactly what the war took — one currency for the loss and for the fleet
+        /// it is measured against.</summary>
         private static double LostCombatPowerTo(FactionState self, string otherTag, DateTime sinceUtc)
         {
             if (self == null) return 0;
@@ -322,8 +323,19 @@ namespace Factions.Core
             foreach (FightRecord f in self.Fights)
                 if (f.Attacking && f.AttackerHullsLost > 0 && f.Utc >= sinceUtc
                     && string.Equals(f.OpponentTag, otherTag, StringComparison.Ordinal))
-                    lost += f.AttackerDps;
+                    lost += LostDps(f);
             return lost;
+        }
+
+        /// <summary>The share of <see cref="FightRecord.AttackerDps"/> the hulls lost in
+        /// <paramref name="f"/> carried, taken as even across its hulls. A record from before
+        /// <see cref="FightRecord.AttackerHulls"/> existed booked its whole convoy whenever it booked a
+        /// loss, so it counts in full.</summary>
+        public static double LostDps(FightRecord f)
+        {
+            if (f.AttackerHullsLost <= 0) return 0;
+            if (f.AttackerHulls <= 0 || f.AttackerHullsLost >= f.AttackerHulls) return f.AttackerDps;
+            return f.AttackerDps * (double)f.AttackerHullsLost / f.AttackerHulls;
         }
 
         /// <summary>Has this pair actually exchanged blows recently enough to still be at war?
@@ -401,6 +413,38 @@ namespace Factions.Core
             if (!HoldsLeaderStance(self))
                 self.Relations[otherTag] = MathUtil.Clamp(standing + delta, -1.0, 1.0);
             self.EarnedRelations[otherTag] = MathUtil.Clamp(earned + delta, -1.0, 1.0);
+        }
+
+        /// <summary>True while <paramref name="self"/> lost ships to <paramref name="partnerTag"/>
+        /// within <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/>
+        /// (<see cref="FactionState.LastShipLossUtc"/>). A window of 0 or less answers false.</summary>
+        public static bool TradeWarmthSuspended(FactionState self, string partnerTag, DateTime nowUtc, FactionTuning t)
+        {
+            if (self == null || partnerTag == null || t == null || !(t.TradeWarmthLossWindowSeconds > 0)) return false;
+            DateTime last;
+            if (!self.LastShipLossUtc.TryGetValue(partnerTag, out last)) return false;
+            return (nowUtc - last).TotalSeconds <= t.TradeWarmthLossWindowSeconds;
+        }
+
+        /// <summary>The standing lift a completed trade gives <paramref name="self"/> toward
+        /// <paramref name="partnerTag"/> — <see cref="LiftRelation(FactionState, string, double)"/>, unless
+        /// <paramref name="self"/> lost ships to that partner inside the window
+        /// (<see cref="TradeWarmthSuspended"/>), when it lifts nothing. Every fleet trade lift goes
+        /// through here. Returns whether it lifted.</summary>
+        public static bool LiftFromTrade(FactionState self, string partnerTag, double amount, DateTime nowUtc, FactionTuning t,
+                                         Action<string> log = null)
+        {
+            if (TradeWarmthSuspended(self, partnerTag, nowUtc, t))
+            {
+                // One line per trade that lands inside the window: the age and the window judge it.
+                if (log != null)
+                    log("TRADE_WARMTH_HELD " + self.Tag + " partner=" + partnerTag
+                        + " lost_ago_s=" + ((long)(nowUtc - self.LastShipLossUtc[partnerTag]).TotalSeconds).ToString(CultureInfo.InvariantCulture)
+                        + " window_s=" + ((long)t.TradeWarmthLossWindowSeconds).ToString(CultureInfo.InvariantCulture));
+                return false;
+            }
+            LiftRelation(self, partnerTag, amount);
+            return true;
         }
 
         /// <summary>A gift/reparation convoy warms the RECIPIENT's view of the sender — the inverse of
@@ -494,6 +538,33 @@ namespace Factions.Core
             foreach (string tag in expired) self.Grudges.Remove(tag);
         }
 
+        /// <summary>Has this faction exchanged blows with <paramref name="otherTag"/>
+        /// (<see cref="FactionState.LastHostileActUtc"/>, stamped by every incident for both sides)
+        /// within <paramref name="seconds"/>? A window of 0 or less answers false.</summary>
+        public static bool ExchangedBlowsWithin(FactionState self, string otherTag, DateTime nowUtc, double seconds)
+        {
+            if (self == null || otherTag == null || !(seconds > 0)) return false;
+            DateTime last;
+            if (!self.LastHostileActUtc.TryGetValue(otherTag, out last)) return false;
+            return (nowUtc - last).TotalSeconds <= seconds;
+        }
+
+        /// <summary>True while <paramref name="self"/> will not ally with <paramref name="otherTag"/>: it
+        /// lost ships to it (<see cref="FactionState.LastShipLossUtc"/>) or exchanged blows with it
+        /// (<see cref="FactionState.LastHostileActUtc"/>) inside
+        /// <see cref="FactionTuning.PactProposalQuietSeconds"/>. Bars proposing an alliance
+        /// (<c>FactionBrain.AddPactProposals</c>) and concluding one (<see cref="ProcessProposals"/>, for a
+        /// side that does not hold a leader's stance); truce and non-aggression are not affected.
+        /// Provenance: FAC-679.</summary>
+        public static bool AllianceBarred(FactionState self, string otherTag, DateTime nowUtc, FactionTuning t)
+        {
+            if (self == null || otherTag == null || t == null || !(t.PactProposalQuietSeconds > 0)) return false;
+            if (ExchangedBlowsWithin(self, otherTag, nowUtc, t.PactProposalQuietSeconds)) return true;
+            DateTime lost;
+            return self.LastShipLossUtc.TryGetValue(otherTag, out lost)
+                && (nowUtc - lost).TotalSeconds <= t.PactProposalQuietSeconds;
+        }
+
         /// <summary>True while a concluded truce's non-aggression window is still open.</summary>
         public static bool UnderTruce(FactionState self, string otherTag, DateTime nowUtc)
         {
@@ -521,22 +592,57 @@ namespace Factions.Core
         /// <c>ATTACK_REPELLED</c> and never as <c>RAID</c>/<c>CONQUER</c>: those two count the
         /// attacks that actually landed, and an attempt must not be readable as one.</para>
         ///
+        /// <para>A third party's lost defence (<see cref="RaidIncident.Defending"/>) carries its
+        /// <see cref="RaidIncident.Share"/> of the hit and the fatigue and is logged as
+        /// <c>DEFENCE_LOST ... share=</c>, never as a landed or repelled attack: the defender was not
+        /// the target, and counts of attacks on a faction must not include it.</para>
+        ///
         /// <para>Returns the number of incidents applied. Provenance: FAC-275 slice 1.</para>
         /// </summary>
         public static int ApplyIncidents(IEnumerable<FactionState> roster, WorldModel world, FactionTuning t,
                                          Action<string> log = null)
         {
-            if (world == null || world.Incidents.Count == 0) return 0;
+            if (world == null || (world.Incidents.Count == 0 && world.ShipLosses.Count == 0)) return 0;
 
             var byTag = new Dictionary<string, FactionState>();
             foreach (FactionState s in roster) if (s != null && s.Tag != null) byTag[s.Tag] = s;
+
+            // Losses first: they carry no standing of their own, only the clock that suspends trade
+            // warmth toward the destroyer (TradeWarmthSuspended).
+            foreach (ShipLoss loss in world.ShipLosses)
+            {
+                FactionState loser;
+                if (loss.Loser != null && loss.Destroyer != null && byTag.TryGetValue(loss.Loser, out loser))
+                {
+                    // The clock starting from cold is the event; a loss inside a running window only
+                    // refreshes it, and is not written, so a long battle costs one line per pair.
+                    DateTime previous;
+                    bool cold = !loser.LastShipLossUtc.TryGetValue(loss.Destroyer, out previous)
+                                || (world.UtcNow - previous).TotalSeconds > Math.Max(t.TradeWarmthLossWindowSeconds, t.PactProposalQuietSeconds);
+                    if (cold && log != null)
+                        log("SHIP_LOSS_CLOCK " + loser.Tag + " by=" + loss.Destroyer
+                            + " trade_window_s=" + ((long)t.TradeWarmthLossWindowSeconds).ToString(CultureInfo.InvariantCulture)
+                            + " pact_window_s=" + ((long)t.PactProposalQuietSeconds).ToString(CultureInfo.InvariantCulture));
+                    loser.LastShipLossUtc[loss.Destroyer] = world.UtcNow;
+                    // An NPC withdraws an alliance offer to the faction that just sank its ships; a
+                    // peace or truce offer stands. A player faction's offers are its leader's.
+                    DiplomacyMessage open;
+                    if (!HoldsLeaderStance(loser) && loser.Proposals.TryGetValue(loss.Destroyer, out open)
+                        && HasVerb(open, DiplomacyVerb.Alliance))
+                        loser.Proposals.Remove(loss.Destroyer);
+                }
+            }
+            world.ClearShipLosses();
 
             int applied = 0;
             foreach (RaidIncident inc in world.Incidents)
             {
                 bool isConquer = inc.Kind == ActionKind.Conquer;
-                double relHit = isConquer ? t.ConquerRelationHit : t.RaidRelationHit;
-                double fatHit = isConquer ? t.ConquerFatigue     : t.RaidFatigue;
+                // A third party's lost defence carries its share of a raid; every other incident is
+                // one whole raid (or conquest), as it always was.
+                double weight = inc.Defending ? MathUtil.Clamp01(inc.Share) : 1.0;
+                double relHit = (isConquer ? t.ConquerRelationHit : t.RaidRelationHit) * weight;
+                double fatHit = (isConquer ? t.ConquerFatigue     : t.RaidFatigue) * weight;
 
                 FactionState victim;
                 if (inc.Victim != null && byTag.TryGetValue(inc.Victim, out victim))
@@ -549,7 +655,11 @@ namespace Factions.Core
                     HitFatigue(attacker, inc.Victim, fatHit, world.UtcNow);   // ...and for the attacker
 
                 if (log != null)
-                    log(Verb(inc) + " " + inc.Attacker + " -> " + inc.Victim + " @ " + inc.NodeId);
+                    log(Verb(inc) + " " + inc.Attacker + " -> " + inc.Victim + " @ " + inc.NodeId
+                        + (inc.Defending
+                            ? " share=" + weight.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                              + RelAfter(byTag, inc)
+                            : ""));
                 applied++;
             }
             world.ClearIncidents();
@@ -557,11 +667,21 @@ namespace Factions.Core
             return applied;
         }
 
+        /// <summary><c> rel=</c> the defending faction's earned standing toward the attacker after the hit, for
+        /// <c>DEFENCE_LOST</c>; empty when the defender has no state.</summary>
+        private static string RelAfter(Dictionary<string, FactionState> byTag, RaidIncident inc)
+        {
+            FactionState defender;
+            if (inc.Victim == null || inc.Attacker == null || !byTag.TryGetValue(inc.Victim, out defender)) return "";
+            return " rel=" + defender.EarnedRelationTo(inc.Attacker).ToString("0.000", CultureInfo.InvariantCulture);
+        }
+
         /// <summary>The leading verb of an incident's log line. Kept beside
         /// <see cref="ApplyIncidents"/> because the three are read as one set: anything counting
         /// landed attacks greps <c>RAID</c>/<c>CONQUER</c> and must not match an attempt.</summary>
         private static string Verb(RaidIncident inc)
         {
+            if (inc.Defending) return "DEFENCE_LOST";
             if (inc.Repelled) return "ATTACK_REPELLED";
             return inc.Kind == ActionKind.Conquer ? "CONQUER" : "RAID";
         }
@@ -577,7 +697,8 @@ namespace Factions.Core
         /// Stale proposals (older than their respective TTL) are pruned.</summary>
         public static void ProcessProposals(IEnumerable<FactionState> roster, IWorldView world, FactionTuning t,
                                             Action<string, string> onTruce = null,
-                                            Action<string, string> onPact  = null)
+                                            Action<string, string> onPact  = null,
+                                            Action<string> log = null)
         {
             DateTime now = world.UtcNow;
             var byTag = new Dictionary<string, FactionState>();
@@ -611,6 +732,19 @@ namespace Factions.Core
 
                     if (isAlliance)
                     {
+                        // No alliance with a faction still being fought (AllianceBarred), on either NPC
+                        // side: the sender withdraws its offer, a barred recipient does not answer.
+                        if (!HoldsLeaderStance(a) && AllianceBarred(a, bTag, now, t))
+                        {
+                            LogAllianceBar(a, bTag, "withdrawn", now, t, log);
+                            a.Proposals.Remove(bTag);
+                            continue;
+                        }
+                        if (!HoldsLeaderStance(b) && AllianceBarred(b, a.Tag, now, t))
+                        {
+                            LogAllianceBar(b, a.Tag, "unanswered", now, t, log);
+                            continue;
+                        }
                         // Alliance requires the other side to also have sent an Alliance proposal.
                         DiplomacyMessage counter;
                         bool bProposed = b.Proposals.TryGetValue(a.Tag, out counter) &&
@@ -637,6 +771,27 @@ namespace Factions.Core
                                           Action<string, string> onTruce = null)
         {
             ProcessProposals(roster, world, t, onTruce);
+        }
+
+        /// <summary><c>ALLIANCE_BARRED</c>: an alliance offer between <paramref name="self"/> and
+        /// <paramref name="otherTag"/> that <see cref="AllianceBarred"/> stopped, with the age of the loss or blow
+        /// behind it and the window. Once per loss stamp per pair (<see cref="FactionState.AllianceBarLogged"/>).</summary>
+        private static void LogAllianceBar(FactionState self, string otherTag, string outcome, DateTime now, FactionTuning t,
+                                           Action<string> log)
+        {
+            if (log == null || self == null || otherTag == null) return;
+            DateTime lost, blow, stamp;
+            bool hasLoss = self.LastShipLossUtc.TryGetValue(otherTag, out lost);
+            bool hasBlow = self.LastHostileActUtc.TryGetValue(otherTag, out blow);
+            stamp = hasLoss && (!hasBlow || lost >= blow) ? lost : blow;
+            DateTime logged;
+            if (self.AllianceBarLogged.TryGetValue(otherTag, out logged) && logged == stamp) return;
+            self.AllianceBarLogged[otherTag] = stamp;
+            var inv = CultureInfo.InvariantCulture;
+            log("ALLIANCE_BARRED " + self.Tag + " partner=" + otherTag + " outcome=" + outcome
+                + (hasLoss ? " lost_ago_s=" + ((long)(now - lost).TotalSeconds).ToString(inv) : "")
+                + (hasBlow ? " blow_ago_s=" + ((long)(now - blow).TotalSeconds).ToString(inv) : "")
+                + " window_s=" + ((long)t.PactProposalQuietSeconds).ToString(inv));
         }
 
         private static bool HasVerb(DiplomacyMessage msg, DiplomacyVerb verb)

@@ -24,7 +24,10 @@ namespace Factions.Core
     /// cannot move (<see cref="DuelStance.CanBreakOff"/>) never leaves.</para>
     ///
     /// <para>A side with <see cref="DuelMunitions"/> fires only what its armed fleets carry, and
-    /// holds fire once the other side is down so no rounds are spent on a finished fight. Its
+    /// holds fire once the other side is down so no rounds are spent on a finished fight. In a turn
+    /// that can finish the other side it fires only the share of its volley that does so at the
+    /// lowest damage roll (<see cref="DuelMunitions.ShareToFinish"/>), its free fire counted first,
+    /// so a volley never empties magazines into a target a fraction of it would have killed. Its
     /// capacity pool is still sized from its bands: an empty magazine does not make a hull easier to
     /// kill. A side without one fires its bands without limit. Contested, each turn's range is read
     /// from what each such side can still fire (<see cref="DuelMunitions.LoadedBands"/>,
@@ -102,13 +105,13 @@ namespace Factions.Core
             List<WeaponBand> attackerBands, List<WeaponBand> defenderBands, long defenderFlatPower,
             FactionTuning tuning, IRandom rng,
             DuelMunitions attackerMunitions, DuelMunitions defenderMunitions,
-            bool contested, DuelStance attacker, DuelStance defender)
+            bool contested, DuelStance attacker, DuelStance defender, DuelShields shields = null)
         {
             double attackerMax = Math.Max(1, TotalDps(attackerBands));
             double defenderMax = Math.Max(1, TotalDps(defenderBands) + defenderFlatPower);
             return Fight(attackerBands, defenderBands, defenderFlatPower, tuning, rng, attackerMunitions,
                          defenderMunitions, contested, attacker, defender, 0, int.MaxValue,
-                         attackerMax, attackerMax, defenderMax, defenderMax);
+                         attackerMax, attackerMax, defenderMax, defenderMax, shields);
         }
 
         /// <summary>Turns <paramref name="fromTurn"/> up to (not including) <paramref name="toTurn"/>
@@ -122,8 +125,11 @@ namespace Factions.Core
             FactionTuning tuning, IRandom rng,
             DuelMunitions attackerMunitions, DuelMunitions defenderMunitions,
             bool contested, DuelStance attacker, DuelStance defender,
-            int fromTurn, int toTurn, double attackerMax, double attackerHp, double defenderMax, double defenderHp)
+            int fromTurn, int toTurn, double attackerMax, double attackerHp, double defenderMax, double defenderHp,
+            DuelShields shields = null)
         {
+            double atkShieldIn = shields != null ? Math.Max(0, shields.Attacker) : 0;
+            double defShieldIn = shields != null ? Math.Max(0, shields.Defender) : 0;
             attackerMax = Math.Max(1, attackerMax);
             defenderMax = Math.Max(1, defenderMax);
             attackerHp = Math.Max(0, Math.Min(attackerMax, attackerHp));
@@ -154,15 +160,26 @@ namespace Factions.Core
                 if (fought != null && attackerHp > 0 && defenderHp > 0) fought.Add((int)Math.Round(bracket));
                 bool atkFires = attackerHp > 0 && (attackerMunitions == null || defenderHp > 0);
                 bool defFires = defenderHp > 0 && (defenderMunitions == null || attackerHp > 0);
+                // A side firing from magazines fires only the share of its volley that finishes what
+                // stands against it this turn (DuelMunitions.ShareToFinish); free fire counts first.
                 double atkTurnDps = !atkFires ? 0
-                    : attackerMunitions != null ? attackerMunitions.Fire(bracket) : CombatStrength.InRangeDps(attackerBands, bracket);
+                    : attackerMunitions != null
+                        ? FireToFinish(attackerMunitions, bracket, 0, defenderHp + (shields != null ? Math.Max(0, shields.Defender) : 0), tuning)
+                        : CombatStrength.InRangeDps(attackerBands, bracket);
                 double defTurnDps = !defFires ? 0
-                    : (defenderMunitions != null ? defenderMunitions.Fire(bracket) : CombatStrength.InRangeDps(defenderBands, bracket))
+                    : (defenderMunitions != null
+                        ? FireToFinish(defenderMunitions, bracket, defenderFlatPower, attackerHp + (shields != null ? Math.Max(0, shields.Attacker) : 0), tuning)
+                        : CombatStrength.InRangeDps(defenderBands, bracket))
                       + defenderFlatPower;
 
                 double atkDmg = atkTurnDps * tuning.CombatBaseDamageFraction * Jitter(rng, tuning.CombatVariance);
                 double defDmg = defTurnDps * tuning.CombatBaseDamageFraction * Jitter(rng, tuning.CombatVariance);
 
+                if (shields != null)
+                {
+                    atkDmg = Absorb(ref shields.Defender, atkDmg);
+                    defDmg = Absorb(ref shields.Attacker, defDmg);
+                }
                 defenderHp = Math.Max(0, defenderHp - atkDmg);
                 attackerHp = Math.Max(0, attackerHp - defDmg);
 
@@ -182,6 +199,15 @@ namespace Factions.Core
                 }
             }
 
+            if (atkShieldIn > 0 || defShieldIn > 0)
+            {
+                if (summary.Length > 0) summary.Append(" | ");
+                summary.Append("shields atk=").Append(atkShieldIn.ToString("0", CultureInfo.InvariantCulture))
+                       .Append("->").Append(shields.Attacker.ToString("0", CultureInfo.InvariantCulture))
+                       .Append(" def=").Append(defShieldIn.ToString("0", CultureInfo.InvariantCulture))
+                       .Append("->").Append(shields.Defender.ToString("0", CultureInfo.InvariantCulture));
+            }
+
             var result = new Result
             {
                 AttackerRatio = Clamp01(attackerHp / attackerMax),
@@ -199,6 +225,27 @@ namespace Factions.Core
                 BracketsFought = fought != null ? fought.ToArray() : null,
             };
             return result;
+        }
+
+        /// <summary>One turn of a magazine-fed side's fire at <paramref name="bracket"/>: the share of its
+        /// armed volley that finishes <paramref name="toKill"/> after its free fire and
+        /// <paramref name="extraFreeDps"/> (the station floor, which the caller adds itself), spent and
+        /// returned as the Dps it lands.</summary>
+        private static double FireToFinish(DuelMunitions side, double bracket, double extraFreeDps, double toKill,
+                                           FactionTuning tuning)
+        {
+            double free = side.FreeDps(bracket);
+            double share = DuelMunitions.ShareToFinish(free + Math.Max(0, extraFreeDps), side.ArmedDps(bracket), toKill, tuning);
+            return side.Fire(bracket, share);
+        }
+
+        /// <summary>Spends <paramref name="shield"/> on <paramref name="damage"/>; answers what gets through.</summary>
+        private static double Absorb(ref double shield, double damage)
+        {
+            if (shield <= 0 || damage <= 0) return damage;
+            double taken = Math.Min(shield, damage);
+            shield -= taken;
+            return damage - taken;
         }
 
         public static string SetterName(DuelSetter setter)

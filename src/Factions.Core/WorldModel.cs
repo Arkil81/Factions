@@ -71,6 +71,11 @@ namespace Factions.Core
             set { _prefabCatalogue = value; }
         }
 
+        /// <summary>The NE Shields config the world runs with (FAC-678), set by the host at session load;
+        /// null when the mod is not on the world, the offline sim, and tests that do not set it. With NPC shields
+        /// on, the duel gives NPC sides the shield pools <see cref="NpcShields"/> sizes.</summary>
+        public NeShieldsConfig NpcShields { get; set; }
+
         /// <summary>The prefab pool's performance ceiling (FAC-385), as a lookup: true for a prefab
         /// this server will not build. Set by the host from the scanned catalogue; null (the offline
         /// sim, tests that do not set it) bans nothing.</summary>
@@ -1285,6 +1290,39 @@ namespace Factions.Core
             return amount - remaining;
         }
 
+        /// <summary>Removes up to <paramref name="amount"/> of a specific invKey from the faction's
+        /// routable <see cref="SpatialNode.Inventory"/>, across as many owned nodes as it takes —
+        /// <paramref name="preferNodeId"/> first when it is the faction's, then the rest in graph
+        /// order. The routable-side counterpart to <see cref="ConsumeFactionReservedInventoryByKey"/>,
+        /// for an install the gate passed on stock that was never reserved. Returns the amount
+        /// actually removed.</summary>
+        public long ConsumeFactionInventoryByKey(string factionTag, string invKey, long amount,
+            string preferNodeId = null)
+        {
+            if (amount <= 0 || string.IsNullOrEmpty(invKey)) return 0;
+            long remaining = amount;
+            SpatialNode preferred;
+            if (preferNodeId != null && Graph.Nodes.TryGetValue(preferNodeId, out preferred)
+                && preferred.OwnerFactionTag == factionTag)
+                remaining -= TakeInventoryKey(preferred, invKey, remaining);
+            foreach (SpatialNode n in Graph.Nodes.Values)
+            {
+                if (remaining <= 0) break;
+                if (n.OwnerFactionTag != factionTag || n.Id == preferNodeId) continue;
+                remaining -= TakeInventoryKey(n, invKey, remaining);
+            }
+            return amount - remaining;
+        }
+
+        private static long TakeInventoryKey(SpatialNode n, string invKey, long want)
+        {
+            long have;
+            if (want <= 0 || !n.Inventory.TryGetValue(invKey, out have) || have <= 0) return 0;
+            long take = have < want ? have : want;
+            n.Inventory[invKey] = have - take;
+            return take;
+        }
+
         /// <summary>Per-node item stock aggregated by kind. Returns 0 if the node doesn't exist.</summary>
         public long GetNodeInventory(string nodeId, ItemKind kind)
         {
@@ -1562,6 +1600,21 @@ namespace Factions.Core
         /// <summary>Acts of aggression recorded this tick (raids); the diplomacy step drains then clears them.</summary>
         public IList<RaidIncident> Incidents { get { return _incidents; } }
         public void ClearIncidents() { _incidents.Clear(); }
+
+        /// <summary>Ship losses recorded this pass, loser and destroyer, drained by
+        /// <see cref="Diplomacy.ApplyIncidents"/> into <see cref="FactionState.LastShipLossUtc"/>.</summary>
+        public IList<ShipLoss> ShipLosses { get { return _shipLosses; } }
+        private readonly List<ShipLoss> _shipLosses = new List<ShipLoss>();
+        public void ClearShipLosses() { _shipLosses.Clear(); }
+
+        /// <summary>Records that <paramref name="loserTag"/> lost ships to <paramref name="destroyerTag"/>
+        /// this pass. No-op for a missing side, the same faction twice, or the neutral holding faction.</summary>
+        public void RecordShipLoss(string loserTag, string destroyerTag)
+        {
+            if (string.IsNullOrEmpty(loserTag) || string.IsNullOrEmpty(destroyerTag) || loserTag == destroyerTag
+                || loserTag == NeutralFaction.Tag || destroyerTag == NeutralFaction.Tag) return;
+            _shipLosses.Add(new ShipLoss { Loser = loserTag, Destroyer = destroyerTag });
+        }
         public IList<NodeSeparationViolation> SeparationViolations { get { return _separationViolations; } }
         public void ClearSeparationViolations() { _separationViolations.Clear(); }
 
@@ -3339,6 +3392,7 @@ namespace Factions.Core
 
             n.OwnerFactionTag = factionTag;
             n.OwnedSinceUtc = UtcNow;
+            n.RetakeBy = null;
             n.HoldStrength = 0.45;
             n.LastReinforcedUtc = UtcNow;
             n.ShipyardPaused = false;   // a pause is the previous owner's decision, not the node's
@@ -3348,11 +3402,64 @@ namespace Factions.Core
             return true;
         }
 
+        /// <summary>Nodes taken by force since <see cref="StationTakeLimit.Absorb"/> last ran.</summary>
+        public readonly List<NodeCapture> PendingCaptures = new List<NodeCapture>();
+
+        private readonly List<string> _captureHeld = new List<string>();
+
+        /// <summary>Player nodes the station limit kept from destruction since the last call, as
+        /// <c>&lt;node&gt; owner=&lt;tag&gt; by=&lt;tag&gt;</c>; cleared by the read.</summary>
+        /// <summary>A decision-log line written by Core code that holds no log sink of its own (fleet
+        /// resolution's helpers, the station ledger), kept until the fleet pass drains it into its log
+        /// (<see cref="DrainDeferredLines"/>). Capped at <see cref="DeferredLineCap"/>, so a world that
+        /// nothing drains cannot grow it.</summary>
+        public void DeferLine(string line)
+        {
+            if (line != null && _deferredLines.Count < DeferredLineCap) _deferredLines.Add(line);
+        }
+
+        public const int DeferredLineCap = 512;
+        private readonly List<string> _deferredLines = new List<string>();
+
+        /// <summary>The lines <see cref="DeferLine"/> kept, oldest first; empties the queue.</summary>
+        public List<string> DrainDeferredLines()
+        {
+            var r = new List<string>(_deferredLines);
+            _deferredLines.Clear();
+            return r;
+        }
+
+        public List<string> DrainCaptureHeld()
+        {
+            var r = new List<string>(_captureHeld);
+            _captureHeld.Clear();
+            return r;
+        }
+
+        /// <summary>Node id to <c>owner|taker</c> of the contest a capture was last held off in.</summary>
+        private readonly Dictionary<string, string> _captureHeldContest = new Dictionary<string, string>(StringComparer.Ordinal);
+
+        /// <summary>True the first time the station limit holds <paramref name="n"/> from
+        /// <paramref name="takerTag"/> in one contest, so <c>CAPTURE_HELD</c> is written once per contest rather
+        /// than every time the held node decays back to zero. A contest ends when the node is no longer contested
+        /// (<see cref="DecayInfluence(double, double, IList{FactionState}, double)"/> forgets it) or changes owner
+        /// or taker. In memory only: a restart writes it once more.</summary>
+        public bool NoteCaptureHeld(SpatialNode n, string takerTag)
+        {
+            if (n == null) return false;
+            string key = n.OwnerFactionTag + "|" + takerTag;
+            string prior;
+            if (_captureHeldContest.TryGetValue(n.Id, out prior) && string.Equals(prior, key, StringComparison.Ordinal))
+                return false;
+            _captureHeldContest[n.Id] = key;
+            return true;
+        }
+
         /// <summary>Whether <paramref name="tag"/> names a player faction. Set by the host; null means
         /// none is known, so every faction is treated as an NPC.</summary>
         public Func<string, bool> PlayerFactionTag;
 
-        private bool IsPlayerTag(string tag)
+        internal bool IsPlayerTag(string tag)
         {
             return tag != null && PlayerFactionTag != null && PlayerFactionTag(tag);
         }
@@ -3590,6 +3697,32 @@ namespace Factions.Core
             if (attackerTag == null || victimTag == null
                 || victimTag == attackerTag || victimTag == NeutralFaction.Tag) return;
             _incidents.Add(new RaidIncident { Attacker = attackerTag, Victim = victimTag, NodeId = null, Kind = ActionKind.Raid });
+        }
+
+        /// <summary>Files the incident for a defending force's losses borne by a faction that does not
+        /// own the attack's target: its Guard stood on someone else's node, or met the attack on the
+        /// way there, and the attack destroyed <paramref name="share"/> of the force. The drain applies
+        /// that share of a raid's relation hit and fatigue, so the attacker pays the defender for what
+        /// it lost on the scale a direct raid on it would cost.
+        ///
+        /// <para>The caller excludes the target's owner, which the ordinary incident already charges;
+        /// this keeps the same guards as the others: no attacker, no victim, ourselves, the neutral
+        /// holding faction, and a share that is not positive.</para>
+        /// <para>Provenance: FAC-679.</para></summary>
+        public void RecordDefenceLoss(string attackerTag, string defenderTag, string nodeId,
+                                      ActionKind missionKind, double share)
+        {
+            if (attackerTag == null || defenderTag == null || defenderTag == attackerTag
+                || defenderTag == NeutralFaction.Tag || !(share > 0)) return;
+            _incidents.Add(new RaidIncident
+            {
+                Attacker = attackerTag,
+                Victim = defenderTag,
+                NodeId = nodeId,
+                Kind = missionKind == ActionKind.Conquer ? ActionKind.Conquer : ActionKind.Raid,
+                Defending = true,
+                Share = Math.Min(1.0, share),
+            });
         }
 
         /// <summary>Takes a node's station safe zone down for
@@ -4037,6 +4170,13 @@ namespace Factions.Core
         /// silently declines cannot be logged or reported as one.</para></summary>
         public string CaptureNode(string factionTag, string nodeId)
         {
+            return CaptureNode(factionTag, nodeId, true);
+        }
+
+        /// <summary><see cref="CaptureNode(string, string)"/>; <paramref name="byForce"/> false for a change of
+        /// hands that is not a capture (a defection), which the station limit does not count.</summary>
+        public string CaptureNode(string factionTag, string nodeId, bool byForce)
+        {
             SpatialNode n;
             if (factionTag == null || nodeId == null
                 || !Graph.Nodes.TryGetValue(nodeId, out n)
@@ -4046,6 +4186,9 @@ namespace Factions.Core
             string victim = n.OwnerFactionTag;
             n.OwnerFactionTag = factionTag;
             n.OwnedSinceUtc = UtcNow;
+            n.RetakeBy = null;
+            if (byForce)
+                PendingCaptures.Add(new NodeCapture { Utc = UtcNow, NodeId = nodeId, TakerTag = factionTag, VictimTag = victim });
             n.HoldStrength = Tuning.ConquerCapturedHoldStrength;
             n.Threat = Tuning.ConquerCapturedThreat;
             n.LastReinforcedUtc = UtcNow;
@@ -4108,6 +4251,7 @@ namespace Factions.Core
             string prior = n.OwnerFactionTag;
             n.OwnerFactionTag = factionTag;
             n.OwnedSinceUtc = UtcNow;
+            n.RetakeBy = null;
             if (prior != NeutralFaction.Tag)
                 HullRelocation.Evacuate(this, priorOwner, prior, n, _shipEvacuations);
             n.HoldStrength = 1.0;
@@ -4130,6 +4274,13 @@ namespace Factions.Core
         /// <summary>Returns the faction the node was taken from — whether or not it actually changed
         /// hands — or null when the attempt was a no-op. See <see cref="Raid"/>.</summary>
         public string Conquer(string factionTag, string nodeId, double ratio)
+        {
+            return Conquer(factionTag, nodeId, ratio, true);
+        }
+
+        /// <summary><see cref="Conquer(string, string, double)"/>; with <paramref name="allowCapture"/> false
+        /// the attack lands and strips the node but does not take it (<see cref="StationTakeLimit"/>).</summary>
+        public string Conquer(string factionTag, string nodeId, double ratio, bool allowCapture)
         {
             SpatialNode n;
             if (!Graph.Nodes.TryGetValue(nodeId, out n) || n.OwnerFactionTag == null
@@ -4155,7 +4306,13 @@ namespace Factions.Core
             AddThreat(n, Tuning.RaidThreat * ratio);
             KnockDownSafeZone(n, ratio, factionTag);
             MarkContested(n, ratio, factionTag);
-            if (n.HoldStrength <= Tuning.ConquerHoldCeiling) CaptureNode(factionTag, nodeId);
+            if (allowCapture && n.HoldStrength <= Tuning.ConquerHoldCeiling)
+            {
+                // Hulls parked at the node change hands with it: the victim lost them to the conqueror.
+                foreach (KeyValuePair<string, int> kv in n.ShipStock)
+                    if (kv.Value > 0) { RecordShipLoss(victim, factionTag); break; }
+                CaptureNode(factionTag, nodeId);
+            }
 
             _incidents.Add(new RaidIncident { Attacker = factionTag, Victim = victim, NodeId = nodeId, Kind = ActionKind.Conquer });
             return victim;
@@ -4450,6 +4607,7 @@ namespace Factions.Core
             string priorOwnerTag = n.OwnerFactionTag;
             n.OwnerFactionTag = NeutralFaction.Tag;
             n.AbandonedByTag = null;
+            n.RetakeBy = null;
             n.HoldStrength = 0;
             n.AbandonedUtc = UtcNow;
             n.HoldZeroSinceUtc = default(DateTime);
@@ -5104,6 +5262,7 @@ namespace Factions.Core
             foreach (SpatialNode n in Graph.Nodes.Values)
             {
                 if (n.OwnerFactionTag == null || n.OwnerFactionTag == NeutralFaction.Tag) continue;
+                if (_captureHeldContest.Count > 0 && UtcNow >= n.ContestedUntilUtc) _captureHeldContest.Remove(n.Id);
                 // Ahead of the reinforce-grace skip below: a node paid back to 0.7 is skipped there,
                 // and its zero-hold clock must not survive into the next time it reaches 0.
                 if (n.HoldStrength > 0) n.HoldZeroSinceUtc = default(DateTime);
@@ -5135,6 +5294,20 @@ namespace Factions.Core
                     {
                         bool lostToAttack = UtcNow < n.ContestedUntilUtc;
                         string attacker = lostToAttack ? n.ContestedByTag : null;
+                        // The station limit: an NPC attack that would destroy a player's station with
+                        // the limit spent leaves it with its owner, barely held.
+                        if (attacker != null && states != null
+                            && !StationTakeLimit.MayTake(this, states, StateOf(states, attacker),
+                                                         StateOf(states, n.OwnerFactionTag), 0, Tuning))
+                        {
+                            n.HoldStrength = Math.Max(Tuning.NpcCaptureHeldHold, 0.0001);
+                            if (NoteCaptureHeld(n, attacker))
+                                _captureHeld.Add(n.Id + " owner=" + n.OwnerFactionTag + " by=" + attacker);
+                            continue;
+                        }
+                        if (attacker != null)
+                            PendingCaptures.Add(new NodeCapture { Utc = UtcNow, NodeId = n.Id, TakerTag = attacker,
+                                                                  VictimTag = n.OwnerFactionTag, Destroyed = true });
                         _abandonedNodes.Add(new AbandonedNode
                         {
                             NodeId = n.Id, PriorOwnerTag = n.OwnerFactionTag,
@@ -5148,6 +5321,9 @@ namespace Factions.Core
                     }
                 }
             }
+            // A destruction goes on the player's ledger now, not at the next fleet pass: a save between
+            // the two would otherwise lose it.
+            if (states != null && PendingCaptures.Count > 0) StationTakeLimit.Absorb(this, states, Tuning);
         }
 
         /// <summary>Whether <paramref name="n"/>, at hold 0, stays with its owner for now. Abandonment

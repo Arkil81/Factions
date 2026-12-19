@@ -976,7 +976,7 @@ namespace Factions.Core
             // (HuntPolicy): a scaled score, and none at all inside its node-raid cooldown. Retaliation,
             // below, keeps the response gate and nothing else.
             bool hunter = HuntPolicy.IsHunter(s);
-            HuntPolicy.GuardResponseCache response = hunter ? new HuntPolicy.GuardResponseCache(world, t) : null;
+            HuntPolicy.GuardResponseCache response = hunter ? new HuntPolicy.GuardResponseCache(world, t, s) : null;
             bool nodeRaidsResting = hunter && HuntPolicy.InNodeRaidCooldown(s, world.UtcNow, t);
 
             var picks = new Dictionary<string, RegionPick>(StringComparer.Ordinal);
@@ -988,10 +988,12 @@ namespace Factions.Core
                 string owner = belief.OwnerTag;
                 if (owner == null || owner == s.Tag || owner == NeutralFaction.Tag) continue;
                 double rel = s.RelationTo(owner);
-                bool hostileOwner = rel < t.HostileRelationThreshold;
+                // A player raiding us or a pact partner is struck back at whatever we think of them (FAC-685).
+                bool warAnswer = WarLedger.MayAnswer(s, owner, world.UtcNow);
+                bool hostileOwner = rel < t.HostileRelationThreshold || warAnswer;
                 if (!hostileOwner && predation <= 0.0) continue;                        // no appetite: only hatred makes a target
                 if (Diplomacy.InPactWith(s, owner)) continue;                           // never raid an ally
-                if (s.Proposals.ContainsKey(owner)) continue;                           // we're suing them for peace, not raiding
+                if (s.Proposals.ContainsKey(owner) && !warAnswer) continue;             // we're suing them for peace, not raiding
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);                   // can we project force there?
                 if (reach < t.RaidReachThreshold) continue;
@@ -1012,6 +1014,8 @@ namespace Factions.Core
                 // P9: grudge — known treaty-breakers rank higher as raid targets
                 bool grudge = s.Grudges.ContainsKey(owner);
                 if (grudge) score += t.GrudgeRaidQualityBoost;
+                // Revanchism: a station a player took from us, or from a partner, ranks higher (FAC-695).
+                score += Revanchism.QualityBoost(s, n, t);
                 // A seize objective's region ranks higher: a conquest campaign softens with raids before
                 // it finishes, so the objective has to bias the raid nomination too.
                 score += SeizeObjectives.QualityBoost(s, n, t.SeizeObjectiveQualityBoost);
@@ -1074,6 +1078,7 @@ namespace Factions.Core
                 if (!RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 double score = (0.4 + 0.6 * belief.ResourceValue) * (1.0 - 0.5 * belief.HoldStrength);
                 if (hostileOwner) score *= t.RetaliateHostileTargetQualityBoost;
+                score += Revanchism.QualityBoost(s, n, t);
                 if (score <= 0) continue;
                 ConsiderRegion(retaliation, region, n, score, CampaignCause.Retaliation);
             }
@@ -1104,7 +1109,11 @@ namespace Factions.Core
                 // (FactionTuning.WarWearyQualityFloor): a faction ground down by an enemy is exactly
                 // the one that must still be able to nominate hitting back.
                 double answerFat;
-                s.Fatigue.TryGetValue(answer.Node.OwnerFactionTag ?? "", out answerFat);
+                NodeBelief answerBelief;
+                string answerOwner = KnowledgeGate.TryBelief(world.Graph, s.Tag, s.Knowledge, answer.Node, world.UtcNow,
+                                                             t.DiscoveryHorizon, t.BirthrightRangeKm, out answerBelief)
+                    ? answerBelief.OwnerTag : null;
+                s.Fatigue.TryGetValue(answerOwner ?? "", out answerFat);
                 AddCampaignCandidate(list, s, t, owned, answer,
                     CampaignObjectiveKind.Terrorise,
                     Clamp01(retaliationQuality * WarWeariness(answerFat, t)));
@@ -1132,7 +1141,7 @@ namespace Factions.Core
             if (owned.Count == 0) return;
             // A conquest softens with raids first, so it is bounded by the same squadron (FAC-552).
             double ceilingDps = RaidReach.CeilingDps(owned, world.PrefabCatalogue, t);
-            HuntPolicy.GuardResponseCache response = HuntPolicy.IsHunter(s) ? new HuntPolicy.GuardResponseCache(world, t) : null;
+            HuntPolicy.GuardResponseCache response = HuntPolicy.IsHunter(s) ? new HuntPolicy.GuardResponseCache(world, t, s) : null;
 
             var picks = new Dictionary<string, RegionPick>(StringComparer.Ordinal);
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
@@ -1140,9 +1149,10 @@ namespace Factions.Core
                 SpatialNode n = belief.Node;
                 string owner = belief.OwnerTag;
                 if (owner == null || owner == s.Tag || owner == NeutralFaction.Tag) continue;
-                if (s.RelationTo(owner) >= t.HostileRelationThreshold) continue;
+                bool warAnswer = WarLedger.MayAnswer(s, owner, world.UtcNow);  // striking back (FAC-685)
+                if (s.RelationTo(owner) >= t.HostileRelationThreshold && !warAnswer) continue;
                 if (Diplomacy.InPactWith(s, owner)) continue;                 // never conquer an ally
-                if (s.Proposals.ContainsKey(owner)) continue;                 // suing for peace, not conquering
+                if (s.Proposals.ContainsKey(owner) && !warAnswer) continue;   // suing for peace, not conquering
                 double fat; s.Fatigue.TryGetValue(owner, out fat);
                 NodeRegion region = NodeRegion.Of(n);
                 double reach = world.Influence.SampleAt(n.Id, s.Tag);
@@ -1153,6 +1163,7 @@ namespace Factions.Core
                 score *= WarWeariness(fat, t);                                // weary discourages; it never forbids
                 bool grudge = s.Grudges.ContainsKey(owner);
                 if (grudge) score += t.GrudgeRaidQualityBoost;
+                score += Revanchism.QualityBoost(s, n, t);
                 // The beachhead's whole purpose: a node in the region it was diverted from outranks an
                 // equally weak one elsewhere, so the outpost becomes a way in rather than the goal.
                 score += SeizeObjectives.QualityBoost(s, n, t.SeizeObjectiveQualityBoost);
@@ -1225,6 +1236,9 @@ namespace Factions.Core
         /// <summary>Alliance proposal: when standing with a partner has risen above
         /// <c>AllyRelationThreshold − 0.1</c> and we have no active pact or pending proposal to them,
         /// emit a <see cref="ActionKind.ProposePact"/> candidate. Quality scales with current relation.
+        /// A partner it has exchanged blows with, or lost ships to, inside
+        /// <see cref="FactionTuning.PactProposalQuietSeconds"/> is skipped whatever the standing reads
+        /// (<see cref="Diplomacy.AllianceBarred"/>).
         /// A pact concludes once both sides have proposed (bilateral, same pattern as Negotiate/Truce).</summary>
         private static void AddPactProposals(List<Candidate> list, FactionState s, IWorldView world, FactionTuning t)
         {
@@ -1236,6 +1250,9 @@ namespace Factions.Core
                 if (owner == null || owner == s.Tag || owner == NeutralFaction.Tag) continue;
                 if (Diplomacy.InPactWith(s, owner)) continue;       // already allied
                 if (s.Proposals.ContainsKey(owner)) continue;       // proposal already pending
+                // Not to a faction we are still fighting: trade can lift a standing back over the
+                // pact line within hours of that faction destroying our guards.
+                if (Diplomacy.AllianceBarred(s, owner, world.UtcNow, t)) continue;
                 double rel = s.RelationTo(owner);
                 if (rel > bestRel) { bestRel = rel; bestPartner = owner; }
             }
@@ -1443,16 +1460,16 @@ namespace Factions.Core
             double ceilingDps = playerIssued ? 0
                 : RaidReach.CeilingDps(world.Graph.OwnedBy(s.Tag), world.PrefabCatalogue, t);
             HuntPolicy.GuardResponseCache response = !playerIssued && HuntPolicy.IsHunter(s)
-                ? new HuntPolicy.GuardResponseCache(world, t) : null;
+                ? new HuntPolicy.GuardResponseCache(world, t, s) : null;
             var ranked = new List<KeyValuePair<string, double>>();
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
             {
                 SpatialNode n = belief.Node;
                 if (!OffensiveCampaigns.Advances(objective, n, s.Tag)) continue;
-                if (!OffensiveCampaigns.IsCampaignTarget(s, n, t, world.UtcNow, playerIssued)) continue;
-                if (!playerIssued && !RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 string owner = belief.OwnerTag;
                 if (owner == null) continue;
+                if (!OffensiveCampaigns.IsCampaignTarget(s, owner, t, world.UtcNow, playerIssued)) continue;
+                if (!playerIssued && !RaidReach.IsTarget(s, n, ceilingDps, world.PrefabCatalogue, world.UtcNow, t, response)) continue;
                 if (conquest)
                 {
                     double fat; s.Fatigue.TryGetValue(owner, out fat);
@@ -1462,6 +1479,7 @@ namespace Factions.Core
                 if (s.Grudges.ContainsKey(owner)) score += t.GrudgeRaidQualityBoost;
                 score += SeizeObjectives.QualityBoost(s, n, t.SeizeObjectiveQualityBoost);
                 score += TerrorCampaigns.QualityBoost(s, n, t.SeizeObjectiveQualityBoost);
+                score += Revanchism.QualityBoost(s, n, t);
                 ranked.Add(new KeyValuePair<string, double>(n.Id, score));
             }
             // Deterministic: score descending, node id ascending, so the same world always hands

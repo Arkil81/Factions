@@ -76,8 +76,9 @@ namespace Factions.Core.Tests
             Assert.True(depot.ShipStock["Fighter"] < 30, "drawn from the depot's own stock");
         }
 
-        /// <summary>It stops at the target rather than emptying the estate, and it never exceeds the
-        /// hull ceiling. A reinforcement pool with no bound is how one flashpoint drains a faction.</summary>
+        /// <summary>It stops at the target rather than emptying the estate. There is no hull ceiling
+        /// (FAC-684), so the target is the only thing that keeps one flashpoint from draining a
+        /// faction.</summary>
         [Fact]
         public void ItDrawsOnlyWhatTheTargetAsksFor()
         {
@@ -90,8 +91,6 @@ namespace Factions.Core.Tests
 
             PendingFleetAction fleet = Dispatch(w, target, t);
 
-            Assert.True(fleet.ConvoySize <= t.RaidSquadronMaxHulls,
-                "bounded by the hull ceiling; got " + fleet.ConvoySize);
             Assert.True(depot.ShipStock["Fighter"] > 150,
                 "the estate is not emptied into one raid; left " + depot.ShipStock["Fighter"]);
         }

@@ -11,8 +11,12 @@ namespace Factions
     /// inside SE's own store and banking code; <see cref="Record"/> is a no-op until a session opens
     /// a book, so a call from a path that runs before load costs nothing.
     ///
-    /// <para>Kept in this instance's own directory, never the shared data directory: every server
-    /// that charges a player keeps its own book, and two writing one file would clobber each other.
+    /// <para>Kept in this instance's own directory, never the shared data directory: two servers
+    /// writing one file would clobber each other. On a Nexus cluster the authority keeps the book
+    /// for every shard and serves the Money tab to every shard's players; an agent opens none, and
+    /// what it records goes to the authority through <see cref="Remote"/>. A charge an agent relays as
+    /// a store event the authority books with its own entry (a trade, a service, a shelf hull) is
+    /// therefore not recorded on the agent: it would be booked twice.
     /// Game thread only, like the banking calls it sits beside.</para>
     /// </summary>
     internal static class PlayerMoney
@@ -25,6 +29,10 @@ namespace Factions
         private static DateTime _nextSaveUtc;
 
         internal static PlayerMoneyBook Book { get { return _book; } }
+
+        /// <summary>A Nexus agent's route to the authority's book (identity, cause, amount, node, other
+        /// tag), used when no book is open here. Set by the plugin on an agent, null elsewhere.</summary>
+        internal static Action<long, MoneyCause, long, string, string> Remote;
 
         public static void Open(string instanceDir)
         {
@@ -46,10 +54,10 @@ namespace Factions
         public static void Record(long identityId, MoneyCause cause, long amount, string nodeId = null, string otherTag = null)
         {
             PlayerMoneyBook book = _book;
-            if (book == null) return;
             try
             {
-                book.Record(identityId, DateTime.UtcNow, cause, amount, nodeId, otherTag);
+                if (book != null) book.Record(identityId, DateTime.UtcNow, cause, amount, nodeId, otherTag);
+                else if (Remote != null && identityId != 0 && amount != 0) Remote(identityId, cause, amount, nodeId, otherTag);
             }
             catch (Exception ex)
             {

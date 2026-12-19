@@ -120,12 +120,15 @@ namespace Factions
                         Fit = fit != null ? fit.Codes : "", FitText = fit != null ? fit.Text : "",
                     };
                 }
+                RosterArmamentReading arm = RosterArmament.Evaluate(owner, r, _runtime.World, _runtime.Tuning);
                 s.Rosters[i] = new WireRoster
                 {
                     Id = r.Id ?? "", Name = r.Name ?? "", Duty = r.Duty ?? "", Squadrons = r.Squadrons,
                     HomeNodeId = r.HomeNodeId ?? "", HomeLabel = NodeName(r.HomeNodeId),
                     TargetNodeId = r.TargetNodeId ?? "", TargetLabel = NodeName(r.TargetNodeId), Priority = r.Priority,
                     Slots = slots,
+                    HasArmament = arm.Applies, ArmShips = arm.Ships, Armable = arm.Armable,
+                    ArmShortKey = arm.ShortKey ?? "", ArmNeeded = arm.Needed, ArmHeld = arm.Held,
                 };
             }
 

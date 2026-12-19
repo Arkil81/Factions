@@ -131,6 +131,35 @@ namespace Factions.Core
             return strongest;
         }
 
+        /// <summary>As <see cref="RegionCensusDps(IWorldView, IPrefabCatalogue, NodeRegion, string, FactionTuning)"/>,
+        /// as <paramref name="observer"/> knows the region: for an NPC, the nodes it believes another faction holds
+        /// (<see cref="KnowledgeGate.TryBelief(SpatialGraph, string, FactionKnowledge, SpatialNode, DateTime, TimeSpan, double, out NodeBelief)"/>),
+        /// each at the defence it last read there (<see cref="KnowledgeView.TryKnownDefenceDps"/>); a node it has no
+        /// fresh reading of adds nothing, and what answers from it is what <see cref="FactionState.TerrorMetDps"/>
+        /// learns. A player faction, or none, reads the world (FAC-696).</summary>
+        public static long RegionCensusDps(IWorldView world, IPrefabCatalogue catalogue, NodeRegion region, FactionState observer,
+            FactionTuning tuning)
+        {
+            if (observer == null || observer.IsPlayerFaction || observer.Knowledge == null)
+                return RegionCensusDps(world, catalogue, region, observer != null ? observer.Tag : null, tuning);
+            if (world == null || world.Graph == null || region.IsNone || tuning == null) return 0;
+            var stores = new List<FactionKnowledge> { observer.Knowledge };
+            DateTime now = world.UtcNow;
+            long strongest = 0;
+            foreach (SpatialNode n in world.Graph.Nodes.Values)
+            {
+                if (n == null || !region.Contains(n)) continue;
+                NodeBelief belief;
+                if (!KnowledgeGate.TryBelief(world.Graph, observer.Tag, observer.Knowledge, n, now, tuning.DiscoveryHorizon,
+                                             tuning.BirthrightRangeKm, out belief)
+                    || belief.OwnerTag == null || belief.OwnerTag == observer.Tag) continue;
+                double dps;
+                if (!KnowledgeView.TryKnownDefenceDps(observer.Tag, stores, n, now, tuning, out dps)) continue;
+                if ((long)dps > strongest) strongest = (long)dps;
+            }
+            return strongest;
+        }
+
         /// <summary>
         /// A campaign's DPS budget: the larger of the census (× <see cref="FactionTuning.TerrorBudgetRatio"/>)
         /// and the opposition the last campaign actually met (<see cref="FactionState.TerrorMetDps"/>),
@@ -181,16 +210,25 @@ namespace Factions.Core
 
         /// <summary>Whether a hostile-owned node is a legitimate raid target for <paramref name="s"/>:
         /// somebody else's, not neutral, standing below the hostile threshold, no pact, no truce, no
-        /// open peace offer — the same gates <c>FactionBrain.AddRaids</c> applies.</summary>
+        /// open peace offer — the same gates <c>FactionBrain.AddRaids</c> applies. A player the faction may
+        /// strike back at (<see cref="WarLedger.MayAnswer"/>) passes the standing and offer gates.</summary>
         public static bool IsRaidable(FactionState s, SpatialNode n, FactionTuning t, DateTime nowUtc)
         {
             if (s == null || n == null) return false;
-            string owner = n.OwnerFactionTag;
+            return IsRaidable(s, n.OwnerFactionTag, t, nowUtc);
+        }
+
+        /// <summary>As above for a node <paramref name="s"/> believes <paramref name="owner"/> holds
+        /// (<see cref="NodeBelief.OwnerTag"/>): a brain asks about the owner it knows of, not the live one.</summary>
+        public static bool IsRaidable(FactionState s, string owner, FactionTuning t, DateTime nowUtc)
+        {
+            if (s == null) return false;
             if (owner == null || owner == s.Tag || owner == NeutralFaction.Tag) return false;
-            if (s.RelationTo(owner) >= t.HostileRelationThreshold) return false;
+            bool answer = WarLedger.MayAnswer(s, owner, nowUtc);
+            if (s.RelationTo(owner) >= t.HostileRelationThreshold && !answer) return false;
             if (Diplomacy.InPactWith(s, owner)) return false;
             if (Diplomacy.UnderTruce(s, owner, nowUtc)) return false;
-            if (s.Proposals.ContainsKey(owner)) return false;
+            if (s.Proposals.ContainsKey(owner) && !answer) return false;
             return true;
         }
 
@@ -218,12 +256,17 @@ namespace Factions.Core
 
             var owned = new List<SpatialNode>();
             var byRegion = new Dictionary<NodeRegion, List<SpatialNode>>();
-            foreach (SpatialNode n in world.Graph.Nodes.Values)
+            // What it knows of, owned and valued as it last saw them (slice C): a region it has never
+            // sensed is not a region it can choose to terrorise.
+            var worth = new Dictionary<string, double>(StringComparer.Ordinal);
+            foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
             {
+                SpatialNode n = belief.Node;
                 if (n.OwnerFactionTag == s.Tag) { owned.Add(n); continue; }
-                if (!IsRaidable(s, n, t, world.UtcNow)) continue;
+                if (!IsRaidable(s, belief.OwnerTag, t, world.UtcNow)) continue;
+                worth[n.Id] = belief.ResourceValue;
                 // A node in its post-acquisition grace is not a reason to open a campaign (FAC-564).
-                if (NodeRaidGuard.InGrace(n, world.UtcNow, t)) continue;
+                if (NodeRaidGuard.GraceHolds(s, n, world.UtcNow, t)) continue;
                 NodeRegion region = NodeRegion.Of(n);
                 if (region.IsNone) continue;
                 List<SpatialNode> list;
@@ -247,7 +290,7 @@ namespace Factions.Core
                     if (!string.Equals(kv.Key.ToKey(), s.LastTerrorRegionKey, StringComparison.Ordinal)) continue;
                     bestRegion = kv.Key;
                     bestNodes = kv.Value;
-                    foreach (SpatialNode n in kv.Value) bestScore += 0.4 + 0.6 * n.ResourceValue;
+                    foreach (SpatialNode n in kv.Value) bestScore += 0.4 + 0.6 * worth[n.Id];
                     revenge = true;
                     break;
                 }
@@ -260,7 +303,7 @@ namespace Factions.Core
                 if (s.LastTerrorRegionKey != null && string.Equals(key, s.LastTerrorRegionKey, StringComparison.Ordinal)
                     && byRegion.Count > 1) continue;
                 double score = 0;
-                foreach (SpatialNode n in kv.Value) score += 0.4 + 0.6 * n.ResourceValue;
+                foreach (SpatialNode n in kv.Value) score += 0.4 + 0.6 * worth[n.Id];
                 // Deterministic tie-break on the key so two equal regions do not alternate by
                 // dictionary order.
                 if (score > bestScore || (score == bestScore && bestNodes != null
@@ -319,7 +362,7 @@ namespace Factions.Core
             if (s == null || t == null || string.IsNullOrEmpty(stagingNodeId) || region.IsNone) return false;
             if (Active(s) != null) return false;
 
-            long census = RegionCensusDps(world, catalogue, region, s.Tag, t);
+            long census = RegionCensusDps(world, catalogue, region, s, t);
             var objective = new CampaignObjective
             {
                 Kind = CampaignObjectiveKind.Terrorise,

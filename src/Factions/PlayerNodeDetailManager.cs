@@ -239,6 +239,13 @@ namespace Factions
             // Only for a founded station: nothing can be installed into a bare claim, so the whole
             // menu would be nine rows of the same refusal the window already says in its heading.
             if (founded) detail.Develop = DescribeDevelopOptions(owner, node);
+            PendingInstall installing = PlayerInstalls.For(node, owner.Tag);
+            if (installing != null)
+            {
+                detail.InstallCap = installing.Capability.ToString();
+                detail.InstallLevel = installing.Level;
+                detail.InstallUntilUtcTicks = installing.CompletesUtc.Ticks;
+            }
             detail.Treasury = _runtime.World.GetTreasury(owner.Tag);
             double window = _runtime.World.Tuning.SpendBudgetWindowSeconds;
             detail.BudgetWindowSeconds = window <= 0 ? 0 : window >= int.MaxValue ? int.MaxValue : (int)window;
@@ -441,6 +448,7 @@ namespace Factions
                 case DevelopStationResult.InsufficientTreasury:  block = WireDevelopBlock.InsufficientTreasury; return true;
                 case DevelopStationResult.InsufficientItemStock: block = WireDevelopBlock.InsufficientStock; return true;
                 case DevelopStationResult.NotFounded:            block = WireDevelopBlock.NotFounded; return true;
+                case DevelopStationResult.InstallInProgress:     block = WireDevelopBlock.Installing; return true;
                 default:                                        block = WireDevelopBlock.None; return false;
             }
         }

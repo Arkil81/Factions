@@ -35,44 +35,11 @@ namespace Factions
         /// same switch.</summary>
         public static bool DebugTraffic;
 
-        /// <summary>Features an agent serves from its own process: properties of the world whose
-        /// physics this server runs, applied before the authority gate at session load. The
-        /// authority withholds these from a remote client, because the client's physics are not
-        /// its physics.</summary>
-        public const WireFeatures AgentLocalFeatures = WireFeatures.GridSpeed    // munition speed rides the same bit
-                                                     | WireFeatures.BlockPause    // the paused blocks are this server's entities
-                                                     | WireFeatures.TrafficVoice  // the listener's radio is this server's ship
-                                                     | WireFeatures.NodeSpawn     // the respawn is handled, and the character placed, here
-                                                     | WireFeatures.CrewOrders    // the seat and its crew are this server's
-                                                     | WireFeatures.CombatOutcome  // the authority's fights, told to this server's viewers
-                                                     | WireFeatures.DesignVersions // the scanned grid is this server's
-                                                     | WireFeatures.DockSupply     // the docked ship is this server's
-                                                     | WireFeatures.ShipAssets     // the terminal, the hull and grid storage are this server's
-                                                     | WireFeatures.Restoration    // the welded ship and the terminal are this server's
-                                                     | WireFeatures.WingCommand    // the antenna, the target and the locks are this server's
-                                                     | WireFeatures.StoreShips;    // the store block and its offers are this server's
+        /// <summary>See <see cref="UplinkFeatureSets.AgentLocal"/>.</summary>
+        public const WireFeatures AgentLocalFeatures = UplinkFeatureSets.AgentLocal;
 
-        /// <summary>Features the authority cannot serve to a remote client: the local ones above,
-        /// plus rocks, whose server-side voxels are materialised only in the authority's own
-        /// sectors — a client told to derive them in a sector nobody materialises would render
-        /// rock that is not there.
-        ///
-        /// <para>Diplomacy is not among them either: its readout and the leader check take the
-        /// caller's identity from <see cref="LinkedViewers"/>, which knows a relayed caller.</para>
-        ///
-        /// <para>Node inventory is not among them: the authority decides a relayed player's transfer
-        /// from their agent's position report and its own node stock, and the agent moves the goods
-        /// through the block (<see cref="PlayerNodeTransferManager"/>).</para>
-        ///
-        /// <para>Combat outcome notices, node spawn, crew orders, design queries, dock supply, ship assets, restoration and wing commands are served by the caller's own
-        /// server instead (<see cref="AgentLocalFeatures"/>): a fight's viewers are the players near
-        /// it, the respawn is handled where the caller is connected, and the seat is there.</para>
-        ///
-        /// <para>Blueprint publish is not among them: an agent registers no handler for its kinds, so the
-        /// begin frame and every chunk are forwarded as client messages, and
-        /// <see cref="PlayerBlueprintPublishManager"/> takes the caller's identity from
-        /// <see cref="LinkedViewers"/> and answers through <see cref="Send"/>, which routes home.</para></summary>
-        public const WireFeatures RemoteWithheldFeatures = AgentLocalFeatures | WireFeatures.FeatureRock;
+        /// <summary>See <see cref="UplinkFeatureSets.RemoteWithheld"/>.</summary>
+        public const WireFeatures RemoteWithheldFeatures = UplinkFeatureSets.RemoteWithheld;
 
         /// <summary>Client request kinds an agent may replay to the authority after it restarts.
         /// Every one is a subscription — sending it twice yields a fresh snapshot and nothing else.
@@ -530,8 +497,7 @@ namespace Factions
                 if (!FactionsWire.TryReadUplinkGranted(payload, out serverVersion, out authorityFeatures)) return;
                 // One grant reaches the client, carrying what this server serves and what the
                 // authority does. The client never learns which is which.
-                WireFeatures merged = ((client.Features & AgentLocalFeatures) | authorityFeatures)
-                                      & ~FactionsWire.WithheldFeatures(client.Protocol);
+                WireFeatures merged = UplinkFeatureSets.MergeRelayed(client.Features, authorityFeatures, client.Protocol);
                 client.Features = merged;
                 client.AuthorityLinked = true;
                 _linked[steamId] = client;
@@ -610,9 +576,8 @@ namespace Factions
                 return;
             }
 
-            WireFeatures features = _features != null ? _features() : WireFeatures.None;
-            if (homeServerId != 0) features &= ~RemoteWithheldFeatures;
-            features &= ~FactionsWire.WithheldFeatures(protocolVersion);
+            WireFeatures features = UplinkFeatureSets.Grant(_features != null ? _features() : WireFeatures.None,
+                                                            homeServerId != 0, protocolVersion);
 
             LinkedClient previous;
             if (_linked.TryGetValue(senderSteamId, out previous) && previous.HomeServerId != homeServerId)
@@ -691,8 +656,8 @@ namespace Factions
                 return;
             }
 
-            WireFeatures features = _features != null ? _features() : WireFeatures.None;
-            features &= ~FactionsWire.WithheldFeatures(protocolVersion);
+            WireFeatures features = UplinkFeatureSets.Grant(_features != null ? _features() : WireFeatures.None,
+                                                            false, protocolVersion);
             _linked[senderSteamId] = new LinkedClient
             {
                 ClientVersion = clientVersion,

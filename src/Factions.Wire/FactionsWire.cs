@@ -1374,7 +1374,7 @@ namespace Factions.Wire
         /// </summary>
         public byte FleetKind;
         /// <summary>Hulls in the convoy, for the strength mark. A byte: the echelon ladder's top
-        /// band opens at 18 and <c>RaidSquadronMaxHulls</c> is 24, so anything past 255 would draw
+        /// band opens at 18 and NPC squadrons have no hull ceiling, so anything past 255 would draw
         /// identically. Absent and zero on the same condition as <see cref="FleetKind"/>; zero also
         /// means "a legacy fleet that never wrote a size", which reads as one hull.</summary>
         public byte ConvoySize;
@@ -1792,6 +1792,11 @@ namespace Factions.Wire
         public bool ShipyardPaused;
         /// <summary>Null or empty for a node with nothing installed.</summary>
         public WireAssetCapability[] Capabilities;
+        /// <summary>The upgrade under way here, as <see cref="WireNodeDetail.InstallCap"/>: empty, 0
+        /// and 0 when none is. Appended to the record.</summary>
+        public string InstallCap;
+        public int InstallLevel;
+        public long InstallUntilUtcTicks;
     }
 
     /// <summary>One of the viewing faction's convoys in transit. A trimmed
@@ -2208,6 +2213,12 @@ namespace Factions.Wire
         InsufficientStock = 4,
         /// <summary>The node is claimed but has no founded station yet.</summary>
         NotFounded = 5,
+        /// <summary>The station is already installing an upgrade, and runs one at a time.
+        /// <see cref="WireNodeCapabilityOption.BlockKey"/> names the capability being installed; the
+        /// level and the finish time are the node's own (<see cref="WireNodeDetail.InstallLevel"/>,
+        /// <see cref="WireNodeDetail.InstallUntilUtcTicks"/>). A client built before it shows an empty
+        /// status and gets the server's refusal on Install.</summary>
+        Installing = 6,
     }
 
     /// <summary>Why a station cannot be founded on this claim right now. Mirrors the server's
@@ -2501,6 +2512,13 @@ namespace Factions.Wire
         /// "where the ships go". Appended: an older server sends none and this reads 0, which the
         /// window takes as "this server cannot abandon a node".</summary>
         public int OwnedNodes;
+        /// <summary>The upgrade this station is installing: the capability's enum name, the level it
+        /// is bringing it to, and when it lands (<see cref="DateTime.Ticks"/>, UTC). Empty, 0 and 0
+        /// when none is under way. Appended, so a client or server either side of it reads the other's
+        /// message as "nothing installing".</summary>
+        public string InstallCap;
+        public int InstallLevel;
+        public long InstallUntilUtcTicks;
 
         // ---- Buying this node, on a node the viewer's faction does not own ----
         // Written after Owned only when it is false: an older reader stops at Owned, and a newer
@@ -4394,6 +4412,9 @@ namespace Factions.Wire
                         w.Write(n.Capabilities[c].Level);
                         WireFrame.End(w, frame1);
                     }
+                    w.Write(n.InstallCap ?? "");
+                    w.Write(n.InstallLevel);
+                    w.Write(n.InstallUntilUtcTicks);
                     WireFrame.End(w, frame0);
                 }
 
@@ -4496,6 +4517,9 @@ namespace Factions.Wire
                             r.Leave();
                         }
                         n.Capabilities = caps;
+                        n.InstallCap = r.ReadString();
+                        n.InstallLevel = r.ReadInt32();
+                        n.InstallUntilUtcTicks = r.ReadInt64();
                         readNodes.Add(n);
                         r.Leave();
                     }
@@ -5025,6 +5049,9 @@ namespace Factions.Wire
                 w.Write(detail.ForeignDepositsBanned);
                 w.Write(detail.ForeignFeeLimit);
                 w.Write(detail.OwnedNodes);
+                w.Write(detail.InstallCap ?? "");
+                w.Write(detail.InstallLevel);
+                w.Write(detail.InstallUntilUtcTicks);
 
                 return ms.ToArray();
             }
@@ -5391,6 +5418,9 @@ namespace Factions.Wire
                     read.ForeignDepositsBanned = r.ReadBoolean();
                     read.ForeignFeeLimit = r.ReadDouble();
                     read.OwnedNodes = r.ReadInt32();
+                    read.InstallCap = r.ReadString();
+                    read.InstallLevel = r.ReadInt32();
+                    read.InstallUntilUtcTicks = r.ReadInt64();
 
                     detail = read;
                     return true;

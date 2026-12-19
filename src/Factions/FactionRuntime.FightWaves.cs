@@ -877,6 +877,11 @@ namespace Factions
                     continue;
                 }
                 PendingFleetAction fleet = _states[si].PendingFleets[fi];
+                // A wave's hulls are armed from the fleet's pool, each its share, beside any of its
+                // hulls already in the world.
+                var waveSpawner = _spawner as VanillaFleetSpawner;
+                if (waveSpawner != null && fleet.MunitionsArmed && fleet.Munitions != null)
+                    waveSpawner.StageMunitions(w.Key, MunitionsId(fleet), fleet.Munitions, fleet.HullSlotCount);
                 _escortScratch.Clear();
                 long lead = _spawner.SpawnSquadron(w.Key, fleet.Kind, fleet.ActorTag, _states[si].FactionId, w.PosKm,
                                                    fleet.TargetPosKm, w.Prefabs, _escortScratch);

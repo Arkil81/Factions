@@ -35,9 +35,10 @@ namespace Factions.Core
 
     public static class AimedFire
     {
-        /// <summary>A hull aims its nose and fires its fixed guns only when the fixed guns that point
-        /// along its nose carry at least this share of its weapon DPS. Below it the hull is a turret
-        /// boat, and pointing the nose would only spoil the manoeuvre for guns that aim themselves.</summary>
+        /// <summary>A hull aims its nose only when the fixed guns that point along it carry at least
+        /// this share of its weapon DPS. Below it the hull is a turret boat, and pointing the nose
+        /// would only spoil the manoeuvre for guns that aim themselves; its fixed guns still fire
+        /// when the target is in their cone.</summary>
         public const double MinAimableFixedShare = 0.5;
 
         /// <summary>A fixed gun counts as pointing along the nose within 10 degrees of it. One that
@@ -171,7 +172,7 @@ namespace Factions.Core
             return errRad <= limit ? FireGate.Fire : FireGate.OffAxis;
         }
 
-        /// <summary>Whether a hull aims at all: its nose-aligned fixed guns carry at least
+        /// <summary>Whether a hull turns its nose to aim: its nose-aligned fixed guns carry at least
         /// <see cref="MinAimableFixedShare"/> of its weapon DPS.</summary>
         public static bool AimsNose(double aimableFixedDps, double totalDps)
         {

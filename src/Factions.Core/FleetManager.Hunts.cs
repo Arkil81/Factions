@@ -146,6 +146,7 @@ namespace Factions.Core
             var origins = new List<SpatialNode>();
             for (int i = 0; i < owned.Count; i++)
                 if (ShipPool.HasSuitableForRole(owned[i], "Raid", cat)) origins.Add(owned[i]);
+            AddRaidRosterOrigins(st, origins, world, tuning);
             if (origins.Count == 0) return false;
             double ceilingDps = RaidReach.CeilingDps(owned, cat, tuning);
 
@@ -210,6 +211,7 @@ namespace Factions.Core
                 log: line => log.Add(line), eventWriter: null,
                 fleet: out fleet, objectiveId: null,
                 targetDps: wanted, sizeToTarget: true,
+                roster: RosterDispatch.ForRaid(st, tuning, null), poolRoster: true,
                 commit: candidate =>
                 {
                     double have = ShipPool.TotalDps(candidate.WeaponBands);
@@ -228,18 +230,28 @@ namespace Factions.Core
 
             var inv = CultureInfo.InvariantCulture;
             string campaign = focusId != null ? " campaign=" + focusId : "";
+            string shortfallKey = RaidShortfall.FleetPrefix + prey.FleetId;
             if (!sent)
             {
                 if (refused == null) return false;   // no eligible stock: Dispatch wrote FLEET_BLOCKED
+                string shortTokens = "";
+                if (refused == "outgunned" && RaidShortfall.Tracks(st, tuning))
+                {
+                    double needDps = HuntPolicy.CommitDps(preyDps, atParity, tuning);
+                    shortTokens = RaidShortfall.Tokens(st, needDps, refusedHave);
+                    RaidShortfall.Record(st, shortfallKey, owner.Tag, needDps, refusedHave, now, tuning);
+                }
                 log.Add("HUNT_REFUSED " + st.Tag + " reason=" + refused
                         + " prey=fleet:" + prey.FleetId
                         + " owner=" + owner.Tag
                         + " kind=" + prey.Kind
                         + " haveDps=" + refusedHave.ToString("0", inv)
                         + " preyDps=" + preyDps.ToString("0", inv)
-                        + campaign);
+                        + campaign
+                        + shortTokens);
                 return false;
             }
+            NoteHuntFlown(st, shortfallKey, owner.Tag, wanted, ShipPool.TotalDps(fleet.WeaponBands), now, tuning);
 
             DateTime arrival = now;
             for (int i = st.PendingFleets.Count - 1; i >= 0; i--)

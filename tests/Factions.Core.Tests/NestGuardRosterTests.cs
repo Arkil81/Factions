@@ -217,6 +217,105 @@ namespace Factions.Core.Tests
             Assert.Equal(2, Roster(st, t, "raid").Squadrons);
         }
 
+        /// <summary>FAC-697: the shipped floor is one squadron per fifty nodes, half what it was.</summary>
+        [Fact]
+        public void TheShippedEstateFloor_KeepsASquadronPerFiftyNodesInTheNest()
+        {
+            FactionTuning t = Tuning();
+            t.NodesPerGuardSquadron = TestSupport.Tuning().NodesPerGuardSquadron;
+            Assert.Equal(50, t.NodesPerGuardSquadron);
+            FactionState st;
+            WorldModel w = Estate(t, out st, alphaNodes: 50, extraBeta: 48);   // Alpha 50, Beta 51
+
+            HullRegistry.Refresh(st, w, t, null);
+
+            Assert.Equal(1, Roster(st, t, "guard@Alpha").Squadrons);    // 2 at 25
+            Assert.Equal(2, Roster(st, t, "guard@Beta").Squadrons);     // 3 at 25
+        }
+
+        /// <summary>FAC-697: halving the floor frees the guard's surplus hulls where they are parked, and a
+        /// raid can draw them there.</summary>
+        [Fact]
+        public void HalvingTheFloor_FreesTheGuardsSurplusHulls_ForTheDrawPool()
+        {
+            FactionTuning t = Tuning(raidSquadrons: 0);
+            FactionState st;
+            WorldModel w = Estate(t, out st, alphaNodes: 60);      // 3 squadrons at 25, 2 at 50
+            SpatialNode yard = w.Graph.Nodes["A03"];
+            yard.ShipStock["Drone"] = 40;
+            HullRegistry.Refresh(st, w, t, null);
+            Assert.Equal(30, st.Hulls.Count(h => h.RosterId == "guard@Alpha"));
+            Assert.Equal(0, ShipPool.Drawable(yard, "Drone"));    // Beta's guard took the other ten
+
+            t.NodesPerGuardSquadron = 50;
+            w.UtcNow = w.UtcNow.AddSeconds(1);
+            HullRegistry.Refresh(st, w, t, null);
+
+            Assert.Equal(2, Roster(st, t, "guard@Alpha").Squadrons);
+            Assert.Equal(20, st.Hulls.Count(h => h.RosterId == "guard@Alpha"));
+            Assert.Equal(10, st.Hulls.Count(h => h.RosterId == null && h.Where == "A03"));
+            Assert.Equal(10, ShipPool.Drawable(yard, "Drone"));
+        }
+
+        /// <summary>FAC-697: under the halved floor a defended fight still sizes the attacked nest's guard
+        /// by the threat, and the guard takes the free hulls to fill it; the other nest keeps its floor.</summary>
+        [Fact]
+        public void UnderTheHalvedFloor_ADefendedFightStillGrowsTheAttackedNestsGuard_FromTheFreeHulls()
+        {
+            FactionTuning t = Tuning(raidSquadrons: 0);
+            t.NodesPerGuardSquadron = 50;
+            FactionState st;
+            WorldModel w = Estate(t, out st, alphaNodes: 60);
+            SpatialNode yard = w.Graph.Nodes["A03"];
+            yard.ShipStock["Drone"] = 60;
+            HullRegistry.Refresh(st, w, t, null);
+            Assert.Equal(2, Roster(st, t, "guard@Alpha").Squadrons);
+            Assert.Equal(30, st.Hulls.Count(h => h.RosterId == null));
+
+            st.Fights.Add(new FightRecord
+            {
+                Utc = w.UtcNow.AddMinutes(-5), Kind = ActionKind.Raid, Attacking = false, OpponentTag = "NPC2",
+                NodeId = "A02", AttackerDps = 30000,
+            });
+            w.UtcNow = w.UtcNow.AddSeconds(1);
+            HullRegistry.Refresh(st, w, t, null);
+
+            Assert.Equal(9, Roster(st, t, "guard@Alpha").Squadrons);   // ceil(30,000 x 1.5 / 5,000)
+            Assert.Equal(1, Roster(st, t, "guard@Beta").Squadrons);
+            Assert.Equal(50, st.Hulls.Count(h => h.RosterId == "guard@Alpha"));
+            Assert.Equal(0, st.Hulls.Count(h => h.RosterId == null));
+            Assert.Equal(0, ShipPool.Drawable(yard, "Drone"));
+        }
+
+        /// <summary>FAC-697: ROSTER_SPLIT names the guard hulls against the drawable ones and each nest's
+        /// sizing, at once on the first pass and then not again inside the hour.</summary>
+        [Fact]
+        public void RosterSplit_IsWrittenOnTheFirstPass_ThenHourly_WithTheGuardAgainstTheDrawable()
+        {
+            FactionTuning t = Tuning(raidSquadrons: 1);
+            t.NodesPerGuardSquadron = 50;
+            FactionState st;
+            WorldModel w = Estate(t, out st, alphaNodes: 60);
+            w.Graph.Nodes["A03"].ShipStock["Drone"] = 55;
+            var log = new List<string>();
+
+            HullRegistry.Refresh(st, w, t, log);
+            FleetPlanner.LogRosterSplit(st, w.PrefabCatalogue, w.UtcNow, log);
+
+            // raid 10, Alpha's guard 2 x 10, Beta's 10; 15 free. 500 DPS a drone.
+            Assert.Contains(Tag + " ROSTER_SPLIT armed=55 guard=30 raid=10 free=15 other=0 drawable=25"
+                + " guard_dps=15000 drawable_dps=12500 raid_wanted=1 raid_floor=1 raid_sq_dps=5000 raid_hulls=10/10"
+                + " raid_need_dps=0 refused_weak=0 refused_busy=0 nests=Alpha:60:2:2:10000,Beta:3:1:1:5000", log);
+
+            log.Clear();
+            w.UtcNow = w.UtcNow.AddMinutes(59);
+            FleetPlanner.LogRosterSplit(st, w.PrefabCatalogue, w.UtcNow, log);
+            Assert.Empty(log);
+            w.UtcNow = w.UtcNow.AddMinutes(1);
+            FleetPlanner.LogRosterSplit(st, w.PrefabCatalogue, w.UtcNow, log);
+            Assert.Single(log);
+        }
+
         [Fact]
         public void WithTheEstateFloorOff_ANestKeepsTheTemplateCount()
         {
@@ -478,6 +577,154 @@ namespace Factions.Core.Tests
             Assert.False(FleetPlanner.SameTemplate("guard@Alpha", "guard2@Beta"));
             Assert.False(FleetPlanner.SameTemplate("guard", "guard"));
             Assert.False(FleetPlanner.SameTemplate("R-001", "R-002"));
+        }
+    
+        // ---- war muster (FAC-686) ------------------------------------------------------------------
+
+        /// <summary>Raid 2 + guard@Alpha 1 + guard@Beta 1 squadrons of 5,000 DPS: 20,000 planned. At war with a
+        /// 100,000 DPS raider the Raid roster grows by the 80,000 shortfall (16 squadrons) and the Guards keep
+        /// their nest sizes, so the threat is counted once, not once per nest.</summary>
+        [Fact]
+        public void AtWar_TheRaidRosterGrowsToMatchTheStrongestRaid_Once_NotPerNest()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = Estate(t, out st);
+            st.MusterThreatDps = 100000;
+
+            HullRegistry.Refresh(st, w, t, null);
+            FleetPlanner.Refresh(st, t, null);
+
+            Assert.Equal(18, Roster(st, t, "raid").Squadrons);
+            Assert.Equal(1, Roster(st, t, "guard@Alpha").Squadrons);
+            Assert.Equal(1, Roster(st, t, "guard@Beta").Squadrons);
+            Assert.Equal(2, t.PersonalityRosters[Personality][0].Squadrons);   // the template is not touched
+            double planned = FleetPlanner.ActiveRosters(st, t).Sum(r => r.Squadrons * 5000.0);
+            Assert.True(planned >= 100000 && planned < 105000, "planned " + planned);
+            DoctrineLine drone = st.PlannedDoctrine.Single(l => l.PrefabId == "Drone");
+            Assert.Equal(200, drone.TargetCount);
+        }
+
+        [Fact]
+        public void WhenTheWarEnds_ThePlanFallsBackToTheTemplate_AndNoHullIsRemoved()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = Estate(t, out st);
+            w.Graph.Nodes["A01"].ShipStock["Drone"] = 150;
+            st.MusterThreatDps = 100000;
+            HullRegistry.Refresh(st, w, t, null);
+            Assert.Equal(18, Roster(st, t, "raid").Squadrons);
+
+            st.MusterThreatDps = 0;
+            w.UtcNow = w.UtcNow.AddMinutes(1);
+            HullRegistry.Refresh(st, w, t, null);
+            FleetPlanner.Refresh(st, t, null);
+
+            Assert.Equal(2, Roster(st, t, "raid").Squadrons);
+            Assert.Equal(40, st.PlannedDoctrine.Single(l => l.PrefabId == "Drone").TargetCount);
+            Assert.Equal(150, w.Graph.Nodes["A01"].ShipStock["Drone"]);
+        }
+
+        [Fact]
+        public void AtWar_AFleetAlreadyStrongEnough_IsLeftAsPlanned_AndTheRatioZeroTurnsItOff()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = Estate(t, out st);
+            st.MusterThreatDps = 15000;   // below the 20,000 planned
+            HullRegistry.Refresh(st, w, t, null);
+            Assert.Equal(2, Roster(st, t, "raid").Squadrons);
+
+            t.WarMusterRatio = 0;
+            st.MusterThreatDps = 1000000;
+            w.UtcNow = w.UtcNow.AddMinutes(1);
+            HullRegistry.Refresh(st, w, t, null);
+            Assert.Equal(2, Roster(st, t, "raid").Squadrons);
+        }
+
+        [Fact]
+        public void AtWar_AFactionWithNoNest_StillMusters()
+        {
+            FactionTuning t = Tuning();
+            WorldModel w = World(t);
+            Node(w, "P01", PlainCenter, 0);
+            var st = new FactionState { Tag = Tag, RngSeed = 1, PersonalityId = Personality };
+            st.MusterThreatDps = 50000;   // planned: raid 2 + guard template 1 = 15,000
+
+            HullRegistry.Refresh(st, w, t, null);
+
+            Assert.Equal(9, Roster(st, t, "raid").Squadrons);
+            Assert.Equal(2, t.PersonalityRosters[Personality][0].Squadrons);
+        }
+    
+        /// <summary>Raid template: one 5,000-DPS Heavy and ten 500-DPS Drones per squadron. Mustering to
+        /// 100,000 DPS adds template squadrons, so the Heavy line keeps building; the Drone count is set so
+        /// the Heavies that EXIST plus the Drones planned reach the target, and falls as Heavies come out.</summary>
+        [Fact]
+        public void AMuster_FillsWithTheBulkHull_CountingLargeShipsOnlyAsBuilt()
+        {
+            FactionTuning t = Tuning();
+            t.PersonalityRosters[Personality][0].Slots = new List<FleetRosterSlot>
+            {
+                new FleetRosterSlot { PrefabId = "Heavy", Count = 1 },
+                new FleetRosterSlot { PrefabId = "Drone", Count = 10 },
+            };
+            FactionState st;
+            WorldModel w = Estate(t, out st);
+            ((Cat)w.PrefabCatalogue).Dps["Heavy"] = 5000f;
+            st.MusterThreatDps = 100000;
+
+            HullRegistry.Refresh(st, w, t, null);
+            FleetPlanner.Refresh(st, t, null);
+            FleetRoster raid = Roster(st, t, "raid");
+            Assert.Equal(9, raid.Squadrons);                                   // (100k - 30k) / 10k = 7 added
+            Assert.Equal(20, raid.Slots.Single(s => s.PrefabId == "Drone").Count);   // 180 drones in the roster
+            Assert.Equal(9, st.PlannedDoctrine.Single(l => l.PrefabId == "Heavy").TargetCount);
+            Assert.Equal(200, st.PlannedDoctrine.Single(l => l.PrefabId == "Drone").TargetCount);
+            Assert.Equal(10, t.PersonalityRosters[Personality][0].Slots[1].Count);   // template untouched
+
+            // Four Heavies built: 20,000 DPS of them counts, and the Drone target falls to 164.
+            w.Graph.Nodes["A01"].ShipStock["Heavy"] = 4;
+            w.UtcNow = w.UtcNow.AddMinutes(1);
+            HullRegistry.Refresh(st, w, t, null);
+            FleetPlanner.Refresh(st, t, null);
+            Assert.Equal(164, st.PlannedDoctrine.Single(l => l.PrefabId == "Drone").TargetCount);
+        }
+
+        [Fact]
+        public void TheMusterThreat_IsWhatTheFactionKnows_ItsWarAndItsFights_NotTheDefenceItScanned()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = Estate(t, out st);
+            var nbs = new FactionState { Tag = "NBS", IsPlayerFaction = true, RngSeed = 3 };
+            var states = new[] { st, nbs };
+            Assert.Equal(0, MusterThreat.Strongest(st, states, w, t).Dps);   // knows nothing of NBS
+
+            // A station's defence is not a fleet that can come at it (review, 2026-12-17).
+            SpatialNode fort = w.Graph.Add(new Vec3(500, 0, 0), 0.6, "NBS-F");
+            fort.OwnerFactionTag = "NBS";
+            st.Knowledge.Touch(fort, w.UtcNow, IntelTier.Armament, NodeStage.Hub, TimeSpan.FromDays(3),
+                               new DefenceReading { Band = DefenceBand.Fortress, Dps = 300000f });
+            Assert.Equal(0, MusterThreat.Strongest(st, states, w, t).Dps);
+
+            st.Fights.Add(new FightRecord { Utc = w.UtcNow.AddHours(-1), Kind = ActionKind.Raid, Attacking = true,
+                                            OpponentTag = "NBS", AttackerDps = 1000, DefenderDps = 250000 });
+            MusterThreat.Reading r = MusterThreat.Strongest(st, states, w, t);
+            Assert.Equal(250000, r.Dps);
+            Assert.Equal("NBS", r.PlayerTag);
+            Assert.Equal("fight", r.Source);
+
+            t.ActiveWarWindowMinutes = 1440;
+            WarLedger.RecordIncoming(st, nbs, new PendingFleetAction
+            {
+                ActorTag = "NBS", FleetId = "r1", Kind = ActionKind.Raid,
+                WeaponBands = new List<WeaponBand> { new WeaponBand { Dps = 900000, RangeM = 800 } },
+            }, w.UtcNow, t);
+            r = MusterThreat.Strongest(st, states, w, t);
+            Assert.Equal(900000, r.Dps);
+            Assert.Equal("war", r.Source);
         }
     }
 }

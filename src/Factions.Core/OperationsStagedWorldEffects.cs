@@ -384,7 +384,7 @@ namespace Factions.Core
             foreach (PendingFleetAction staged in _pendingFleets)
             {
                 PendingFleetAction fleet = staged;
-                FleetMunitions.Arm(ref fleet, world, world.Tuning, log);
+                FleetMunitions.Arm(ref fleet, world, world.Tuning, log, state);
                 state.PendingFleets.Add(fleet);
             }
             if (world.FuelLedger != null)

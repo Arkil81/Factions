@@ -45,6 +45,7 @@ namespace Factions.Core.Tests
         private static WorldModel Estate(out SpatialNode home, out FactionState st, string tag = "A")
         {
             WorldModel w = TestSupport.World();
+            w.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             w.UtcNow = T0;
             w.Tuning.ObservationRadiusKm = 15;
             // The dispatch tests fly a leg shorter than the warning; the muster tests set it themselves.

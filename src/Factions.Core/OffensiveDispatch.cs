@@ -23,6 +23,7 @@ namespace Factions.Core
         /// <summary>How long one blocked-dispatch identity stays suppressed in
         /// <see cref="BlockedFleetReports"/>.</summary>
         public static readonly TimeSpan BlockedReportTtl = TimeSpan.FromMinutes(1);
+        public static readonly TimeSpan ReserveReportTtl = TimeSpan.FromMinutes(15);
 
         /// <summary>Diagnostic throttle for stock-gated combat actions: the same actor/kind/route
         /// combination reports <c>FLEET_BLOCKED</c> at most once per <see cref="BlockedReportTtl"/>,
@@ -33,7 +34,20 @@ namespace Factions.Core
         {
             private readonly Dictionary<string, DateTime> _reports = new Dictionary<string, DateTime>();
 
-            public void Clear() { _reports.Clear(); }
+            private readonly Dictionary<string, DateTime> _reserveReports = new Dictionary<string, DateTime>();
+
+            public void Clear() { _reports.Clear(); _reserveReports.Clear(); }
+
+            /// <summary>Once per <see cref="ReserveReportTtl"/> per faction: a spent reserve refuses every
+            /// attack of every pass until a fleet comes home.</summary>
+            public bool ShouldReportReserve(DateTime nowUtc, string actor)
+            {
+                string key = actor ?? "unknown";
+                DateTime last;
+                if (_reserveReports.TryGetValue(key, out last) && nowUtc - last < ReserveReportTtl && nowUtc >= last) return false;
+                _reserveReports[key] = nowUtc;
+                return true;
+            }
 
             public bool ShouldReport(DateTime nowUtc, ActionKind kind, string actor, string originNodeId,
                                      string targetNodeId, string targetTag)
@@ -290,6 +304,9 @@ namespace Factions.Core
         /// pending and before any line is written. Returning false hands the squadron back and
         /// returns false, so nothing downstream sees a fleet that never flew. Null commits every
         /// fleet it assembles.</param>
+        /// <param name="poolRoster">True releases an NPC's <paramref name="roster"/> into the draw pool
+        /// whatever its strength, so a dispatch sized to its prey draws the roster's hulls with the free
+        /// ones (FAC-702); false releases it only when it is too weak for <paramref name="targetDps"/>.</param>
         public static bool Dispatch(
             FactionState st, FactionIntent intent, WorldModel world, FactionTuning tuning,
             bool immediate, IPrefabCatalogue prefabCatalogue,
@@ -297,9 +314,12 @@ namespace Factions.Core
             BlockedFleetReports blockedReports, Action<string> log, ILiveEventWriter eventWriter,
             out PendingFleetAction fleet, string objectiveId = null, double targetDps = 0,
             Func<PendingFleetAction, bool> commit = null, bool sizeToTarget = false,
-            FleetRoster roster = null)
+            FleetRoster roster = null, IList<FactionState> states = null, bool poolRoster = false)
         {
             string fleetRosterId = null;
+            // A roster released into the pool for one draw (see below); settled on every exit.
+            FleetRoster releasedFrom = roster;
+            Dictionary<string, Dictionary<string, int>> releasedRoster = null;
             fleet = default(PendingFleetAction);
             // Pre-compute origin so the stock check uses the same node CreatePending will choose.
             string originNodeId = FindBestOriginNode(world, tuning, prefabCatalogue, st.Tag, intent);
@@ -354,6 +374,23 @@ namespace Factions.Core
             bool isSquadronKind = intent.Kind == ActionKind.Raid || intent.Kind == ActionKind.Retaliate
                                || intent.Kind == ActionKind.Conquer;
 
+            // What an NPC keeps home (AttackReserve), read before anything is drawn: the drawn squadron
+            // leaves the parked pool and is not yet in flight, so this is the whole it is measured against.
+            bool reserved = !groundOnly && isSquadronKind && AttackReserve.Applies(st, intent.Kind, tuning);
+            AttackReserve.Reading reserve = default(AttackReserve.Reading);
+            if (reserved)
+            {
+                reserve = AttackReserve.Read(st, world, prefabCatalogue, tuning);
+                if (reserve.RoomDps <= 0)
+                {
+                    ReportReserve(world, blockedReports, log, st, intent, originNodeId, 0, reserve);
+                    return false;
+                }
+                // Sized to no more than the reserve allows; a squadron that cannot win at that size is
+                // the caller's commit to refuse.
+                if (targetDps > reserve.RoomDps) targetDps = reserve.RoomDps;
+            }
+
             if (groundOnly)
             {
                 // Ground forces self-deploy — no ship stock consumed, so the desired size
@@ -381,12 +418,9 @@ namespace Factions.Core
                     int maxFighters = Math.Min(desiredConvoySize, tuning.RaidSquadronMaxFighters);
                     // Posture says how big a convoy this faction likes to send and knows nothing
                     // about what is standing at the target, so it is the floor and targetDps is the
-                    // size. Without the raised ceiling the top-up has nowhere to go: four fighters of
-                    // a cheap hull is less power than one flagship, which is what made a swarm the
-                    // wrong answer before it could be fielded.
-                    int squadronMaxHulls = targetDps > 0
-                        ? Math.Max(desiredConvoySize, tuning.RaidSquadronMaxHulls)
-                        : 0;
+                    // size. No hull ceiling: the top-up stops when the target is met or the pool is
+                    // empty, as a player's roster squadron does.
+                    int squadronMaxHulls = targetDps > 0 ? int.MaxValue : 0;
                     ShipPool.RouteEnvironment? squadronRoute = null;
                     SpatialNode squadronTargetNode;
                     if (intent.TargetNodeId != null && world.Graph.Nodes.TryGetValue(intent.TargetNodeId, out squadronTargetNode))
@@ -402,6 +436,16 @@ namespace Factions.Core
                     // target would be destroyed one at a time -- and the squadron departs from, and
                     // returns to, the origin. Only gathered when a target is actually being sized
                     // against, so every caller that passes none keeps the single-node draw.
+                    // Released before the stock origins are gathered: the gather reads drawable stock, and
+                    // a roster holding every hull the faction has would otherwise leave nothing to find.
+                    // A hunt or a site raid pools the roster whatever its strength (poolRoster): it is sized to
+                    // its prey, and the raid roster is grown for those too (RaidShortfall).
+                    if (roster != null && !st.IsPlayerFaction && targetDps > 0
+                        && (poolRoster || RosterDps(st, roster, prefabCatalogue) < targetDps))
+                    {
+                        releasedRoster = RosterDispatch.Release(st, world, roster);
+                        roster = null;
+                    }
                     List<SpatialNode> reinforcements = targetDps > 0
                         ? CombatStockOrigins(world, prefabCatalogue, st.Tag, originNodeId, intent.TargetNodeId)
                         : null;
@@ -415,7 +459,11 @@ namespace Factions.Core
                         : 0;
                     contributingNodes = new List<string>();
                     // A squadron roster sends its own hulls first: one squadron, as composed, from
-                    // wherever its hulls are parked, forming at its home.
+                    // wherever its hulls are parked, forming at its home. An NPC roster too weak for
+                    // what stands at the target is not the size of the raid (FAC-684): its hulls are
+                    // released into the pool for this one draw and the squadron is sized to the
+                    // target from everything drawable, roster hulls first by strength like any other.
+                    // A player's roster is flown as its player composed it.
                     string rosterOrigin = null;
                     List<string> rosterSources = null;
                     List<string> rosterSquadron = roster != null
@@ -432,7 +480,7 @@ namespace Factions.Core
                     {
                     var assembled = sizeToTarget && targetDps > 0
                         ? SquadronAssembler.AssembleSized(originNode, prefabCatalogue, squadronRoute,
-                                                          tuning.RaidSquadronMaxHulls, targetDps,
+                                                          int.MaxValue, targetDps,
                                                           reinforcements, contributingNodes, musterRoute)
                         : SquadronAssembler.Assemble(originNode, prefabCatalogue, maxFighters, squadronRoute,
                                                      squadronMaxHulls, targetDps,
@@ -442,6 +490,7 @@ namespace Factions.Core
                     squadronSources = assembled.SourceNodeIds;
                     if (squadron.Count == 0)
                     {
+                        SettleReleased(st, world, releasedFrom, ref releasedRoster, null);
                         ReportBlocked(world, blockedReports, log, intent.Kind, st.Tag, originNodeId,
                             intent.TargetNodeId, intent.TargetFactionTag);
                         return false;
@@ -505,7 +554,11 @@ namespace Factions.Core
 
             // The caller's last word, before the fleet is pending and before it is announced. A
             // fleet refused here never existed: no pending entry, no event, no FLEET_DISPATCH.
-            if (commit != null && !commit(fleet))
+            // The reserve first, then the caller's last word. A squadron over the reserve is handed back
+            // like a refused one, and is no refusal of the target: the caller reads it as no ships.
+            double reserveHave = reserved ? ShipPool.TotalDps(weaponBands) : 0;
+            bool overReserve = reserved && reserveHave > reserve.RoomDps;
+            if (overReserve || (commit != null && !commit(fleet)))
             {
                 // Each hull goes back to the node it was drawn from: the squadron never departed, so
                 // nothing has moved and a refusal must not relocate stock to the origin.
@@ -517,12 +570,18 @@ namespace Factions.Core
                     if (fleetRosterId != null) RosterDispatch.HandBack(world, squadron, squadronSources);
                     else SquadronAssembler.ReturnToSources(world, squadron, squadronSources, handback);
                 }
+                SettleReleased(st, world, releasedFrom, ref releasedRoster, null);
                 fleet = default(PendingFleetAction);
+                if (overReserve) ReportReserve(world, blockedReports, log, st, intent, originNodeId, reserveHave, reserve);
                 return false;
             }
+            if (releasedRoster != null
+                && SettleReleased(st, world, releasedFrom, ref releasedRoster, DrawnBy(squadron, squadronSources)) > 0)
+                fleet.RosterId = releasedFrom.Id;
 
-            FleetMunitions.Arm(ref fleet, world, tuning, log);
+            FleetMunitions.Arm(ref fleet, world, tuning, log, st);
             st.PendingFleets.Add(fleet);
+            if (fleet.TargetSiteId == null) WarLedger.RecordOutgoing(st, fleet, world.UtcNow, tuning, states);
             // Every dispatch is filed, combat or not: "fleet events" is what the tab was
             // asked for, and an outbound convoy is one. Volume is handled by the ring's
             // retention rule, not by refusing to record -- but only a combat dispatch is
@@ -549,12 +608,91 @@ namespace Factions.Core
                         ? " drewFrom=" + string.Join("+", contributingNodes.ToArray())
                         : "")
                     + SquadronLogSuffix(squadron)
-                    + (objectiveId != null ? " objective=" + objectiveId : ""));
+                    + (objectiveId != null ? " objective=" + objectiveId : "")
+                    + RevancheSuffix(st, world, intent.TargetNodeId, tuning));
             }
             if (eventWriter != null)
                 eventWriter.WriteFleetDispatch(st.Tag, fleet.FleetId, fleet.Kind.ToString(),
                     fleet.OriginNodeId, fleet.TargetNodeId, fleet.TargetTag);
             return true;
+        }
+
+        /// <summary><c> retake_by=&lt;tag&gt; revanche=&lt;weight&gt;</c> when the attacked node is one a player took from an
+        /// NPC (<see cref="SpatialNode.RetakeBy"/>): the revanchism weight this attacker's choice carried
+        /// (<see cref="Revanchism.QualityBoost"/>); empty for any other node.</summary>
+        private static string RevancheSuffix(FactionState st, WorldModel world, string nodeId, FactionTuning tuning)
+        {
+            SpatialNode n;
+            if (st == null || world == null || nodeId == null || !world.Graph.Nodes.TryGetValue(nodeId, out n)
+                || string.IsNullOrEmpty(n.RetakeBy)) return "";
+            return " retake_by=" + n.RetakeBy
+                + " revanche=" + Revanchism.QualityBoost(st, n, tuning).ToString("0.00", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The summed DPS of the squadron <see cref="RosterDispatch.Draw"/> would send from
+        /// <paramref name="r"/> now: each slot filled only by the roster's parked hulls, so a slot whose
+        /// design is not built yet adds nothing.</summary>
+        private static double RosterDps(FactionState st, FleetRoster r, IPrefabCatalogue catalogue)
+        {
+            double dps = 0;
+            if (st == null || r == null || r.Slots == null || catalogue == null) return 0;
+            foreach (FleetRosterSlot slot in r.Slots)
+            {
+                if (slot == null || string.IsNullOrEmpty(slot.PrefabId) || slot.Count <= 0) continue;
+                int parked = 0;
+                foreach (Hull h in st.Hulls)
+                    if (h.State == HullState.Parked && h.PrefabId == slot.PrefabId
+                        && string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) parked++;
+                int flies = Math.Min(parked, slot.Count);
+                if (flies > 0) dps += ShipPool.TotalDps(ShipPool.ConvoyWeaponBands(catalogue, slot.PrefabId, flies));
+            }
+            return dps;
+        }
+
+        /// <summary>Per node, per design: what a squadron drew.</summary>
+        private static Dictionary<string, Dictionary<string, int>> DrawnBy(IList<string> squadron, IList<string> sources)
+        {
+            var drawn = new Dictionary<string, Dictionary<string, int>>(StringComparer.Ordinal);
+            if (squadron == null || sources == null) return drawn;
+            for (int i = 0; i < squadron.Count && i < sources.Count; i++)
+            {
+                Dictionary<string, int> at;
+                if (!drawn.TryGetValue(sources[i], out at)) drawn[sources[i]] = at = new Dictionary<string, int>(StringComparer.Ordinal);
+                int n; at.TryGetValue(squadron[i], out n); at[squadron[i]] = n + 1;
+            }
+            return drawn;
+        }
+
+        /// <summary>Ends a roster release: the roster's hulls among <paramref name="drawn"/> leave its
+        /// parked bucket, the rest go back under its reservation. Null <paramref name="drawn"/> (a refusal,
+        /// nothing drawn) puts them all back. Returns the roster hulls sent.</summary>
+        private static int SettleReleased(FactionState st, WorldModel world, FleetRoster r,
+            ref Dictionary<string, Dictionary<string, int>> released, Dictionary<string, Dictionary<string, int>> drawn)
+        {
+            if (released == null) return 0;
+            Dictionary<string, int> sent = RosterDispatch.Settle(st, world, r, released, drawn);
+            released = null;
+            int total = 0;
+            foreach (KeyValuePair<string, int> kv in sent) total += kv.Value;
+            return total;
+        }
+
+        /// <summary>Writes the reserve's refusal (<see cref="AttackReserve"/>), once per
+        /// <see cref="ReserveReportTtl"/> per faction.</summary>
+        private static void ReportReserve(WorldModel world, BlockedFleetReports blockedReports, Action<string> log,
+            FactionState st, FactionIntent intent, string originNodeId, double haveDps, AttackReserve.Reading reserve)
+        {
+            if (log == null) return;
+            if (blockedReports != null && !blockedReports.ShouldReportReserve(world.UtcNow, st.Tag)) return;
+            var inv = CultureInfo.InvariantCulture;
+            log(st.Tag + " RAID_REFUSED kind=" + intent.Kind
+                + " origin=" + (originNodeId ?? "unknown")
+                + " targetNode=" + (intent.TargetNodeId ?? "unknown")
+                + " targetTag=" + (intent.TargetFactionTag ?? "unknown")
+                + " why=reserve haveDps=" + haveDps.ToString("0", inv)
+                + " roomDps=" + Math.Max(0, reserve.RoomDps).ToString("0", inv)
+                + " awayDps=" + reserve.AwayDps.ToString("0", inv)
+                + " wholeDps=" + reserve.WholeDps.ToString("0", inv));
         }
 
         private static void ReportBlocked(WorldModel world, BlockedFleetReports blockedReports,

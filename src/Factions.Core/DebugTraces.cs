@@ -149,7 +149,9 @@ namespace Factions.Core
 
         /// <summary>SPAWN_COST — each Factions spawn landing: the steps of our landing callback and the
         /// whole frame it landed in (which also holds SE adding the grids to the world), and the gap the
-        /// spawn pacer then imposes (Torch log). Off by default.</summary>
+        /// spawn pacer then imposes (Torch log). Also STATION_CLEARANCE: a non-surface station spawn's
+        /// clearance verdict -- grids near its footprint, how many the prefab's box alone would have flagged, how many collide with its blocks, docked grids
+        /// moved out, and whether it spawned in place or was bumped. Off by default.</summary>
         public static bool SpawnCost;
 
         /// <summary>ALLOC_SPLIT — managed allocation every 30 s: process total, game thread, worker threads, and the top
@@ -230,7 +232,7 @@ namespace Factions.Core
                 { "tactics",        "FLIGHT_TACTIC — a fighting lead's target, arm, bracket, held range and both sides' in-range DPS, each time the read changes, and FIRE_MOUNT once per weapon subgrid attributed to its hull (Torch log); with tactic learning on, TACTIC_CHOSEN — each side's learned pick per duel (ctx=, prior, draw) — and TACTIC_REVIEW — what the outcome taught it (decision log)" },
                 { "admission",      "TRAFFIC_ADMISSION — each spawn start: predicted cost, the traffic budget's headroom, and whether it would have been admitted; with the traffic-presence feature on, TRAFFIC_REFUSED — each civilian fleet the presence rule keeps abstract, once per refusal; with traffic-queue on, TRAFFIC_QUEUED / CLEARED / DIVERTED / DELAYED — each station-queue change" },
                 { "alloc",          "ALLOC_SPLIT — managed allocation every 30 s: process total, game thread, worker threads, top session components, plugins, entity types and Factions sections by MB/s (Torch log)" },
-                { "spawncost",      "SPAWN_COST — each Factions spawn landing: our callback's steps, the frame it landed in (SE's grid add included), and the gap the spawn pacer imposes after it (Torch log)" },
+                { "spawncost",      "SPAWN_COST — each Factions spawn landing: our callback's steps, the frame it landed in (SE's grid add included), and the gap the spawn pacer imposes after it; STATION_CLEARANCE — a station spawn's clearance verdict, with a STATION_CLEARANCE_GRID line per grid examined (Torch log)" },
                 { "restore",        "RESTORE_PROGRESS — each interval of a running restoration: placed, welded, skipped, paid and left so far" },
                 { "landing",        "LANDING_PROBE — each landing-gear lock to and release from a voxel: the lock pivot's height over the terrain (Havok ray and analytic surface) and a checksum of the voxel content under it, then the grid's position 0.25 s and 1 s after release (Torch log)" },
                 { "trespass",       "TRESPASS_CROSSING — each seated pilot's change of space (from, to, either may be '-' or a player faction's) or of whether the owner sees them, and each logout from inside someone's space (decision log)" },

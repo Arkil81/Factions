@@ -23,12 +23,13 @@ namespace Factions.Core.Tests
             public bool Unscanned;
             public long CargoLiters(string prefabId) { return prefabId == "Hauler" ? 1000000 : 0; }
             public IReadOnlyDictionary<string, long> GasTankLiters(string prefabId) { return new Dictionary<string, long>(); }
-            public long Cost(string prefabId) { return prefabId == "Hauler" ? 50000 : 80000; }
+            public long Cost(string prefabId) { return prefabId == "Hauler" ? 50000 : prefabId.StartsWith("Popgun") ? 1 : 80000; }
             public string FactionHint(string prefabId) { return "All"; }
             public IReadOnlyList<WeaponBand> WeaponBands(string prefabId)
             {
                 if (prefabId == "Escort") return new[] { new WeaponBand { Dps = 1000f, RangeM = 800 } };
                 if (prefabId == "Picket") return new[] { new WeaponBand { Dps = 500f, RangeM = 800 } };
+                if (prefabId.StartsWith("Popgun")) return new[] { new WeaponBand { Dps = 1f, RangeM = 800 } };
                 return new WeaponBand[0];
             }
             public string GridSize(string prefabId) { return "Large"; }
@@ -91,6 +92,8 @@ namespace Factions.Core.Tests
             def.Relations["ENM"] = relation;
             enm.Relations["DEF"] = relation;
             w.TransitStates = new List<FactionState> { def, enm };
+            // ENM has read the picket: an NPC prices the catcher it knows (FAC-696).
+            TestSupport.KnowingDefence(enm, w, w.Graph.Nodes["X"], w.Tuning);
             return w;
         }
 
@@ -128,6 +131,28 @@ namespace Factions.Core.Tests
         }
 
         // ---- the risk ----------------------------------------------------------------------------
+
+        /// <summary>An NPC that has no reading of the catcher does not price it as none: the stay is priced at the
+        /// worst convoy verdict, whatever escort flies, and the route line says the catcher is unknown (FAC-696).</summary>
+        [Fact]
+        public void ACatcherTheActorHasNotRead_IsPricedAtTheWorstVerdict()
+        {
+            FactionState def, enm;
+            WorldModel w = World(out def, out enm);
+            var blind = new FactionState { Tag = "ENM", RngSeed = 1 };
+            blind.Relations["DEF"] = -0.6;
+            w.TransitStates = new List<FactionState> { def, blind };
+            PendingFleetAction convoy = Convoy(w);
+            List<Vec3> line = Line(w, "S", "D");
+
+            TransitRisk.Crossing c = Assert.Single(TransitRisk.Assess(w, w.Tuning, convoy, line, Minutes(w, line)));
+            Assert.True(c.Caught);
+            Assert.True(c.CatcherUnknown);
+            Assert.Equal(0.0, c.CatcherDps);
+            double weak = TransitRisk.LossCredits(c, 100000, 50000, 0, w.Tuning);
+            Assert.True(weak > 0);
+            Assert.Equal(weak, TransitRisk.LossCredits(c, 100000, 50000, 1e9, w.Tuning), 6);
+        }
 
         [Fact]
         public void ALongStayInEnemySpace_IsCaughtAtTheEnemyNode_AndPricedAtTheConvoyVerdict()
@@ -344,6 +369,208 @@ namespace Factions.Core.Tests
             Assert.Null(convoy.Squadron);
             Assert.Equal(1, w.Graph.Nodes["S"].ShipStock["Escort"]);
             Assert.Contains(log, l => l.StartsWith("TRANSIT_DISPATCH ENM") && l.Contains(" pick=route "));
+        }
+
+        /// <summary>DEF's region holds 100 pickets, 50,000 DPS, and ENM knows it.</summary>
+        private static WorldModel StrongRegion(out FactionState def, out FactionState enm)
+        {
+            WorldModel w = World(out def, out enm);
+            w.Tuning.TransitDetourMaxStretch = 1.0;
+            w.Graph.Nodes["X"].ShipStock["Picket"] = 100;
+            TestSupport.KnowingDefence(enm, w, w.Graph.Nodes["X"], w.Tuning);
+            w.Graph.Nodes["S"].ShipStock["Escort"] = 2;
+            return w;
+        }
+
+        [Fact]
+        public void AnEscort_IsWeighedAgainstWhatCaughtTheConvoysBefore_NotTheWholeRegion()
+        {
+            FactionState def, enm;
+            WorldModel w = StrongRegion(out def, out enm);
+            var log = new List<string>();
+            PendingFleetAction convoy = Convoy(w);
+            Assert.Equal(TransitPlanner.Pick.Accept,
+                TransitPlanner.ConsiderEscort(ref convoy, new LiveOperationsExecutionContext(w, enm, log), w, w.Tuning, "S", "D"));
+            Assert.Contains(" spares=1 ", Assert.Single(log, l => l.StartsWith("TRANSIT_DISPATCH ")));
+
+            ConvoyCatchMemory.Note(enm, "DEF", 500, w.UtcNow.AddHours(-1), w.Tuning);
+            log.Clear();
+            convoy = Convoy(w);
+            Assert.Equal(TransitPlanner.Pick.Escort,
+                TransitPlanner.ConsiderEscort(ref convoy, new LiveOperationsExecutionContext(w, enm, log), w, w.Tuning, "S", "D"));
+            Assert.Equal(new List<string> { "Hauler", "Escort" }, convoy.Squadron);
+            Assert.Contains(" met=1 metDps=500 ", Assert.Single(log, l => l.StartsWith("TRANSIT_DISPATCH ")));
+        }
+
+        [Fact]
+        public void ACatchOfAnotherFaction_OrOneAgedOut_PricesNothing()
+        {
+            FactionState def, enm;
+            WorldModel w = StrongRegion(out def, out enm);
+            ConvoyCatchMemory.Note(enm, "OTH", 500, w.UtcNow.AddHours(-1), w.Tuning);
+            enm.ConvoyCatches.Insert(0, new ConvoyCatch
+                { By = "DEF", Dps = 500, Utc = w.UtcNow.AddHours(-w.Tuning.ConvoyCatchMemoryHours) });
+            PendingFleetAction convoy = Convoy(w);
+            Assert.Equal(TransitPlanner.Pick.Accept, TransitPlanner.ConsiderEscort(ref convoy,
+                new LiveOperationsExecutionContext(w, enm, new List<string>()), w, w.Tuning, "S", "D"));
+        }
+
+        [Fact]
+        public void TheLoss_IsTheMeanOverTheCatchesMet()
+        {
+            FactionTuning t = TestSupport.World().Tuning;
+            var one = new TransitRisk.Crossing { OwnerTag = "DEF", Caught = true, CatcherDps = 1e6, Met = new[] { 100.0 } };
+            var two = one; two.Met = new[] { 1e6 };
+            var both = one; both.Met = new[] { 100.0, 1e6 };
+            double beaten = TransitRisk.LossCredits(two, 1000, 1000, 500, t);
+            Assert.Equal(0, TransitRisk.LossCredits(one, 1000, 1000, 500, t));
+            Assert.True(beaten > 0);
+            Assert.Equal(beaten / 2, TransitRisk.LossCredits(both, 1000, 1000, 500, t), 6);
+        }
+
+        [Fact]
+        public void CheapHullsThatSaveNothing_DoNotCrowdOutTheEscortThatDoes()
+        {
+            FactionState def, enm;
+            WorldModel w = World(out def, out enm);
+            w.Tuning.TransitDetourMaxStretch = 1.0;
+            for (int i = 0; i < 5; i++) w.Graph.Nodes["S"].ShipStock["Popgun" + i] = 1;
+            w.Graph.Nodes["S"].ShipStock["Escort"] = 1;
+            PendingFleetAction convoy = Convoy(w);
+            Assert.Equal(TransitPlanner.Pick.Escort, TransitPlanner.ConsiderEscort(ref convoy,
+                new LiveOperationsExecutionContext(w, enm, new List<string>()), w, w.Tuning, "S", "D"));
+            Assert.Equal("Escort", convoy.Squadron[1]);
+        }
+
+        [Fact]
+        public void AConvoyMeeting_FilesTheCatcherForTheVictim_AndItPersists()
+        {
+            FactionState def, enm;
+            WorldModel w = World(out def, out enm);
+            w.Tuning.InterceptWindowSeconds = 0;
+            w.Tuning.RaidInterceptsTradeChance = 1.0;
+            PendingFleetAction convoy = Convoy(w);
+            convoy.DepartedUtc = w.UtcNow.AddMinutes(-40);
+            convoy.EstimatedArrivalUtc = w.UtcNow;
+            enm.PendingFleets.Add(convoy);
+            def.PendingFleets.Add(new PendingFleetAction
+            {
+                Kind = ActionKind.Raid, ActorTag = "DEF", TargetTag = "ENM", TargetNodeId = "D", OriginNodeId = "X", FleetId = "R1",
+                OriginPosKm = w.Graph.Nodes["X"].Position, TargetPosKm = w.Graph.Nodes["D"].Position,
+                DepartedUtc = w.UtcNow.AddMinutes(-20), EstimatedArrivalUtc = w.UtcNow, ShipPrefabId = "Picket", ConvoySize = 1,
+                LastResolvedSegment = -1,
+            });
+            PendingFleetResolver.ResolveArrivals(new List<FactionState> { def, enm }, w, w.Tuning, new FixedRandom(0.0),
+                new List<string>(), null);
+
+            ConvoyCatch met = Assert.Single(enm.ConvoyCatches);
+            Assert.Equal("DEF", met.By);
+            Assert.Equal(500f, met.Dps);
+            Assert.Empty(def.ConvoyCatches);
+
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(FactionStore.ToBrainDoc(enm, new SpatialNode[0], 10));
+            ConvoyCatch back = Assert.Single(FactionStore.ApplyBrainDoc(
+                Newtonsoft.Json.JsonConvert.DeserializeObject<BrainDoc>(json), w.Graph).ConvoyCatches);
+            Assert.Equal(met.Utc, back.Utc);
+            Assert.Equal("DEF", back.By);
+            Assert.Equal(500f, back.Dps);
+            Assert.DoesNotContain("ConvoyCatches", Newtonsoft.Json.JsonConvert.SerializeObject(
+                FactionStore.ToBrainDoc(def, new SpatialNode[0], 10)));
+        }
+
+        /// <summary>A lost duel against a raider the escort matches: the cargo hull ran, so it takes the robbed
+        /// convoy's chance and the escort the duel's. Either can be lost without the other.</summary>
+        [Theory]
+        [InlineData(0.0, 1.0, false, true)]
+        [InlineData(1.0, 0.0, true, false)]
+        [InlineData(0.0, 0.0, false, false)]
+        [InlineData(1.0, 1.0, true, true)]
+        public void ARobbedConvoy_SettlesItsEscortAndItsCargoHullApart(double ranChance, double duelChance,
+                                                                       bool cargoLost, bool escortLost)
+        {
+            FactionState def, enm;
+            WorldModel w = World(out def, out enm);
+            w.FleetTrespassOn = false;
+            w.Tuning.InterceptWindowSeconds = 0;
+            w.Tuning.RaidInterceptsTradeChance = 1.0;
+            w.Tuning.ConvoyWeakHullLossChance = w.Tuning.ConvoyWeakHullLossChanceFriendly = ranChance;
+            w.Tuning.ConvoyDuelHullLossChance = w.Tuning.ConvoyDuelHullLossChanceFriendly = duelChance;
+            w.Tuning.ConvoyEqualBandLower = 0; w.Tuning.ConvoyEqualBandUpper = 1e9;   // every meeting a duel
+            PendingFleetAction convoy = Convoy(w);
+            convoy.ReturnNodeId = "S";
+            convoy.Squadron = new List<string> { "Hauler", "Escort" };
+            convoy.ConvoySize = 2;
+            convoy.WeaponBands = new List<WeaponBand> { new WeaponBand { Dps = 1f, RangeM = 800 } };   // loses the duel
+            convoy.DepartedUtc = w.UtcNow.AddMinutes(-40);
+            convoy.EstimatedArrivalUtc = w.UtcNow;
+            convoy.RemainingStops = new List<FleetStop> { new FleetStop { NodeId = "S", Kind = FleetStopKind.Return } };
+            enm.PendingFleets.Add(convoy);
+            def.PendingFleets.Add(new PendingFleetAction
+            {
+                Kind = ActionKind.Raid, ActorTag = "DEF", TargetTag = "ENM", TargetNodeId = "D", OriginNodeId = "X", FleetId = "R1",
+                OriginPosKm = w.Graph.Nodes["X"].Position, TargetPosKm = w.Graph.Nodes["D"].Position,
+                DepartedUtc = w.UtcNow.AddMinutes(-20), EstimatedArrivalUtc = w.UtcNow, ShipPrefabId = "Escort", ConvoySize = 1,
+                LastResolvedSegment = -1,
+            });
+            var log = new List<string>();
+            PendingFleetResolver.ResolveArrivals(new List<FactionState> { def, enm }, w, w.Tuning, new FixedRandom(0.5), log, null);
+
+            string robbed = Assert.Single(log, l => l.Contains("RAID_LOOTS "));
+            Assert.Contains(cargoLost ? " hull=lost " : " hull=survived ", robbed);
+            Assert.Contains(escortLost ? " escort=lost" : " escort=survived", robbed);
+            int landed;
+            w.Graph.Nodes["S"].ShipStock.TryGetValue("Escort", out landed);
+            if (cargoLost)
+            {
+                Assert.Empty(enm.PendingFleets);
+                Assert.Equal(escortLost ? 0 : 1, landed);
+            }
+            else
+            {
+                PendingFleetAction flying = Assert.Single(enm.PendingFleets);
+                Assert.Equal(escortLost ? new[] { "Hauler" } : new[] { "Hauler", "Escort" }, flying.HullsToReturn.ToArray());
+            }
+            int hullsLost = (cargoLost ? 1 : 0) + (escortLost ? 1 : 0);
+            if (hullsLost == 0) Assert.DoesNotContain(log, l => l.StartsWith("SHIP_LOST "));
+            else Assert.Contains(" count=" + hullsLost + " ", Assert.Single(log, l => l.StartsWith("SHIP_LOST ")));
+        }
+
+        [Fact]
+        public void AnEscortedConvoysLoss_PutsTheDuelOnTheEscort_AsFarAsItsGunsCoverTheRest()
+        {
+            FactionTuning t = TestSupport.World().Tuning;
+            var c = new TransitRisk.Crossing { OwnerTag = "DEF", Caught = true, CatcherDps = 500 };
+            double odds = TransitRisk.LossCredits(c, 0, 1000, 0, t) / (t.ConvoyWeakHullLossChance * 1000);
+            Assert.Equal(odds * 0.5 * (t.ConvoyWeakHullLossChance * 1000 + t.ConvoyDuelHullLossChance * 300),
+                         TransitRisk.LossCredits(c, 0, 1000, 500, t, new TransitRisk.Escort { Credits = 300, Dps = 500 }), 6);
+            double half = (t.ConvoyWeakHullLossChance + t.ConvoyDuelHullLossChance) / 2;
+            Assert.Equal(odds * 0.5 * (half * 1000 + t.ConvoyDuelHullLossChance * 300),
+                         TransitRisk.LossCredits(c, 0, 1000, 500, t, new TransitRisk.Escort { Credits = 300, Dps = 250 }), 6);
+            Assert.Equal(odds * 0.5 * t.ConvoyDuelHullLossChance * 1000, TransitRisk.LossCredits(c, 0, 1000, 500, t), 6);
+        }
+
+        [Theory]
+        [InlineData(ActionKind.Haul, "D")]
+        [InlineData(ActionKind.Trade, "S")]
+        public void AConvoyWhoseCargoHullWasShotDown_LandsItsEscort(ActionKind kind, string landsAt)
+        {
+            FactionState def, enm;
+            WorldModel w = World(out def, out enm);
+            w.FleetTrespassOn = false;
+            PendingFleetAction convoy = Convoy(w);
+            convoy.Kind = kind;
+            convoy.TargetTag = "ENM";
+            convoy.ReturnNodeId = "S";
+            convoy.Squadron = new List<string> { "Hauler", "Escort" };
+            convoy.ConvoySize = 2;
+            DisabledHull.WriteOffLead(ref convoy, 0, "Hauler", w.PrefabCatalogue, w.UtcNow);
+            enm.PendingFleets.Add(convoy);
+
+            PendingFleetResolver.ResolveArrivals(new List<FactionState> { def, enm }, w, w.Tuning, new FixedRandom(0.5),
+                new List<string>(), null);
+
+            Assert.Equal(1, w.Graph.Nodes[landsAt].ShipStock["Escort"]);
+            Assert.False(w.Graph.Nodes["S"].ShipStock.ContainsKey("Hauler") || w.Graph.Nodes["D"].ShipStock.ContainsKey("Hauler"));
         }
 
         // ---- re-pick ---------------------------------------------------------------------------

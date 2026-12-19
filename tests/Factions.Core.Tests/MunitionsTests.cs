@@ -23,6 +23,8 @@ namespace Factions.Core.Tests
         private const string BeamShip = "BeamShip";
         private const string BeamGunship = "BeamGunship";
         private const string EnergyCharge = "ANEWS_EnergyChargeMag";
+        private const string F16x = "F16x";
+        private const string Wakizashi = "Wakizashi";
 
         public MunitionsTests() { DebugTraces.ResetToDefaults(); }
         public void Dispose() { DebugTraces.ResetToDefaults(); }
@@ -48,6 +50,9 @@ namespace Factions.Core.Tests
 
             public IReadOnlyList<WeaponBand> WeaponBands(string prefabId)
             {
+                if (prefabId == F16x) return new[] { new WeaponBand { Dps = 7200, RangeM = 800 } };
+                if (prefabId == Wakizashi)
+                    return new[] { new WeaponBand { Dps = 11688.2344f, RangeM = 800 }, new WeaponBand { Dps = 1333.33337f, RangeM = 1400 } };
                 if (prefabId == Gunship) return new[] { new WeaponBand { Dps = 100, RangeM = 2000 } };
                 if (prefabId == Freighter) return new[] { new WeaponBand { Dps = 10, RangeM = 2000 } };
                 return new WeaponBand[0];
@@ -55,6 +60,8 @@ namespace Factions.Core.Tests
 
             public IReadOnlyList<MunitionSlot> MunitionSlots(string prefabId)
             {
+                if (prefabId == F16x)        // production's catalogue row; 8 small gatlings of 4 magazines each
+                    return new[] { new MunitionSlot { MagazineKey = Nato, RangeM = 800, Dps = 7200, MagazinesPerSecond = 0.5714286f, FullLoad = 32, Guns = 8 } };
                 if (prefabId == Gunship)
                     return new[] { new MunitionSlot { MagazineKey = Nato, RangeM = 2000, Dps = 100, MagazinesPerSecond = 0.1f, FullLoad = 24 } };
                 if (prefabId == Freighter)
@@ -875,19 +882,543 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void Duel_SpendsOnlyTheTurnsItFires_AndTheRestComesHome()
+        public void Duel_FiresOnlyWhatFinishesTheTarget_AndTheRestComesHome()
         {
-            // 0.1 magazines/s x 30 s = 3 magazines a turn. The 1-Dps guard dies in T1, so a raid
-            // that holds fire at a beaten enemy spends 3 of its 24 and brings 21 home.
+            // A full turn is 0.1 magazines/s x 30 s = 3 magazines for 35 damage. The 1-Dps guard
+            // needs 1 / (0.35 x 0.8) = 3.57 Dps at the lowest roll: 3.6% of the volley, 0.11 of a
+            // magazine, which opens one. The guard still dies in T1 and 23 of the 24 come home.
             WorldModel w = World();
             var result = RaidOnWeakGuard(w, new Dictionary<string, long> { { Nato, 24 } });
             string log = string.Join("\n", result.log);
 
-            Assert.Contains("T1(2000m set=both) atk=35", log);        // full Dps while it has rounds
-            // Home already, or still aboard a raid holding its dwell: either way 21 are left.
+            Assert.Contains("T1(2000m set=both) atk=1 ", log);
+            Assert.Contains("defence=Destroyed", log);
+            // Home already, or still aboard a raid holding its dwell: either way 23 are left.
             long aboard = result.states[1].PendingFleets
                 .Where(f => f.Munitions != null).Sum(f => f.Munitions.Values.Sum());
-            Assert.Equal(21, Stock(w, "RVN1") + aboard);
+            Assert.Equal(23, Stock(w, "RVN1") + aboard);
+        }
+
+        // ---- target-sized fire ----------------------------------------------------------------
+
+        [Fact]
+        public void ShareToFinish_SizesTheVolleyForTheLowestRoll()
+        {
+            FactionTuning t = World().Tuning;   // CombatBaseDamageFraction 0.35, CombatVariance 0.2
+            // 28 capacity needs 28 / 0.28 = 100 Dps at the lowest roll: a tenth of a 1000-Dps volley.
+            Assert.Equal(0.1, DuelMunitions.ShareToFinish(0, 1000, 28, t), 5);
+            Assert.True(DuelMunitions.ShareToFinish(0, 1000, 28, t) * 1000 * 0.35 * 0.8 >= 28);
+            // Free fire counts first: 60 of the 100 needed costs nothing.
+            Assert.Equal(0.04, DuelMunitions.ShareToFinish(60, 1000, 28, t), 5);
+            Assert.Equal(0.0, DuelMunitions.ShareToFinish(100.5, 1000, 28, t));
+            // More than the volley can do, or a dead target, or nothing armed.
+            Assert.Equal(1.0, DuelMunitions.ShareToFinish(0, 1000, 5000, t));
+            Assert.Equal(0.0, DuelMunitions.ShareToFinish(0, 1000, 0, t));
+            Assert.Equal(1.0, DuelMunitions.ShareToFinish(0, 0, 28, t));
+        }
+
+        [Fact]
+        public void Fire_AShareSpendsThatShare_AndLandsThatShare()
+        {
+            WorldModel w = World();
+            var fleets = new List<FactionState> { new FactionState { Tag = "RVN" } };
+            fleets[0].PendingFleets.Add(new PendingFleetAction
+            {
+                Kind = ActionKind.Raid, ActorTag = "RVN", ShipPrefabId = Gunship, ConvoySize = 10,
+                MunitionsArmed = true, Munitions = new Dictionary<string, long> { { Nato, 240 } },
+            });
+            DuelMunitions side = DuelMunitions.ForSide(fleets, new[] { (0, 0) }, f => f.WeaponBands, null, 1.0, w, w.Tuning);
+
+            Assert.Equal(1000.0, side.ArmedDps(2000), 6);
+            Assert.Equal(0.0, side.FreeDps(2000), 6);
+            Assert.Equal(250.0, side.Fire(2000, 0.25), 6);    // a quarter of 10 x 100 Dps
+            Assert.Equal(1000.0, side.Fire(2000), 6);         // then a full turn: 30 magazines
+            Assert.Equal(38, side.Commit(fleets, w, null));    // 7.5 + 30, the opened one counted
+            Assert.Equal(202, fleets[0].PendingFleets[0].Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Fire_AHoldUnderOneTurn_StillLandsTheSameDamagePerMagazine()
+        {
+            // 10 gunships ask 30 magazines a turn and hold 6: they can fire a fifth of their 1000 Dps.
+            // A 27-capacity target needs 96.4 Dps at the lowest roll, 48% of that fifth: 2.9 magazines,
+            // the third one opened.
+            WorldModel w = World();
+            var armed = ArmedSide(w, Gunship, 10, 6);
+            Assert.Equal(200.0, armed.side.ArmedDps(2000), 3);   // 0.1f magazines/s in float
+            double share = DuelMunitions.ShareToFinish(0, armed.side.ArmedDps(2000), 27, w.Tuning);
+            Assert.Equal(27 / 0.28, armed.side.Fire(2000, share), 3);
+            Assert.Equal(3, armed.side.Commit(armed.states, w, null));
+        }
+
+        private static ShipDuel.Result DuelOf(WorldModel w, DuelMunitions attacker, List<WeaponBand> attackerBands,
+                                              DuelMunitions defender, List<WeaponBand> defenderBands, long flat)
+        {
+            return ShipDuel.Fight(attackerBands, defenderBands, flat, w.Tuning, new FixedRandom(0.5), attacker, defender,
+                                  false, new DuelStance { Mobility = 1 }, new DuelStance { Mobility = 1 });
+        }
+
+        private static (List<FactionState> states, DuelMunitions side) ArmedSide(WorldModel w, string prefab, int hulls, long load)
+        {
+            var states = new List<FactionState> { new FactionState { Tag = "RVN" } };
+            states[0].PendingFleets.Add(new PendingFleetAction
+            {
+                Kind = ActionKind.Raid, ActorTag = "RVN", ShipPrefabId = prefab, ConvoySize = hulls,
+                MunitionsArmed = true, Munitions = new Dictionary<string, long> { { Nato, load } },
+            });
+            return (states, DuelMunitions.ForSide(states, new[] { (0, 0) }, f => f.WeaponBands, null, 1.0, w, w.Tuning));
+        }
+
+        [Fact]
+        public void Duel_ATargetTheVolleyCannotFinish_TakesTheFullVolley_AsBefore()
+        {
+            WorldModel w = World();
+            var armed = ArmedSide(w, Gunship, 1, 24);
+            var guns = new List<WeaponBand> { new WeaponBand { Dps = 100, RangeM = 2000 } };
+            var wall = new List<WeaponBand> { new WeaponBand { Dps = 10000, RangeM = 2000 } };
+
+            ShipDuel.Result r = DuelOf(w, armed.side, guns, null, wall, 0);
+
+            Assert.StartsWith("T1(2000m) atk=35 ", r.TurnSummary);   // 100 x 0.35, the whole volley
+            Assert.True(r.AttackerDestroyed);
+            Assert.Equal(3, armed.side.Commit(armed.states, w, null));
+        }
+
+        [Fact]
+        public void Duel_TheDefenderAlsoFiresOnlyWhatFinishesTheAttacker()
+        {
+            WorldModel w = World();
+            var armed = ArmedSide(w, Gunship, 1, 24);
+            var guns = new List<WeaponBand> { new WeaponBand { Dps = 100, RangeM = 2000 } };
+            var pest = new List<WeaponBand> { new WeaponBand { Dps = 1, RangeM = 2000 } };
+
+            ShipDuel.Result r = DuelOf(w, null, pest, armed.side, guns, 0);
+
+            Assert.True(r.AttackerDestroyed);
+            Assert.Contains("def=1", r.TurnSummary);
+            Assert.Equal(1, armed.side.Commit(armed.states, w, null));   // 0.11 of a magazine, opened
+        }
+
+        [Fact]
+        public void Duel_AStationFloorThatFinishesTheAttacker_SpendsNoMagazine()
+        {
+            // The floor's 10 Dps is free fire, and alone is more than the 3.57 the 1-Dps attacker needs.
+            WorldModel w = World();
+            var armed = ArmedSide(w, Gunship, 1, 24);
+            var guns = new List<WeaponBand> { new WeaponBand { Dps = 100, RangeM = 2000 } };
+            var pest = new List<WeaponBand> { new WeaponBand { Dps = 1, RangeM = 2000 } };
+
+            ShipDuel.Result r = DuelOf(w, null, pest, armed.side, guns, 10);
+
+            Assert.True(r.AttackerDestroyed);
+            Assert.Equal(0, armed.side.Commit(armed.states, w, null));
+        }
+
+        /// <summary>
+        /// Production, 2026-12-16 08:33–08:56 UTC: NBS raid 844CCE, 700 F16x, left N010 with 27,813 of
+        /// the 72,100 NATO magazines its three planned fights asked for, and met one Wakizashi guard,
+        /// then two, then the SPRT station (24 Dps, the launch's wantDps). Each fight ended in T1 at
+        /// 800 m (the logged plan). The full volley the old duel fired spent 12,001 magazines on each
+        /// guard and the last 3,811 on the station; the target-sized volley spends 111, 222 and 1.
+        /// Shields are left out: the logged figures do not carry them.
+        /// </summary>
+        [Fact]
+        public void Raid844CCE_SpendsWhatItsTargetsTook()
+        {
+            WorldModel w = World();
+            w.Tuning.CombatRangeBracketsM = new[] { 800.0, 800.0, 800.0 };
+            var raid = ArmedSide(w, F16x, 700, 27813);
+            var raidBands = new List<WeaponBand> { new WeaponBand { Dps = 7200 * 700, RangeM = 800 } };
+            List<WeaponBand> oneGuard = w.PrefabCatalogue.WeaponBands(Wakizashi).ToList();
+            List<WeaponBand> twoGuards = oneGuard.Select(b => new WeaponBand { Dps = b.Dps * 2, RangeM = b.RangeM }).ToList();
+
+            // Before: the old turn, every gun in range firing in full.
+            var before = ArmedSide(w, F16x, 700, 27813);
+            var spentBefore = new List<long>();
+            for (int fight = 0; fight < 3; fight++)
+            {
+                before.side.Fire(800);
+                spentBefore.Add(before.side.Commit(before.states, w, null));
+                before = (before.states, DuelMunitions.ForSide(before.states, new[] { (0, 0) }, f => f.WeaponBands, null, 1.0, w, w.Tuning));
+            }
+            // A turn is 0.5714286f x 30 x 700 = 12,000.0008 magazines in float, and an opened magazine counts.
+            Assert.Equal(new long[] { 12001, 12001, 3811 }, spentBefore);
+
+            // After: the duel as it now runs.
+            var spentAfter = new List<long>();
+            var targets = new[] { (oneGuard, 0L), (twoGuards, 0L), (new List<WeaponBand>(), 24L) };
+            foreach (var target in targets)
+            {
+                var side = DuelMunitions.ForSide(raid.states, new[] { (0, 0) }, f => f.WeaponBands, null, 1.0, w, w.Tuning);
+                ShipDuel.Result r = DuelOf(w, side, raidBands, null, target.Item1, target.Item2);
+                Assert.True(r.DefenderDestroyed);
+                Assert.Equal(1.0, r.AttackerRatio, 2);
+                spentAfter.Add(side.Commit(raid.states, w, null));
+            }
+            Assert.Equal(new long[] { 111, 222, 1 }, spentAfter);
+            Assert.Equal(27813 - 334, raid.states[0].PendingFleets[0].Munitions[Nato]);
+
+            // The loads: three planned fights in full, against one magazine per gun once the target is scouted.
+            var hulls = Enumerable.Repeat(F16x, 700).ToList();
+            WorldModel kw = World();
+            Assert.Equal(72100, FleetMunitions.FullLoad(kw.PrefabCatalogue, hulls, kw.Tuning, 3)[Nato]);
+            var known = KnownTargetRaid(kw, F16x, 700, 13021.57f, 1);
+            double expected;
+            double scale = FleetMunitions.TargetLoadScale(known.raid, hulls, 3, kw, kw.Tuning, known.actor, out expected);
+            Assert.Equal(0.013841, scale, 5);
+            Assert.Equal(5600, FleetMunitions.TargetLoad(kw.PrefabCatalogue, hulls, kw.Tuning, 3, scale)[Nato]);
+        }
+
+        // ---- target-sized loads ---------------------------------------------------------------
+
+        private static (FactionState actor, PendingFleetAction raid) KnownTargetRaid(WorldModel w, string prefab, int hulls,
+                                                                                     float knownDps, double ageHours)
+        {
+            var actor = new FactionState { Tag = "RVN" };
+            AddNode(w, "RVN1", "RVN", new Vec3(0, 0, 0)).Inventory[Nato] = 1000000;
+            SpatialNode target = AddNode(w, "MERC1", "MERC", new Vec3(0, 0, 100));
+            if (knownDps >= 0)
+                actor.Knowledge.Touch(target, w.UtcNow.AddHours(-ageHours), IntelTier.Armament, NodeStage.Settlement,
+                                      TimeSpan.FromHours(72), new DefenceReading { Band = DefenceBand.Contested, Dps = knownDps });
+            var raid = new PendingFleetAction
+            {
+                Kind = ActionKind.Raid, ActorTag = "RVN", OriginNodeId = "RVN1", TargetNodeId = "MERC1", TargetTag = "MERC",
+                ShipPrefabId = prefab, ConvoySize = hulls, FleetId = "RAID02",
+            };
+            return (actor, raid);
+        }
+
+        [Fact]
+        public void Arm_ARaidOnAKnownWeakTarget_TakesOneMagazinePerGun()
+        {
+            // 844CCE's shape: 700 F16x at a node known to hold one Wakizashi. A full load for one fight
+            // is 35 a hull; the target needs 333 over the whole raid, so each hull takes one magazine
+            // for each of its 8 guns.
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+            PendingFleetAction raid = setup.raid;
+            var log = new List<string>();
+            FleetMunitions.Arm(ref raid, w, w.Tuning, log, setup.actor);
+
+            Assert.Equal(700 * 8, raid.Munitions[Nato]);
+            Assert.Equal(35, FleetMunitions.FullLoad(w.PrefabCatalogue, new[] { F16x }, w.Tuning)[Nato]);
+        }
+
+        [Fact]
+        public void Arm_ASmallRaidOnAKnownTarget_TakesWhatTheTargetNeeds_AboveOnePerGun()
+        {
+            // 10 F16x against one Wakizashi: 3 x 13,021.57 / 0.28 = 139,517 Dps-turns of 144,000 a full
+            // fight sustains, 96.9% of 342.9 magazines: 333, above the 80 guns and below the 350 in full.
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 10, 13021.57f, 1);
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(333, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_ASlotWhoseGunsWereNotCounted_KeepsItsInventoryAsTheLeast()
+        {
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, Artillery, 1, 1f, 1);
+            w.Graph.Nodes["RVN1"].Inventory[Shell] = 1000;
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(99, raid.Munitions[Shell]);
+        }
+
+        [Fact]
+        public void Arm_AKnownStrongerTarget_TakesThePartOfAFullLoadItNeeds()
+        {
+            // One Naginata artillery slot: 221.2 magazines a fight in full, 125,333 Dps-turns of fire.
+            // 8000 Dps known, x3 safety at the lowest roll = 85,714: 68% of it, 152 magazines.
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, Artillery, 1, 8000f, 1);
+            w.Graph.Nodes["RVN1"].Inventory[Shell] = 1000;
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+
+            Assert.Equal(152, raid.Munitions[Shell]);
+            Assert.Equal(222, FleetMunitions.FullLoad(w.PrefabCatalogue, new[] { Artillery }, w.Tuning)[Shell]);
+        }
+
+        [Theory]
+        [InlineData(-1f, 1.0)]       // no reading of the target's defence
+        [InlineData(13021.57f, 80)]  // a reading older than IntelStaleAfterHours (72)
+        public void Arm_ARaidWithNoFreshReading_TakesTheFullLoad(float knownDps, double ageHours)
+        {
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 10, knownDps, ageHours);
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(10 * 35, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_ARaidOnAStagingLeg_IsSizedToItsEngageStops()
+        {
+            // Dispatched with no target node yet (FLEET_DISPATCH targetNode=unknown): the siege it
+            // queued names the node, and a node it knows nothing of keeps the full load.
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+            AddNode(w, "DARK1", "MERC", new Vec3(0, 0, 200));
+            PendingFleetAction raid = setup.raid;
+            raid.TargetNodeId = null;
+            raid.RemainingStops = new List<FleetStop>
+            {
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Service },
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Engage },
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Engage },
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Engage },
+            };
+            PendingFleetAction other = raid;
+            other.RemainingStops = new List<FleetStop>(raid.RemainingStops) { new FleetStop { NodeId = "DARK1", Kind = FleetStopKind.Engage } };
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            FleetMunitions.Arm(ref other, w, w.Tuning, new List<string>(), setup.actor);
+
+            Assert.Equal(700 * 8, raid.Munitions[Nato]);       // three fights: 997 wanted, 5,600 guns
+            Assert.Equal(700 * 138, other.Munitions[Nato]);    // four fights in full: 34.29 x 4, rounded up
+        }
+
+        [Fact]
+        public void Arm_AKnownNpcTarget_TakesOneMagazinePerGun_EvenWithPlayersInTheWorld()
+        {
+            WorldModel w = World();
+            w.PlayerFactionTag = t => t == "PLY";
+            var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+            PendingFleetAction raid = setup.raid;
+            var log = new List<string>();
+            FleetMunitions.Arm(ref raid, w, w.Tuning, log, setup.actor);
+            Assert.False(FleetMunitions.FightsAPlayer(raid, w));
+            Assert.Equal(700 * 8, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_AKnownPlayerOwnedTarget_FillsEveryGun()
+        {
+            // The same raid on a player's node: what the target needs (333) is under every gun's
+            // inventory, so each hull takes the 32 its guns hold, still under the 35 of a full sortie.
+            WorldModel w = World();
+            w.PlayerFactionTag = t => t == "MERC";
+            var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+            PendingFleetAction raid = setup.raid;
+            var log = new List<string>();
+            FleetMunitions.Arm(ref raid, w, w.Tuning, log, setup.actor);
+            Assert.True(FleetMunitions.FightsAPlayer(raid, w));
+            Assert.Equal(700 * 32, raid.Munitions[Nato]);
+        }
+
+        /// <summary>An attack's load is written on departure even when the stock covers it, with the full sortie
+        /// and the attacked faction beside it: production reads the sized load and the full guns from it.</summary>
+        [Fact]
+        public void AnAttacksLoad_IsWrittenOnDeparture_WithTheFullSortieBesideIt()
+        {
+            foreach (bool player in new[] { false, true })
+            {
+                WorldModel w = World();
+                w.PlayerFactionTag = t => player && t == "MERC";
+                var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+                PendingFleetAction raid = setup.raid;
+                var log = new List<string>();
+                FleetMunitions.Arm(ref raid, w, w.Tuning, log, setup.actor);
+                string line = Assert.Single(log);
+                Assert.StartsWith("MUNITIONS_DRAWN [RAID02] RVN kind=Raid node=RVN1 ", line);
+                Assert.EndsWith(player
+                    ? " loaded=22400/22400 expected_dps=13022 full_guns full=24500 target=MERC"
+                    : " loaded=5600/5600 expected_dps=13022 full=24500 target=MERC", line);
+            }
+        }
+
+        [Fact]
+        public void ShortfallDemand_FollowsTheLoadForTheTargetsOwner()
+        {
+            // 1,000 magazines at home: the NPC target's 5,600 and the player's 22,400 are each asked
+            // for in full, gross, and the gap as a need.
+            foreach (bool player in new[] { false, true })
+            {
+                WorldModel w = World();
+                w.PlayerFactionTag = t => player && t == "MERC";
+                var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+                w.Graph.Nodes["RVN1"].Inventory[Nato] = 1000;
+                PendingFleetAction raid = setup.raid;
+                var log = new List<string>();
+                FleetMunitions.Arm(ref raid, w, w.Tuning, log, setup.actor);
+
+                long load = player ? 22400 : 5600;
+                DemandEntry need, item;
+                Assert.True(TryDemand(w, DemandRegister.NeedKind(Nato), "RVN1", out need));
+                Assert.Equal(load - 1000, need.Quantity);
+                Assert.True(TryDemand(w, DemandRegister.ItemKind(Nato), "RVN1", out item));
+                Assert.Equal(load, item.Quantity);
+                string line = Assert.Single(log, l => l.StartsWith("MUNITIONS_SHORT "));
+                Assert.Contains(" loaded=1000/" + load, line);
+                Assert.Equal(player, line.Contains(" expected_dps=13022 full_guns"));
+            }
+        }
+
+        [Fact]
+        public void Arm_APlayerOwnerKnownOnlyFromItsState_AlsoFillsEveryGun()
+        {
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 10, 1f, 1);
+            w.TransitStates = new List<FactionState> { new FactionState { Tag = "MERC", IsPlayerFaction = true }, setup.actor };
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(10 * 32, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_APlayerBase_FillsEveryGun()
+        {
+            // A site raid on a player's base sized to its book's defence (no grids: 0 Dps).
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 10, -1f, 1);
+            setup.actor.PlayerSites.Add(new PlayerSite { SiteId = "SITE1" });
+            PendingFleetAction raid = setup.raid;
+            raid.TargetSiteId = "SITE1";
+            var log = new List<string>();
+            FleetMunitions.Arm(ref raid, w, w.Tuning, log, setup.actor);
+            Assert.True(FleetMunitions.FightsAPlayer(raid, w));
+            Assert.Equal(10 * 32, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_ARaidWithStopsAtAnNpcAndAPlayerNode_FillsEveryGun()
+        {
+            // Two planned fights, both scouted: the NPC stop alone would take one magazine per gun,
+            // the player's stop raises the least to every gun's inventory, under the 69 of two sorties.
+            WorldModel w = World();
+            w.PlayerFactionTag = t => t == "PLY";
+            var setup = KnownTargetRaid(w, F16x, 700, 13021.57f, 1);
+            SpatialNode player = AddNode(w, "PLY1", "PLY", new Vec3(0, 0, 200));
+            setup.actor.Knowledge.Touch(player, w.UtcNow.AddHours(-1), IntelTier.Armament, NodeStage.Settlement,
+                                        TimeSpan.FromHours(72), new DefenceReading { Band = DefenceBand.Contested, Dps = 100 });
+            PendingFleetAction mixed = setup.raid;
+            mixed.TargetNodeId = null;
+            mixed.RemainingStops = new List<FleetStop>
+            {
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Engage },
+                new FleetStop { NodeId = "PLY1", Kind = FleetStopKind.Engage },
+            };
+            PendingFleetAction npcOnly = mixed;
+            npcOnly.RemainingStops = new List<FleetStop>
+            {
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Engage },
+                new FleetStop { NodeId = "MERC1", Kind = FleetStopKind.Engage },
+            };
+            FleetMunitions.Arm(ref mixed, w, w.Tuning, new List<string>(), setup.actor);
+            FleetMunitions.Arm(ref npcOnly, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(700 * 32, mixed.Munitions[Nato]);
+            Assert.Equal(700 * 8, npcOnly.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_AnUnscoutedPlayerTarget_StillTakesTheFullSortie()
+        {
+            WorldModel w = World();
+            w.PlayerFactionTag = t => t == "MERC";
+            var setup = KnownTargetRaid(w, F16x, 10, -1f, 1);
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(10 * 35, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_AGuardTakesTheFullLoad_WhateverItKnows()
+        {
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 10, 1f, 1);
+            PendingFleetAction guard = setup.raid;
+            guard.Kind = ActionKind.Guard;
+            FleetMunitions.Arm(ref guard, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(10 * 35, guard.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_FindsTheActorInTheTransitStates_WhenNoneIsGiven()
+        {
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, F16x, 10, 1f, 1);
+            w.TransitStates = new List<FactionState> { new FactionState { Tag = "MERC" }, setup.actor };
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>());
+            Assert.Equal(10 * 8, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void Arm_ASafetyOfZero_TurnsTargetSizingOff()
+        {
+            WorldModel w = World();
+            w.Tuning.MunitionTargetSafety = 0;
+            var setup = KnownTargetRaid(w, F16x, 10, 1f, 1);
+            PendingFleetAction raid = setup.raid;
+            FleetMunitions.Arm(ref raid, w, w.Tuning, new List<string>(), setup.actor);
+            Assert.Equal(10 * 35, raid.Munitions[Nato]);
+        }
+
+        [Fact]
+        public void StandingReserve_StillCoversATargetSizedLoad()
+        {
+            // The reserve holds one full load per parked combat hull; a target-sized raid never asks more.
+            WorldModel w = World();
+            var setup = KnownTargetRaid(w, Artillery, 1, 8000f, 1);
+            long reservePerHull = FleetMunitions.FullLoad(w.PrefabCatalogue, new[] { Artillery }, w.Tuning)[Shell];
+            double expected;
+            double scale = FleetMunitions.TargetLoadScale(setup.raid, new[] { Artillery }, 1, w, w.Tuning, setup.actor, out expected);
+            Assert.Equal(8000, expected, 0);
+            Assert.True(FleetMunitions.TargetLoad(w.PrefabCatalogue, new[] { Artillery }, w.Tuning, 1, scale)[Shell] <= reservePerHull);
+            Assert.Equal(reservePerHull, FleetMunitions.TargetLoad(w.PrefabCatalogue, new[] { Artillery }, w.Tuning, 1, 1.0)[Shell]);
+        }
+
+        // ---- launchable loadout -----------------------------------------------------------------
+
+        [Fact]
+        public void RosterArmament_CountsTheShipsTheHomeStockArms_AndNamesTheShortMagazine()
+        {
+            WorldModel w = World();
+            var owner = new FactionState { Tag = "RVN" };
+            AddNode(w, "RVN1", "RVN", new Vec3(0, 0, 0)).Inventory[Nato] = 100;   // 4 gunship loads
+            var roster = new FleetRoster { Id = "R-001", Duty = RosterDuty.Raid, Squadrons = 1, HomeNodeId = "RVN1" };
+            roster.Slots.Add(new FleetRosterSlot { PrefabId = Gunship, Count = 6 });
+            for (int i = 0; i < 6; i++)
+                owner.Hulls.Add(new Hull { Serial = i + 1, PrefabId = Gunship, Where = "RVN1", State = HullState.Parked, RosterId = "R-001" });
+            owner.Hulls.Add(new Hull { Serial = 9, PrefabId = Gunship, Where = "RVN1", State = HullState.Away, RosterId = "R-001" });
+            owner.Hulls.Add(new Hull { Serial = 10, PrefabId = Gunship, Where = "RVN1", State = HullState.Parked });
+
+            RosterArmamentReading r = RosterArmament.Evaluate(owner, roster, w, w.Tuning);
+
+            Assert.True(r.Applies);
+            Assert.Equal(6, r.Ships);
+            Assert.Equal(4, r.Armable);
+            Assert.Equal(Nato, r.ShortKey);
+            Assert.Equal(144, r.Needed);
+            Assert.Equal(100, r.Held);
+            Assert.Equal(" armable=4/6 short=" + Nato + ":100/144", RosterArmament.Describe(r));
+
+            w.Graph.Nodes["RVN1"].Inventory[Nato] = 500;
+            r = RosterArmament.Evaluate(owner, roster, w, w.Tuning);
+            Assert.Equal(" armable=6/6", RosterArmament.Describe(r));
+        }
+
+        [Fact]
+        public void RosterArmament_ReadsNothing_WithoutAnOwnedHomeOrAnArmedShip()
+        {
+            WorldModel w = World();
+            var owner = new FactionState { Tag = "RVN" };
+            AddNode(w, "MERC1", "MERC", new Vec3(0, 0, 0));
+            var roster = new FleetRoster { Id = "R-001", Duty = RosterDuty.Raid, HomeNodeId = "MERC1" };
+            owner.Hulls.Add(new Hull { Serial = 1, PrefabId = Gunship, State = HullState.Parked, RosterId = "R-001" });
+            Assert.False(RosterArmament.Evaluate(owner, roster, w, w.Tuning).Applies);
+
+            AddNode(w, "RVN1", "RVN", new Vec3(0, 0, 0));
+            roster.HomeNodeId = "RVN1";
+            owner.Hulls[0].PrefabId = "Unarmed";
+            Assert.False(RosterArmament.Evaluate(owner, roster, w, w.Tuning).Applies);
+            Assert.Equal("", RosterArmament.Describe(RosterArmament.Evaluate(owner, roster, w, w.Tuning)));
+
+            w.Tuning.MunitionDrawMode = MunitionDrawModes.Off;
+            owner.Hulls[0].PrefabId = Gunship;
+            Assert.False(RosterArmament.Evaluate(owner, roster, w, w.Tuning).Applies);
         }
 
         [Fact]
@@ -987,6 +1518,33 @@ namespace Factions.Core.Tests
             Assert.Null(back.PendingFleets[0].RetreatReason);
             Assert.False(back.PendingFleets[2].MunitionsArmed);
             Assert.Null(back.PendingFleets[2].Munitions);
+        }
+
+        [Fact]
+        public void Persistence_UnfiledLossesAndAFightsHullCountRoundTrip_AndZeroIsOmitted()
+        {
+            var st = new FactionState { Tag = "RVN" };
+            PendingFleetAction raid = Fleet(ActionKind.Raid, Gunship, "N1");
+            raid.HullsLostUnfiled = 2;
+            raid.HullsSailedUnfiled = 9;
+            st.PendingFleets.Add(raid);
+            st.PendingFleets.Add(Fleet(ActionKind.Guard, Gunship, "N1"));
+            st.Fights.Add(new FightRecord { Utc = new DateTime(2026, 12, 16, 8, 42, 17, DateTimeKind.Utc), Kind = ActionKind.Raid,
+                                            Attacking = true, OpponentTag = "SPRT", AttackerHulls = 700, AttackerHullsLost = 3 });
+            st.Fights.Add(new FightRecord { Utc = new DateTime(2026, 12, 16, 8, 47, 37, DateTimeKind.Utc), Kind = ActionKind.Raid,
+                                            Attacking = true, OpponentTag = "SPRT" });
+
+            string json = JsonConvert.SerializeObject(FactionStore.ToBrainDoc(st, new SpatialNode[0], 10));
+            FactionState back = FactionStore.ApplyBrainDoc(JsonConvert.DeserializeObject<BrainDoc>(json), new SpatialGraph());
+
+            Assert.Equal(2, back.PendingFleets[0].HullsLostUnfiled);
+            Assert.Equal(0, back.PendingFleets[1].HullsLostUnfiled);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(json, "HullsLostUnfiled"));
+            Assert.Equal(9, back.PendingFleets[0].HullsSailedUnfiled);
+            Assert.Single(System.Text.RegularExpressions.Regex.Matches(json, "HullsSailedUnfiled"));
+            FightRecord filed = back.Fights.Single(f => f.AttackerHulls == 700);
+            Assert.Equal(3, filed.AttackerHullsLost);
+            Assert.Contains(back.Fights, f => f.AttackerHulls == 0);
         }
 
         [Fact]

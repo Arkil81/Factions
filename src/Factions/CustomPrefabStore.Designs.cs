@@ -146,10 +146,7 @@ namespace Factions
 
         public void RecordSoldShip(long entityId, string prefabId, long buyerIdentityId, DateTime nowUtc)
         {
-            if (entityId == 0 || string.IsNullOrEmpty(prefabId)) return;
-            _sold.RemoveAll(r => r.EntityId == entityId);
-            _sold.Add(new SoldShipRecord { EntityId = entityId, PrefabId = prefabId, BuyerIdentityId = buyerIdentityId, SoldUtc = nowUtc });
-            if (_sold.Count > MaxSoldShips) _sold.RemoveRange(0, _sold.Count - MaxSoldShips);
+            if (!KeepSoldShip(entityId, prefabId, buyerIdentityId, nowUtc)) return;
             try
             {
                 Directory.CreateDirectory(DesignDir);
@@ -159,6 +156,17 @@ namespace Factions
             {
                 Log.Warn(ex, "CustomPrefabStore: failed to persist the sale record of grid " + entityId + ".");
             }
+        }
+
+        /// <summary>As <see cref="RecordSoldShip"/>, in memory only: a Nexus agent's copy of a sale the
+        /// authority writes, usable here until its next reload of the store brings the written one.</summary>
+        public bool KeepSoldShip(long entityId, string prefabId, long buyerIdentityId, DateTime nowUtc)
+        {
+            if (entityId == 0 || string.IsNullOrEmpty(prefabId)) return false;
+            _sold.RemoveAll(r => r.EntityId == entityId);
+            _sold.Add(new SoldShipRecord { EntityId = entityId, PrefabId = prefabId, BuyerIdentityId = buyerIdentityId, SoldUtc = nowUtc });
+            if (_sold.Count > MaxSoldShips) _sold.RemoveRange(0, _sold.Count - MaxSoldShips);
+            return true;
         }
 
         private static string DesignFileStem(long entityId)

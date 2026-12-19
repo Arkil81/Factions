@@ -20,7 +20,7 @@ namespace Factions
     /// roles that do stay folder-fixed (encounter categories, Store). Faction hints come from
     /// <c>MyFactionTypeDefinition.GridsForSale</c> or prefab-name keyword matching.</para>
     /// </summary>
-    public sealed class SePrefabCatalogue : IPrefabCatalogue, IOwnedPrefabCatalogue, IStationPrefabCatalogue,
+    public sealed class SePrefabCatalogue : IPrefabCatalogue, IHullIntegrityCatalogue, IOwnedPrefabCatalogue, IStationPrefabCatalogue,
                                             ITradingPostPrefabCatalogue,
                                             IEncounterPrefabCatalogue,
                                             IFuelPrefabCatalogue,
@@ -115,6 +115,13 @@ namespace Factions
             /// <summary>Which version of <see cref="Family"/> this is, from 2. 0 for an original,
             /// and omitted from the JSON.</summary>
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Version;
+            /// <summary>Summed block <c>MaxIntegrity</c> of every grid, and of the grid with the most blocks with
+            /// its block count and size: what an NPC shield is sized from (<see cref="Factions.Core.NpcShields"/>).
+            /// 0, and omitted from the JSON, for an entry the scan has not measured.</summary>
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public double HullIntegrity;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public double LargestGridIntegrity;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int LargestGridBlocks;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public bool LargestGridSmall;
 
             // ---- fuel manifest (docs/fuel-plan.md) ---------------------------------------------
             // The capacity side of the plan, beside ThrustBands' consumption side. Gas-tank litres
@@ -534,6 +541,21 @@ namespace Factions
             var result = new Dictionary<ThrustDirection, IReadOnlyList<ThrustBand>>(bands.Count);
             foreach (var kv in bands) result[kv.Key] = kv.Value;
             return result;
+        }
+
+        public bool TryHullIntegrity(string prefabId, out HullIntegrity integrity)
+        {
+            integrity = default(HullIntegrity);
+            Entry e;
+            if (string.IsNullOrEmpty(prefabId) || !_entries.TryGetValue(prefabId, out e) || e == null || e.HullIntegrity <= 0) return false;
+            integrity = new HullIntegrity
+            {
+                Total = e.HullIntegrity,
+                LargestGrid = e.LargestGridIntegrity,
+                LargestGridBlocks = e.LargestGridBlocks,
+                LargestGridSmall = e.LargestGridSmall,
+            };
+            return true;
         }
 
         public double DryMassKg(string prefabId)

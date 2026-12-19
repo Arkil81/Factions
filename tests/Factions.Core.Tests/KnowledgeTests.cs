@@ -1135,11 +1135,9 @@ namespace Factions.Core.Tests
 
         // ---- slice C: the gate, and a belief that can be wrong -----------------------------------
 
-        private static FactionTuning Gated(bool on)
+        private static FactionTuning Gated()
         {
-            FactionTuning t = TestSupport.Tuning();
-            t.KnowledgeGatedBrains = on;
-            return t;
+            return TestSupport.Tuning();
         }
 
         private static NodeBelief BeliefFor(
@@ -1150,26 +1148,30 @@ namespace Factions.Core.Tests
             return default(NodeBelief);
         }
 
-        [Fact]
-        public void WithTheFlagOff_EveryNodeIsYieldedWithLiveValues()
+        /// <summary>The gate has no off switch (FAC-696). A tuning.json written while it had one still carries
+        /// <c>KnowledgeGatedBrains</c>; it must load, and its other overrides with it, rather than tripping the
+        /// parse-error path that keeps the defaults for the whole file.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ATuningFileThatStillNamesTheRetiredSwitch_Loads(bool value)
         {
-            // The revert property. Off must be the pre-slice-C behaviour exactly, or the flag is not
-            // a revert but a second code path that hopefully agrees with the first.
-            SpatialNode mine = Node("A", 0, "MERC");
-            SpatialNode unseen = Node("B", 9000, "RVN");
-            unseen.HoldStrength = 0.9;
-            SpatialGraph g = GraphOf(mine, unseen);
-
-            List<NodeBelief> beliefs = KnowledgeGate.Beliefs(
-                g, "MERC", new FactionKnowledge(), DateTime.UtcNow, Gated(false)).ToList();
-
-            Assert.Equal(2, beliefs.Count);
-            Assert.All(beliefs, b => Assert.True(b.IsLive));
-            Assert.Equal(0.9, beliefs.Single(b => b.Id == "B").HoldStrength);
+            string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fac696-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(dir);
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(dir, "tuning.json"),
+                    "{ \"KnowledgeGatedBrains\": " + (value ? "true" : "false") + ", \"BirthrightRangeKm\": 77.0 }");
+                var loaded = new FactionTuning();
+                new FactionStore(dir).LoadTuning(loaded);
+                Assert.Equal(77.0, loaded.BirthrightRangeKm);
+                Assert.DoesNotContain("KnowledgeGatedBrains", System.IO.File.ReadAllText(System.IO.Path.Combine(dir, "tuning.json")));
+            }
+            finally { System.IO.Directory.Delete(dir, true); }
         }
 
         [Fact]
-        public void WithTheFlagOn_ANodeNeverSeenIsNotYieldedAtAll()
+        public void ANodeNeverSeenIsNotYieldedAtAll()
         {
             // Unknown is a stronger statement than "considered and rejected": the node must not reach
             // a candidate generator, so it cannot be raided, traded with or allied with.
@@ -1178,7 +1180,7 @@ namespace Factions.Core.Tests
             SpatialGraph g = GraphOf(mine, unseen);
 
             List<NodeBelief> beliefs = KnowledgeGate.Beliefs(
-                g, "MERC", new FactionKnowledge(), DateTime.UtcNow, Gated(true)).ToList();
+                g, "MERC", new FactionKnowledge(), DateTime.UtcNow, Gated()).ToList();
 
             Assert.Equal(new[] { "A" }, beliefs.Select(b => b.Id).ToArray());
         }
@@ -1192,7 +1194,7 @@ namespace Factions.Core.Tests
             mine.HoldStrength = 0.42;
             SpatialGraph g = GraphOf(mine);
 
-            NodeBelief b = BeliefFor(g, "MERC", new FactionKnowledge(), DateTime.UtcNow, Gated(true), "A");
+            NodeBelief b = BeliefFor(g, "MERC", new FactionKnowledge(), DateTime.UtcNow, Gated(), "A");
             Assert.True(b.IsLive);
             Assert.Equal(0.42, b.HoldStrength);
             Assert.Equal("MERC", b.OwnerTag);
@@ -1217,7 +1219,7 @@ namespace Factions.Core.Tests
             theirs.OwnerFactionTag = "STL";
             theirs.ResourceValue = 0.1;
 
-            NodeBelief b = BeliefFor(g, "MERC", k, seenAt.AddDays(1), Gated(true), "B");
+            NodeBelief b = BeliefFor(g, "MERC", k, seenAt.AddDays(1), Gated(), "B");
             Assert.False(b.IsLive);
             Assert.Equal(0.2, b.HoldStrength);
             Assert.Equal(0.8, b.ResourceValue);
@@ -1236,7 +1238,7 @@ namespace Factions.Core.Tests
             var k = new FactionKnowledge();
             k.Touch(theirs, seenAt);
 
-            FactionTuning t = Gated(true);
+            FactionTuning t = Gated();
             Assert.NotNull(BeliefFor(g, "MERC", k, seenAt.Add(t.DiscoveryHorizon) - TimeSpan.FromMinutes(1), t, "B").Node);
             Assert.Null(BeliefFor(g, "MERC", k, seenAt.Add(t.DiscoveryHorizon), t, "B").Node);
         }
@@ -1255,7 +1257,7 @@ namespace Factions.Core.Tests
             var k = new FactionKnowledge();
             k.Touch("B", now);                       // timestamp only
 
-            NodeBelief b = BeliefFor(g, "MERC", k, now, Gated(true), "B");
+            NodeBelief b = BeliefFor(g, "MERC", k, now, Gated(), "B");
             Assert.True(b.IsLive);
             Assert.Equal("RVN", b.OwnerTag);
             Assert.Equal(0.7, b.HoldStrength);
@@ -1337,21 +1339,13 @@ namespace Factions.Core.Tests
         [Fact]
         public void AGatedBrainWillNotRaidANodeItHasNeverSeen()
         {
-            Assert.Empty(RaidTargets(Gated(true), seenByUs: false));
-        }
-
-        [Fact]
-        public void TheSameBrainRaidsThatNodeWithTheFlagOff()
-        {
-            // The control for the test above: without it, "no raid" could equally mean the fixture
-            // never produced a raid candidate for any reason at all.
-            Assert.Equal(new[] { "B" }, RaidTargets(Gated(false), seenByUs: false));
+            Assert.Empty(RaidTargets(Gated(), seenByUs: false));
         }
 
         [Fact]
         public void AGatedBrainRaidsANodeItHasSeen()
         {
-            Assert.Equal(new[] { "B" }, RaidTargets(Gated(true), seenByUs: true));
+            Assert.Equal(new[] { "B" }, RaidTargets(Gated(), seenByUs: true));
         }
 
         /// <summary>Runs one Think against a two-faction world where MERC hates RVN and can reach it,

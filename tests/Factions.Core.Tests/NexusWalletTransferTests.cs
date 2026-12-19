@@ -68,6 +68,45 @@ namespace Factions.Core.Tests
             Assert.Equal(0, through);
         }
 
+        /// <summary>The person end of an agent's transfer goes in that person's money book by the
+        /// rule the authority's own terminal uses: a tracked faction end, and exactly one person.</summary>
+        [Fact]
+        public void APersonEndIsBookedOnlyAgainstATrackedFaction()
+        {
+            System.Func<string, bool> tracked = tag => tag == "AAA";
+            MoneyCause cause;
+            long amount;
+            string other;
+
+            Assert.True(new NexusWalletTransfer { From = "AAA", Amount = 2000, Person = 7 }
+                .TryPersonEntry(tracked, out cause, out amount, out other));
+            Assert.Equal(MoneyCause.MemberWithdrawal, cause);
+            Assert.Equal(2000, amount);
+            Assert.Equal("AAA", other);
+
+            Assert.True(new NexusWalletTransfer { To = "AAA", Amount = 50000, Person = 7 }
+                .TryPersonEntry(tracked, out cause, out amount, out other));
+            Assert.Equal(MoneyCause.MemberDeposit, cause);
+            Assert.Equal(-50000, amount);
+
+            Assert.False(new NexusWalletTransfer { To = "BBB", Amount = 5, Person = 7 }.TryPersonEntry(tracked, out cause, out amount, out other));
+            Assert.False(new NexusWalletTransfer { From = "AAA", To = "BBB", Amount = 5 }.TryPersonEntry(tracked, out cause, out amount, out other));
+            Assert.False(new NexusWalletTransfer { From = "AAA", Amount = 0, Person = 7 }.TryPersonEntry(tracked, out cause, out amount, out other));
+        }
+
+        [Fact]
+        public void TheOutboxCarriesThePersonEnd()
+        {
+            var outbox = new NexusTransferOutbox();
+            Assert.True(outbox.Add(null, "AAA", 900, 144115188075855900L, 76561198000000001UL));
+            NexusAgentReport back;
+            Assert.True(NexusAgentReport.TryDecode(new NexusAgentReport { Session = "s", Transfers = outbox.Pending() }.Encode(), out back));
+            NexusWalletTransfer t = Assert.Single(back.Transfers);
+            Assert.Equal(144115188075855900L, t.Person);
+            Assert.Equal(76561198000000001UL, t.Steam);
+            Assert.Equal("AAA", t.To);
+        }
+
         [Fact]
         public void TheReportAndTheReplyCarryThem()
         {

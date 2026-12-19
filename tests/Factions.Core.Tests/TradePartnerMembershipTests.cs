@@ -22,6 +22,7 @@ namespace Factions.Core.Tests
             MethodInfo m = typeof(FactionBrain).GetMethod("ComputeTradePriority",
                 BindingFlags.NonPublic | BindingFlags.Static);
             Assert.NotNull(m);
+            TestSupport.KnowingAll(s, world);
             m.Invoke(null, new object[] { s, world, t, true });
         }
 

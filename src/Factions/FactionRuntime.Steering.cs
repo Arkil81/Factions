@@ -38,7 +38,7 @@ namespace Factions
         {
             steerTo = default(Vec3);
             long eid = fleet.MaterialisedEntityId;
-            if (eid <= 0 || fleet.IsBench || !FactionsLoadActuator.IsTraffic(fleet.Kind)) return Steer.None;
+            if (eid <= 0 || !FactionsLoadActuator.IsTraffic(fleet.Kind)) return Steer.None;
             // An intercepted convoy is parked beside its raider to fight it out, not to run.
             if (fleet.HoldsStation(now, _tuning))
             {

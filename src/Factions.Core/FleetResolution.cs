@@ -235,15 +235,15 @@ namespace Factions.Core
         /// raider's <see cref="FightLedger"/> with the site as the place (<c>RegionKey</c>
         /// <c>site:&lt;id&gt;</c>, no node), and logged. Won when the site's sensed DPS fell to half or
         /// less of what it had at dispatch; for an unarmed site, when the raid held its ground.</summary>
-        private static void RecordSiteRaidOutcome(FactionState owner, PendingFleetAction fleet, double ratio,
+        private static void RecordSiteRaidOutcome(FactionState owner, ref PendingFleetAction fleet, double ratio,
                                                   WorldModel world, FactionTuning tuning, IList<string> log)
         {
             PlayerSite site = SiteRaids.FindSite(owner, fleet.TargetSiteId);
             double before = fleet.TargetSiteDps;
             double after = site != null ? site.DefenceDps : 0;
             double r = Math.Max(0, Math.Min(1, ratio));
-            int convoy = Math.Max(1, fleet.Squadron != null && fleet.Squadron.Count > 0 ? fleet.Squadron.Count : fleet.ConvoySize);
-            int lost = r > 0.5 ? 0 : convoy;
+            int sailed;
+            int lost = TakeHullsLost(ref fleet, r, false, out sailed);
             bool won = before > 0 ? after <= before * 0.5 : r > 0.5;
             FightLedger.Append(owner, new FightRecord
             {
@@ -257,6 +257,7 @@ namespace Factions.Core
                 DefenderDps = (long)Math.Max(0, before),
                 AttackerRatio = r,
                 AttackerHullsLost = lost,
+                AttackerHulls = sailed,
             }, tuning.FightHistoryCap);
             if (log == null) return;
             var inv = CultureInfo.InvariantCulture;
@@ -363,6 +364,16 @@ namespace Factions.Core
             };
         }
 
+        /// <summary>The lift TWR of <paramref name="fleet"/>'s heaviest hull, with its share of the hold,
+        /// at <paramref name="posKm"/> (<see cref="PlanetRoutePlanner.LiftTwrAt(IPlanetCatalogue, RouteHullProfile, Vec3)"/>).
+        /// The host reads it at the point a grid would materialise. +Infinity when no hull is scanned
+        /// or there is no gravity there.</summary>
+        public static double LiftTwrAt(PendingFleetAction fleet, WorldModel world, FactionTuning tuning, Vec3 posKm)
+        {
+            if (world == null) return double.PositiveInfinity;
+            return PlanetRoutePlanner.LiftTwrAt(world.Planets, HullProfileFor(fleet, world, tuning), posKm);
+        }
+
         /// <summary>Plans one leg around any blocking bodies and emits a single line describing the
         /// whole route, rather than one per generated waypoint — the per-faction decision log keeps
         /// only its most recent entries, so per-waypoint chatter would flush everything else out.</summary>
@@ -408,7 +419,8 @@ namespace Factions.Core
                         + " direct=" + fromKm.DistanceTo(toKm).ToString("0", CultureInfo.InvariantCulture) + "km"
                         + " pick=" + (chosen.Label ?? "direct")
                         + " of=" + considered.ToString(CultureInfo.InvariantCulture)
-                        + " mins=" + chosen.Minutes.ToString("0.##", CultureInfo.InvariantCulture));
+                        + " mins=" + chosen.Minutes.ToString("0.##", CultureInfo.InvariantCulture)
+                        + (route.PassRefused != null ? " pass_refused=" + route.PassRefused : ""));
             return route;
         }
 
@@ -1453,7 +1465,8 @@ namespace Factions.Core
             DuelStance attacker = sides.Attacker, defender = sides.Defender;
             if (sides.Learning) LogPicks(sides, log);
             ShipDuel.Result duel = ShipDuel.Fight(attackerBands, defenderBands, defenderFlatPower, tuning, rng,
-                                  attackerMunitions, defenderMunitions, true, attacker, defender);
+                                  attackerMunitions, defenderMunitions, true, attacker, defender,
+                                  ShieldsFor(world, states, attackerRef, defenderFleets, node, defenderFlatPower));
 
             duel.Tactic = new DuelTactic
             {
@@ -1467,6 +1480,32 @@ namespace Factions.Core
             if (sides.Records)
                 LearnFromDuel(duel, sides, attackerBands, defenderBands, defenderFlatPower, tuning, world, log);
             return duel;
+        }
+
+        /// <summary>Each side's NPC shield pool for a duel (<see cref="NpcShields"/>): the attacking fleet's, each
+        /// defending fleet's, and the station's when it fights (<paramref name="defenderFlatPower"/> above 0),
+        /// each only for a faction the mod shields. Null when the world has no NPC shields or neither side has one.</summary>
+        private static DuelShields ShieldsFor(WorldModel world, IList<FactionState> states, (int si, int fi) attackerRef,
+            IList<(int si, int fi)> defenderFleets, SpatialNode node, long defenderFlatPower)
+        {
+            NeShieldsConfig c = world != null ? world.NpcShields : null;
+            if (c == null || !c.NpcShieldsEnabled) return null;
+            IPrefabCatalogue cat = world.PrefabCatalogue;
+            var s = new DuelShields { Attacker = FleetShield(c, cat, states, attackerRef) };
+            if (defenderFleets != null)
+                for (int i = 0; i < defenderFleets.Count; i++) s.Defender += FleetShield(c, cat, states, defenderFleets[i]);
+            if (node != null && defenderFlatPower > 0 && NpcShields.Shields(c, FindState(states, node.OwnerFactionTag)))
+                s.Defender += NpcShields.Pool(c, ShipPool.TotalDps(node.StationWeapons) + defenderFlatPower,
+                                              NpcShields.PrefabFraction(c, cat, node.StationPrefabId));
+            return s.Any ? s : null;
+        }
+
+        private static double FleetShield(NeShieldsConfig c, IPrefabCatalogue cat, IList<FactionState> states, (int si, int fi) r)
+        {
+            FactionState st = states[r.si];
+            if (!NpcShields.Shields(c, st)) return 0;
+            PendingFleetAction f = st.PendingFleets[r.fi];
+            return NpcShields.Pool(c, ShipPool.TotalDps(f.WeaponBands), NpcShields.FleetFraction(c, cat, FleetMunitions.Hulls(f)));
         }
 
         /// <summary>Each side's learned pick, as <c>TACTIC_CHOSEN</c> behind <c>factions debug tactics</c>.</summary>
@@ -1677,7 +1716,7 @@ namespace Factions.Core
             (int si, int fi) raidRef, IList<(int si, int fi)> defence, SpatialNode targetNode, string node,
             CombatMeeting meeting, CombatAttackResult attack, int breakLost,
             bool defenderDestroyed, bool defenderBrokeOff, string source,
-            int attackerBrought, int defenderBrought, string defenderTag, string defenderFleet)
+            int attackerBrought, int defenderBrought, string defenderTag, string defenderFleet, double opposedDps = 0)
         {
             PendingFleetAction raid = states[raidRef.si].PendingFleets[raidRef.fi];
             bool squadron = raid.Squadron != null && raid.Squadron.Count > 0;
@@ -1702,6 +1741,7 @@ namespace Factions.Core
                 DefenderHulls = defenderBrought,
                 Source = source,
                 BenchLabel = raid.BenchLabel,
+                OpposedDps = opposedDps,
             };
             int defLost = 0;
             if (defence != null)
@@ -1721,6 +1761,74 @@ namespace Factions.Core
 
             if (log != null) log.Add(o.LogLine());
             world.AddCombatOutcome(o);
+            ChargeDefenders(states, world, raidRef, defence, o.DefenderHullsLost, defenderBrought, node);
+        }
+
+        /// <summary>Files a <see cref="WorldModel.RecordDefenceLoss"/> for each faction in a defending
+        /// force that is not the attack's target: a Guard standing on an ally's or a neighbour's node,
+        /// or meeting the attack on its way there. The target's owner is charged by the ordinary
+        /// incident (<see cref="WorldModel.Raid"/> or <see cref="RecordRepelledAttack"/>), so it is
+        /// skipped here; nothing anyone else thinks of the defender or the attacker moves.
+        ///
+        /// <para><b>Share.</b> The force fought as one and took one attrition, so every faction in it
+        /// lost the same fraction of what it brought: the meeting's hulls lost over hulls brought, 1
+        /// for a force destroyed. A meeting that destroyed no hull charges nothing.</para>
+        ///
+        /// <para><b>No double counting.</b> One incident per faction per meeting, however many of its
+        /// fleets stood in the force; a fleet already written off is not counted again
+        /// (<see cref="MarkForceDestroyed"/>); and one mission costs a faction at most one raid's worth
+        /// across every meeting it fights with that faction's guards
+        /// (<see cref="PendingFleetAction.DefenceCharged"/>). Repeated missions add up, as repeated
+        /// raids on the defender's own node would.</para>
+        ///
+        /// <para><b>Loss clock.</b> Every faction in the force, the target's owner included, is also
+        /// recorded as having lost ships to the attacker (<see cref="WorldModel.RecordShipLoss"/>), which
+        /// suspends its trade warmth toward the attacker (<see cref="Diplomacy.TradeWarmthSuspended"/>).
+        /// That clock runs even once the mission's standing cap is spent.</para>
+        /// <para>Provenance: FAC-679.</para></summary>
+        private static void ChargeDefenders(IList<FactionState> states, WorldModel world, (int si, int fi) raidRef,
+            IList<(int si, int fi)> defence, int hullsLost, int hullsBrought, string node)
+        {
+            if (defence == null || defence.Count == 0 || hullsLost <= 0 || hullsBrought <= 0) return;
+            PendingFleetAction raid = states[raidRef.si].PendingFleets[raidRef.fi];
+            if (raid.IsBench || raid.ActorTag == null) return;
+            double share = Math.Min(1.0, (double)hullsLost / hullsBrought);
+            string victim = MissionVictim(raid, world);
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            bool changed = false;
+            for (int i = 0; i < defence.Count; i++)
+            {
+                PendingFleetAction d = states[defence[i].si].PendingFleets[defence[i].fi];
+                string tag = d.ActorTag;
+                if (d.IsBench || tag == null || !seen.Add(tag)) continue;
+                if (tag == raid.ActorTag || tag == NeutralFaction.Tag) continue;
+                // Every faction in the force lost ships, the target's owner included: the trade
+                // warmth clock (FactionState.LastShipLossUtc) runs for all of them.
+                world.RecordShipLoss(tag, raid.ActorTag);
+                if (tag == victim) continue;
+
+                double charged = 0;
+                if (raid.DefenceCharged != null) raid.DefenceCharged.TryGetValue(tag, out charged);
+                double take = Math.Min(share, 1.0 - charged);
+                if (take <= 1e-9) continue;
+                if (raid.DefenceCharged == null) raid.DefenceCharged = new Dictionary<string, double>(StringComparer.Ordinal);
+                raid.DefenceCharged[tag] = charged + take;
+                changed = true;
+                world.RecordDefenceLoss(raid.ActorTag, tag, node, raid.Kind, take);
+            }
+            if (changed) states[raidRef.si].PendingFleets[raidRef.fi] = raid;
+        }
+
+        /// <summary>The faction a mission was sent against: a hunt's prey owner, otherwise the owner of
+        /// its target node — never the node a meeting happened at. Null when there is none.</summary>
+        private static string MissionVictim(PendingFleetAction attacker, WorldModel world)
+        {
+            if (attacker.IsHunting) return attacker.HuntPreyTag;
+            SpatialNode target;
+            if (attacker.TargetNodeId == null || !world.Graph.Nodes.TryGetValue(attacker.TargetNodeId, out target))
+                return null;
+            return target.OwnerFactionTag;
         }
 
         /// <summary>Records how an attack's meeting stopped it (<see cref="PendingFleetAction.StoppedHow"/>).</summary>
@@ -1765,6 +1873,7 @@ namespace Factions.Core
                                                         targetNode != null ? targetNode.StationWeapons : null);
             long defenderFlat = CombatStrength.StationFlat(targetNode, tuning);
 
+            NotePartnerGuards(states, raid, ForceRefs(patrolRef, force), targetNode, world, tuning);
             DuelMunitions raidMunitions = RaidMunitions(raidRef, states, world, tuning);
             DuelMunitions forceMunitions = ForceMunitions(states, patrolRef, force,
                 targetNode != null ? targetNode.StationWeapons : null, world, tuning);
@@ -1822,7 +1931,8 @@ namespace Factions.Core
                 MarkStopped(states, raidRef, "beaten", 0.0, duel.Source);
                 PendingFleetAction intercepted = states[raidRef.si].PendingFleets[raidRef.fi];
                 if (!raid.IsBench) RecordRaidRepelled(world, raid, patrol.ActorTag, node, lost, total);
-                RecordFight(states, intercepted, patrol.ActorTag, 0, true, world, tuning);
+                RecordFight(states, ref intercepted, patrol.ActorTag, 0, true, world, tuning);
+                states[raidRef.si].PendingFleets[raidRef.fi] = intercepted;
                 RecordRepelledAttack(intercepted, world);
                 RecordCampaignOutcome(states, raidRef, CampaignOutcome.Intercepted,
                     CombatStrength.WorstBracket(raid.WeaponBands, defenderBands, null, defenderFlat, tuning), world);
@@ -1854,7 +1964,39 @@ namespace Factions.Core
                     ForceBreaksOff(states, patrolRef, force, node, world, tuning, log);
             }
             RecordCombatOutcome(states, world, log, raidRef, defence, targetNode, node, CombatMeeting.Guard, attack, breakLost,
-                defenderDestroyed, duel.DefenderBrokeOff, duel.Source, atkBrought, defBrought, patrol.ActorTag, patrol.LogId);
+                defenderDestroyed, duel.DefenderBrokeOff, duel.Source, atkBrought, defBrought, patrol.ActorTag, patrol.LogId,
+                opposedDps);
+        }
+
+        /// <summary>Files, for an NPC attacker, the hulls of every defending fleet of the faction that owns the
+        /// meeting node or of a pact partner of it, when that owner is the faction the raid was sent at
+        /// (<see cref="PartnerGuardMemory"/>). Before the duel, so what is filed is what came, not what
+        /// survived.</summary>
+        private static void NotePartnerGuards(IList<FactionState> states, PendingFleetAction raid,
+            List<(int si, int fi)> defence, SpatialNode meetNode, WorldModel world, FactionTuning tuning)
+        {
+            if (meetNode == null || defence == null || string.IsNullOrEmpty(meetNode.OwnerFactionTag)) return;
+            FactionState attacker = FindVictimState(states, raid.ActorTag);
+            if (attacker == null || attacker.IsPlayerFaction) return;
+            string defendedTag = meetNode.OwnerFactionTag;
+            if (raid.TargetTag != null && raid.TargetTag != defendedTag) return;
+            FactionState defended = FindVictimState(states, defendedTag);
+            var byPartner = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            var dpsBy = new Dictionary<string, double>(StringComparer.Ordinal);
+            for (int i = 0; i < defence.Count; i++)
+            {
+                PendingFleetAction d = states[defence[i].si].PendingFleets[defence[i].fi];
+                if (d.ActorTag == null || d.ActorTag == raid.ActorTag) continue;
+                if (d.ActorTag != defendedTag && !PartnerGuardMemory.InPact(states[defence[i].si], defended)) continue;
+                List<string> hulls;
+                if (!byPartner.TryGetValue(d.ActorTag, out hulls)) { hulls = new List<string>(); byPartner[d.ActorTag] = hulls; }
+                hulls.AddRange(FleetMunitions.Hulls(d));
+                double had; dpsBy.TryGetValue(d.ActorTag, out had);
+                dpsBy[d.ActorTag] = had + TotalDps(d.WeaponBands);
+            }
+            foreach (KeyValuePair<string, List<string>> p in byPartner)
+                PartnerGuardMemory.Note(attacker, raid.FleetId, p.Key, defendedTag, p.Value, dpsBy[p.Key], world.UtcNow, tuning,
+                    TotalDps(raid.WeaponBands));
         }
 
         /// <summary>Every fleet in the defending force, lead alone when there is no force list.</summary>
@@ -1929,7 +2071,8 @@ namespace Factions.Core
         {
             PendingFleetAction stopped = states[raidRef.si].PendingFleets[raidRef.fi];
             if (!raid.IsBench) RecordRaidRepelled(world, raid, defenderTag, node, hullsLost, hullsBrought);
-            RecordFight(states, stopped, defenderTag, 0, true, world, tuning);
+            RecordFight(states, ref stopped, defenderTag, 0, true, world, tuning);
+            states[raidRef.si].PendingFleets[raidRef.fi] = stopped;
             RecordRepelledAttack(stopped, world);
             RecordCampaignOutcome(states, raidRef, CampaignOutcome.Intercepted,
                 CombatStrength.WorstBracket(raid.WeaponBands, defenderBands, null, defenderFlat, tuning), world);
@@ -2120,7 +2263,8 @@ namespace Factions.Core
                 MarkStopped(states, raidRef, "beaten", 0.0, duel.Source);
                 PendingFleetAction intercepted = states[raidRef.si].PendingFleets[raidRef.fi];
                 if (!raid.IsBench) RecordRaidRepelled(world, raid, ownerTag, node, lost, total);
-                RecordFight(states, intercepted, ownerTag, 0, true, world, tuning);
+                RecordFight(states, ref intercepted, ownerTag, 0, true, world, tuning);
+                states[raidRef.si].PendingFleets[raidRef.fi] = intercepted;
                 RecordRepelledAttack(intercepted, world);
                 RecordCampaignOutcome(states, raidRef, CampaignOutcome.Intercepted,
                     CombatStrength.WorstBracket(raid.WeaponBands, defenderBands, null, defenderFlat, tuning), world);
@@ -2141,7 +2285,7 @@ namespace Factions.Core
                         + " @" + node + " src=" + duel.Source + " (" + turnSummary + ")");
             }
             RecordCombatOutcome(states, world, log, raidRef, null, targetNode, node, CombatMeeting.Station, attack, breakLost,
-                duel.DefenderDestroyed, duel.DefenderBrokeOff, duel.Source, atkBrought, defBrought, stationOwner, null);
+                duel.DefenderDestroyed, duel.DefenderBrokeOff, duel.Source, atkBrought, defBrought, stationOwner, null, opposedDps);
         }
 
         /// <summary>Raid intercepts Trade(s) converging on the same node. Base chance
@@ -2167,6 +2311,7 @@ namespace Factions.Core
                 : Math.Max(1, trade.ConvoySize);
             if (lost <= 0) return;
             world.RecordEvent(FactionEventKind.ShipLost, trade.ActorTag, raid.ActorTag, node, lost, 0.0);
+            if (!raid.IsBench) world.RecordShipLoss(trade.ActorTag, raid.ActorTag);
             log.Add("SHIP_LOST " + trade.LogId + " " + trade.ActorTag
                     + LossDetail(trade, 0.0, "intercepted:" + raid.ActorTag)
                     + " raid=" + raid.LogId);
@@ -2179,7 +2324,7 @@ namespace Factions.Core
         /// <see cref="PendingFleetAction.ShipPrefabId"/> × <see cref="PendingFleetAction.ConvoySize"/>.
         /// Convoys are not given bands at dispatch and no fleet's bands survive a reload, so without
         /// this every convoy reads unarmed and a reloaded raid does too. Empty, never null.</summary>
-        internal static List<WeaponBand> EffectiveBands(PendingFleetAction fleet, IPrefabCatalogue cat)
+        public static List<WeaponBand> EffectiveBands(PendingFleetAction fleet, IPrefabCatalogue cat)
         {
             if (fleet.WeaponBands != null && fleet.WeaponBands.Count > 0) return fleet.WeaponBands;
             var bands = new List<WeaponBand>();
@@ -2475,6 +2620,8 @@ namespace Factions.Core
             if (raidStrength < 1.0) pirateBands = ScaleBands(pirateBands, raidStrength);
             double victimDps = TotalDps(victimBands);
             double pirateDps = TotalDps(pirateBands);
+            if (!raid.IsBench && !trade.IsBench)
+                ConvoyCatchMemory.Note(states[tradeRef.si], raid.ActorTag, pirateDps, world.UtcNow, tuning);
             bool friendly = MeetingNodeIsFriendly(node, trade.ActorTag, states, world);
             string verdict = ClassifyConvoy(victimDps, pirateDps, tuning);
             string dpsNote = " victim_dps=" + victimDps.ToString("0", CultureInfo.InvariantCulture)
@@ -2506,9 +2653,15 @@ namespace Factions.Core
                         + " victim_ratio=" + defRatio.ToString("0.00", CultureInfo.InvariantCulture)
                         + dpsNote + " (" + turns + ")");
                 if (pirateWins)
-                    RobConvoy(raidRef, tradeRef, node, raidStrength,
-                              friendly ? tuning.ConvoyDuelHullLossChanceFriendly : tuning.ConvoyDuelHullLossChance,
+                {
+                    double duelChance = friendly ? tuning.ConvoyDuelHullLossChanceFriendly : tuning.ConvoyDuelHullLossChance;
+                    int slot = EscortSlot(trade);
+                    double covered = CoveredLossChance(duelChance,
+                        friendly ? tuning.ConvoyWeakHullLossChanceFriendly : tuning.ConvoyWeakHullLossChance,
+                        slot >= 0 ? PerHullDps(cat, trade.Squadron[slot]) : 0, pirateDps);
+                    RobConvoy(raidRef, tradeRef, node, raidStrength, duelChance, covered,
                               prefix, rollNote, dpsNote, states, world, tuning, rng, log, prices);
+                }
                 else if (duel.AttackerBrokeOff && !atkDestroyed)
                 {
                     int total, lost;
@@ -2516,7 +2669,8 @@ namespace Factions.Core
                                    out total, out lost);
                     PendingFleetAction broken = states[raidRef.si].PendingFleets[raidRef.fi];
                     RecordRaidRepelled(world, raid, trade.ActorTag, node, lost, total);
-                    RecordFight(states, broken, trade.ActorTag, 0, true, world, tuning);
+                    RecordFight(states, ref broken, trade.ActorTag, 0, true, world, tuning);
+                    states[raidRef.si].PendingFleets[raidRef.fi] = broken;
                     RecordRepelledAttack(broken, world);
                     log.Add(prefix + "CONVOY_REPELS " + trade.LogId + " " + trade.ActorTag + " repelled " + raid.LogId + " " + raid.ActorTag
                             + " @" + node + " reason=broke_off hulls_lost=" + lost + "/" + total + dpsNote);
@@ -2547,14 +2701,22 @@ namespace Factions.Core
 
             RobConvoy(raidRef, tradeRef, node, raidStrength,
                       friendly ? tuning.ConvoyWeakHullLossChanceFriendly : tuning.ConvoyWeakHullLossChance,
+                      friendly ? tuning.ConvoyWeakHullLossChanceFriendly : tuning.ConvoyWeakHullLossChance,
                       prefix, rollNote, dpsNote, states, world, tuning, rng, log, prices);
         }
 
         /// <summary>The robbery: loot leaves the convoy, then one roll decides the hull. A surviving
         /// convoy is left un-intercepted and carries on with what it has; a lost one is marked
-        /// intercepted for the cleanup pass and its death written down.</summary>
+        /// intercepted for the cleanup pass and its death written down.
+        ///
+        /// <para>With an escort flying (<see cref="EscortSlot"/>) the cargo hull ran while it fought: the
+        /// cargo hulls roll <paramref name="ranLossChance"/> (<see cref="CoveredLossChance"/>) and the escort its own
+        /// <paramref name="hullLossChance"/>. An escort that outlives the cargo hull lands at home; one
+        /// lost alone leaves the convoy flying on. An escort in the world is not rolled for: what happens
+        /// to its grid settles it.</para></summary>
         private static void RobConvoy(
             (int si, int fi) raidRef, (int si, int fi) tradeRef, string node, double raidStrength, double hullLossChance,
+            double ranLossChance,
             string prefix, string rollNote, string dpsNote,
             IList<FactionState> states, WorldModel world, FactionTuning tuning, IRandom rng,
             IList<string> log, IItemPriceCatalogue prices)
@@ -2563,9 +2725,13 @@ namespace Factions.Core
             PendingFleetAction trade = states[tradeRef.si].PendingFleets[tradeRef.fi];
 
             long loot = LootCargo(ref trade, raidStrength, raid, world, tuning, prices);
+            int escort = EscortSlot(trade);
+            double cargoLossChance = escort >= 0 ? ranLossChance : hullLossChance;
             double lossRoll = rng.NextDouble();
-            bool hullLost = hullLossChance > 0 && lossRoll < hullLossChance;
+            bool hullLost = cargoLossChance > 0 && lossRoll < cargoLossChance;
             if (hullLost) trade.Intercepted = true;
+            string escortNote = "";
+            if (escort >= 0) escortNote = SettleEscort(ref trade, raid, node, escort, hullLossChance, hullLost, world, rng, log);
             states[tradeRef.si].PendingFleets[tradeRef.fi] = trade;
 
             world.RecordEvent(FactionEventKind.ConvoyLooted, raid.ActorTag, trade.ActorTag, node, loot);
@@ -2580,10 +2746,78 @@ namespace Factions.Core
             }
             log.Add(prefix + "RAID_LOOTS " + raid.LogId + " " + raid.ActorTag + " intercepted " + trade.LogId + " " + trade.ActorTag
                     + " @" + node + " loot=" + loot + " hull=" + (hullLost ? "lost" : "survived")
-                    + " loss_chance=" + hullLossChance.ToString("0.00", CultureInfo.InvariantCulture)
+                    + " loss_chance=" + cargoLossChance.ToString("0.00", CultureInfo.InvariantCulture)
                     + " loss_roll=" + lossRoll.ToString("0.00", CultureInfo.InvariantCulture)
+                    + escortNote
                     + dpsNote + rollNote);
-            if (hullLost) RecordInterceptedHull(trade, raid, node, world, log);
+            if (hullLost && escort < 0) RecordInterceptedHull(trade, raid, node, world, log);
+        }
+
+        /// <summary>The chance a cargo hull is lost running from a duel its side lost: from the duel's own
+        /// chance with no escort down to the robbed convoy's when the escort's firepower matches the
+        /// raider's, in proportion between.</summary>
+        public static double CoveredLossChance(double duelChance, double robbedChance, double escortDps, double raiderDps)
+        {
+            double cover = escortDps <= 0 ? 0 : escortDps >= raiderDps ? 1 : escortDps / raiderDps;
+            return duelChance - (duelChance - robbedChance) * cover;
+        }
+
+        /// <summary>The hull slot of a Haul's or Trade's escort, the last of its
+        /// <see cref="PendingFleetAction.Squadron"/> (<see cref="TransitPlanner.ConsiderEscort"/> adds one);
+        /// -1 when it has none or has lost a hull, since a convoy that lost a cargo hull is no longer
+        /// flying.</summary>
+        public static int EscortSlot(PendingFleetAction convoy)
+        {
+            if (convoy.Kind != ActionKind.Haul && convoy.Kind != ActionKind.Trade) return -1;
+            if (convoy.Squadron == null || convoy.Squadron.Count < 2) return -1;
+            return convoy.HullsToReturn.Count == convoy.Squadron.Count ? convoy.Squadron.Count - 1 : -1;
+        }
+
+        /// <summary>Settles a robbed convoy's hulls when an escort flew with it: rolls the escort, writes off
+        /// every hull lost, and lands an escort whose cargo hulls are gone. Returns the robbery line's
+        /// <c>escort=</c> token.</summary>
+        private static string SettleEscort(ref PendingFleetAction trade, PendingFleetAction raid, string node, int escort,
+                                           double escortLossChance, bool cargoLost, WorldModel world, IRandom rng,
+                                           IList<string> log)
+        {
+            bool inWorld = trade.MaterialisedEntityId > 0;
+            bool escortLost = !inWorld && escortLossChance > 0 && rng.NextDouble() < escortLossChance;
+            var lost = new List<string>();
+            if (escortLost)
+            {
+                lost.Add(trade.Squadron[escort]);
+                trade.MarkHullLostAt(escort);
+            }
+            if (cargoLost)
+                for (int i = escort - 1; i >= 0; i--)
+                {
+                    lost.Add(trade.Squadron[i]);
+                    trade.MarkHullLostAt(i);
+                }
+
+            if (cargoLost && !escortLost)
+            {
+                trade.HullsLeaving = 1;
+                ShipPool.Landing landing = ResolveReturnNode(world, trade, trade.ReturnNodeId ?? trade.OriginNodeId, trade.OriginNodeId);
+                if (!trade.IsBench && landing.NodeId != null)
+                {
+                    FleetMunitions.Credit(ref trade, landing.Node, 1, world, log);
+                    ReturnSquadronToNode(world, trade, landing.Node, landing.NodeId,
+                                         landing.Reason == "nearest_owned" ? landing.RedirectSuffix : "", log);
+                }
+                else if (!trade.IsBench) lost.Add(trade.Squadron[escort]);
+            }
+            if (lost.Count > 0 && !trade.IsBench)
+            {
+                world.RecordEvent(FactionEventKind.ShipLost, trade.ActorTag, raid.ActorTag, node, lost.Count, 0.0);
+                world.RecordShipLoss(trade.ActorTag, raid.ActorTag);
+                log.Add("SHIP_LOST " + trade.LogId + " " + trade.ActorTag
+                        + " prefab=" + (trade.ShipPrefabId ?? "") + " count=" + lost.Count
+                        + " from=" + (trade.OriginNodeId ?? "?") + " to=" + (trade.TargetNodeId ?? "?")
+                        + " ratio=0.00 why=intercepted:" + raid.ActorTag
+                        + " hulls=" + string.Join(",", lost.ToArray()) + " raid=" + raid.LogId);
+            }
+            return " escort=" + (inWorld ? "in_world" : escortLost ? "lost" : "survived");
         }
 
         /// <summary>The pirate lost: the raid is cancelled ("too damaged to continue"), each hull rolls
@@ -2604,7 +2838,8 @@ namespace Factions.Core
 
             PendingFleetAction broken = states[raidRef.si].PendingFleets[raidRef.fi];
             RecordRaidRepelled(world, raid, victim.ActorTag, node, lost, total);
-            RecordFight(states, broken, victim.ActorTag, 0, true, world, tuning);
+            RecordFight(states, ref broken, victim.ActorTag, 0, true, world, tuning);
+            states[raidRef.si].PendingFleets[raidRef.fi] = broken;
             RecordRepelledAttack(broken, world);
 
             log.Add(prefix + "CONVOY_REPELS " + victim.LogId + " " + victim.ActorTag + " repelled " + raid.LogId + " " + raid.ActorTag
@@ -2764,7 +2999,11 @@ namespace Factions.Core
                 RecordAttrition(ref fleet, attrition, cause, world, log);
                 return 0;
             }
-            if (!isSquadron) fleet.ConvoySize = survivors;
+            if (!isSquadron)
+            {
+                fleet.NoteHullsLost(lost.Count, total);   // a squadron's were counted as they were marked
+                fleet.ConvoySize = survivors;
+            }
             if (survivors > 0) RecordAttrition(ref fleet, survivorFraction, cause, world, log);
             fleet.HullsSettled = true;
             if (lost.Count == 0) return 0;
@@ -2789,6 +3028,7 @@ namespace Factions.Core
             IList<FactionState> states, WorldModel world, IList<string> log)
         {
             int lost = lostPrefabs.Count;
+            if (!isSquadron) raid.NoteHullsLost(lost, total);   // a squadron's were counted as they were marked
 
             // The hulls that leave carry what the duel did to them home: a beaten attack's at the
             // survivor floor (fraction 0), a broken-off one's at whatever its losses did not absorb.
@@ -2927,6 +3167,7 @@ namespace Factions.Core
                                                         targetNode != null ? targetNode.StationWeapons : null);
             long defenderFlat = CombatStrength.StationFlat(targetNode, tuning);
 
+            NotePartnerGuards(states, raid, ForceRefs(patrolRef, force), targetNode, world, tuning);
             DuelMunitions raidMunitions = RaidMunitions(raidRef, states, world, tuning);
             DuelMunitions forceMunitions = ForceMunitions(states, patrolRef, force,
                 targetNode != null ? targetNode.StationWeapons : null, world, tuning);
@@ -2989,7 +3230,8 @@ namespace Factions.Core
                 PendingFleetAction interceptedRaid = states[raidRef.si].PendingFleets[raidRef.fi];
                 raidStrength = 0;
                 if (!raid.IsBench) RecordRaidRepelled(world, raid, patrol.ActorTag, node, lost, total);
-                RecordFight(states, interceptedRaid, patrol.ActorTag, 0, true, world, tuning);
+                RecordFight(states, ref interceptedRaid, patrol.ActorTag, 0, true, world, tuning);
+                states[raidRef.si].PendingFleets[raidRef.fi] = interceptedRaid;
                 RecordRepelledAttack(interceptedRaid, world);
                 RecordCampaignOutcome(states, raidRef, CampaignOutcome.Intercepted,
                     CombatStrength.WorstBracket(raid.WeaponBands, defenderBands, null, defenderFlat, tuning), world);
@@ -3021,7 +3263,8 @@ namespace Factions.Core
                     ForceBreaksOff(states, patrolRef, force, node, world, tuning, log);
             }
             RecordCombatOutcome(states, world, log, raidRef, defence, targetNode, node, CombatMeeting.Triple, attack, breakLost,
-                defenderDestroyed, duel.DefenderBrokeOff, duel.Source, atkBrought, defBrought, patrol.ActorTag, patrol.LogId);
+                defenderDestroyed, duel.DefenderBrokeOff, duel.Source, atkBrought, defBrought, patrol.ActorTag, patrol.LogId,
+                opposedDps);
 
             // Raid vs Trade: reduced interception chance proportional to Raid's remaining strength
             if (raidStrength > 0)
@@ -3373,6 +3616,7 @@ namespace Factions.Core
             fleet.FightDamageDealt = 0;
             fleet.FightDamageTaken = 0;
             fleet.FightZoneHits = 0;
+            fleet.FightShieldHits = 0;
             owner.PendingFleets[fi] = fleet;
 
             // The engagement dwell is an arrival, not a departure -- the fleet is not going anywhere,
@@ -3627,17 +3871,77 @@ namespace Factions.Core
         /// <summary>Files the fight to <see cref="FightLedger"/> at an attacking fleet's terminal —
         /// the intercept that destroys it or the resolution that lands it — keyed on the MISSION
         /// target's node and region even when the duel was fought at a mid-transit waypoint, so a
-        /// campaign against a region finds every raid it sent there.</summary>
-        private static void RecordFight(IList<FactionState> states, PendingFleetAction attacker, string defenderTag,
+        /// campaign against a region finds every raid it sent there.
+        ///
+        /// <para>The hulls it lost are the ones lost since its last filed fight
+        /// (<see cref="PendingFleetAction.HullsLostUnfiled"/>, cleared on <paramref name="attacker"/>,
+        /// which the caller writes back), plus, for a landing at or under the return threshold whose
+        /// hulls were not settled one by one, every hull still aboard: <c>FinalizeReturn</c> writes those
+        /// off.</para></summary>
+        private static void RecordFight(IList<FactionState> states, ref PendingFleetAction attacker, string defenderTag,
             double ratio, bool intercepted, WorldModel world, FactionTuning tuning)
         {
+            int sailed;
+            int lost = TakeHullsLost(ref attacker, ratio, intercepted, out sailed);
             if (!BenchScenario.FilesFight(attacker)) return;
             SpatialNode targetNode = null;
             if (attacker.TargetNodeId != null) world.Graph.Nodes.TryGetValue(attacker.TargetNodeId, out targetNode);
+            // A player's raid that reached an NPC's ground, landed or repelled, opens the active-war
+            // allowance (WarLedger); one intercepted on the way does not.
+            if (!intercepted && !attacker.IsHunting)
+                WarLedger.RecordIncoming(FindVictimState(states, defenderTag), FindVictimState(states, attacker.ActorTag),
+                                         attacker, world.UtcNow, tuning);
             // A hunt is fought over a fleet, not a node: filed under the prey, wherever it was caught.
             FightLedger.Record(states, attacker, defenderTag, targetNode, ratio, intercepted, attacker.OpposedDps,
-                world.UtcNow, tuning.FightHistoryCap,
-                attacker.IsHunting ? HuntRegionKey(attacker.HuntPreyFleetId) : null);
+                world.UtcNow, tuning.FightHistoryCap, lost,
+                attacker.IsHunting ? HuntRegionKey(attacker.HuntPreyFleetId) : null, sailed);
+            // An NPC attack that reached the defender's ground learnt its response; one no Guard met learnt that
+            // none came (FAC-696). A Guard meeting already filed for this fleet stands.
+            if (!intercepted && !attacker.IsHunting && defenderTag != null && defenderTag != attacker.ActorTag
+                && (attacker.Kind == ActionKind.Raid || attacker.Kind == ActionKind.Retaliate || attacker.Kind == ActionKind.Conquer))
+                PartnerGuardMemory.NoteNone(FindVictimState(states, attacker.ActorTag), attacker.FleetId, defenderTag, world.UtcNow, tuning,
+                    ShipPool.TotalDps(attacker.WeaponBands));
+            if (!intercepted && ratio > 0.5)
+                PartnerGuardMemory.MarkPrevailed(FindVictimState(states, attacker.ActorTag), attacker.FleetId);
+            // An attack that reached its target saw it: who holds it now and at what hold, after the fight
+            // (FAC-696). Without this, the attacker's choice of Raid or Conquer at a node out of its sensors'
+            // reach reads a node it has never seen, and never takes the finishing blow.
+            if (!intercepted && !attacker.IsHunting && targetNode != null)
+            {
+                FactionState saw = FindVictimState(states, attacker.ActorTag);
+                if (saw != null && saw.Knowledge != null)
+                {
+                    // And what stood there after it, at Armament: it was close enough to count the guns.
+                    double stood = world.PrefabCatalogue != null
+                        ? CombatStrength.OfNodeDefence(targetNode, world.PrefabCatalogue, tuning) : 0;
+                    saw.Knowledge.Touch(targetNode, world.UtcNow, IntelTier.Armament, NodeStage.None, IntelGrade.StaleAfter(tuning),
+                        new DefenceReading { Band = NodeDefence.Band(stood, targetNode, tuning), Dps = (float)stood });
+                }
+            }
+            // The NPC that met a player's fleet saw it, whatever its sensors managed on the way in (FAC-695).
+            if (defenderTag != null && defenderTag != attacker.ActorTag)
+                NpcFleetSightings.RecordFought(FindVictimState(states, defenderTag), FindVictimState(states, attacker.ActorTag),
+                    ShipPool.TotalDps(attacker.WeaponBands), world.UtcNow, tuning, world.DeferLine);
+        }
+
+        /// <summary>The hulls <paramref name="attacker"/> lost in the fight being filed (see
+        /// <see cref="RecordFight"/>), clearing <see cref="PendingFleetAction.HullsLostUnfiled"/>.</summary>
+        /// <param name="sailed">The hulls that sailed into the fights being filed
+        /// (<see cref="PendingFleetAction.HullsSailedUnfiled"/>, else the hulls it has now), its
+        /// <see cref="FightRecord.AttackerHulls"/>.</param>
+        internal static int TakeHullsLost(ref PendingFleetAction attacker, double ratio, bool intercepted, out int sailed)
+        {
+            int lost = attacker.HullsLostUnfiled;
+            int standing = attacker.Squadron != null && attacker.Squadron.Count > 0
+                ? attacker.HullsToReturn.Count : Math.Max(1, attacker.ConvoySize);
+            sailed = lost > 0 && attacker.HullsSailedUnfiled > 0 ? attacker.HullsSailedUnfiled : standing;
+            attacker.HullsLostUnfiled = 0;
+            attacker.HullsSailedUnfiled = 0;
+            if (!intercepted && ratio <= HullReturnThreshold
+                && !ReturnsSurvivingHulls(attacker) && !LandsWhatItCarries(attacker))
+                lost += standing;
+            if (sailed < lost) sailed = lost;
+            return lost;
         }
 
         /// <summary>Files the diplomatic incident for an attack destroyed before it landed. Called
@@ -4017,13 +4321,66 @@ namespace Factions.Core
         {
             if (world == null || tuning == null || string.IsNullOrEmpty(prefabId)) return double.PositiveInfinity;
             ShipPool.RouteEnvironment route = ShipPool.RouteEnvironment.From(
-                world.Planets, fromKm, toKm, tuning.MinDryTwr, tuning.OrbitGravityMin);
+                world.Planets, fromKm, toKm, tuning.MinDryTwr, tuning.OrbitGravityMin, tuning.PlanetRouteMaxWaypoints);
             return route.MaxCargoMassKg(world.PrefabCatalogue, prefabId);
+        }
+
+        /// <summary>The cargo mass <paramref name="fleet"/>'s hull can lift on every leg a load taken
+        /// aboard at <paramref name="pickupPos"/> rides: the leg to <paramref name="nextLegDestPosKm"/>,
+        /// the leg to the fleet's current target when it is not standing there yet, and each leg of
+        /// <see cref="PendingFleetAction.RemainingStops"/> up to and including the first stop that
+        /// unloads (<see cref="FleetStopKind.Service"/> or <see cref="FleetStopKind.Return"/>). The
+        /// least of <see cref="LoadedLiftKg"/> over them, so a load sized at one stop is never carried
+        /// onto a later leg whose pass it cannot be held up over. Navigation stops are skipped: the
+        /// pass a leg flies is sampled between its ends. +Infinity for an unscanned hull.</summary>
+        public static double ItineraryLiftKg(WorldModel world, FactionTuning tuning, PendingFleetAction fleet,
+                                             Vec3 pickupPos, Vec3 nextLegDestPosKm)
+        {
+            string prefabId = fleet.ShipPrefabId;
+            double lift = LoadedLiftKg(world, tuning, prefabId, pickupPos, nextLegDestPosKm);
+            if (world == null || double.IsPositiveInfinity(lift)) return lift;
+
+            Vec3 prev = pickupPos;
+            if (!SamePoint(fleet.TargetPosKm, pickupPos))
+            {
+                lift = Math.Min(lift, LoadedLiftKg(world, tuning, prefabId, prev, fleet.TargetPosKm));
+                prev = fleet.TargetPosKm;
+                if (Unloads(fleet.CurrentStopKind)) return lift;
+            }
+            if (fleet.RemainingStops == null) return lift;
+            foreach (FleetStop stop in fleet.RemainingStops)
+            {
+                if (stop.Kind == FleetStopKind.Navigation) continue;
+                Vec3 pos;
+                SpatialNode node;
+                if (stop.NodeId != null && world.Graph.Nodes.TryGetValue(stop.NodeId, out node)) pos = node.Position;
+                else if (stop.HasPosition) pos = stop.PositionKm;
+                else continue;
+                if (!SamePoint(pos, prev))
+                {
+                    lift = Math.Min(lift, LoadedLiftKg(world, tuning, prefabId, prev, pos));
+                    prev = pos;
+                }
+                if (Unloads(stop.Kind)) break;
+            }
+            return lift;
+        }
+
+        private static bool Unloads(FleetStopKind kind)
+        {
+            return kind == FleetStopKind.Service || kind == FleetStopKind.Return;
+        }
+
+        private static bool SamePoint(Vec3 a, Vec3 b)
+        {
+            return a.X == b.X && a.Y == b.Y && a.Z == b.Z;
         }
 
         /// <summary>Shared volume/mass-trim/debit logic for both <see cref="LoadCargo"/> overloads —
         /// only how pickup-node inventory is read/debited differs between the live and staged paths,
         /// via <paramref name="getInventory"/>/<paramref name="addInventory"/>.
+        /// <para>The mass cap is <see cref="ItineraryLiftKg"/> less the mass already aboard, so
+        /// several loads at one stop, or loads at successive stops, share one lift.</para>
         /// <para>A gas key is capped by <see cref="GasCarriage.RoomLitres"/> for the leg to
         /// <paramref name="nextLegDestPosKm"/> instead of by the hold, and a solid key by the hold
         /// with gas aboard left out of it.</para></summary>
@@ -4071,13 +4428,15 @@ namespace Factions.Core
 
             if (qty > 0 && itemMasses != null && prefabId.Length > 0)
             {
-                double maxCargoMassKg = LoadedLiftKg(world, tuning, prefabId, pickupPos, nextLegDestPosKm);
+                double maxCargoMassKg = ItineraryLiftKg(world, tuning, fleet, pickupPos, nextLegDestPosKm);
                 if (!double.IsPositiveInfinity(maxCargoMassKg))
                 {
                     double unitMassKg = itemMasses.MassKgPerUnit(itemKey);
                     if (unitMassKg > 0)
                     {
-                        long maxByMass = (long)(maxCargoMassKg / unitMassKg);
+                        // The hull lifts the whole hold, so what is already aboard comes off the ceiling.
+                        double roomKg = maxCargoMassKg - FuelMeter.CargoMassKg(fleet, itemMasses);
+                        long maxByMass = roomKg > 0 ? (long)(roomKg / unitMassKg) : 0;
                         if (maxByMass < qty) { qty = maxByMass; massTrimmed = true; }
                     }
                 }
@@ -4135,9 +4494,7 @@ namespace Factions.Core
             double remainingMassKg = double.PositiveInfinity;
             if (useMass)
             {
-                ShipPool.RouteEnvironment massRoute = ShipPool.RouteEnvironment.From(
-                    world.Planets, pickupNode.Position, nextLegDestPosKm, tuning.MinDryTwr, tuning.OrbitGravityMin);
-                remainingMassKg = massRoute.MaxCargoMassKg(world.PrefabCatalogue, fleet.ShipPrefabId);
+                remainingMassKg = ItineraryLiftKg(world, tuning, fleet, pickupNode.Position, nextLegDestPosKm);
                 useMass = !double.IsPositiveInfinity(remainingMassKg);
             }
 
@@ -4502,7 +4859,7 @@ namespace Factions.Core
                 bool dwellEnded = fleet.CurrentStopKind == FleetStopKind.Engage;
                 // A repelled attack was filed when it was stopped.
                 if (dwellEnded && EngagesOnArrival(fleet.Kind) && fleet.RetreatReason == null)
-                    RecordFight(states, fleet, fleet.TargetTag, ratio, false, world, tuning);
+                    RecordFight(states, ref fleet, fleet.TargetTag, ratio, false, world, tuning);
                 if (!BenchScenario.BeginAftermath(ref fleet, states, world.Graph, world.UtcNow))
                     fleet.Resolved = true;
                 owner.PendingFleets[fi] = fleet;
@@ -4854,7 +5211,7 @@ namespace Factions.Core
                 {
                     // A raid on a player site has no node to damage: its dwell ending is the outcome.
                     if (fleet.TargetSiteId != null && fleet.CurrentStopKind == FleetStopKind.Engage)
-                        RecordSiteRaidOutcome(owner, fleet, ratio, world, tuning, log);
+                        RecordSiteRaidOutcome(owner, ref fleet, ratio, world, tuning, log);
                     // A player station's shield takes the dwell while it stands (FAC-563).
                     ShieldGate raidShield = fleet.TargetSiteId == null
                         ? GateOnShield(states, fleet, world, tuning, ratio, log)
@@ -4906,7 +5263,7 @@ namespace Factions.Core
                                 + SiegeSuffix(fleet, heldCycles, leaving)
                                 + (fleet.CargoMassTrimmed ? " cargo_mass_trimmed" : ""));
                         if (leaving && raidShield == ShieldGate.Broken) QueueShieldEnded(fleet, world, tuning, true);
-                        RecordFight(states, fleet, raidVictim, ratio, false, world, tuning);
+                        RecordFight(states, ref fleet, raidVictim, ratio, false, world, tuning);
                         RecordCampaignOutcome(states, (si, fi), CampaignOutcome.Landed,
                                               new CombatStrength.DuelBracket(), world);
                     }
@@ -4926,7 +5283,15 @@ namespace Factions.Core
                         SpatialNode targetNode;
                         world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out targetNode);
 
-                        string conquerVictim = world.Conquer(fleet.ActorTag, fleet.TargetNodeId, ratio);
+                        // The station limit (StationTakeLimit): checked here, after every earlier
+                        // capture is on the ledger, so conquests in flight together cannot overshoot it.
+                        FactionState heldFrom = targetNode != null ? FindVictimState(states, targetNode.OwnerFactionTag) : null;
+                        bool mayCapture = StationTakeLimit.MayTake(world, states, owner, heldFrom, 0, tuning);
+                        string conquerVictim = world.Conquer(fleet.ActorTag, fleet.TargetNodeId, ratio, mayCapture);
+                        if (!mayCapture && world.NoteCaptureHeld(targetNode, fleet.ActorTag))
+                            log.Add("CAPTURE_HELD " + fleet.LogId + " " + fleet.ActorTag + " node=" + fleet.TargetNodeId
+                                    + " owner=" + heldFrom.Tag + " " + StationTakeLimit.Describe(heldFrom, world.UtcNow, tuning));
+                        StationTakeLimit.Absorb(world, states, tuning);
                         if (ratio > 0)
                             NodeRaidGuard.RecordLanded(FindVictimState(states, conquerVictim), fleet.Kind, world.UtcNow);
 
@@ -4969,7 +5334,7 @@ namespace Factions.Core
                                 + (fleet.CargoMassTrimmed ? " cargo_mass_trimmed" : "")
                                 + (captured ? CapturedHoldings(world, fleet.TargetNodeId) : ""));
                         if (leaving && conquerShield == ShieldGate.Broken) QueueShieldEnded(fleet, world, tuning, true);
-                        RecordFight(states, fleet, conquerVictim, ratio, false, world, tuning);
+                        RecordFight(states, ref fleet, conquerVictim, ratio, false, world, tuning);
                         RecordCampaignOutcome(states, (si, fi), CampaignOutcome.Landed,
                                               new CombatStrength.DuelBracket(), world);
                     }
@@ -4994,10 +5359,14 @@ namespace Factions.Core
                         string refusal = DockRefusal(actorState, recipientState, true, tuning);
                         if (refusal == null)
                         {
-                            Diplomacy.LiftRelation(actorState, fleet.TargetTag, tuning);
+                            // Either side that lost ships to the other inside TradeWarmthLossWindowSeconds
+                            // trades on but warms nothing.
+                            Diplomacy.LiftFromTrade(actorState, fleet.TargetTag, tuning.TradeRelationBoost, world.UtcNow, tuning,
+                                                    world.DeferLine);
                             // Recipient also warms slightly — being traded with builds goodwill even passively.
                             if (recipientState != null)
-                                Diplomacy.LiftRelation(recipientState, fleet.ActorTag, tuning.TradeRelationBoostRecipient);
+                                Diplomacy.LiftFromTrade(recipientState, fleet.ActorTag, tuning.TradeRelationBoostRecipient,
+                                                        world.UtcNow, tuning, world.DeferLine);
                         }
 
                         long settledTotal = 0;
@@ -5641,6 +6010,17 @@ namespace Factions.Core
                         log.Add("HAUL_SHIP_LOST " + fleet.LogId + " " + fleet.ActorTag
                                 + LossDetail(fleet, ratio, NoLandingWhy(landing)));
                     }
+                }
+                else if (ratio <= 0.5 && ReturnsSurvivingHulls(fleet) && fleet.HullsToReturn.Count > 0)
+                {
+                    // The hauler was lost in the world and its escorts were not: they land.
+                    ShipPool.Landing landing = ResolveReturnNode(world, fleet, fleet.TargetNodeId, fleet.OriginNodeId);
+                    int landed = landing.NodeId != null
+                        ? ReturnSquadronToNode(world, fleet, landing.Node, landing.NodeId, landing.RedirectSuffix, log) : 0;
+                    FleetMunitions.Credit(ref fleet, landing.Node, landed, world, log);
+                    if (fleet.HullCount > landed)
+                        log.Add("HAUL_SHIP_LOST " + fleet.LogId + " " + fleet.ActorTag + LossDetail(fleet, ratio)
+                                + " escorts_landed=" + landed.ToString(CultureInfo.InvariantCulture));
                 }
                 else if (ratio <= 0.5)
                 {

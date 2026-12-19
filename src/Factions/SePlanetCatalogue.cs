@@ -1,4 +1,8 @@
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Threading;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Planet;
 using Sandbox.Game.GameSystems;
@@ -16,7 +20,7 @@ namespace Factions
     /// Must only be called from the SE game thread.
     /// All positions exchanged with Core are in km; SE world coords are in metres.
     /// </summary>
-    internal sealed class SePlanetCatalogue : IPlanetCatalogue
+    internal sealed class SePlanetCatalogue : IPlanetCatalogue, ITerrainCatalogue
     {
         // Authored per-body surface rule. Never null -- an empty policy defers every body to SE's
         // own flag, which is the shipped behaviour when no recipe is present.
@@ -59,6 +63,114 @@ namespace Factions
         {
             _cache = null;
             _bodies = null;
+            // A body created after boot is mapped with the rest on the next build; a mapping still
+            // running against the old list publishes nothing.
+            Interlocked.Increment(ref _mappingGeneration);
+            _mappingStarted = false;
+            _terrain = new Dictionary<string, TerrainGrid>();
+        }
+
+        // ---- ground maps ------------------------------------------------------------------------
+
+        private sealed class MappingSettings
+        {
+            public double CellKm;
+            public int SamplesPerEdge;
+            public double ClearanceKm;
+        }
+
+        // Replaced whole, never mutated, so the sim reads it without a lock while the mapping
+        // thread publishes one body at a time.
+        private volatile Dictionary<string, TerrainGrid> _terrain = new Dictionary<string, TerrainGrid>();
+        private MappingSettings _mapping;
+        private bool _mappingStarted;
+        private int _mappingGeneration;
+
+        /// <summary>Maps the ground of every body with an atmosphere that allows surface stations,
+        /// on a background thread, once the planet list is first built. Each body's map is
+        /// published as it completes; until then legs across it keep the arc that ignores the
+        /// hills. Nothing when <paramref name="cellKm"/> is not positive.</summary>
+        internal void MapTerrain(double cellKm, int samplesPerEdge, double clearanceKm)
+        {
+            if (cellKm <= 0) return;
+            _mapping = new MappingSettings { CellKm = cellKm, SamplesPerEdge = samplesPerEdge, ClearanceKm = clearanceKm };
+            if (_cache != null) StartMapping(_cache, _bodies);
+        }
+
+        public TerrainGrid TerrainFor(PlanetRecord body)
+        {
+            if (body == null || body.Id == null) return null;
+            TerrainGrid grid;
+            return _terrain.TryGetValue(body.Id, out grid) ? grid : null;
+        }
+
+        private void StartMapping(List<PlanetRecord> records, Dictionary<string, MyPlanet> bodies)
+        {
+            MappingSettings settings = _mapping;
+            if (settings == null || _mappingStarted || records == null || bodies == null) return;
+            _mappingStarted = true;
+
+            var jobs = new List<KeyValuePair<PlanetRecord, MyPlanet>>();
+            foreach (PlanetRecord record in records)
+            {
+                MyPlanet planet;
+                if (!record.HasAtmosphere || !record.AllowsSurfaceStations || record.AtmosphereRadius <= 0) continue;
+                if (bodies.TryGetValue(record.Id, out planet) && planet != null)
+                    jobs.Add(new KeyValuePair<PlanetRecord, MyPlanet>(record, planet));
+            }
+            if (jobs.Count == 0) return;
+
+            int generation = Volatile.Read(ref _mappingGeneration);
+            var thread = new Thread(() => Map(jobs, settings, generation))
+            {
+                IsBackground = true,
+                Name = "Factions terrain map",
+                Priority = ThreadPriority.BelowNormal,
+            };
+            thread.Start();
+        }
+
+        /// <summary>Reads SE's own surface for each body: <c>GetClosestSurfacePointLocal</c> projects
+        /// onto the planet's heightmap without touching voxel storage, so it answers for ground no
+        /// player is near and is safe off the game thread.</summary>
+        private void Map(List<KeyValuePair<PlanetRecord, MyPlanet>> jobs, MappingSettings settings, int generation)
+        {
+            foreach (KeyValuePair<PlanetRecord, MyPlanet> job in jobs)
+            {
+                PlanetRecord record = job.Key;
+                MyPlanet planet = job.Value;
+                try
+                {
+                    var watch = Stopwatch.StartNew();
+                    int perEdge = TerrainGrid.CellsPerEdgeFor(record.SurfaceRadius, settings.CellKm);
+                    double radiusM = planet.AverageRadius;
+                    double floorKm = record.SurfaceRadius * 0.5;
+                    TerrainGrid grid = TerrainGrid.Build(record.Center, perEdge, settings.SamplesPerEdge,
+                        settings.ClearanceKm, dir =>
+                        {
+                            var local = new Vector3((float)(dir.X * radiusM), (float)(dir.Y * radiusM), (float)(dir.Z * radiusM));
+                            double groundKm = planet.GetClosestSurfacePointLocal(ref local).Length() / 1000.0;
+                            if (!(groundKm > floorKm))
+                                throw new InvalidOperationException("no ground reading at " + dir);
+                            return groundKm;
+                        });
+                    if (Volatile.Read(ref _mappingGeneration) != generation) return;
+
+                    var next = new Dictionary<string, TerrainGrid>(_terrain);
+                    next[record.Id] = grid;
+                    _terrain = next;
+                    FactionsPlugin.Log.Info(string.Format(CultureInfo.InvariantCulture,
+                        "Terrain: {0} mapped -- {1:N0} cells, {2} a face edge ({3:0.00} km), ground {4:+0.00;-0.00} to {5:+0.00;-0.00} km about the average radius, atmosphere to {6:+0.00} km, {7} ms.",
+                        record.Name, grid.CellCount, perEdge, record.SurfaceRadius * Math.PI / 2.0 / perEdge,
+                        grid.MinGroundKm - record.SurfaceRadius, grid.MaxGroundKm - record.SurfaceRadius,
+                        record.AtmosphereRadius - record.SurfaceRadius, watch.ElapsedMilliseconds));
+                }
+                catch (Exception ex)
+                {
+                    FactionsPlugin.Log.Warn(ex, "Terrain: " + record.Name
+                        + " not mapped; legs across its ground keep the arc that ignores the hills.");
+                }
+            }
         }
 
         private List<PlanetRecord> Build()
@@ -114,6 +226,7 @@ namespace Factions
 
             _bodies = bodies;
             _cache = records;
+            StartMapping(records, bodies);
             return records;
         }
 

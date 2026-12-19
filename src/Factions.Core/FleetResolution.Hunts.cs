@@ -252,9 +252,12 @@ namespace Factions.Core
             PendingFleetAction h = states[hunterRef.si].PendingFleets[hunterRef.fi];
             if (h.Intercepted || !h.IsHunting) return;
             PendingFleetAction prey = states[preyRef.si].PendingFleets[preyRef.fi];
+            int sailed;
+            int lost = TakeHullsLost(ref h, 1.0, true, out sailed);   // a robbery writes nothing off
+            states[hunterRef.si].PendingFleets[hunterRef.fi] = h;
             FightLedger.Record(states, h, h.HuntPreyTag, null, 1.0, false,
                 (long)TotalDps(EffectiveBands(prey, world.PrefabCatalogue)), world.UtcNow, tuning.FightHistoryCap,
-                HuntRegionKey(h.HuntPreyFleetId));
+                lost, HuntRegionKey(h.HuntPreyFleetId), sailed);
             world.RecordHuntIncident(h.ActorTag, h.HuntPreyTag);
             BreakOffAttack(states[hunterRef.si], hunterRef.fi, world, tuning, HuntRobbedRetreat, log);
         }

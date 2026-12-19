@@ -80,6 +80,7 @@ namespace Factions.Core
             double clockSeconds = now.Ticks / (double)TimeSpan.TicksPerSecond;
             HashSet<string> attackers = FightLedger.RecentAttackers(st, now.AddSeconds(-Math.Min(windowSeconds, clockSeconds)));
             List<SpatialNode> origins = world.SuitableShipOrigins(st.Tag, ActionKind.Raid).ToList();
+            AddRaidRosterOrigins(st, origins, world, tuning);
             if (origins.Count == 0) return;
             double ceilingDps = RaidReach.CeilingDps(world.Graph.OwnedBy(st.Tag), world.PrefabCatalogue, tuning);
 
@@ -228,6 +229,7 @@ namespace Factions.Core
                 // Sized to the site's guns and no more (FAC-562); an unarmed site is refused before
                 // it gets here.
                 targetDps: Math.Max(1.0, wanted), sizeToTarget: true,
+                roster: RosterDispatch.ForRaid(st, tuning, null), poolRoster: true,
                 commit: candidate =>
                 {
                     double have = ShipPool.TotalDps(candidate.WeaponBands);
@@ -243,15 +245,23 @@ namespace Factions.Core
             {
                 if (!refused) return false;   // no eligible stock: Dispatch wrote FLEET_BLOCKED; nothing decided
                 site.RaidRefusedUtc = now;
+                string shortTokens = "";
+                if (RaidShortfall.Tracks(st, tuning))
+                {
+                    shortTokens = RaidShortfall.Tokens(st, wanted, refusedHave);
+                    RaidShortfall.Record(st, RaidShortfall.SitePrefix + site.SiteId, site.OwnerKey, wanted, refusedHave, now, tuning);
+                }
                 log.Add(st.Tag + " RAID_REFUSED target=" + SiteRaids.TargetPrefix + site.SiteId
                         + " motive=" + pick.Motive
                         + " owner=" + site.OwnerKey
                         + " origin=" + (refusedOrigin ?? "unknown")
                         + " haveDps=" + refusedHave.ToString("0", inv)
                         + " wantDps=" + wanted.ToString("0", inv)
-                        + " siteDps=" + site.DefenceDps.ToString("0", inv));
+                        + " siteDps=" + site.DefenceDps.ToString("0", inv)
+                        + shortTokens);
                 return false;
             }
+            RaidShortfall.Clear(st, RaidShortfall.SitePrefix + site.SiteId);
 
             // Dispatch appended the fleet; it carries the site's strength as dispatched, for the outcome.
             for (int i = st.PendingFleets.Count - 1; i >= 0; i--)

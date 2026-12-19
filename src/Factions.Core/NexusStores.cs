@@ -44,6 +44,17 @@ namespace Factions.Core
         /// <see cref="NexusStoreEvent.Hold"/> set, it settles that hold (<see cref="NexusHullHolds"/>):
         /// withdrawn when <see cref="NexusStoreEvent.Buy"/>, released when not.</summary>
         Hull = 11,
+        /// <summary>A ship bought from any store block and spawned, that no shelf sold:
+        /// <see cref="NexusStoreEvent.Grid"/> the spawned grid, <see cref="NexusStoreEvent.Prefab"/> the
+        /// prefab, for the authority's sold-ship record. A shelf hull's <see cref="Ship"/> event
+        /// carries the same two fields. No node.</summary>
+        SoldShip = 12,
+        /// <summary>An entry in a player's own money book that no other event books: a restoration
+        /// bill or a design fee charged here. <see cref="NexusStoreEvent.Cause"/> what it was for,
+        /// <see cref="NexusStoreEvent.Amount"/> the signed change to the player's wallet,
+        /// <see cref="NexusStoreEvent.Seller"/> the other party's tag, <see cref="NexusStoreEvent.Node"/>
+        /// where, if anywhere.</summary>
+        Money = 13,
     }
 
     /// <summary>
@@ -85,6 +96,22 @@ namespace Factions.Core
         public Dictionary<string, long> Cargo;
         /// <summary>Hull: the authority's hold the withdrawal was staged under; zero for none.</summary>
         public long Hold;
+        /// <summary>Ship and sold ship: the spawned grid's entity id; zero from an agent built before
+        /// it was carried.</summary>
+        public long Grid;
+        /// <summary>Money: what the entry was for.</summary>
+        public MoneyCause Cause;
+
+        /// <summary>A money-book entry charged on an agent, for the authority's book.</summary>
+        public static NexusStoreEvent MoneyEntry(long identityId, ulong steamId, MoneyCause cause, long amount,
+                                                 string nodeId, string otherTag)
+        {
+            return new NexusStoreEvent
+            {
+                Kind = NexusStoreEventKind.Money, Buyer = identityId, Steam = steamId, Cause = cause, Amount = amount,
+                Node = nodeId, Seller = otherTag,
+            };
+        }
 
         long INexusSequenced.Sequence { get { return Seq; } set { Seq = value; } }
     }

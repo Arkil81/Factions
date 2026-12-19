@@ -16,8 +16,14 @@ namespace Factions.Core.Tests
         internal static readonly DateTime YardT0 = new DateTime(2026, 9, 6, 12, 0, 0, DateTimeKind.Utc);
 
         /// <summary>DPS and grid size by prefab id; every prefab is in the universal Raid pool.</summary>
-        internal sealed class ArmedCatalogue : IPrefabCatalogue
+        internal sealed class ArmedCatalogue : IPrefabCatalogue, IHullIntegrityCatalogue
         {
+            /// <summary>Hull integrity for NE Shields' NPC shields, by prefab id; none unless a test sets it.</summary>
+            public readonly Dictionary<string, HullIntegrity> Integrity = new Dictionary<string, HullIntegrity>();
+            public bool TryHullIntegrity(string prefabId, out HullIntegrity integrity)
+            {
+                return Integrity.TryGetValue(prefabId ?? "", out integrity);
+            }
             public readonly Dictionary<string, float> Dps = new Dictionary<string, float>();
             public readonly Dictionary<string, string> Grid = new Dictionary<string, string>();
             public readonly Dictionary<string, long> Cargo = new Dictionary<string, long>();

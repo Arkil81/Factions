@@ -58,6 +58,19 @@ namespace Factions
         /// reading it through <see cref="Store"/> would relocate config on the first reload.</summary>
         public FactionStore ConfigStore { get; private set; }
         public FactionRuntime Runtime { get { return _runtime; } }
+        /// <summary>The node graph a player-facing feature reads here: the runtime's world, or on a
+        /// Nexus agent the authority's latest snapshot. Null before either exists.</summary>
+        internal SpatialGraph NodeGraph
+        {
+            get
+            {
+                FactionRuntime runtime = _runtime;
+                AgentHands hands = _agentHands;
+                return ShardNodeGraph.For(_simulationDeferred,
+                    runtime != null && runtime.World != null ? runtime.World.Graph : null,
+                    hands != null ? hands.Graph : null);
+            }
+        }
         /// <summary>The players' personal detection stores, for a viewer's map union. Null before the
         /// session has loaded.</summary>
         internal PlayerScannerManager PlayerScanner { get { return _playerScannerManager; } }
@@ -116,6 +129,7 @@ namespace Factions
         private string _authorityReason = "not probed";
         private string _bridgeInboxPath;
         private string _bridgeOutboxPath;
+        private RestartController _restart;
 
         private FactionRuntime _runtime;
         private DecisionLog _decisionLog;
@@ -244,6 +258,7 @@ namespace Factions
             Directory.CreateDirectory(bridgeDir);
             _bridgeInboxPath = Path.Combine(bridgeDir, "inbox.txt");
             _bridgeOutboxPath = Path.Combine(bridgeDir, "outbox.txt");
+            _restart = new RestartController(torch, AppendOutbox);
 
             // Before the session manager on purpose: a framework that publishes its API once, from a
             // session component, reaches only handlers registered before the world loads.
@@ -299,10 +314,16 @@ namespace Factions
             DampenerProbe.TryPatch(_harmony);
             // MyCubeGrid.UpdatePredictionFlag: a controlled grid with no physics is skipped, not fatal.
             PredictionFlagGuard.TryPatch(_harmony);
+            // MyCreateDebrisWork.DoWork: a throw no longer leaves debris in the worker's creation list.
+            DebrisWorkerGuard.TryPatch(_harmony);
+            // Torch's fatal-exception handler: no modal dialog, so the crashed process exits.
+            CrashDialogGuard.TryPatch(_harmony);
             // NGPlugin's grid transfer and loose-character send, bound by name; nothing without Nexus.
             NexusLeftoverPilotGuard.TryPatch(_harmony);
             // VoteRewards' top-voter lookup, bound by name; nothing without VoteRewards.
             VoteRewardsTopVoterPatch.TryPatch(_harmony);
+            // MyFaction.IsEveryoneNpc: a faction with station crew and no human member reads as NPC.
+            EveryoneNpcPatch.TryPatch(_harmony);
             // MyLandingGear lock/reattach/release: 'factions debug landing'. The client runs the same probe.
             LandingProbe.TryPatch(_harmony, "server", () => DebugTraces.Landing, line => Log.Info(line),
                                   new[] { 0.25, 1.0 });
@@ -385,6 +406,11 @@ namespace Factions
 
                 try { BenchPhantoms.SweepStaleIdentities(); }
                 catch (Exception ex) { Log.Warn("Bench: phantom identity sweep failed: " + ex.Message); }
+
+                // Every shard: a death is attributed where it happens. The DecisionLog is built
+                // later on either path; the sink reads the field at write time.
+                DeathBlame.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
+                DeathBlame.Attach();
 
                 // After tuning, before the prefab scan: the scan prices shrapnel through this, and the
                 // framework's content mods have all published by the time the session reports loaded.
@@ -540,6 +566,10 @@ namespace Factions
                 Log.Info("Surface nodes: " + surfacePolicyStatus);
                 var planetCatalogue = new SePlanetCatalogue(surfacePolicy);
                 _planetCatalogue = planetCatalogue;
+                // Ground maps are what a leg inside one atmosphere is routed over; the agent's own
+                // catalogue below plans no routes and maps nothing.
+                planetCatalogue.MapTerrain(_tuning.TerrainMapCellKm, _tuning.TerrainMapSamplesPerCellEdge,
+                                           _tuning.TerrainPassClearanceKm);
                 // Stone and anything else carrying a MineOnly row is everywhere by design (FAC-050),
                 // so it must not be credited from the surface -- derived from the table rather than
                 // named here, so a second such ore needs no code change.
@@ -764,8 +794,9 @@ namespace Factions
                           // The news wire in the Events tab. Relayed to an agent's players: the desk
                           // is this server's, and the agent forwards the subscription.
                           | Factions.Wire.WireFeatures.News
-                          // The Events tab's Money view. Not on the agent path: the personal book
-                          // is kept by the server that charged the player, and an agent keeps none.
+                          // The Events tab's Money view. Relayed to an agent's players: the authority
+                          // keeps every shard's personal book, and an agent sends what it charged
+                          // there (PlayerMoney.Remote, wallet transfers, store events).
                           | Factions.Wire.WireFeatures.Money
                           | Factions.Wire.WireFeatures.StandingOrders
                           | Factions.Wire.WireFeatures.Campaigns
@@ -857,11 +888,15 @@ namespace Factions
                 _munitionSpeedManager = new MunitionSpeedManager(_tuning, _uplinkManager,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 CrewIntruders.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
+                EveryoneNpcPatch.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
                 CrewIntruders.GrindSink = (identity, faction, victim, hull) =>
                 {
                     if (_runtime != null) _runtime.RecordGrind(identity, faction, victim, hull);
                 };
-                _offlineRaidMonitor = new OfflineRaidMonitor(_runtime, _playerIndexWriter,
+                _offlineRaidMonitor = new OfflineRaidMonitor(
+                    () => _runtime != null && _runtime.World != null ? _runtime.World.Tuning : null,
+                    id => _runtime != null && _runtime.IsStationGrid(id),
+                    LastSeenFromPlayerIndex,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 _playerScannerManager = new PlayerScannerManager(_runtime, StorageDir, _uplinkManager);
                 _trespassHailer = new TrespassHailer(_runtime,
@@ -936,6 +971,8 @@ namespace Factions
                     _runtime.CombatRelaySink = (o, sentence) =>
                         _combatRelay.Add(NexusCombatCall.From(o, sentence), DateTime.UtcNow);
                     _runtime.RemoteKillSink = QueueRemoteKill;
+                    _runtime.RemotePlayersWithin = AgentPlayersWithinKm;
+                    _runtime.RemoteWhisper = (steam, author, text, traffic) => QueueRemoteChat(steam, text, "Blue", author, false, traffic);
                     _newsChatManager.RemotePlayers = RemotePlayersNow;
                     _newsChatManager.RemoteChat = (steam, text, author) => QueueRemoteChat(steam, text, "White", author, false);
                     LinkedViewers.ReportedIdentity = ReportedRemoteIdentity;
@@ -993,6 +1030,8 @@ namespace Factions
                 Log.Info("Session loaded; " + Store.LoadIndex().Count
                          + " faction(s) registered; sim runtime started with " + _runtime.FactionCount + " loaded.");
                 LogDebugToggleState();
+                NeShieldsWorld.ReadAtSessionLoad();
+                _runtime.SetNpcShields(NeShieldsWorld.Config);
 
                 // ---- player interaction managers (game-thread, SE-facing) ----------------------
                 _presenceManager = new PlayerPresenceManager(_runtime);
@@ -1185,6 +1224,7 @@ namespace Factions
                 _snapshotSentSeq.Clear();
                 _snapshotSentUtc.Clear();
                 WeaponFireTelemetry.Save();
+                DeathBlame.Detach();
                 BenchPhantoms.Unload();
                 StopRuntime();
             }
@@ -2143,38 +2183,7 @@ namespace Factions
             try
             {
                 _uplinkManager = new UplinkManager(
-                    () => Factions.Wire.WireFeatures.Scanner
-                          | Factions.Wire.WireFeatures.Map
-                          | Factions.Wire.WireFeatures.Assets
-                          | Factions.Wire.WireFeatures.NodeDetail
-                          | Factions.Wire.WireFeatures.Events
-                          | Factions.Wire.WireFeatures.News
-                          | Factions.Wire.WireFeatures.StandingOrders
-                          | Factions.Wire.WireFeatures.Campaigns
-                          | Factions.Wire.WireFeatures.FactionDemand
-                          | Factions.Wire.WireFeatures.GridSpeed
-                          | Factions.Wire.WireFeatures.Signature
-                          | Factions.Wire.WireFeatures.Market
-                          | Factions.Wire.WireFeatures.Expand
-                          | Factions.Wire.WireFeatures.Build
-                          | Factions.Wire.WireFeatures.FleetDoctrine
-                          | Factions.Wire.WireFeatures.Rosters
-                          | Factions.Wire.WireFeatures.RosterFit
-                          | Factions.Wire.WireFeatures.Tactics
-                          | Factions.Wire.WireFeatures.PlayerShelf
-                          | Factions.Wire.WireFeatures.BlockPause
-                          | Factions.Wire.WireFeatures.TrafficVoice
-                          | Factions.Wire.WireFeatures.NodeSpawn
-                          | Factions.Wire.WireFeatures.CrewOrders
-                          | Factions.Wire.WireFeatures.CombatOutcome
-                          | Factions.Wire.WireFeatures.DesignVersions
-                          | Factions.Wire.WireFeatures.DockSupply
-                          | Factions.Wire.WireFeatures.ShipAssets
-                          | Factions.Wire.WireFeatures.Restoration
-                          | Factions.Wire.WireFeatures.WingCommand
-                          | Factions.Wire.WireFeatures.StoreShips,
-                    // FeatureRock deliberately absent: nothing materialises rock in this server's
-                    // sectors, so a client told to derive it would render rock that is not there.
+                    () => UplinkFeatureSets.AgentServed,
                     line => { if (_decisionLog != null) _decisionLog.Write("uplink " + line); });
                 _uplinkManager.ConfigureRelay(_nexusRelay, (byte)_nexusServerId,
                     (byte)_tuning.NexusAuthorityServerId, NexusRole.Agent);
@@ -2183,6 +2192,9 @@ namespace Factions
                 _munitionSpeedManager = new MunitionSpeedManager(_tuning, _uplinkManager,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 _blockPauseNotices = new BlockPauseNotices(_uplinkManager);
+                // Feature rock: AgentHands' materialiser spawns it here, so this server names it to
+                // its own clients and withholds it from those who derive it.
+                _playerRockManager = new PlayerRockManager(() => _tuning, _uplinkManager);
                 // The seat and the crew it orders are this server's entities, and the orders live here.
                 _playerCrewOrderManager = new PlayerCrewOrderManager(_uplinkManager);
                 _agentCaptures = new AgentCaptures(this, _uplinkManager, () => _tuning, () => _agentHands);
@@ -2196,6 +2208,7 @@ namespace Factions
                 StartAgentHands();
                 StartAgentContracts();
                 StartAgentKits();
+                StartAgentOfflineRaids();
                 Log.Info("Factions agent: relaying client uplinks to Nexus server " + _tuning.NexusAuthorityServerId
                          + " (this is server " + _nexusServerId + "); serving GridSpeed locally; relay "
                          + _nexusRelay.Status());
@@ -2205,6 +2218,39 @@ namespace Factions
                 Log.Warn(ex, "Factions agent could not start; clients on this server have no uplink.");
                 _uplinkManager = null;
             }
+        }
+
+        /// <summary>Agent: offline raids on this server's grids are judged here (FAC-689), against the
+        /// authority's <c>players.json</c> in the shared data directory, so the attacker's warning and
+        /// the admin notice are immediate on the shard the fight is on. The lines ride the report to the
+        /// authority's DecisionLog with <c>server=&lt;id&gt;</c>.</summary>
+        private void StartAgentOfflineRaids()
+        {
+            try
+            {
+                var presence = new AgentPresenceReader(_agentDataDir ?? InstanceDir);
+                _offlineRaidMonitor = new OfflineRaidMonitor(
+                    () => _tuning,
+                    id => _agentHands != null && _agentHands.NodeIdForStationGrid(id) != null,
+                    presence.LastSeen,
+                    line => { if (_decisionLog != null) _decisionLog.Write(line); });
+                Log.Info("Factions agent: offline raid monitor on; cluster presence " + presence.Describe(DateTime.UtcNow));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn(ex, "Factions agent: offline raid monitor could not start; raids on this server are not detected.");
+                _offlineRaidMonitor = null;
+            }
+        }
+
+        /// <summary>Simulating server: when an identity was last online, from this server's player
+        /// index, which lists every agent's players too.</summary>
+        private Factions.Core.PresenceAnswer LastSeenFromPlayerIndex(long identityId, DateTime nowUtc, out DateTime lastSeenUtc)
+        {
+            lastSeenUtc = default(DateTime);
+            PlayerIndexWriter index = _playerIndexWriter;
+            return index != null && index.TryGetLastSeen(identityId, nowUtc, out lastSeenUtc)
+                ? Factions.Core.PresenceAnswer.Seen : Factions.Core.PresenceAnswer.NeverSeen;
         }
 
         /// <summary>Agent: kits are handed out here, to this server's characters, against the
@@ -2455,16 +2501,29 @@ namespace Factions
 
         private bool AnyPlayerOrRemoteWithinKm(Factions.Core.Vec3 posKm, double radiusKm)
         {
-            if (AnyPlayerWithinKm(posKm, radiusKm)) return true;
-            IList<RemotePlayer> remote = RemotePlayersNow();
-            double r2 = radiusKm * radiusKm;
-            for (int i = 0; i < remote.Count; i++)
-            {
-                Vec3 m = remote[i].PositionM;
-                double dx = m.X / 1000.0 - posKm.X, dy = m.Y / 1000.0 - posKm.Y, dz = m.Z / 1000.0 - posKm.Z;
-                if (dx * dx + dy * dy + dz * dz < r2) return true;
-            }
-            return false;
+            return AnyPlayerWithinKm(posKm, radiusKm) || RemotePlayersNear.Any(RemotePlayersNow(), posKm, radiusKm);
+        }
+
+        private Func<Factions.Core.Vec3, bool> _unknPlayerNear;
+
+        /// <summary>The expired-UNKN sweep's "is anyone near" (FAC-691): a player here, one on an agent,
+        /// or one last placed there by an agent that has gone silent, whose presence is unknown rather
+        /// than absent. A station on Main or Day is not pruned out from under its player.</summary>
+        private bool AnyPlayerOrAgentPlayerNearUnkn(Factions.Core.Vec3 posKm)
+        {
+            double radiusKm = _tuning.ObservationRadiusKm;
+            if (AnyPlayerOrRemoteWithinKm(posKm, radiusKm)) return true;
+            return _nexusRole == NexusRole.Authority && RemotePlayersNear.Any(SilentRemotePlayersNow(), posKm, radiusKm);
+        }
+
+        private static readonly IList<ulong> NoSteamIds = new ulong[0];
+
+        /// <summary>Authority: the players on agents within range of a point, for the runtime's chat
+        /// whispers (<see cref="FactionRuntime.RemotePlayersWithin"/>).</summary>
+        private IList<ulong> AgentPlayersWithinKm(Factions.Core.Vec3 posKm, double radiusKm)
+        {
+            if (_nexusRole != NexusRole.Authority) return NoSteamIds;
+            return RemotePlayersNear.SteamIds(RemotePlayersNow(), posKm, radiusKm);
         }
 
         /// <summary>Authority: queues a siege notice for the agent the player is on. A player on no
@@ -2509,13 +2568,19 @@ namespace Factions
         /// by the identity that agent reported. False when they are on no reporting agent.</summary>
         private bool QueueRemoteChat(ulong steamId, string text, string font, string author, bool offer)
         {
+            return QueueRemoteChat(steamId, text, font, author, offer, false);
+        }
+
+        /// <param name="traffic">Station traffic: the agent drops it for a player whose client speaks it.</param>
+        private bool QueueRemoteChat(ulong steamId, string text, string font, string author, bool offer, bool traffic)
+        {
             if (steamId == 0UL || string.IsNullOrEmpty(text)) return false;
             IList<RemotePlayer> remote = RemotePlayersNow();
             for (int i = 0; i < remote.Count; i++)
             {
                 if (remote[i].SteamId != steamId || remote[i].IdentityId == 0) continue;
                 _noticeOutbox.Add(remote[i].HomeServerId,
-                    new NexusNotice { Identity = remote[i].IdentityId, Text = text, Font = font, Chat = true, Offer = offer, Author = author },
+                    new NexusNotice { Identity = remote[i].IdentityId, Text = text, Font = font, Chat = true, Offer = offer, Author = author, Traffic = traffic },
                     DateTime.UtcNow);
                 return true;
             }
@@ -2673,9 +2738,16 @@ namespace Factions
                 _agentHands.ActsReader = DrainAgentActs;
                 _agentHands.OwnedGridsReader = ReadAgentOwnedGrids;
                 _agentHands.ScannerGridsReader = ReadAgentScannerGrids;
-                FactionWalletTransferPatch.AgentSink = (from, to, amount) =>
+                FactionWalletTransferPatch.AgentSink = (from, to, amount, person) =>
                 {
-                    if (_agentHands != null) _agentHands.RecordTransfer(from, to, amount);
+                    if (_agentHands != null) _agentHands.RecordTransfer(from, to, amount, person, SteamOf(person));
+                };
+                // The authority keeps the money book; what is charged here and booked by no store
+                // event (a restoration bill, a design fee) goes there.
+                PlayerMoney.Remote = (identity, cause, amount, node, other) =>
+                {
+                    if (_agentHands != null)
+                        _agentHands.RecordStoreEvent(NexusStoreEvent.MoneyEntry(identity, SteamOf(identity), cause, amount, node, other));
                 };
                 StartAgentStores();
                 if (fleetSpawner != null && _agentWing != null)
@@ -2743,13 +2815,18 @@ namespace Factions
         {
             _agentHands.Store = new StationStoreManager(null, null, null, null, _tuning, new HashSet<string>(), null);
             EconomyTickSlicer.AgentManages = tag => _agentHands != null && _agentHands.IsRegistryFaction(tag);
-            StoreShipSaleMarks.ShelfSoldRemote = (seller, prefab, buyer, credits) =>
+            // Every confirmed sale: Restore and design versions here read this server's copy at
+            // once, and the authority writes the record every shard loads.
+            StoreShipSaleMarks.SoldRemote = (grid, prefab, buyer, seller, credits) =>
             {
                 if (_agentHands == null) return;
+                CustomPrefabStore store = _agentHands.CustomPrefabs;
+                if (store != null) store.KeepSoldShip(grid, prefab, buyer, DateTime.UtcNow);
                 _agentHands.RecordStoreEvent(new NexusStoreEvent
                 {
-                    Kind = NexusStoreEventKind.Ship, Seller = seller, Prefab = prefab, Buyer = buyer, Steam = SteamOf(buyer),
-                    Credits = credits,
+                    Kind = seller != null ? NexusStoreEventKind.Ship : NexusStoreEventKind.SoldShip,
+                    Seller = seller, Prefab = prefab, Buyer = buyer, Steam = SteamOf(buyer),
+                    Credits = seller != null ? credits : 0, Grid = grid,
                 });
             };
             StoreTransactionHelpers.AgentStores = true;
@@ -2958,9 +3035,11 @@ namespace Factions
             _agentDebris?.DetachChat();
             _agentDebris = null;
             _agentTraffic = null;
+            AgentSiege.TrafficWhispersOff = null;
             StoreTransactionHelpers.AgentStores = false;
             EconomyTickSlicer.AgentManages = null;
-            StoreShipSaleMarks.ShelfSoldRemote = null;
+            StoreShipSaleMarks.SoldRemote = null;
+            PlayerMoney.Remote = null;
             StoreCapturePurchase.Captures = null;
         }
 
@@ -3483,6 +3562,7 @@ namespace Factions
             _agentPlanets = planets;
             _agentOcclusion = null;
             _agentTraffic = new TrafficCallouts(_uplinkManager, () => _tuning, AgentOcclusion, TrafficListeners, TrafficBroadcastKm);
+            AgentSiege.TrafficWhispersOff = _agentTraffic.WhispersOff;
         }
 
         /// <summary>Built on first use with bodies to build from, as the runtime's is: an early read
@@ -3662,12 +3742,22 @@ namespace Factions
                     _agentHands.Tick(_playerPositionsKm);
                 }
                 catch (Exception ex) { Log.Warn(ex, "Agent materialisation failed."); }
+                // Immediately after, so a client is told about a rock in the frame it gained collision.
+                StallWatchdog.Enter("agent.rockNaming");
+                try { _playerRockManager?.Tick(); }
+                catch (Exception ex) { Log.Warn(ex, "Player rock tick failed."); }
                 StallWatchdog.Enter("agent.reaper");
                 try { _gridReaper?.Tick(); }
                 catch (Exception ex) { Log.Warn(ex, "Grid reaper tick failed."); }
                 StallWatchdog.Enter("agent.debris");
                 try { _agentDebris?.Tick(); }
                 catch (Exception ex) { Log.Warn(ex, "Debris absorb tick failed."); }
+            }
+            if (_offlineRaidMonitor != null && _relayTick % GpsUpdateTicks == 0)
+            {
+                StallWatchdog.Enter("agent.offlineRaids");
+                try { _offlineRaidMonitor.Tick(); }
+                catch (Exception ex) { Log.Warn(ex, "Offline raid monitor tick failed."); }
             }
             if (_relayTick % AgentPositionTicks == 0)
             {
@@ -5485,11 +5575,22 @@ namespace Factions
                         BookAgentConduct(home, e, buyer);
                         continue;
                     }
+                    if (e.Kind == NexusStoreEventKind.Money)
+                    {
+                        PlayerMoney.Record(buyer, e.Cause, e.Amount, e.Node, e.Seller);
+                        continue;
+                    }
+                    if (e.Kind == NexusStoreEventKind.SoldShip)
+                    {
+                        RecordAgentSoldShip(home, e, buyer);
+                        continue;
+                    }
                     if (e.Kind == NexusStoreEventKind.Ship)
                     {
+                        RecordAgentSoldShip(home, e, buyer);
                         ShipSaleDecrement d = _storeManager.OnPlayerBoughtShip(e.Seller, e.Prefab, e.Credits);
                         PlayerMoney.Record(buyer, MoneyCause.ShipSale, -e.Credits, d.Sold ? d.NodeId : null, e.Seller);
-                        Log.Info("SHIP_SOLD prefab=" + e.Prefab + " server=" + home + " buyer=" + buyer + " seller=" + e.Seller
+                        Log.Info("SHIP_SOLD prefab=" + e.Prefab + " server=" + home + " grid=" + e.Grid + " buyer=" + buyer + " seller=" + e.Seller
                                  + " credits=" + e.Credits
                                  + (d.Sold
                                      ? " node=" + d.NodeId + " listed=" + d.ListedBefore + "->" + d.ListedAfter
@@ -5536,6 +5637,17 @@ namespace Factions
                 }
                 catch (Exception ex) { Log.Warn(ex, "Booking a store event from server " + home + " failed."); }
             }
+        }
+
+        /// <summary>Authority: the sold-ship record of a grid bought from a store on an agent, which
+        /// Restore and design versions read on every shard after their next load of the store.</summary>
+        private void RecordAgentSoldShip(byte home, NexusStoreEvent e, long buyer)
+        {
+            CustomPrefabStore store = _runtime != null ? _runtime.CapturedPrefabs : null;
+            if (store == null || e.Grid == 0 || string.IsNullOrEmpty(e.Prefab)) return;
+            store.RecordSoldShip(e.Grid, e.Prefab, buyer, DateTime.UtcNow);
+            if (e.Kind == NexusStoreEventKind.SoldShip)
+                Log.Info("SHIP_SOLD prefab=" + e.Prefab + " server=" + home + " grid=" + e.Grid + " buyer=" + buyer);
         }
 
         /// <summary>Authority: a hull an agent's player withdrew from a node into grid storage, or sent
@@ -5804,6 +5916,12 @@ namespace Factions
                     world.Earn(t.To, t.Amount, MoneyCause.MemberDeposit);
                     Log.Info("Faction ledger credited " + t.Amount + " for " + t.To + " (terminal deposit on server " + home + ")");
                 }
+                MoneyCause cause;
+                long amount;
+                string other;
+                if ((t.Person != 0 || t.Steam != 0)
+                    && t.TryPersonEntry(tag => _runtime.FindFaction(tag) != null, out cause, out amount, out other))
+                    PlayerMoney.Record(LocalIdentityOf(t.Steam, t.Person), cause, amount, null, other);
             }
         }
 
@@ -6155,6 +6273,7 @@ namespace Factions
 
         public override void Update()
         {
+            StallWatchdog.BindGameThread();
             try { UpdateFrame(); }
             finally { StallWatchdog.Enter(StallWatch.Outside); }
         }
@@ -6196,6 +6315,8 @@ namespace Factions
             SoundEmitterSweep.Tick();
             StallWatchdog.Enter("projectorTracker");
             ProjectorTrackerSweep.Tick();
+            StallWatchdog.Enter("restart");
+            if (_restart != null) _restart.Tick();
 
             if (!_sessionReady) return;
             StallWatchdog.Enter("walletResync");
@@ -6294,7 +6415,7 @@ namespace Factions
                         // Coarse cadence (see FactionRuntime._unknPruneNextUtc) -- most calls return
                         // immediately without touching the graph, so no dedicated perf counter here.
                         StallWatchdog.Enter("unknPrune");
-                        runtime.PruneExpiredUnknTerritory(pos => AnyPlayerWithinKm(pos, _tuning.ObservationRadiusKm));
+                        runtime.PruneExpiredUnknTerritory(_unknPlayerNear ?? (_unknPlayerNear = AnyPlayerOrAgentPlayerNearUnkn));
 
                         actorStart = Stopwatch.GetTimestamp(); AllocProbe.SectionStart();
                         try
@@ -6858,7 +6979,13 @@ namespace Factions
                         // Factions verbs run DIRECTLY to avoid going through Torch's command
                         // lookup. Non-Factions commands fall through to HandleCommandFromServer.
                         string output;
-                        if (TryRunFactionsVerb(cmd, out output))
+                        if (IsRestartVerb(cmd))
+                        {
+                            output = HandleRestart(cmd.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries), "bridge");
+                            AppendOutbox("OK: " + cmd + " => " + output);
+                            Log.Info("Bridge ran '" + cmd + "'.");
+                        }
+                        else if (TryRunFactionsVerb(cmd, out output))
                         {
                             string flat = (output ?? "").Replace("\r", "").Replace("\n", " | ");
                             AppendOutbox("OK: " + cmd + " => " + flat);
@@ -6890,6 +7017,22 @@ namespace Factions
             {
                 Log.Warn(ex, "Bridge inbox processing failed.");
             }
+        }
+
+        /// <summary>True for a <c>factions restart</c> line. Handled by the bridge and the admin chat command only,
+        /// never by <see cref="TryRunFactionsVerb"/>, which also serves verbs relayed from cluster chat.</summary>
+        private static bool IsRestartVerb(string cmd)
+        {
+            string[] t = cmd.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            return t.Length >= 2
+                && t[0].Equals("factions", StringComparison.OrdinalIgnoreCase)
+                && t[1].Equals("restart", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary><c>factions restart [&lt;seconds&gt;|cancel]</c>; see <see cref="RestartController"/>.</summary>
+        internal string HandleRestart(string[] t, string source)
+        {
+            return _restart != null ? _restart.Handle(t, source) : "restart: not initialised.";
         }
 
         internal void AppendOutbox(string line)
@@ -7491,6 +7634,11 @@ namespace Factions
                 case "gravityprobe":
                 {
                     result = HandleGravityProbe(t);
+                    return true;
+                }
+                case "everyonenpc":
+                {
+                    result = EveryoneNpcPatch.Describe();
                     return true;
                 }
                 case "rockinspect":

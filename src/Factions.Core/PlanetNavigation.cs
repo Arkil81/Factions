@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 namespace Factions.Core
 {
@@ -124,6 +125,28 @@ namespace Factions.Core
                 if (altitude < bestAltitude) { best = p; bestAltitude = altitude; }
             }
             return best;
+        }
+
+        /// <summary><paramref name="posKm"/> moved out along <see cref="GroundBody"/>'s radial until it
+        /// stands at least <paramref name="clearanceKm"/> above the ground under it
+        /// (<see cref="IPlanetCatalogue.NearestSurfacePoint"/>, real terrain on the host). Unchanged
+        /// outside every body's reach or already that high. A catalogue with no ground reading hands
+        /// the point back, which reads as the point standing on the ground.
+        /// <paramref name="raisedKm"/> is how far it moved.</summary>
+        public static Vec3 AboveGround(IPlanetCatalogue planets, Vec3 posKm, double clearanceKm, out double raisedKm)
+        {
+            raisedKm = 0;
+            PlanetRecord body = GroundBody(planets, posKm);
+            if (body == null) return posKm;
+            double r = posKm.DistanceTo(body.Center);
+            if (r <= 1e-9) return posKm;
+            double floorKm = planets.NearestSurfacePoint(posKm).DistanceTo(body.Center) + clearanceKm;
+            if (r >= floorKm) return posKm;
+            raisedKm = floorKm - r;
+            double s = floorKm / r;
+            return new Vec3(body.Center.X + (posKm.X - body.Center.X) * s,
+                            body.Center.Y + (posKm.Y - body.Center.Y) * s,
+                            body.Center.Z + (posKm.Z - body.Center.Z) * s);
         }
 
         /// <summary>How far <paramref name="posKm"/> stands above the highest terrain of
@@ -275,6 +298,12 @@ namespace Factions.Core
         /// <summary>Compact "body:profile" trail of the bypasses this plan generated, for the single
         /// per-route log line. Null when nothing was routed around.</summary>
         public string ProfileSummary;
+        /// <summary>Why a leg across mapped ground was not flown at its pass, per body
+        /// (<c>Body:reason</c>, comma-joined); null when every such leg was. Reasons:
+        /// <c>lift</c> — the hull cannot hold itself up at the pass with its load;
+        /// <c>orbit</c> — the orbit shell costs less; <c>budget</c> — no waypoints left for it;
+        /// <c>ground</c> — the map gave no usable height.</summary>
+        public string PassRefused;
     }
 
     /// <summary>Builds deterministic, multi-body clearance arcs. All calculations use km world
@@ -312,6 +341,7 @@ namespace Factions.Core
             var points = new List<Vec3> { origin, destination };
             var shells = new Dictionary<string, ArcShell>();
             var summary = new List<string>();
+            List<string> refusals = null;
             int guard = bodies.Count * 4 + 8;
 
             for (int pass = 0; pass < guard; pass++)
@@ -323,12 +353,43 @@ namespace Factions.Core
                     break;
                 }
 
-                ArcShell shell = ShellFor(body, planets, hull, options, shells, shellOverrideKm);
-                List<Vec3> arc = BuildArc(points[segment], points[segment + 1], body, shell.VertexRadiusKm,
-                                          shell.StepRadians, options.MinArcVertices, stableKey);
-                if (points.Count - 2 + arc.Count > options.MaxWaypoints)
+                // Two points inside one atmosphere fly across the ground between them, at the
+                // height of the lowest pass, when the body's ground is mapped. A hull that cannot
+                // hold itself up there has no lower way across, so it is offered the orbit shell
+                // and never the low or band pass, which would cut through the hills.
+                // Its vertices sit close enough together to keep them within VertexInflationKm of the
+                // pass, which is the height the dispatch gate weighed the hull at, so it may use up to
+                // twice the waypoint budget before it has to spread them further apart.
+                ArcShell shell;
+                List<Vec3> arc;
+                int limit = options.MaxWaypoints;
+                TerrainGrid terrain = PassTerrain(points[segment], points[segment + 1], body, planets, shellOverrideKm);
+                string refused = null;
+                if (terrain != null
+                    && TryPassRoute(points[segment], points[segment + 1], body, terrain, planets, hull, options,
+                                    2 * options.MaxWaypoints - (points.Count - 2), out arc, out shell, out refused))
                 {
-                    result.FailureReason = "planet route exceeded " + options.MaxWaypoints + " waypoints";
+                    shells[BodyKey(body)] = shell;
+                    limit = 2 * options.MaxWaypoints;
+                }
+                else
+                {
+                    if (terrain != null)
+                    {
+                        shells.Remove(BodyKey(body));
+                        if (refused != null)
+                        {
+                            if (refusals == null) refusals = new List<string>();
+                            refusals.Add(BodyLabel(body) + ":" + refused);
+                        }
+                    }
+                    shell = ShellFor(body, planets, hull, options, shells, shellOverrideKm, terrain == null);
+                    arc = BuildArc(points[segment], points[segment + 1], body, shell.VertexRadiusKm,
+                                   shell.StepRadians, options.MinArcVertices, stableKey);
+                }
+                if (points.Count - 2 + arc.Count > limit)
+                {
+                    result.FailureReason = "planet route exceeded " + limit + " waypoints";
                     return result;
                 }
                 points.InsertRange(segment + 1, arc);
@@ -345,6 +406,7 @@ namespace Factions.Core
             for (int i = 1; i < points.Count - 1; i++) result.Waypoints.Add(points[i]);
             result.DistanceKm = PolylineDistance(points);
             if (summary.Count > 0) result.ProfileSummary = string.Join(",", summary.ToArray());
+            if (refusals != null) result.PassRefused = string.Join(",", refusals.ToArray());
             return result;
         }
 
@@ -412,7 +474,7 @@ namespace Factions.Core
 
         private static ArcShell ShellFor(PlanetRecord body, IPlanetCatalogue planets, RouteHullProfile hull,
                                          PlanetRouteOptions options, Dictionary<string, ArcShell> cache,
-                                         IDictionary<string, double> shellOverrideKm)
+                                         IDictionary<string, double> shellOverrideKm, bool allowLow = true)
         {
             string key = BodyKey(body);
             ArcShell cached;
@@ -439,7 +501,11 @@ namespace Factions.Core
 
             // Inner candidate: a low pass just above the terrain, offered only to a hull with real
             // scanned thrust data that can still hold itself up down there.
-            if (hull.HasThrustData)
+            if (hull.HasThrustData && !allowLow)
+            {
+                if (double.IsPositiveInfinity(ProfileCost(planets, body, hull, best))) best.Profile = "unflyable";
+            }
+            else if (hull.HasThrustData)
             {
                 double orbitCost = ProfileCost(planets, body, hull, best);
                 ArcShell low;
@@ -460,6 +526,173 @@ namespace Factions.Core
             double orbitFloor = PlanetGeometry.OrbitBandRadius(planets, body, options.OrbitGravityMin, new Vec3(1, 0, 0));
             if (orbitFloor <= 0) orbitFloor = collisionFloor;
             return Math.Max(orbitFloor, FallbackRadius(body, 0));
+        }
+
+        /// <summary>The ground map to cross <paramref name="body"/> by, or null when the leg from
+        /// <paramref name="a"/> to <paramref name="b"/> is not flown across its ground: the body is
+        /// unmapped, an end lies outside its atmosphere, or the caller fixed the radius it is
+        /// cleared at.</summary>
+        private static TerrainGrid PassTerrain(Vec3 a, Vec3 b, PlanetRecord body, IPlanetCatalogue planets,
+                                               IDictionary<string, double> shellOverrideKm)
+        {
+            if (!body.HasAtmosphere || body.AtmosphereRadius <= 0) return null;
+            if (shellOverrideKm != null && shellOverrideKm.ContainsKey(BodyKey(body))) return null;
+            var terrain = planets as ITerrainCatalogue;
+            if (terrain == null) return null;
+            if (a.DistanceTo(body.Center) >= body.AtmosphereRadius || b.DistanceTo(body.Center) >= body.AtmosphereRadius)
+                return null;
+            return terrain.TerrainFor(body);
+        }
+
+        /// <summary>The vertices of the lowest way across <paramref name="body"/>'s ground from
+        /// <paramref name="a"/> to <paramref name="b"/>: a climb straight up from
+        /// <paramref name="a"/>, the turns of <see cref="TerrainGrid.Pass"/>, and a point straight
+        /// above <paramref name="b"/>, all at one height <see cref="TerrainGrid.ClearanceKm"/> above
+        /// the pass and lifted so the chords between them never sag below that. False when the hull
+        /// has no scanned thrust, cannot hold itself up at that height, the turns do not fit in
+        /// <paramref name="budget"/> vertices, or the orbit shell costs less.</summary>
+        private static bool TryPassRoute(Vec3 a, Vec3 b, PlanetRecord body, TerrainGrid terrain,
+                                         IPlanetCatalogue planets, RouteHullProfile hull, PlanetRouteOptions options,
+                                         int budget, out List<Vec3> vertices, out ArcShell shell, out string refused)
+        {
+            vertices = null;
+            shell = default(ArcShell);
+            refused = null;
+            if (!hull.HasThrustData) return false;
+            PassShape shape;
+            if (!TryPassShape(a, b, terrain, budget, out shape, out refused)) return false;
+            List<Vec3> dirs = shape.Directions;
+            double[] angles = shape.Angles;
+            double sweep = shape.Sweep, step = shape.StepRadians, floorKm = shape.FloorKm, vertexKm = shape.VertexKm;
+            int count = shape.Count;
+
+            shell = new ArcShell
+            {
+                // A hair under the floor, so the chords that touch it read as clear on the rescan.
+                FloorRadiusKm = floorKm - 1e-3,
+                VertexRadiusKm = vertexKm,
+                StepRadians = step,
+                Profile = "pass@" + (floorKm - body.SurfaceRadius).ToString("0.00", CultureInfo.InvariantCulture) + "km",
+            };
+
+            double cost = ProfileCostOver(planets, body, hull, shell, sweep * floorKm);
+            if (double.IsPositiveInfinity(cost)) { refused = "lift"; return false; }
+            ArcShell orbit = ShellAt(OrbitFloor(body, planets, options), ArcStepRadians(options), "orbit");
+            if (ProfileCost(planets, body, hull, orbit) < cost) { refused = "orbit"; return false; }
+
+            vertices = new List<Vec3>(count);
+            Vec3 c = body.Center;
+            vertices.Add(Add(c, Scale(dirs[0], vertexKm)));
+            for (int i = 0; i < angles.Length; i++)
+            {
+                int pieces = Math.Max(1, (int)Math.Ceiling(angles[i] / step - 1e-9));
+                for (int p = 1; p <= pieces; p++)
+                    vertices.Add(Add(c, Scale(TerrainGrid.Slerp(dirs[i], dirs[i + 1], angles[i], (double)p / pieces), vertexKm)));
+            }
+            return true;
+        }
+
+        /// <summary>Where a pass route across mapped ground flies: its turning directions, the
+        /// angle between each pair, the arc step, the vertex count, the floor its chords keep above
+        /// and the height its vertices sit at, all km from the body's centre.</summary>
+        internal struct PassShape
+        {
+            public List<Vec3> Directions;
+            public double[] Angles;
+            public double Sweep;
+            public double StepRadians;
+            public int Count;
+            public double FloorKm;
+            public double VertexKm;
+        }
+
+        /// <summary>The floor and vertex radii, km from the body's centre, at which a pass route
+        /// from <paramref name="a"/> to <paramref name="b"/> across <paramref name="terrain"/> flies
+        /// with at most <paramref name="budget"/> vertices: the two heights the planner weighs the
+        /// hull's lift at. False when the leg has no pass within that budget.</summary>
+        public static bool PassHeightsKm(Vec3 a, Vec3 b, TerrainGrid terrain, int budget,
+                                         out double floorKm, out double vertexKm)
+        {
+            floorKm = 0;
+            vertexKm = 0;
+            PassShape shape;
+            string refused;
+            if (terrain == null || !TryPassShape(a, b, terrain, budget, out shape, out refused)) return false;
+            floorKm = shape.FloorKm;
+            vertexKm = shape.VertexKm;
+            return true;
+        }
+
+        /// <summary>The vertex budget a leg flown across one body's ground starts with: twice
+        /// <see cref="PlanetRouteOptions.MaxWaypoints"/>, as <see cref="BuildPlan(Vec3, Vec3, IPlanetCatalogue, RouteHullProfile, PlanetRouteOptions, string, IDictionary{string, double})"/>
+        /// gives a two-point leg.</summary>
+        public static int PassBudget(int maxWaypoints)
+        {
+            return 2 * (maxWaypoints > 0 ? maxWaypoints : PlanetRouteOptions.Defaults.MaxWaypoints);
+        }
+
+        /// <summary>The shape of the pass route from <paramref name="a"/> to <paramref name="b"/>,
+        /// or false with <paramref name="refused"/> naming why there is none: <c>budget</c> when
+        /// its turns do not fit in <paramref name="budget"/> vertices, <c>ground</c> when the map
+        /// gave no usable height.</summary>
+        private static bool TryPassShape(Vec3 a, Vec3 b, TerrainGrid terrain, int budget,
+                                         out PassShape shape, out string refused)
+        {
+            shape = default(PassShape);
+            refused = null;
+            if (budget < 2) { refused = "budget"; return false; }
+
+            // No more turns than the budget has vertices: a path that turns more often is flown
+            // straighter, over higher ground, rather than not at all.
+            TerrainPass pass = terrain.Pass(a, b, budget);
+            double floorKm = pass.GroundKm + terrain.ClearanceKm;
+            if (double.IsInfinity(floorKm) || double.IsNaN(floorKm) || floorKm <= 0) { refused = "ground"; return false; }
+
+            List<Vec3> dirs = pass.Directions;
+            var angles = new double[dirs.Count - 1];
+            double sweep = 0;
+            for (int i = 0; i < angles.Length; i++)
+            {
+                double dot = Dot(dirs[i], dirs[i + 1]);
+                angles[i] = Math.Acos(Clamp(dot, -1, 1));
+                sweep += angles[i];
+            }
+
+            // Spacing that keeps the vertices within VertexInflationKm of the floor, widened only
+            // as far as the vertex budget forces.
+            double step = 2.0 * Math.Acos(floorKm / (floorKm + TerrainGrid.VertexInflationKm));
+            int count = 0;
+            for (int attempt = 0; attempt < 40; attempt++)
+            {
+                count = 1;
+                for (int i = 0; i < angles.Length; i++) count += Math.Max(1, (int)Math.Ceiling(angles[i] / step - 1e-9));
+                if (count <= budget) break;
+                step *= 1.25;
+            }
+            if (count > budget || step >= Math.PI * 0.9) { refused = "budget"; return false; }
+
+            double widest = 0;
+            for (int i = 0; i < angles.Length; i++)
+            {
+                int pieces = Math.Max(1, (int)Math.Ceiling(angles[i] / step - 1e-9));
+                widest = Math.Max(widest, angles[i] / pieces);
+            }
+            // Past 120° between vertices the lift needed to keep the chord off the floor doubles the
+            // radius; spread that thin, the route is not a pass any more.
+            double halfCos = Math.Cos(widest * 0.5);
+            if (halfCos < 0.5) { refused = "budget"; return false; }
+
+            shape = new PassShape
+            {
+                Directions = dirs,
+                Angles = angles,
+                Sweep = sweep,
+                StepRadians = step,
+                Count = count,
+                FloorKm = floorKm,
+                VertexKm = floorKm / halfCos,
+            };
+            return true;
         }
 
         /// <summary>The low pass this hull can fly around <paramref name="body"/>, or false when it
@@ -519,6 +752,19 @@ namespace Factions.Core
             bool inAtmo = body.HasAtmosphere && body.AtmosphereRadius > 0 && radiusKm <= body.AtmosphereRadius;
             return ThrustPhysics.DryTwr(hull.ThrustBands, hull.DryMassKg + Math.Max(0, hull.CargoMassKg), g,
                                         ThrustPhysics.AirDensity(body, radiusKm), inAtmo, hull.LiftBand);
+        }
+
+        /// <summary>The hull's lift TWR, cargo aboard, at <paramref name="posKm"/>: weighed against the
+        /// gravity there and pushed by thrust at the air density of the nearest body. +Infinity for a
+        /// hull with no scanned thrust, or where there is no gravity to hold against.</summary>
+        public static double LiftTwrAt(IPlanetCatalogue planets, RouteHullProfile hull, Vec3 posKm)
+        {
+            if (planets == null || !hull.HasThrustData) return double.PositiveInfinity;
+            double g = planets.GravityAt(posKm);
+            if (g <= 0) return double.PositiveInfinity;
+            return ThrustPhysics.DryTwr(hull.ThrustBands, hull.DryMassKg + Math.Max(0, hull.CargoMassKg), g,
+                                        ThrustPhysics.AirDensity(planets, posKm),
+                                        ThrustPhysics.InAtmosphere(planets, posKm), hull.LiftBand);
         }
 
         private static double LiftGate(RouteHullProfile hull) { return hull.MinDryTwr > 0 ? hull.MinDryTwr : 1.0; }
@@ -589,7 +835,13 @@ namespace Factions.Core
         private static double ProfileCost(IPlanetCatalogue planets, PlanetRecord body, RouteHullProfile hull,
                                           ArcShell shell)
         {
-            double lengthKm = Math.PI * shell.FloorRadiusKm; // half a circumference — the shape-independent term
+            // Half a circumference: the shape-independent term.
+            return ProfileCostOver(planets, body, hull, shell, Math.PI * shell.FloorRadiusKm);
+        }
+
+        private static double ProfileCostOver(IPlanetCatalogue planets, PlanetRecord body, RouteHullProfile hull,
+                                              ArcShell shell, double lengthKm)
+        {
 
             double twr = Math.Min(LiftTwrAt(planets, body, hull, shell.FloorRadiusKm),
                                   LiftTwrAt(planets, body, hull, shell.VertexRadiusKm));

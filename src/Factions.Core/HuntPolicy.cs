@@ -62,6 +62,16 @@ namespace Factions.Core
             return atParity && convoyVerdict == "equal";
         }
 
+        /// <summary>The least hunter DPS that <see cref="Commits"/> on prey of <paramref name="preyDps"/>;
+        /// infinity when none does. Searched from the parity bound up. Provenance: FAC-702.</summary>
+        public static double CommitDps(double preyDps, bool atParity, FactionTuning tuning)
+        {
+            if (tuning == null) return double.PositiveInfinity;
+            double from = Math.Max(1.0, tuning.ConvoyEqualBandUpper > 0 ? preyDps / tuning.ConvoyEqualBandUpper : preyDps);
+            return CombatStrength.LeastAdmittedDps(
+                h => Commits(PendingFleetResolver.ClassifyConvoy(preyDps, h, tuning), atParity), from);
+        }
+
         /// <summary>Whether <paramref name="objective"/> under <paramref name="focus"/> is a terror
         /// campaign that hunts before it raids nodes (FAC-617 slice 4c): the antagonist's own
         /// (<see cref="CampaignCause.Terror"/>), brain-issued, on a hunter.</summary>
@@ -140,6 +150,12 @@ namespace Factions.Core
         /// owner's whole estate per target; nodes of one region share its geometry closely enough for
         /// a nomination filter, and the dispatch gate still prices the exact node. A node in no region
         /// is priced on its own.
+        ///
+        /// <para>For an NPC hunter (<paramref name="hunter"/> in the constructor) the response is what it and its
+        /// pact partners have met defending the owner (<see cref="PartnerGuardMemory.ExpectedResponse(FactionState, IList{FactionState}, SpatialNode, DateTime, FactionTuning, List{string})"/>),
+        /// with partners read from <see cref="WorldModel.TransitStates"/> where the host has set them; an
+        /// unknown response prices as none here, and the dispatch gate sends a probe. Without a hunter, or for a
+        /// player's, the owner's estate as before (FAC-696).</para>
         /// </summary>
         public sealed class GuardResponseCache
         {
@@ -150,10 +166,13 @@ namespace Factions.Core
             private readonly Dictionary<string, List<WeaponBand>> _byNode =
                 new Dictionary<string, List<WeaponBand>>(StringComparer.Ordinal);
 
-            public GuardResponseCache(IWorldView world, FactionTuning t)
+            private readonly FactionState _hunter;
+
+            public GuardResponseCache(IWorldView world, FactionTuning t, FactionState hunter = null)
             {
                 _world = world;
                 _t = t;
+                _hunter = hunter;
             }
 
             /// <summary>The response bands for <paramref name="target"/>; empty, never null.</summary>
@@ -178,7 +197,9 @@ namespace Factions.Core
             private List<WeaponBand> Price(SpatialNode target)
             {
                 var bands = new List<WeaponBand>();
-                List<string> hulls = FleetManager.ProjectedGuardResponse(_world, _t, target, null);
+                List<string> hulls = _hunter != null && !_hunter.IsPlayerFaction
+                    ? PartnerGuardMemory.ExpectedResponse(_hunter, (_world as WorldModel)?.TransitStates, target, _world.UtcNow, _t)
+                    : FleetManager.ProjectedGuardResponse(_world, _t, target, null);
                 for (int i = 0; i < hulls.Count; i++)
                     bands.AddRange(ShipPool.ConvoyWeaponBands(_world.PrefabCatalogue, hulls[i], 1));
                 return bands;

@@ -1193,6 +1193,10 @@ namespace Factions.Commands
             if (n.Capabilities.Count > 0)
                 sb.AppendLine("  capabilities: " + string.Join(", ",
                     n.Capabilities.Select(kv => kv.Key + " x" + kv.Value)));
+            PendingInstall installing = PlayerInstalls.For(n, owner.Tag);
+            if (installing != null)
+                sb.AppendLine("  installing: " + PlayerInstalls.Describe(installing,
+                    FactionsPlugin.Instance.Runtime.World.UtcNow));
 
             // Faction-wide (not per-node, matching DevelopStationValidator's own faction-wide
             // affordability check) — lets the player see whether a capability opted into via

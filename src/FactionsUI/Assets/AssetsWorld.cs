@@ -84,6 +84,11 @@ internal sealed class AssetsWorld
         /// <summary>Whether the ground has been sampled at all -- an empty DominantOre means
         /// "barren" only when this is true.</summary>
         public readonly bool Surveyed;
+        /// <summary>The upgrade under way here: capability enum name, target level, finish time
+        /// (UTC ticks). Empty, 0, 0 when none is.</summary>
+        public readonly string InstallCap;
+        public readonly int InstallLevel;
+        public readonly long InstallUntilUtcTicks;
 
         /// <summary>Capability names as the server sent them -- NOT in significance order; the
         /// label helper ranks them. Built once here rather than at every draw: the Assets table
@@ -108,6 +113,9 @@ internal sealed class AssetsWorld
             ShipsInRepair = w.ShipsInRepair;
             ShipyardPaused = w.ShipyardPaused;
             Capabilities = w.Capabilities ?? new WireAssetCapability[0];
+            InstallCap = w.InstallCap ?? "";
+            InstallLevel = w.InstallLevel;
+            InstallUntilUtcTicks = w.InstallUntilUtcTicks;
             CapabilityNames = new string[Capabilities.Length];
             for (int i = 0; i < Capabilities.Length; i++) CapabilityNames[i] = Capabilities[i].Cap;
         }

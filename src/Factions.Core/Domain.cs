@@ -524,6 +524,11 @@ namespace Factions.Core
         /// reinforce manager's recovery walk and by <see cref="WorldModel.DomainHolderOf"/>, which
         /// counts a holder's lost ground as still its own.</summary>
         public string AbandonedByTag;
+
+        /// <summary>The NPC a player faction took this node from by force, while the player still holds it
+        /// (<see cref="StationTakeLimit.Absorb"/>). Its grace does not hold that NPC or its pact partners
+        /// off (<see cref="NodeRaidGuard.GraceHolds"/>). Cleared by every change of hands. Persisted.</summary>
+        public string RetakeBy;
         public DateTime AbandonedUtc;         // sim-clock of the transfer to NeutralFaction.Tag (Withdraw or decay expiry); DateTime.MinValue = never abandoned. See WorldModel.GetExpiredUnknNodeIds/FactionTuning.UnknGraceDuration.
         /// <summary>When this node last changed hands: founded, claimed, captured or restored. Default
         /// means never stamped -- every NPC node that existed before FAC-564, which carries no grace.
@@ -878,6 +883,13 @@ namespace Factions.Core
         /// <c>ReservedInputs</c>) stays with it, and paused entries are exempt from expiry pruning,
         /// so a pause freezes a build rather than unwinding it.</summary>
         public bool ShipyardPaused;
+
+        /// <summary>A player faction's capability upgrade under way at this station, or null — which
+        /// is every node an NPC holds and almost every node a player does. Paid for when it started;
+        /// <see cref="PlayerInstalls.Advance"/> raises the level when it is due, or drops it once the
+        /// station has changed hands or lost its station. Persisted, so a restart neither loses nor
+        /// restarts it.</summary>
+        public PendingInstall PendingInstall;
 
         /// <summary>Sum of outstanding BOM shortfall (Bom - Collected, floored at 0) for
         /// <paramref name="invKey"/> across the qualifying entries in <see cref="BuildQueue"/> — the
@@ -1473,6 +1485,17 @@ namespace Factions.Core
         /// the ones that came out alive, so its terminal lands them whatever its ratio. Persisted
         /// (omitted when false).</summary>
         public bool HullsSettled;
+        /// <summary>Hulls this fleet has lost since its last fight was filed to the
+        /// <see cref="FightLedger"/>: every squadron member marked lost
+        /// (<see cref="MarkHullLost"/>, <see cref="MarkHullLostAt"/>) and every convoy hull a duel wrote
+        /// off. The next filed fight takes them as its <see cref="FightRecord.AttackerHullsLost"/> and
+        /// clears this. Only an attack's losses are counted (<see cref="FilesItsLosses"/>): a Guard or
+        /// Patrol files no fight of its own. Persisted (omitted when 0).</summary>
+        public int HullsLostUnfiled;
+        /// <summary>The hulls this fleet had when the first of <see cref="HullsLostUnfiled"/> was lost:
+        /// what sailed into the fights the next filing covers, its
+        /// <see cref="FightRecord.AttackerHulls"/>. 0 while nothing is unfiled. Persisted (omitted when 0).</summary>
+        public int HullsSailedUnfiled;
         /// <summary>Damage this fleet's grids dealt and took in the world since the last fight it
         /// was part of resolved, in SE block integrity, as the host's damage hook measured it
         /// (<see cref="PhysicalFightOutcome"/>). Banked by the host as grids leave the world and
@@ -1484,6 +1507,11 @@ namespace Factions.Core
         /// the host's absorbed-fire seams; what lets a raid on a protected station count as having
         /// fired at it. Not persisted.</summary>
         public double FightZoneHits;
+        /// <summary>Damage an energy shield in front of the target absorbed of this fleet's fire, over
+        /// the same window as <see cref="FightDamageDealt"/> (<see cref="AbsorbedFire"/>). Like
+        /// <see cref="FightZoneHits"/> it counts as having fired and never as damage dealt. Banked by
+        /// the host with the rest of the fight damage. Not persisted.</summary>
+        public double FightShieldHits;
 
         /// <summary>The node this fleet's surviving hull comes home to at its terminal leg --
         /// pinned to the last real node it departed from, so a leg that starts at a clearance
@@ -1588,6 +1616,15 @@ namespace Factions.Core
         /// stopped. Zero for every other fleet. Never persisted: the fleet is removed in the pass
         /// that sets it.</summary>
         public int HullsLeaving;
+
+        /// <summary>For an attacking mission: the standing it has already cost it with each faction
+        /// whose defending ships it destroyed while guarding a node it does not own, in raid units
+        /// (0..1), keyed by that faction's tag. One mission costs a third-party defender at most one
+        /// raid's worth however many of its guards it meets, so a siege that grinds through guard
+        /// after guard adds up across missions rather than within one
+        /// (<c>PendingFleetResolver.ChargeDefenders</c>). Null until the first charge and for every
+        /// other fleet; persisted so a reboot mid-siege does not reopen the cap.</summary>
+        public Dictionary<string, double> DefenceCharged;
 
         /// <summary>How the meeting stopped this attack: <c>broke_off</c> (it left below its break-off
         /// fraction) or <c>beaten</c> (the defence won); null for every other fleet. Read by the
@@ -1788,7 +1825,9 @@ namespace Factions.Core
         /// already seeded <see cref="SurvivingHulls"/>.</summary>
         private void RemoveHullSlot(int slot)
         {
+            int before = SurvivingHulls.Count;
             SurvivingHulls.RemoveAt(slot);
+            NoteHullsLost(1, before);
             if (HullIntegrity != null)
             {
                 // A copy: struct copies of this fleet share the list.
@@ -1796,6 +1835,24 @@ namespace Factions.Core
                 if (slot < HullIntegrity.Count) HullIntegrity.RemoveAt(slot);
                 if (HullIntegrity.Count != SurvivingHulls.Count || AllWhole(HullIntegrity)) HullIntegrity = null;
             }
+        }
+
+        /// <summary>Counts <paramref name="lost"/> hulls toward the next filed fight
+        /// (<see cref="HullsLostUnfiled"/>), with <paramref name="hullsBefore"/> — the fleet's hulls just
+        /// before this loss — as what sailed when it is the first loss since the last filing. Nothing for
+        /// a fleet that files no fight (<see cref="FilesItsLosses"/>).</summary>
+        internal void NoteHullsLost(int lost, int hullsBefore)
+        {
+            if (lost <= 0 || !FilesItsLosses(Kind)) return;
+            if (HullsLostUnfiled == 0) HullsSailedUnfiled = Math.Max(hullsBefore, lost);
+            HullsLostUnfiled += lost;
+        }
+
+        /// <summary>The kinds whose fights are filed to the <see cref="FightLedger"/> as attacks — a
+        /// hunt is a Raid — and so whose hull losses are counted for it.</summary>
+        public static bool FilesItsLosses(ActionKind kind)
+        {
+            return kind == ActionKind.Raid || kind == ActionKind.Retaliate || kind == ActionKind.Conquer;
         }
 
         /// <summary>How many integrity slots this fleet has: one per surviving squadron member, and
@@ -2375,6 +2432,13 @@ namespace Factions.Core
         public readonly Dictionary<string, double> EarnedRelations = new Dictionary<string, double>();
         public readonly Dictionary<string, double> Fatigue = new Dictionary<string, double>();   // war-weariness toward an enemy, 0..1
         public readonly Dictionary<string, DateTime> TruceUntil = new Dictionary<string, DateTime>(); // non-aggression window per enemy
+        /// <summary>When this faction last lost ships to each other faction, keyed by the destroyer's
+        /// tag: guards destroyed defending its own node or a third party's, a convoy a raid or guard
+        /// destroyed, parked hulls taken with a conquered node. Read by
+        /// <see cref="Diplomacy.TradeWarmthSuspended"/>: for
+        /// <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/> after the latest loss, trade with
+        /// the destroyer lifts nothing on this side. Persisted; omitted from the brain file when empty.</summary>
+        public readonly Dictionary<string, DateTime> LastShipLossUtc = new Dictionary<string, DateTime>();
         /// <summary>When this faction last exchanged blows with each other party — stamped by
         /// <see cref="Diplomacy.HitFatigue"/>, the single funnel every raid and conquer resolution
         /// already passes through for BOTH sides. Read only by
@@ -2429,6 +2493,64 @@ namespace Factions.Core
         /// at most <see cref="FactionTuning.PlayerActCap"/>. Persisted. Nothing decides on it yet
         /// (docs/player-base-raids.md, slice 2).</summary>
         public readonly List<PlayerAct> PlayerActs = new List<PlayerAct>();
+
+        /// <summary>Raids a player faction sent at this faction, and Raids or Conquers this faction sent
+        /// at a player faction, inside <see cref="FactionTuning.ActiveWarWindowMinutes"/>
+        /// (<see cref="WarLedger"/>). Persisted, omitted when empty.</summary>
+        public readonly List<WarRaid> WarRaids = new List<WarRaid>();
+
+        /// <summary>Pact partners' Guards this NPC met defending the faction it attacked, inside
+        /// <see cref="FactionTuning.PartnerGuardMemoryHours"/> (<see cref="PartnerGuardMemory"/>). Persisted,
+        /// omitted when empty.</summary>
+        public readonly List<PartnerGuardSighting> PartnerGuards = new List<PartnerGuardSighting>();
+
+        /// <summary>Fleets that caught this NPC's convoys, inside
+        /// <see cref="FactionTuning.ConvoyCatchMemoryHours"/> (<see cref="ConvoyCatchMemory"/>). Persisted,
+        /// omitted when empty.</summary>
+        public readonly List<ConvoyCatch> ConvoyCatches = new List<ConvoyCatch>();
+
+        /// <summary>Bumped by every change <see cref="WarLedger"/> makes to <see cref="WarRaids"/>, so the fleet
+        /// pass reruns its war bookkeeping only when a ledger moved. Not persisted.</summary>
+        public int WarLedgerRevision;
+
+        /// <summary>A player faction's captures from NPCs and NPCs' takes of its stations inside
+        /// <see cref="FactionTuning.NpcCaptureWindowMinutes"/> (<see cref="StationTakeLimit"/>). Persisted,
+        /// omitted when empty.</summary>
+        public readonly List<StationTake> StationTakes = new List<StationTake>();
+
+        /// <summary>The strongest player force this faction knows of (<see cref="MusterThreat"/>): a raid it or a
+        /// pact partner met while at war, a raid it fought off, or the summed defence it scanned at that
+        /// player's nodes. Set by the fleet pass, read by <see cref="FleetPlanner.MusterForWar"/>. Not
+        /// persisted: what it is derived from is.</summary>
+        public double MusterThreatDps;
+
+        /// <summary>The player faction behind <see cref="MusterThreatDps"/>, and how it is known
+        /// (<c>war</c>, <c>fight</c>, <c>scan</c>), for the log.</summary>
+        public string MusterThreatTag;
+        public string MusterThreatSource;
+
+        /// <summary>The planned DPS the muster added to the Raid roster at the last derivation; 0 when none.</summary>
+        public double MusterAddedDps;
+
+        /// <summary>The DPS the rosters planned before that derivation's muster, and whether a Raid roster was
+        /// there to raise; read by the <c>MUSTER_ROSTER</c> line. Not persisted.</summary>
+        public double MusterPlannedDps;
+        public bool MusterHasRaidRoster;
+
+        /// <summary>Partner tag to the ship-loss stamp an alliance bar toward it was last logged for, so
+        /// <c>ALLIANCE_BARRED</c> is written once per loss and not every pass. Not persisted.</summary>
+        public readonly Dictionary<string, DateTime> AllianceBarLogged = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        /// <summary>Player factions this NPC may strike back at whatever its standing toward them: a player
+        /// raiding it or one of its pact partners inside the active-war window, while the shared allowance
+        /// has answers left (<see cref="WarLedger.MayAnswer"/>). Set by the fleet pass. Not persisted: the
+        /// war ledgers it is derived from are.</summary>
+        public readonly HashSet<string> WarAnswerTargets = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>The strongest armed fleet of each player faction this NPC's own sensors graded at
+        /// Armament, and when (<see cref="NpcFleetSightings"/>). One entry per player faction, dropped after
+        /// <see cref="FactionIntelEstimate.FleetWindow"/>. Persisted, omitted when empty.</summary>
+        public readonly FleetSightings Sightings = new FleetSightings();
 
         /// <summary>The armed player ships this faction has sensed, per owner key, inside
         /// <see cref="FactionTuning.PlayerForceWindowHours"/> (<see cref="PlayerForceBook.Observe"/>).
@@ -2851,6 +2973,23 @@ namespace Factions.Core
         /// <summary>Each nest's Guard instance in <see cref="DerivedRosters"/>, by feature key: the roster a
         /// defence of a node in that nest draws first. Not persisted.</summary>
         public readonly Dictionary<string, FleetRoster> NestGuards = new Dictionary<string, FleetRoster>(StringComparer.Ordinal);
+        /// <summary>How each of <see cref="NestGuards"/> was sized, by the same key. Not persisted.</summary>
+        public readonly Dictionary<string, NestGuardSizing> NestGuardSizes = new Dictionary<string, NestGuardSizing>(StringComparer.Ordinal);
+        /// <summary>When <c>ROSTER_SPLIT</c> was last written (<see cref="FleetPlanner.LogRosterSplit"/>).
+        /// Not persisted, so a boot writes one at once.</summary>
+        public DateTime RosterSplitLoggedUtc;
+        /// <summary>Raids this faction wanted and could not field (<see cref="RaidShortfall"/>), what its raid
+        /// roster is sized to. Persisted, omitted when empty.</summary>
+        public readonly List<RaidShortfallRecord> RaidShortfalls = new List<RaidShortfallRecord>();
+        /// <summary>How the raid roster was sized on the last derivation (<see cref="FleetPlanner.DeriveRosters"/>);
+        /// null when the faction has no Raid template. Not persisted.</summary>
+        public RaidRosterSizing RaidSizing;
+        /// <summary>The raid roster's squadrons the last <c>RAID_ROSTER_RESIZED</c> line named; -1 before the
+        /// first. Not persisted, so a restart names a grown size once.</summary>
+        public int RaidSizingLoggedSquadrons = -1;
+        /// <summary>Strength refusals since the last <c>ROSTER_SPLIT</c>, by <see cref="RaidShortfall.Tokens"/>'
+        /// reading: too weak, or short only because hulls were out on other raids. Not persisted.</summary>
+        public int RaidRefusedWeak, RaidRefusedBusy;
 
         /// <summary>This faction's named hulls (<see cref="HullRegistry"/>). Persisted, omitted when empty.</summary>
         public readonly List<Hull> Hulls = new List<Hull>();
@@ -3643,8 +3782,10 @@ namespace Factions.Core
         public double NestResponseWindowHours = 24.0; // how long a response counts toward escalation (a NEW field)
         /// <summary>A planner-run NPC keeps at least one squadron of each Guard template per this many of
         /// its nodes in a nest, in that nest (<see cref="FleetPlanner.DeriveRosters"/>): the estate floor
-        /// that sizes a nest's guard before any threat is known. 0 or less switches the floor off.</summary>
-        public int NodesPerGuardSquadron = 25;   // a NEW field, so no TuneVersion bump
+        /// that sizes a nest's guard before any threat is known. 0 or less switches the floor off.
+        /// 50 since TuneVersion 64 (operator 2026-12-18, FAC-697): at 25, FCTM's nest guards held about
+        /// 93 % of its armed hulls on production and its raids drew from the rest.</summary>
+        public int NodesPerGuardSquadron = 50;
         public double RosterMineOtherStationWeight = 0.25;  // share of the faction's other stations' ore gaps in a Mine roster's ore mix (a NEW field)
         public double RosterMineFitMinLoad = 0.8;  // a Mine roster design whose median lift-limited load over the catchment is below this share of its hold is flagged partial_load (a NEW field)
         public double RosterMinePeriodSeconds = 60.0;  // ceiling on how often a Mine roster's derived standing order rescans (a NEW field)
@@ -4177,6 +4318,48 @@ namespace Factions.Core
         /// 0 turns it off. 12 h (operator, 2026-11-30, FAC-564).</summary>
         public double NodeRaidOwnerGapMinutes = 720.0;
 
+        /// <summary>The rolling window of the active-war rule (<see cref="WarLedger"/>), minutes. While a
+        /// player faction has raided an NPC or its pact partners inside it, they may answer at the rate they were
+        /// attacked instead of the owner gap's calm pace. 0 turns the rule off. 1 day (operator,
+        /// 2026-12-16, FAC-685).</summary>
+        public double ActiveWarWindowMinutes = 1440.0;
+
+        /// <summary>The fewest Raids or Conquers an NPC at war may send at the player inside the window,
+        /// however few raids it received: the calm pace (two a day under a 12 h owner gap) is the floor,
+        /// not the ceiling (FAC-685).</summary>
+        public int ActiveWarMinResponses = 2;
+
+        /// <summary>The rolling window of the station limit (<see cref="StationTakeLimit"/>), minutes: NPCs
+        /// together take no more of one player faction's stations in it than the player took from NPCs, and
+        /// at least <see cref="NpcCaptureFloor"/>. 0 turns the limit off. 1 day (operator, 2026-12-16, FAC-685).</summary>
+        public double NpcCaptureWindowMinutes = 1440.0;
+
+        /// <summary>The stations NPCs may take from a player faction in the window however few it took.</summary>
+        public int NpcCaptureFloor = 1;
+
+        /// <summary>The hold a player node keeps when an NPC attack drives it to zero with the station limit
+        /// spent: it stays with its owner instead of going to abandoned ground.</summary>
+        public double NpcCaptureHeldHold = 0.05;
+
+        /// <summary>How often, in seconds of world time, NPC factions look for player fleets in their sensor
+        /// range (<see cref="NpcFleetSightings"/>). 0 turns the pass off. FAC-686.</summary>
+        public double NpcSightingIntervalSeconds = 60.0;
+
+        /// <summary>An NPC's planned combat strength — every roster's squadrons at catalogue DPS, large ships
+        /// counted as built — aims at this multiple of the strongest player force it knows of
+        /// (<see cref="FactionState.MusterThreatDps"/>); the shortfall goes on its Raid roster, once for the
+        /// faction, not per nest, filled with its bulk hull (<see cref="FleetPlanner.MusterForWar"/>). 0 turns it off
+        /// (operator, 2026-12-16: "if FCTM is being raided by NBS, they should be mustering and trying to match
+        /// NBS fleet size", FAC-686).</summary>
+        public double WarMusterRatio = 1.0;
+
+        /// <summary>The share of an NPC's whole combat strength — every armed hull parked across its estate
+        /// (<see cref="RaidReach.CeilingDps"/>) plus every armed fleet it has in flight — that its attacks away
+        /// together may fly: every Raid, Retaliate and Conquer in flight, calm or at war, the one being sent
+        /// included. The rest stays for its own stations (<see cref="AttackReserve"/>). A player faction is
+        /// not limited. 0 lifts the reserve (FAC-685).</summary>
+        public double NpcAttackStrengthShare = 0.5;
+
         /// <summary>The least SE book value (<see cref="PlayerSite.Value"/>) a player site must hold to be
         /// raided; below it the site is refused <c>low_value</c> (operator, 2026-11-30, FAC-562: fledgling
         /// bases on production read 12M–92M). A site with no guns is refused <c>unarmed</c> whatever its
@@ -4356,6 +4539,36 @@ namespace Factions.Core
         /// <summary>How long a fleet sighting counts toward a faction's estimated strength on the
         /// Factions page, hours: the strongest armed fleet seen at Armament inside it (FAC-532).</summary>
         public double IntelFleetWindowHours = 72.0;
+
+        /// <summary>How long an NPC prices a pact partner's Guards it met defending a faction it attacked, hours
+        /// (<see cref="PartnerGuardMemory"/>; operator, 2026-12-17: "seen defending in the last 3 days"). 0 turns
+        /// the pricing off. New key, no <c>TuneVersion</c> gate.</summary>
+        public double PartnerGuardMemoryHours = 72.0;
+
+        /// <summary>The factor an NPC's raid gate puts on the strongest answer it met or sensed from a target's owner
+        /// when bounding what that owner can field (<see cref="ResponseEstimate.CapacityDps"/>): an owner that answered
+        /// in kind showed at least that much, not at most. 0 or below: no margin. New key, no <c>TuneVersion</c> gate.</summary>
+        public double RaidResponseMargin = 1.5;
+
+        /// <summary>Added to <see cref="RaidResponseMargin"/> per day of age of the answer it rests on: the owner's stock
+        /// moves while the knowledge sits. New key, no <c>TuneVersion</c> gate.</summary>
+        public double RaidResponseMarginPerDay = 1.0;
+
+        /// <summary>How many separate fights must show an owner holding back from a raid before the raid gate reads
+        /// that size as a bound on what it can field (<see cref="ResponseEstimate.HeldBackAt"/>): one may only mean its
+        /// Guards were elsewhere that hour. New key, no <c>TuneVersion</c> gate.</summary>
+        public int RaidHeldBackMeetings = 2;
+
+        /// <summary>How fresh, hours, an NPC's newest look at a raid target's owner must be (a meeting, or a sensed
+        /// reading of the target or a node in response range) before it commits a raid larger than
+        /// <see cref="RaidFreshLookShare"/> of its attack ships; older, it sends a probe first. 0 turns the check off.
+        /// New key, no <c>TuneVersion</c> gate.</summary>
+        public double RaidFreshLookHours = 12.0;
+
+        /// <summary>The share of an NPC's attack ships (<see cref="NpcAttackStrengthShare"/> of its whole armed
+        /// strength) past which a raid needs a fresh look at the target (<see cref="RaidFreshLookHours"/>). New key, no
+        /// <c>TuneVersion</c> gate.</summary>
+        public double RaidFreshLookShare = 0.5;
         /// <summary>Estimated-wealth edges on the Factions page: the stage score of the viewer's known
         /// nodes (Outpost 1, Settlement 2, Hub 4, Capital 8). 2026-11-26 census, full intel across 10
         /// factions: 10, 12, 16, 16, 46, 52, 122, 240, 246, 358; two factions a band (FAC-532).</summary>
@@ -4411,16 +4624,6 @@ namespace Factions.Core
         /// 100 km a median of 20, at the full 625 km a median of 56.</para></summary>
         public double BirthrightRangeKm = 100.0;
 
-        /// <summary>Slice C's gate: when true, a faction generates candidate actions only for nodes
-        /// it knows, and reads a rival node's owner, hold and resource value as they were at last
-        /// detection rather than as they are now (<see cref="KnowledgeGate"/>).
-        ///
-        /// <para><b>Off by default, and off is the pre-slice-C behaviour exactly</b> -- the gate
-        /// yields every node with live values, so turning this back off on a live server is a real
-        /// revert and needs no deploy. A faction that knows nothing does nothing, which is how a
-        /// knowledge-gated economy stalls; do not turn this on anywhere without a sim run behind
-        /// it.</para></summary>
-        public bool KnowledgeGatedBrains = false;
         public double ReinforceMaxIncomeFractionPerWindow = 0.3; // max share of CentralBankRecentIncome spendable on reinforcement per SpendBudgetWindowSeconds, on top of the floor below
         public long ReinforceBudgetFloor = 50000; // income-independent minimum reinforce budget per window (= ReinforceCost: >=1 reinforcement/window even at zero income); both this and the fraction above <=0 = uncapped
         public double ReinforceWealthFractionPerWindow = 0.001; // share of treasury surplus above the operational reserve (Economy.SpendableTreasurySurplus) spendable on reinforcement per window, on top of income+floor; <=0 = income-only budget
@@ -4526,6 +4729,12 @@ namespace Factions.Core
         public double EconomyIntervalSeconds; // active real seconds represented by one income/upkeep quantum
         public double RunwayComfortTicks;  // bleeding alarms below this many economy quanta of runway
         public long DevelopCost;        // install a capability at a founded node (station sub-module)
+        /// <summary>How long a player faction's station upgrade takes, per level of the level being
+        /// installed: level L takes L × this many minutes, one install at a time per station
+        /// (<see cref="PlayerInstalls"/>). 0 or less installs at once, as every upgrade did before
+        /// this existed. NPC factions never wait: the brain's Develop installs at once whatever this
+        /// says. Inline default: a missing JSON key must not zero it.</summary>
+        public double PlayerDevelopMinutesPerLevel = 10.0;
         public long FoundCost;              // one-time cost to plant a new SE station on a brain-owned node
         /// <summary>How much a claim on a body that recruits (<see cref="PlanetRecord.Recruits"/>) adds
         /// to its Worth when the brain picks which claim to found and how strongly to want it. Worth
@@ -5018,6 +5227,21 @@ namespace Factions.Core
         /// standing cost. <c>&lt;= 0</c> disables the lift.
         /// <para>Provenance: FAC-276.</para></summary>
         public double PactDefenceRelationBoost;
+        /// <summary>A faction proposes no pact to a faction it has exchanged blows with
+        /// (<see cref="FactionState.LastHostileActUtc"/>) within this many seconds — one that raided it,
+        /// one it raided, or one that destroyed its guards defending a third party's node. A low
+        /// standing already blocks a proposal; this covers a standing lifted back over the pact line
+        /// while the fighting is still going on. 48 h by default.
+        /// <c>&lt;= 0</c> disables the rule. New key: survives on this initialiser.</summary>
+        public double PactProposalQuietSeconds = 172800.0;
+        /// <summary>For this many seconds after a faction last lost ships to another
+        /// (<see cref="FactionState.LastShipLossUtc"/>), completed trades with that faction lift its
+        /// standing toward it by nothing — the fleet trade lifts (<see cref="TradeRelationBoost"/>,
+        /// <see cref="TradeRelationBoostRecipient"/>) and a member's player-trade reputation grant
+        /// alike. Trade itself goes on, and what trade lowers it still lowers; the destroyer's view of
+        /// the loser is untouched. <c>&lt;= 0</c> disables the rule. New key: survives on this
+        /// initialiser.</summary>
+        public double TradeWarmthLossWindowSeconds = 172800.0;
 
         // ---- player reputation (FAC-184) ---------------------------------------------------------
         // The two-level model in docs/player-progression.md -> Reputation and standing. Every key
@@ -5655,6 +5879,15 @@ namespace Factions.Core
         /// inventories alone.</summary>
         public double MunitionSortieDuels = 1.0;
 
+        /// <summary>How many times the defence its faction expects at the target an attack's
+        /// ammunition load is sized for (<see cref="FleetMunitions.TargetLoadScale"/>): the load
+        /// carries this multiple of that defence's capacity in fire, at the lowest damage roll, for
+        /// every planned fight, never more than a full sortie and never less than what its weapons
+        /// hold. Covers the Guards the owner can send once the raid is seen and shields, neither of
+        /// which a reading carries. A target with no fresh reading takes the full sortie. 0 or less
+        /// sizes every attack's load as a full sortie, as before.</summary>
+        public double MunitionTargetSafety = 3.0;
+
         /// <summary>Patrol hulls are chosen by fuel cost for the circuit, sized to the circuit's
         /// threat (<see cref="SquadronAssembler.AssembleByCost"/>). False restores the strongest-first
         /// assembly, posture-sized.</summary>
@@ -5751,6 +5984,17 @@ namespace Factions.Core
         /// flyby only sweeps a few degrees between its tangents; without a floor it would emit two
         /// vertices and read as a pair of corners rather than a curve.</summary>
         public int PlanetRouteMinArcVertices = 3;
+        /// <summary>Width of one cell of a body's ground map, km (<see cref="TerrainGrid"/>). The
+        /// host maps every body with an atmosphere that allows surface stations at boot; a leg with
+        /// both ends inside that atmosphere then flies over the lowest pass between them instead of
+        /// an arc that ignores the hills. 0.5 puts Tellus at 96 cells a face edge, 55,296 cells.</summary>
+        public double TerrainMapCellKm = 0.5;
+        /// <summary>Samples taken along each edge of a ground-map cell; the highest is the cell's
+        /// ground. 4 reads a 0.5 km cell every 125 m.</summary>
+        public int TerrainMapSamplesPerCellEdge = 4;
+        /// <summary>Height a pass route keeps above the highest mapped ground under it, km: the
+        /// margin for peaks between samples, and for the autopilot's own wander.</summary>
+        public double TerrainPassClearanceKm = 0.15;
 
         /// <summary>How long a leg of <paramref name="distKm"/> takes through open space. The form
         /// every caller that has only a distance uses; <see cref="TransitTimeMins(LegZoneProfile)"/>
@@ -6218,19 +6462,18 @@ namespace Factions.Core
         /// meeting check needs <c>PathNodeIds.Length &gt;= 3</c>, so a sweep with one leg can only
         /// meet something if that single leg happens to route through an intermediate node.</summary>
         public int PatrolCircuitMaxStops = 4;
-        /// <summary>Cap on small-grid fighters in a Raid/Retaliate/Conquer squadron's fighter slots
+        /// <summary>Small-grid fighters in a Raid/Retaliate/Conquer squadron's preferred composition
         /// (separate from the 1 large-combat + 1 cargo slot). The posture-scaled desired convoy size
-        /// (today's RaidBurstSize × Muster scaling) is clamped to this before squadron assembly.</summary>
+        /// (today's RaidBurstSize × Muster scaling) is clamped to this for the composition only: a
+        /// squadron sized against a defence tops up past it with whatever it needs.
+        ///
+        /// <para><b>There is no hull ceiling on an NPC squadron or guard wave.</b> The former
+        /// <c>RaidSquadronMaxHulls</c> (24) is retired: a squadron is sized by what its target needs
+        /// (<see cref="RaidOverwhelmMargin"/> and the survival test) and by the hulls actually
+        /// available, as a player's roster squadron always was (operator, 2026-12-16: <i>"We should
+        /// get rid of an artificial sortie cap for NPCs."</i>). A deployed tuning.json still carrying
+        /// the key is ignored on load. Provenance: FAC-684.</para></summary>
         public int RaidSquadronMaxFighters;
-
-        /// <summary>Ceiling on hulls in one Raid/Retaliate/Conquer squadron once it is sized against
-        /// the defence it is walking into (<see cref="RaidOverwhelmMargin"/>) rather than against a
-        /// fixed roster. <see cref="RaidSquadronMaxFighters"/> still shapes the preferred composition;
-        /// this bounds the top-up that follows it, so a swarm of cheap hulls can actually be fielded
-        /// where a fighter cap of four would have refused. At or below zero the top-up never runs and
-        /// a squadron is exactly the roster it always was. Purely additive vs the current
-        /// TuneVersion.</summary>
-        public int RaidSquadronMaxHulls = 24;
 
         /// <summary>The offensive mirror of <see cref="GuardOverwhelmMargin"/>: how far past the
         /// defender's effective HP an attack is sized, so it destroys the defence rather than merely
@@ -6301,6 +6544,10 @@ namespace Factions.Core
         /// route cannot know. A starting point to calibrate from <c>TRESPASS_CATCH</c> against
         /// <c>TRANSIT_LEG ... caught=</c> counts.</summary>
         public double TransitCatchOdds = 0.5;
+
+        /// <summary>How long a faction remembers what caught its convoys (<see cref="ConvoyCatchMemory"/>):
+        /// the catchers its routes through that faction's space are priced against.</summary>
+        public double ConvoyCatchMemoryHours = 72.0;
 
         /// <summary>The longest detour a carrier will consider, as a multiple of the route it replaces.
         /// A bound on the geometry, not a price: within it the fuel decides.</summary>
@@ -6613,6 +6860,19 @@ namespace Factions.Core
         /// lets <c>tuning.json</c> override, and a file that has never heard of this field overrides
         /// nothing. The gate exists for changing a default that is already persisted.</para></summary>
         public double SeizeObjectiveQualityBoost = 0.25;
+
+        /// <summary>Revanchism (operator, 2026-12-17: <i>"weighted towards lost stations so there's a
+        /// revanchism drive"</i>): quality bonus on a Raid, Retaliate or Conquer target a player faction took from
+        /// this NPC by force and still holds (<see cref="SpatialNode.RetakeBy"/>). A weighting, not a filter, the
+        /// same shape as <see cref="GrudgeRaidQualityBoost"/>: a retake no squadron could win is dropped by the
+        /// target gates like any other node and never blocks another attack. Larger than the seize boost: the
+        /// station was ours. <see cref="Revanchism"/>. New key, no <c>TuneVersion</c> gate.
+        /// <para>Provenance: FAC-695.</para></summary>
+        public double RevanchismQualityBoost = 0.5;
+
+        /// <summary>As <see cref="RevanchismQualityBoost"/>, for a station a player took from one of this NPC's
+        /// pact partners. Smaller: the grievance is an ally's. New key, no <c>TuneVersion</c> gate.</summary>
+        public double RevanchismPartnerQualityBoost = 0.2;
 
         /// <summary>Most quality a conquest gains for a region whose space costs this faction's lanes
         /// (<see cref="FactionState.TransitDenial"/>). Half of it applies when the lanes have cost what a
@@ -8226,6 +8486,13 @@ namespace Factions.Core
         }
     }
 
+    /// <summary>One faction losing ships to another during a pass (<see cref="WorldModel.RecordShipLoss"/>).</summary>
+    public struct ShipLoss
+    {
+        public string Loser;
+        public string Destroyer;
+    }
+
     /// <summary>An act of aggression recorded during a tick (a raid). Fed to <c>Diplomacy</c> after the
     /// action pass so the victim's standing toward the attacker sours (war spiral).</summary>
     public struct RaidIncident
@@ -8239,6 +8506,16 @@ namespace Factions.Core
         /// reaching its target. It carries the same relation hit and fatigue as a landed one — an
         /// attempt is an act of war — and only the line the drain logs differs.</summary>
         public bool Repelled;
+        /// <summary>The victim is not the attack's target but a faction whose defending ships the
+        /// attack destroyed while they guarded a node it does not own: a third party defending an
+        /// ally or a neighbour. It carries <see cref="Share"/> of the relation hit and fatigue a raid
+        /// of the same <see cref="Kind"/> does. The target's owner is never filed this way; it pays
+        /// through the ordinary incident.</summary>
+        public bool Defending;
+        /// <summary>For a <see cref="Defending"/> incident, the share of a raid it carries, 0..1: the
+        /// fraction of the defending force's hulls the meeting destroyed, less whatever this mission
+        /// has already charged the same faction. Unused otherwise.</summary>
+        public double Share;
     }
 
     /// <summary>A node handed to <see cref="NeutralFaction"/> by <c>WorldModel.DecayInfluence</c>

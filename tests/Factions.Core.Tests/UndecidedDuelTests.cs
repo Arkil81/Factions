@@ -329,6 +329,8 @@ namespace Factions.Core.Tests
             Assert.Contains("ratio=0.58 outcome=repelled src=duel (T1(2000m set=def) atk=0 def=140 | T2(800m set=atk) atk=350 def=140 | T3(2000m set=def) atk=0 def=140 | defence_standing)", repelled);
             Assert.Null(Line(log, "RAID_BREAKS_GUARD"));
             Assert.Contains("meeting=Guard attack=Repelled defence=Stood next=withdraw", Line(log, "COMBAT_OUTCOME "));
+            // What it met, for an NPC raid's expectation to be read against (FAC-696).
+            Assert.Contains(" opposed_dps=2400", Line(log, "COMBAT_OUTCOME "));
             Assert.Contains("reason=repelled", Line(log, "FLEET_RETREATED "));
         }
 

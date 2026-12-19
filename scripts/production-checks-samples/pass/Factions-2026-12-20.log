@@ -1,0 +1,35 @@
+10:00:00  mgr FCTM WAR_RESPONSE_OPEN target=NBS received=1 sent=0 allowance=2 attackerDps=50000 victim=FCTM
+10:01:00  mgr FCTM WAR_RESPONSE target=NBS node=P2 fleetId=F1 gotDps=40000 limitDps=50000 received=1 sent=0 allowance=2 attackerDps=50000 victim=FCTM
+10:02:00  mgr FCTM MUSTER_THREAT target=NBS source=fight dps=100000
+10:03:00  mgr FCTM MUSTER_ROSTER target=NBS goal=150000 planned=60000 added=90000 raid_roster=1
+10:04:00  mgr MUNITIONS_DRAWN [AB12] FCTM kind=Raid node=N2 loaded=22400/22400 expected_dps=13022 full_guns full=24500 target=NBS
+10:05:00  mgr MUNITIONS_DRAWN [AB13] FCTM kind=Raid node=N2 loaded=5600/5600 expected_dps=13022 full=24500 target=IGSL
+10:06:00  t100 DEFENCE_LOST NBS -> IGSL @ N3 share=0.50 rel=-0.050
+10:07:00  t101 SHIP_LOSS_CLOCK IGSL by=NBS trade_window_s=172800 pact_window_s=172800
+10:08:00  mgr TRADE_WARMTH_HELD IGSL partner=NBS lost_ago_s=3600 window_s=172800
+10:09:00  t102 ALLIANCE_BARRED IGSL partner=NBS outcome=unanswered lost_ago_s=7200 window_s=172800
+10:10:00  mgr STATION_TAKE NBS node=P1 by=FCTM destroyed=0 taken=1 allowance=1 playerTook=0
+10:11:00  mgr STATION_TAKE NBS node=S1 from=SPRT destroyed=0 retake_by=SPRT taken=1 allowance=1 playerTook=1
+10:12:00  mgr FLEET_DISPATCH SPRT kind=Raid origin=N7 targetNode=S1 targetTag=NBS fleetId=F9 convoySize=4 etaUtc=2026-12-20T08:20:00Z wantDps=1000 gotDps=1200 retake_by=SPRT revanche=0.50
+10:30:00  mgr STATION_TAKE NBS node=S1 by=SPRT destroyed=0 taken=1 allowance=1 playerTook=1
+10:40:00  SIEGE_BEGAN node=P5 owner=NBS attacker=Bob pool=500
+11:00:00  STATION_DEVELOP_STARTED_BY_PLAYER NBS N9 cap=Refinery level=2 cost=1000 parts=40 minutes=20
+11:10:00  runtime loaded: 14 faction(s); speed=0.1 tick/s; running
+11:10:00  SIEGE_STATE_LOADED node=P5 owner=NBS pool=320 started=2026-12-20T08:40:00Z
+11:10:00  STATION_DEVELOP_PENDING_LOADED NBS N9 cap=Refinery level=2 started=2026-12-20T09:00:00Z due=2026-12-20T09:20:00Z
+11:20:05  STATION_DEVELOPED_BY_PLAYER NBS N9 cap=Refinery level=2 cost=1000 parts=40 started=2026-12-20T09:00:00Z due=2026-12-20T09:20:00Z
+11:30:00  mgr SPRT MUSTER_THREAT target=NBS source=ally_sighting dps=250000 seen_by=FCTM pact=1
+11:31:00  t104 RAID NBS -> IGSL @ N3
+11:31:00  mgr SIGHTING_FOUGHT IGSL player=NBS dps=90000 recorded=1
+11:40:00  mgr FCTM PARTNER_GUARD_NOTED partner=IGSL for=NBS meeting=R1 hulls=2 dps=96000 age_s=60
+11:50:00  mgr FCTM RAID_REFUSED kind=Raid origin=H targetNode=P2 targetTag=NBS haveDps=60000 defenceDps=100000 responseDps=96000 duelDmg=1 surviveDmg=1 lostAtM=0 lostAtOwn=1 lostAtOpposed=1 expected=destroyed
+12:00:00  mgr NBS PLAYER_RAID_COMMIT kind=Raid targetNode=M1 targetTag=IGSL fleetId=F10 haveDps=60000 defenceDps=90000 gate=survives npc_gate=refuse
+12:00:00  mgr FLEET_DISPATCH NBS kind=Raid origin=H2 targetNode=M1 targetTag=IGSL fleetId=F10 convoySize=6 etaUtc=2026-12-20T10:10:00Z wantDps=90000 gotDps=60000
+12:10:00  mgr FLEET_DISPATCH FCTM kind=Raid origin=H targetNode=R5 targetTag=RVN fleetId=F11 convoySize=1 etaUtc=2026-12-20T10:20:00Z wantDps=1500 gotDps=3100 intel=none age_h=na resp_dps=unknown resp_ratio=0.00 tactic=neutral response=unknown
+12:20:00  mgr COMBAT_OUTCOME [F11] FCTM vs [G2] RVN @R5 kind=Raid meeting=Guard attack=Repelled defence=Stood next=withdraw hulls_lost atk=1/1 def=0/2 src=duel opposed_dps=14400
+12:30:00  mgr FCTM RAID_REFUSED kind=Raid origin=H targetNode=R5 targetTag=RVN haveDps=12000 defenceDps=30000 responseDps=27840 duelDmg=1 surviveDmg=1 lostAtM=0 lostAtOwn=1 lostAtOpposed=1 expected=destroyed intel=own age_h=0.2 resp_dps=27840 resp_ratio=4.65 tactic=seen
+12:40:00  mgr FCTM ROSTER_SPLIT armed=566 guard=287 raid=27 free=252 other=0 drawable=279 guard_dps=800000 drawable_dps=700000 nests=Ashfall_Nest:40:1:1:46000,Cinder_Nest:190:4:4:298000
+12:10:00  mgr FCTM RAID_REFUSED kind=Raid origin=N048 targetNode=N022 targetTag=NBS haveDps=347426 defenceDps=538159 responseDps=538139 duelDmg=176418 surviveDmg=277940 lostAtM=2000 lostAtOwn=13228 lostAtOpposed=168017 expected=repelled intel=own age_h=0.2 resp_dps=538139 resp_ratio=0.00 tactic=neutral needDps=706333 awayDps=0 short=weak
+12:20:00  mgr FCTM RAID_ROSTER_RESIZED squadrons=7 was=2 floor=2 squadron_dps=114030 target=node:N022 target_tag=NBS need_dps=706333 shortfalls=1
+13:40:00  mgr FCTM ROSTER_SPLIT armed=600 guard=287 raid=60 free=253 other=0 drawable=300 guard_dps=800000 drawable_dps=720000 raid_wanted=7 raid_floor=2 raid_sq_dps=114030 raid_hulls=60/168 raid_need_dps=706333 refused_weak=1 refused_busy=0 nests=Ashfall_Nest:40:1:1:46000,Cinder_Nest:190:4:4:298000
+14:10:00  mgr HUNT_REFUSED FCTM reason=outgunned prey=fleet:F77 owner=IGSL kind=Trade haveDps=40000 preyDps=60000 campaign=terror:1 needDps=89553 awayDps=366807 short=busy

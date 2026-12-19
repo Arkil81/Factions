@@ -37,6 +37,8 @@ namespace Factions.Core
             public List<TransitRisk.Crossing> Crossings = new List<TransitRisk.Crossing>();
             /// <summary>Expected loss flying the route as planned.</summary>
             public double RiskCredits;
+            /// <summary>The cargo aboard while this leg is flown.</summary>
+            public double CargoCredits;
             /// <summary>The cheapest detour's extra fuel plus its residual risk; negative when no
             /// detour was found.</summary>
             public double DetourCredits = -1;
@@ -70,8 +72,10 @@ namespace Factions.Core
 
             double cargo = fleet.CargoValue;
             double hulls = TransitRisk.HullCredits(fleet, world.PrefabCatalogue);
+            TransitRisk.Escort escort = TransitRisk.EscortOf(fleet, world.PrefabCatalogue);
             double dps = TransitRisk.ConvoyDps(fleet, world.PrefabCatalogue);
-            plan.RiskCredits = TransitRisk.RiskCredits(plan.Crossings, cargo, hulls, dps, t);
+            plan.CargoCredits = cargo;
+            plan.RiskCredits = TransitRisk.RiskCredits(plan.Crossings, cargo, hulls, dps, t, escort);
             if (plan.RiskCredits <= 0) return plan;
 
             plan.Pick = Pick.Accept;
@@ -79,7 +83,7 @@ namespace Factions.Core
             plan.FuelCredits = FuelValue(world, t, fleet, polyline);
             if (plan.FuelCredits <= 0) return plan;
 
-            int worst = Costliest(plan.Crossings, cargo, hulls, dps, t, true);
+            int worst = Costliest(plan.Crossings, cargo, hulls, escort, dps, t, true);
             SpatialNode centre;
             if (worst < 0 || plan.Crossings[worst].NodeId == null
                 || !world.Graph.Nodes.TryGetValue(plan.Crossings[worst].NodeId, out centre))
@@ -104,7 +108,7 @@ namespace Factions.Core
                     List<TransitRisk.Crossing> residual = TransitRisk.Assess(world, t, fleet, detourLine,
                         t.TransitTimeMins(world.ZonesFor(detourLine)));
                     double cost = Math.Max(0, detourFuel - plan.FuelCredits)
-                                  + TransitRisk.RiskCredits(residual, cargo, hulls, dps, t);
+                                  + TransitRisk.RiskCredits(residual, cargo, hulls, dps, t, escort);
                     if (plan.DetourCredits < 0 || cost < plan.DetourCredits)
                     {
                         plan.DetourCredits = cost;
@@ -151,12 +155,15 @@ namespace Factions.Core
             }
 
             string escortId = null;
+            int spares = 0;
             double escortFuel = 0, best = bare;
             string origin = haul.OriginNodeId;
             IPrefabCatalogue cat = world.PrefabCatalogue;
             if (origin != null && cat != null && fuelPerKm > 0)
             {
-                foreach (string candidate in ArmedSpares(ctx, origin, cat))
+                List<string> armed = ArmedSpares(ctx, origin, cat);
+                spares = armed.Count;
+                foreach (string candidate in MostSaving(armed, world, t, haul, worstLeg, legs, cat))
                 {
                     PendingFleetAction escorted = WithEscort(haul, candidate, cat);
                     double candidateFuel = EscortFuel(world, t, haul, candidate, legs);
@@ -180,7 +187,7 @@ namespace Factions.Core
             world.TransitLedger.Record(haul.ActorTag, sourceNodeId, deliverNodeId, best, fuelPerKm, ctx.UtcNow);
 
             TransitRisk.Crossing c = worstLeg.Crossings[Costliest(worstLeg.Crossings, haul.CargoValue,
-                TransitRisk.HullCredits(haul, cat), TransitRisk.ConvoyDps(haul, cat), t)];
+                TransitRisk.HullCredits(haul, cat), TransitRisk.EscortOf(haul, cat), TransitRisk.ConvoyDps(haul, cat), t)];
             CultureInfo inv = CultureInfo.InvariantCulture;
             ctx.AddLog("TRANSIT_DISPATCH " + haul.ActorTag
                        + " fleet=" + haul.LogId
@@ -190,6 +197,8 @@ namespace Factions.Core
                        + " enemy=" + (c.OwnerTag ?? "-")
                        + " node=" + (c.NodeId ?? "-")
                        + " region=" + (c.RegionKey ?? "-")
+                       + MetNote(c)
+                       + " spares=" + spares.ToString(inv)
                        + " bare=" + bare.ToString("0", inv)
                        + " pick=" + (pick == Pick.Escort ? "escort" : "route")
                        + (pick == Pick.Escort
@@ -210,11 +219,12 @@ namespace Factions.Core
             if (actor == null) return 0;
             IPrefabCatalogue cat = world.PrefabCatalogue;
             double cargo = fleet.CargoValue, hulls = TransitRisk.HullCredits(fleet, cat), dps = TransitRisk.ConvoyDps(fleet, cat);
+            TransitRisk.Escort escort = TransitRisk.EscortOf(fleet, cat);
             double total = 0;
             var shares = new double[crossings.Count];
             for (int i = 0; i < crossings.Count; i++)
             {
-                shares[i] = TransitRisk.LossCredits(crossings[i], cargo, hulls, dps, t);
+                shares[i] = TransitRisk.LossCredits(crossings[i], cargo, hulls, dps, t, escort);
                 total += shares[i];
             }
             if (total <= 0)
@@ -243,7 +253,7 @@ namespace Factions.Core
                                        IPrefabCatalogue cat)
         {
             TransitRisk.Crossing c = plan.Crossings[Costliest(plan.Crossings, fleet.CargoValue,
-                TransitRisk.HullCredits(fleet, cat), TransitRisk.ConvoyDps(fleet, cat), t)];
+                TransitRisk.HullCredits(fleet, cat), TransitRisk.EscortOf(fleet, cat), TransitRisk.ConvoyDps(fleet, cat), t)];
             CultureInfo inv = CultureInfo.InvariantCulture;
             return "TRANSIT_LEG " + fleet.ActorTag
                    + " fleet=" + fleet.LogId
@@ -254,7 +264,8 @@ namespace Factions.Core
                    + " region=" + (c.RegionKey ?? "-")
                    + " stayS=" + c.Seconds.ToString("0", inv)
                    + " shadowS=" + c.ShadowSeconds.ToString("0", inv)
-                   + " catcherDps=" + c.CatcherDps.ToString("0", inv)
+                   + " catcherDps=" + (c.CatcherUnknown ? "unknown" : c.CatcherDps.ToString("0", inv))
+                   + MetNote(c)
                    + " risk=" + plan.RiskCredits.ToString("0", inv)
                    + " detour=" + (plan.DetourCredits >= 0 ? plan.DetourCredits.ToString("0", inv) : "-")
                    + " pick=" + (plan.Pick == Pick.Detour ? "detour:" + plan.DetourLabel : "accept")
@@ -396,11 +407,42 @@ namespace Factions.Core
             return aboard;
         }
 
-        /// <summary>Idle armed hulls at the node, cheapest first, when the node holds at least two:
-        /// an escort never takes the last one.</summary>
+        /// <summary>The remembered catches a crossing was priced on, for its log line: how many, and their
+        /// median firepower. Empty when it was priced on the owner's census.</summary>
+        private static string MetNote(TransitRisk.Crossing c)
+        {
+            if (c.Met == null || c.Met.Length == 0) return "";
+            return " met=" + c.Met.Length.ToString(CultureInfo.InvariantCulture)
+                   + " metDps=" + c.Met[c.Met.Length / 2].ToString("0", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The armed hulls worth pricing over the whole itinerary: those whose guns lower the
+        /// expected loss on its costliest leg, at most three, least fuel plus remaining loss first.</summary>
+        private static List<string> MostSaving(List<string> armed, WorldModel world, FactionTuning t, PendingFleetAction haul,
+                                               LegPlan worst, List<Leg> legs, IPrefabCatalogue cat)
+        {
+            var ranked = new List<KeyValuePair<double, string>>();
+            foreach (string id in armed)
+            {
+                PendingFleetAction escorted = WithEscort(haul, id, cat);
+                double left = TransitRisk.RiskCredits(worst.Crossings, worst.CargoCredits, TransitRisk.HullCredits(escorted, cat),
+                                                      TransitRisk.ConvoyDps(escorted, cat), t,
+                                                      TransitRisk.EscortOf(escorted, cat));
+                if (left >= worst.RiskCredits) continue;
+                double fuel = EscortFuel(world, t, haul, id, legs);
+                if (fuel > 0) ranked.Add(new KeyValuePair<double, string>(fuel + left, id));
+            }
+            ranked.Sort((a, b) => a.Key != b.Key ? a.Key.CompareTo(b.Key) : string.CompareOrdinal(a.Value, b.Value));
+            var result = new List<string>();
+            for (int i = 0; i < ranked.Count && i < 3; i++) result.Add(ranked[i].Value);
+            return result;
+        }
+
+        /// <summary>The armed prefabs idle at the node when it holds at least two such hulls: an escort
+        /// never takes the last one.</summary>
         private static List<string> ArmedSpares(IOperationsExecutionContext ctx, string nodeId, IPrefabCatalogue cat)
         {
-            var armed = new List<KeyValuePair<string, long>>();
+            var result = new List<string>();
             int count = 0;
             foreach (KeyValuePair<string, int> kv in ctx.SnapshotShipStock(nodeId))
             {
@@ -409,12 +451,9 @@ namespace Factions.Core
                 int available = ctx.AvailableShips(nodeId, kv.Key);
                 if (available <= 0) continue;
                 count += available;
-                armed.Add(new KeyValuePair<string, long>(kv.Key, cat.Cost(kv.Key)));
+                result.Add(kv.Key);
             }
-            var result = new List<string>();
-            if (count < 2) return result;
-            armed.Sort((a, b) => a.Value != b.Value ? a.Value.CompareTo(b.Value) : string.CompareOrdinal(a.Key, b.Key));
-            for (int i = 0; i < armed.Count && i < 3; i++) result.Add(armed[i].Key);
+            if (count < 2) result.Clear();
             return result;
         }
 
@@ -477,6 +516,10 @@ namespace Factions.Core
             trail.Add("transit");
             if (second.ProfileSummary != null) trail.Add(second.ProfileSummary);
             plan.ProfileSummary = string.Join(",", trail.ToArray());
+            if (first.PassRefused != null || second.PassRefused != null)
+                plan.PassRefused = first.PassRefused == null ? second.PassRefused
+                    : second.PassRefused == null ? first.PassRefused
+                    : first.PassRefused + "," + second.PassRefused;
             return plan;
         }
 
@@ -509,7 +552,7 @@ namespace Factions.Core
         /// <summary>The crossing with the largest expected loss, an uncaught one ranking below every caught
         /// one. With <paramref name="ownedOnly"/> the ownerless hazard stay is passed over, and -1 is returned
         /// when no owned stay remains: a detour is planned around a node, and the hazard has none.</summary>
-        private static int Costliest(IList<TransitRisk.Crossing> crossings, double cargo, double hulls, double dps,
+        private static int Costliest(IList<TransitRisk.Crossing> crossings, double cargo, double hulls, TransitRisk.Escort escort, double dps,
                                      FactionTuning t, bool ownedOnly = false)
         {
             int worst = -1;
@@ -517,7 +560,7 @@ namespace Factions.Core
             for (int i = 0; i < crossings.Count; i++)
             {
                 if (ownedOnly && crossings[i].IsHazardStay) continue;
-                double loss = TransitRisk.LossCredits(crossings[i], cargo, hulls, dps, t);
+                double loss = TransitRisk.LossCredits(crossings[i], cargo, hulls, dps, t, escort);
                 if (!crossings[i].Caught) loss = -0.5;
                 if (loss > most) { most = loss; worst = i; }
             }

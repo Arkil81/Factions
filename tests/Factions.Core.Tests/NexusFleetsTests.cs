@@ -336,6 +336,36 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void ADefendAsk_CarriesWhetherTheLeadTurnsAndItsWaypoint()
+        {
+            NexusFleetRegistry r = WithGrid(T0);
+            r.OpponentsOf = (label, grids) => { grids.Add(777); return null; };
+            var own = new[] { new WeaponBand { Dps = 40, RangeM = 600 } };
+            Assert.False(r.AskDefend(900, own, "HAUL", TargetScope.PreferOpponents, null, null, true, new Vec3(4, 5, 6), T0));
+
+            List<NexusFleetOrder> orders; List<NexusFleetAsk> asks; List<long> held; List<NexusFleetBands> bands;
+            r.FillReply(Day, T0.AddSeconds(1), out orders, out asks, out held, out bands);
+            NexusFleetAsk a = Assert.Single(asks);
+            Assert.Equal(NexusCombat.Defend, a.Combat);
+            Assert.True(a.Turns);
+            Assert.Equal(5, a.Hy);
+            Assert.Equal("HAUL", a.Label);
+            Assert.Equal(600, a.FightBands[0].RangeM);
+            Assert.Equal(new long[] { 777 }, a.Opponents);
+
+            NexusFleetGrid row = GridRow("k1", 900);
+            row.Fighting = true;
+            r.Apply(Day, Report(T0.AddSeconds(2), row), T0.AddSeconds(2));
+            Assert.True(r.AskDefend(900, own, "HAUL", TargetScope.PreferOpponents, null, null, true, new Vec3(4, 5, 6), T0.AddSeconds(2)));
+            // A lead that keeps its course is never reported as turned.
+            Assert.False(r.AskDefend(900, own, "HAUL", TargetScope.PreferOpponents, null, null, false, new Vec3(4, 5, 6), T0.AddSeconds(2)));
+
+            r.StopFighting(900);
+            r.FillReply(Day, T0.AddSeconds(3), out orders, out asks, out held, out bands);
+            Assert.Null(asks);
+        }
+
+        [Fact]
         public void AHoldAsk_IsSentWhileAsked_AndClearedByAnAskWithout()
         {
             NexusFleetRegistry r = WithGrid(T0);
@@ -392,6 +422,25 @@ namespace Factions.Core.Tests
             r.Apply(Day, Report(T0.AddSeconds(2), row), T0.AddSeconds(2));
             r.TakeFightDamage(900, out dealt, out taken);
             Assert.Equal(30, dealt); Assert.Equal(0, taken);
+        }
+
+        [Fact]
+        public void ShieldHits_AreTakenAsTheDeltaOfTheAgentsTotals_ApartFromDamage()
+        {
+            NexusFleetRegistry r = WithGrid(T0);
+            NexusFleetGrid row = GridRow("k1", 900);
+            row.Dealt = 0; row.ShieldHits = 500;
+            r.Apply(Day, Report(T0.AddSeconds(1), row), T0.AddSeconds(1));
+            Assert.Equal(500, r.TakeShieldHits(900));
+            Assert.Equal(0, r.TakeShieldHits(900));
+            double dealt, taken;
+            r.TakeFightDamage(900, out dealt, out taken);
+            Assert.Equal(0, dealt);
+            row = GridRow("k1", 900);
+            row.ShieldHits = 650;
+            r.Apply(Day, Report(T0.AddSeconds(2), row), T0.AddSeconds(2));
+            Assert.Equal(150, r.TakeShieldHits(900));
+            Assert.Equal(0, r.TakeShieldHits(123456));
         }
 
         [Fact]

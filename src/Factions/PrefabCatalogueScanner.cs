@@ -620,6 +620,9 @@ namespace Factions
                     crewGrid = candidate;
             var crew = new CrewLayout { Known = crewGrid != null, IsStation = crewGrid != null && crewGrid.IsStatic };
             var pushForceN = new Dictionary<ThrustDirection, double>();
+            // Block integrity for NPC shields (FAC-678): the whole prefab, and the largest grid -- crewGrid,
+            // the one NE Shields anchors its shield on.
+            double hullIntegrity = 0, largestIntegrity = 0;
 
             foreach (MyObjectBuilder_CubeGrid grid in grids)
             {
@@ -645,6 +648,9 @@ namespace Factions
                     }
 
                     census.Add(new KeyValuePair<string, long>(DefinitionKey(blockDef.Id), 1));
+
+                    hullIntegrity += blockDef.MaxIntegrity;
+                    if (habitationGrid) largestIntegrity += blockDef.MaxIntegrity;
 
                     // Dry mass: sum every block's precomputed component mass (SE itself computes
                     // MyCubeBlockDefinition.Mass as Sum(component.Count * component.Definition.Mass)).
@@ -700,6 +706,9 @@ namespace Factions
                             ControlsShip = seatDef == null || seatDef.EnableShipControl,
                         });
                     }
+
+                    HullSeat evidence;
+                    if (leadGrid && NoseEvidence.TryRead(blockDef, block.BlockOrientation, out evidence)) remoteSeats.Add(evidence);
 
                     // Cost: sum component costs.
                     if (blockDef.Components != null)
@@ -831,6 +840,10 @@ namespace Factions
             }
 
             entry.BlockCount = blocksSeen;
+            entry.HullIntegrity = hullIntegrity;
+            entry.LargestGridIntegrity = largestIntegrity;
+            entry.LargestGridBlocks = crewGrid != null ? crewGrid.CubeBlocks.Count : 0;
+            entry.LargestGridSmall = crewGrid != null && crewGrid.GridSizeEnum == MyCubeSize.Small;
             crew.Known = crew.Known && gridsSeen > 0 && census.Count > 0;
             entry.CrewLayout = crew;
             entry.WeaponBands = WeaponStatsHelper.GroupIntoBands(weaponBlockStats);

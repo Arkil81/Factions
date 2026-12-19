@@ -14,6 +14,9 @@ using VRage.Game.ModAPI;
 
 namespace Factions
 {
+    /// <summary>When an identity was last online anywhere on the cluster.</summary>
+    internal delegate PresenceAnswer LastSeenSource(long identityId, DateTime nowUtc, out DateTime lastSeenUtc);
+
     /// <summary>
     /// Offline-raid and combat-log detection (FAC-534). Records and warns; it changes no damage.
     ///
@@ -21,6 +24,11 @@ namespace Factions
     /// station nor a sim hull, and whose owner's faction (or the owner alone, without one) has had no
     /// human member online for <see cref="FactionTuning.OfflineRaidGraceMinutes"/>. A grid owned by an
     /// NPC identity has no protection, a player faction's own NPC member included: it has agency.</para>
+    ///
+    /// <para>Runs on every shard (FAC-689): a simulating server judges presence from its own player
+    /// index, a Nexus agent from the authority's <c>players.json</c> in the shared data directory, so the
+    /// attacker's warning stays local and immediate. An agent's lines reach the authority's DecisionLog
+    /// with <c>server=&lt;id&gt;</c>.</para>
     ///
     /// <para>The damage handler only adds the hit to a per (attacking entity, grid) total, so a fight
     /// costs one entry per pair however many rounds land. Judging, logging and notices run on
@@ -65,10 +73,7 @@ namespace Factions
 
         private struct VictimState
         {
-            public bool Online;
-            public DateTime OfflineSinceUtc;
-            public bool LastSeenKnown;
-            public long LastMember;
+            public VictimPresence Presence;
             public DateTime AtUtc;
         }
 
@@ -80,8 +85,9 @@ namespace Factions
         private const int WarnShowMs = 10000;
         private const string NoticeAuthor = "Factions";
 
-        private readonly FactionRuntime _runtime;
-        private readonly PlayerIndexWriter _index;
+        private readonly Func<FactionTuning> _tuning;
+        private readonly Func<long, bool> _isStationGrid;
+        private readonly LastSeenSource _lastSeen;
         private readonly Action<string> _log;
         private readonly ConcurrentDictionary<HitKey, HitTotal> _pending = new ConcurrentDictionary<HitKey, HitTotal>();
         private readonly List<HitKey> _drain = new List<HitKey>();
@@ -95,16 +101,23 @@ namespace Factions
         private DateTime _nextSweepUtc;
         private bool _closed;
 
-        public OfflineRaidMonitor(FactionRuntime runtime, PlayerIndexWriter index, Action<string> log)
+        /// <param name="tuning">The live tuning: the runtime's on a simulating server, the agent's own on a
+        /// Nexus agent.</param>
+        /// <param name="isStationGrid">A node's station grid: never protected, whoever owns it.</param>
+        /// <param name="lastSeen">When an identity was last online anywhere on the cluster: the player
+        /// index on a simulating server, the authority's <c>players.json</c> on an agent.</param>
+        public OfflineRaidMonitor(Func<FactionTuning> tuning, Func<long, bool> isStationGrid, LastSeenSource lastSeen,
+                                  Action<string> log)
         {
-            _runtime = runtime;
-            _index = index;
+            _tuning = tuning;
+            _isStationGrid = isStationGrid;
+            _lastSeen = lastSeen;
             _log = log;
         }
 
         public void Close() { _closed = true; }
 
-        private FactionTuning Tuning { get { return _runtime != null && _runtime.World != null ? _runtime.World.Tuning : null; } }
+        private FactionTuning Tuning { get { return _tuning != null ? _tuning() : null; } }
 
         /// <summary>Whether damage to a grid this identity owns would be an offline raid now: a human
         /// owner whose faction (or who, without one) has been wholly offline past the grace. The
@@ -121,9 +134,9 @@ namespace Factions
                 Protected = true, Owner = ownerIdentityId, VictimTag = tag,
                 VictimKey = tag ?? "id:" + ownerIdentityId.ToString(CultureInfo.InvariantCulture),
             };
-            VictimState s = StateOf(grid, now);
-            DateTime? since = s.Online ? (DateTime?)null : s.OfflineSinceUtc;
-            return OfflineRaidLedger.Classify(since, now, TimeSpan.FromMinutes(Math.Max(0.0, t.OfflineRaidGraceMinutes)))
+            VictimPresence s = StateOf(grid, now).Presence;
+            if (!s.Judgeable) return false;
+            return OfflineRaidLedger.Classify(s.OfflineSince, now, TimeSpan.FromMinutes(Math.Max(0.0, t.OfflineRaidGraceMinutes)))
                    == OfflineState.Offline;
         }
 
@@ -194,16 +207,19 @@ namespace Factions
             if (!grid.Protected || grid.Owner == attacker) return;
             if (grid.VictimTag != null && string.Equals(grid.VictimTag, FactionTagOf(attacker), StringComparison.Ordinal)) return;
 
-            VictimState victim = StateOf(grid, now);
-            DateTime? since = victim.Online ? (DateTime?)null : victim.OfflineSinceUtc;
-            OfflineState state = OfflineRaidLedger.Classify(since, now, TimeSpan.FromMinutes(Math.Max(0.0, t.OfflineRaidGraceMinutes)));
+            VictimPresence victim = StateOf(grid, now).Presence;
+            // Nothing is recorded for a victim whose presence cannot be read: an online hit here would
+            // arm a combat log that a later readable "offline" then fires.
+            if (!victim.Judgeable) return;
+            OfflineState state = OfflineRaidLedger.Classify(victim.OfflineSince, now,
+                                                            TimeSpan.FromMinutes(Math.Max(0.0, t.OfflineRaidGraceMinutes)));
             OfflineRaidVerdict v = _ledger.Hit(attacker, grid.Owner, grid.VictimKey, hit.GridEntityId, hit.Amount,
                                                hit.Destroyed, state, now, t);
             if (v.Began) OnBegan(attacker, grid, victim, hit, now);
             if (v.WarnAttacker) WarnAttacker(attacker, hit.GridEntityId);
         }
 
-        private void OnBegan(long attacker, GridJudgement grid, VictimState victim, Hit hit, DateTime now)
+        private void OnBegan(long attacker, GridJudgement grid, VictimPresence victim, Hit hit, DateTime now)
         {
             MyCubeGrid g = MyEntities.GetEntityById(hit.GridEntityId) as MyCubeGrid;
             string gridName = g != null ? g.DisplayName : null;
@@ -261,15 +277,15 @@ namespace Factions
             for (int i = 0; i < _keys.Count; i++)
             {
                 VictimState state;
-                if (!TryFreshState(_keys[i], now, out state)) continue;
+                if (!TryFreshState(_keys[i], now, out state) || !state.Presence.Judgeable) continue;
                 CombatLogRecord record;
-                if (!_ledger.ObserveOnline(_keys[i], state.Online, now, t, out record)) continue;
+                if (!_ledger.ObserveOnline(_keys[i], state.Presence.Online, now, t, out record)) continue;
                 Write("COMBAT_LOG victim_key=" + record.VictimKey
-                      + " member=" + state.LastMember + " member_name=" + Quote(NameOf(state.LastMember))
+                      + " member=" + state.Presence.LastMember + " member_name=" + Quote(NameOf(state.Presence.LastMember))
                       + " attacker=" + record.Attacker + " attacker_name=" + Quote(NameOf(record.Attacker))
                       + " grid=" + record.GridEntityId
                       + " since_hit_s=" + (now - record.LastHostileUtc).TotalSeconds.ToString("0", CultureInfo.InvariantCulture));
-                TellAdmins("Combat log: " + (NameOf(state.LastMember) ?? "a player") + " logged off while "
+                TellAdmins("Combat log: " + (NameOf(state.Presence.LastMember) ?? "a player") + " logged off while "
                            + (NameOf(record.Attacker) ?? "a player") + " was attacking their grids. Their faction is now offline.");
             }
 
@@ -290,7 +306,7 @@ namespace Factions
                 long owner = grid.BigOwners != null && grid.BigOwners.Count > 0 ? grid.BigOwners[0] : 0L;
                 bool sim = SimGridMarks.IsMarked(gridEntityId) || NpcGridNaming.IsSimBornName(grid.Name, gridEntityId);
                 if (owner != 0 && !sim && FactionsPlugin.IsHumanIdentity(owner)
-                    && (_runtime == null || !_runtime.IsStationGrid(gridEntityId)))
+                    && (_isStationGrid == null || !_isStationGrid(gridEntityId)))
                 {
                     j.Protected = true;
                     j.Owner = owner;
@@ -324,35 +340,28 @@ namespace Factions
             return true;
         }
 
-        /// <summary>Online when any human member was seen within <see cref="OnlineSlack"/>; otherwise
-        /// offline since the most recent member's last-seen. A faction none of whose members the
-        /// player index knows reads as offline since <see cref="DateTime.MinValue"/>.</summary>
+        /// <summary>Folded by <see cref="VictimPresence"/>. A faction none of whose members the player
+        /// index knows reads as offline since <see cref="DateTime.MinValue"/>.</summary>
         private VictimState Measure(string tag, long owner, DateTime now)
         {
-            var s = new VictimState { AtUtc = now, OfflineSinceUtc = DateTime.MinValue };
+            var s = new VictimState { AtUtc = now, Presence = VictimPresence.Empty() };
             MyFaction faction = tag != null && MySession.Static.Factions != null
                 ? MySession.Static.Factions.TryGetFactionByTag(tag) as MyFaction : null;
             if (faction != null)
             {
                 foreach (KeyValuePair<long, MyFactionMember> m in faction.Members)
-                    Observe(m.Key, now, ref s);
+                    Observe(m.Key, now, ref s.Presence);
             }
-            else if (owner != 0) Observe(owner, now, ref s);
+            else if (owner != 0) Observe(owner, now, ref s.Presence);
             return s;
         }
 
-        private void Observe(long identityId, DateTime now, ref VictimState s)
+        private void Observe(long identityId, DateTime now, ref VictimPresence s)
         {
-            if (!FactionsPlugin.IsHumanIdentity(identityId)) return;
+            if (_lastSeen == null || !FactionsPlugin.IsHumanIdentity(identityId)) return;
             DateTime seen;
-            if (_index == null || !_index.TryGetLastSeen(identityId, now, out seen)) return;
-            if (now - seen < OnlineSlack) s.Online = true;
-            if (!s.LastSeenKnown || seen > s.OfflineSinceUtc)
-            {
-                s.OfflineSinceUtc = seen;
-                s.LastMember = identityId;
-                s.LastSeenKnown = true;
-            }
+            PresenceAnswer answer = _lastSeen(identityId, now, out seen);
+            s.Observe(identityId, answer, seen, now, OnlineSlack);
         }
 
         private void TellAdmins(string text)

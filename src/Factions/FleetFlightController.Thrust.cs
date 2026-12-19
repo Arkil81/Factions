@@ -21,6 +21,7 @@ namespace Factions
             _dead.Clear();
             foreach (long id in _controlled.Keys) _dead.Add(id);
             for (int i = 0; i < _dead.Count; i++) Release(_dead[i]);
+            EndAllFireOnly();
         }
 
         /// <summary>Cached blocks, not a grid scan per frame. Analogue writes and capacity reads

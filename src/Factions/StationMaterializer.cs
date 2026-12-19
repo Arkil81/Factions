@@ -937,6 +937,14 @@ namespace Factions
         private readonly Dictionary<string, KeyValuePair<Vector3D, DateTime>> _stoodAt =
             new Dictionary<string, KeyValuePair<Vector3D, DateTime>>(StringComparer.Ordinal);
 
+        // Grids that were in the physical group of a node's station when it closed -- docked by
+        // connector, landing gear or merge -- by node. Read and dropped by the node's next spawn, whose
+        // clearance probe never moves the station for them (FAC-690). Memory only: after a restart a
+        // docked ship that overlaps no station block is ignored anyway, and one that does is an
+        // ordinary obstruction.
+        private readonly Dictionary<string, HashSet<long>> _dockedAt =
+            new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+
         /// <summary>Closes the station standing for a node's previous owner, so the next pass spawns it
         /// as the new owner's (FAC-578). Waits while a player is aboard. True when it was closed.</summary>
         private bool CloseForNewOwner(SpatialNode node, MaterializedStation ms, DateTime now)
@@ -1280,15 +1288,31 @@ namespace Factions
                 //
                 // Both steps are skipped on the surface branch: IsShapePenetrating is unreliable
                 // against terrain, and the ring search would fight the embed lift computed above.
+                //
+                // The first step is a collision test on BLOCKS, not boxes (FAC-690). Testing the prefab's
+                // whole bounding box against each grid's box still moved the station for a ship parked in
+                // a hangar bay, between two arms or over a pad, and always for a ship docked to it: two
+                // boxes that share a face intersect. Test-server logs carry 4,355 such bumps, each one
+                // moving the safe zone with the station. Now a grid moves the spawn only when one of its
+                // blocks is where one of the station's blocks will be (SpawnClearance in Core); a grid
+                // that was docked to this node's previous station never does, and if it has drifted
+                // into the footprint it is moved out instead, so the station never spawns into it.
                 KeyValuePair<Vector3D, DateTime> stood;
                 bool putBack = _stoodAt.TryGetValue(nodeId, out stood) && DateTime.UtcNow - stood.Value < StoodAtLife;
                 _stoodAt.Remove(nodeId);
+                HashSet<long> docked;
+                _dockedAt.TryGetValue(nodeId, out docked);
+                _dockedAt.Remove(nodeId);
                 if (!surfaceSnapped && putBack) stPos = stood.Key;
                 else if (!surfaceSnapped)
                 {
                     MatrixD spawnMatrix = MatrixD.CreateWorld(stPos, (Vector3D)stForward, (Vector3D)stUp);
                     string obstruction;
-                    if (StationFootprintObstructed(prefabBox, spawnMatrix, stableId, out obstruction))
+                    List<ClearanceGrid> footprint = StationFootprint(customGrids, prefabName, spawnMatrix);
+                    bool blocked = footprint != null
+                        ? FootprintBlocked(footprint, prefabBox, spawnMatrix, stableId, nodeId, factionTag, docked, out obstruction)
+                        : StationFootprintObstructed(prefabBox, spawnMatrix, stableId, out obstruction);
+                    if (blocked)
                     {
                         float probeRadius = PrefabClearanceRadiusM(prefabBox);
                         Vector3D? freePos = MyEntities.FindFreePlaceCustom(stPos, probeRadius);
@@ -1329,6 +1353,9 @@ namespace Factions
                 {
                     MyObjectBuilder_CubeGrid[] prepared =
                         CustomPrefabSpawner.PrepareStatic(customGrids, stPos, stUp, stForward, mFaction.FounderId);
+                    // Before the first block exists, as a fleet hull's: an NPC station fires on its
+                    // faction's enemies only. AdoptSpawnedStation repeats it on the live blocks.
+                    if (prepared != null && FactionsPlugin.IsEffectivelyNpc(mFaction)) NpcTurretTargeting.HostileOnly(prepared);
                     string design = node.StationPrefabId;
                     bool begun = prepared != null && GridAssembler.Instance.Begin(nodeId, prepared, false,
                         grids => AdoptSpawnedStation(nodeId, factionTag, stableId, concrete, mFaction, iFaction,
@@ -1494,6 +1521,12 @@ namespace Factions
               }
               RecordAssembly(grid.EntityId, spawned);
 
+              // An NPC station's turrets, turret controllers and combat blocks fire on its faction's
+              // enemies only, as a fleet hull's do; a player faction's station keeps its own settings.
+              int hostileOnly = -1, hostileOnlyAi = 0;
+              if (FactionsPlugin.IsEffectivelyNpc(mFaction))
+                  hostileOnly = NpcTurretTargeting.HostileOnly(spawned, out hostileOnlyAi);
+
               // Claim the station vanilla-style (Economy 2 MyStationCellGenerator):
               // the cell generator now sees StationEntityId != 0 and skips its own spawn.
               concrete.StationEntityId = grid.EntityId;
@@ -1650,6 +1683,8 @@ namespace Factions
               string spawnMsg = "Spawned " + factionTag + " " + stType + " #" + stableId
                   + " (gridId=" + grid.EntityId + ")"
                   + " allow=" + (zone != null ? zone.AllowedActions.ToString() : "no-safezone")
+                  + (hostileOnly >= 0 ? " hostileOnly=" + hostileOnly : "")
+                  + (hostileOnlyAi > 0 ? " hostileOnlyAi=" + hostileOnlyAi : "")
                   + (ammo != null ? " " + ammo : "")
                   + (loot != null ? " " + loot : "")
                   + (rock != null ? " " + rock : "");
@@ -2328,6 +2363,319 @@ namespace Factions
             return false;
         }
 
+        // A design's blocks as clearance cells, each grid in the frame of the design's root grid. Prefabs
+        // are cached by name; a scanned design is measured on each spawn.
+        private struct FootprintPart
+        {
+            public MatrixD Relative;
+            public ClearanceGrid Cells;
+        }
+
+        private static readonly Dictionary<string, List<FootprintPart>> _prefabFootprints =
+            new Dictionary<string, List<FootprintPart>>(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Every block of the station design about to spawn at <paramref name="spawnMatrix"/>, as
+        /// <see cref="SpawnClearance"/> reads it: one <see cref="ClearanceGrid"/> per grid of the design,
+        /// standing where the spawn will put it. Null when the design has no blocks to read.
+        ///
+        /// <para>The frames follow each spawn path exactly. SE's prefab spawn with
+        /// <c>UseOnlyWorldMatrix</c> puts the grid with the most blocks on the spawn transform and every
+        /// other grid at its prefab transform relative to that one
+        /// (<c>MyPrefabManager.CreateGridsFromPrefab</c>); <see cref="CustomPrefabSpawner"/> does the same
+        /// with the design's first grid.</para>
+        /// </summary>
+        private static List<ClearanceGrid> StationFootprint(MyObjectBuilder_CubeGrid[] customGrids, string prefabName,
+                                                             MatrixD spawnMatrix)
+        {
+            List<FootprintPart> parts;
+            try
+            {
+                if (customGrids != null)
+                    parts = FootprintParts(customGrids, 0);
+                else if (!_prefabFootprints.TryGetValue(prefabName ?? "", out parts))
+                {
+                    Sandbox.Definitions.MyPrefabDefinition prefab = string.IsNullOrEmpty(prefabName)
+                        ? null
+                        : Sandbox.Definitions.MyDefinitionManager.Static.GetPrefabDefinition(prefabName);
+                    parts = prefab != null && prefab.CubeGrids != null && prefab.CubeGrids.Length > 0
+                        ? FootprintParts(prefab.CubeGrids, LargestBuilder(prefab.CubeGrids))
+                        : null;
+                    _prefabFootprints[prefabName ?? ""] = parts;
+                }
+            }
+            catch (Exception ex)
+            {
+                FactionsPlugin.Log.Warn(ex, "StationMaterializer: reading the blocks of prefab=" + prefabName + " threw");
+                return null;
+            }
+            if (parts == null || parts.Count == 0) return null;
+
+            var placed = new List<ClearanceGrid>(parts.Count);
+            for (int i = 0; i < parts.Count; i++)
+                placed.Add(parts[i].Cells.At(FrameOf(parts[i].Relative * spawnMatrix)));
+            return placed;
+        }
+
+        // The grid SE's prefab spawn anchors on the spawn transform: the first with the most blocks.
+        private static int LargestBuilder(MyObjectBuilder_CubeGrid[] grids)
+        {
+            int best = 0, most = 0;
+            for (int i = 0; i < grids.Length; i++)
+            {
+                int n = grids[i] != null && grids[i].CubeBlocks != null ? grids[i].CubeBlocks.Count : 0;
+                if (n > most) { most = n; best = i; }
+            }
+            return best;
+        }
+
+        private static List<FootprintPart> FootprintParts(MyObjectBuilder_CubeGrid[] grids, int root)
+        {
+            MatrixD rootMatrix = grids[root] != null && grids[root].PositionAndOrientation.HasValue
+                ? grids[root].PositionAndOrientation.Value.GetMatrix()
+                : MatrixD.Identity;
+            MatrixD intoRoot = MatrixD.Invert(rootMatrix);
+            ClearanceFrame identity = new ClearanceFrame(new Vec3(0, 0, 0), new Vec3(1, 0, 0), new Vec3(0, 1, 0), new Vec3(0, 0, 1));
+
+            var parts = new List<FootprintPart>(grids.Length);
+            for (int g = 0; g < grids.Length; g++)
+            {
+                MyObjectBuilder_CubeGrid grid = grids[g];
+                if (grid == null || grid.CubeBlocks == null || grid.CubeBlocks.Count == 0) continue;
+                MatrixD relative = grid.PositionAndOrientation.HasValue
+                    ? grid.PositionAndOrientation.Value.GetMatrix() * intoRoot
+                    : MatrixD.Identity;
+
+                var blocks = new List<ClearanceBlock>(grid.CubeBlocks.Count);
+                for (int b = 0; b < grid.CubeBlocks.Count; b++)
+                {
+                    MyObjectBuilder_CubeBlock block = grid.CubeBlocks[b];
+                    if (block == null) continue;
+                    Vector3I min = block.Min;
+                    Vector3I max = min;
+                    Sandbox.Definitions.MyCubeBlockDefinition def;
+                    if (Sandbox.Definitions.MyDefinitionManager.Static.TryGetCubeBlockDefinition(block.GetId(), out def))
+                    {
+                        MyBlockOrientation orientation = block.BlockOrientation;
+                        Sandbox.Game.Entities.Cube.MySlimBlock.ComputeMax(def, orientation, ref min, out max);
+                    }
+                    blocks.Add(new ClearanceBlock(min.X, min.Y, min.Z, max.X, max.Y, max.Z));
+                }
+                double cell = Sandbox.Definitions.MyDefinitionManager.Static.GetCubeSize(grid.GridSizeEnum);
+                parts.Add(new FootprintPart { Relative = relative, Cells = new ClearanceGrid(identity, cell, blocks) });
+            }
+            return parts;
+        }
+
+        private static ClearanceFrame FrameOf(MatrixD m)
+        {
+            Vector3D o = m.Translation, r = m.Right, u = m.Up, b = m.Backward;
+            return new ClearanceFrame(new Vec3(o.X, o.Y, o.Z), new Vec3(r.X, r.Y, r.Z),
+                                      new Vec3(u.X, u.Y, u.Z), new Vec3(b.X, b.Y, b.Z));
+        }
+
+        // A standing grid's blocks, read from its slim blocks.
+        private static ClearanceGrid LiveCells(MyCubeGrid grid)
+        {
+            var blocks = new List<ClearanceBlock>(grid.BlocksCount);
+            foreach (Sandbox.Game.Entities.Cube.MySlimBlock block in grid.GetBlocks())
+                blocks.Add(new ClearanceBlock(block.Min.X, block.Min.Y, block.Min.Z, block.Max.X, block.Max.Y, block.Max.Z));
+            return new ClearanceGrid(FrameOf(grid.WorldMatrix), grid.GridSize, blocks);
+        }
+
+        /// <summary>
+        /// The block-level clearance probe: true when something really stands where the station's blocks
+        /// will be, naming it in <paramref name="obstruction"/>. A grid obstructs only on a block
+        /// collision (<see cref="SpawnClearance"/>); a grid docked to this node's previous station never
+        /// does, and one whose blocks do overlap is moved straight out of the footprint first. Asteroids
+        /// keep the oriented-box test of <see cref="StationFootprintObstructed"/>.
+        /// </summary>
+        private static bool FootprintBlocked(List<ClearanceGrid> footprint, BoundingBox? prefabBox, MatrixD spawnMatrix,
+            long stationId, string nodeId, string factionTag, HashSet<long> docked, out string obstruction)
+        {
+            obstruction = null;
+
+            BoundingBoxD search = BoundingBoxD.CreateInvalid();
+            for (int i = 0; i < footprint.Count; i++)
+            {
+                ClearanceGrid part = footprint[i];
+                if (part.CellCount == 0) continue;
+                for (int k = 0; k < 8; k++)
+                {
+                    Vec3 corner = part.Frame.ToWorld(new Vec3((k & 1) == 0 ? part.LocalMin.X : part.LocalMax.X,
+                                                              (k & 2) == 0 ? part.LocalMin.Y : part.LocalMax.Y,
+                                                              (k & 4) == 0 ? part.LocalMin.Z : part.LocalMax.Z));
+                    search.Include(new Vector3D(corner.X, corner.Y, corner.Z));
+                }
+            }
+            if (!search.Valid) return false;
+
+            List<MyEntity> hits = new List<MyEntity>();
+            MyGamePruningStructure.GetTopMostEntitiesInBox(ref search, hits);
+
+            MyOrientedBoundingBoxD? boxFootprint = prefabBox.HasValue
+                ? new MyOrientedBoundingBoxD(new BoundingBoxD(prefabBox.Value.Min, prefabBox.Value.Max), spawnMatrix)
+                : (MyOrientedBoundingBoxD?)null;
+
+            var candidates = new List<ClearanceCandidate>();
+            var gridsById = new Dictionary<long, MyCubeGrid>();
+            int boxed = 0;   // grids the prefab-box test alone would have called obstructions; trace only
+            for (int i = 0; i < hits.Count; i++)
+            {
+                MyEntity e = hits[i];
+                if (e == null || e.MarkedForClose || e.Closed) continue;
+
+                MyCubeGrid grid = e as MyCubeGrid;
+                if (grid != null)
+                {
+                    // A projection or a block preview has no physics and is no obstacle.
+                    if (grid.Physics == null || gridsById.ContainsKey(grid.EntityId)) continue;
+                    gridsById[grid.EntityId] = grid;
+                    var candidate = new ClearanceCandidate
+                    {
+                        Id = grid.EntityId,
+                        Name = grid.DisplayName,
+                        Docked = docked != null && docked.Contains(grid.EntityId),
+                        Grid = LiveCells(grid),
+                    };
+                    candidates.Add(candidate);
+                    if (DebugTraces.SpawnCost)
+                    {
+                        bool inBox = false;
+                        if (boxFootprint.HasValue)
+                        {
+                            MyOrientedBoundingBoxD box = new MyOrientedBoundingBoxD((BoundingBoxD)grid.PositionComp.LocalAABB, grid.WorldMatrix);
+                            MyOrientedBoundingBoxD prefabObb = boxFootprint.Value;
+                            inBox = prefabObb.Intersects(ref box);
+                        }
+                        if (inBox) boxed++;
+                        FactionsPlugin.Log.Info("STATION_CLEARANCE_GRID node=" + nodeId + " station=" + stationId
+                            + " grid='" + grid.DisplayName + "' id=" + grid.EntityId
+                            + " dist_m=" + Math.Round(Vector3D.Distance(grid.PositionComp.WorldAABB.Center, spawnMatrix.Translation), 1).ToString(CultureInfo.InvariantCulture)
+                            + " in_prefab_box=" + (inBox ? 1 : 0)
+                            + " colliding=" + (SpawnClearance.Collides(footprint, candidate.Grid) ? 1 : 0)
+                            + " docked=" + (candidate.Docked ? 1 : 0));
+                    }
+                    continue;
+                }
+
+                MyVoxelBase voxel = e as MyVoxelBase;
+                if (voxel == null || voxel is MyPlanet || !boxFootprint.HasValue) continue;
+                if (StationVoxels.IsStationVoxel(stationId, voxel.EntityId)) continue;
+                MyOrientedBoundingBoxD rock = new MyOrientedBoundingBoxD((BoundingBoxD)voxel.PositionComp.LocalAABB, voxel.WorldMatrix);
+                MyOrientedBoundingBoxD fp = boxFootprint.Value;
+                if (fp.Intersects(ref rock))
+                {
+                    obstruction = "voxel '" + voxel.StorageName + "' (" + voxel.EntityId + ")";
+                    return true;
+                }
+            }
+
+            ClearanceVerdict verdict = SpawnClearance.Judge(footprint, candidates);
+
+            int movedOut = 0;
+            var moved = new HashSet<long>();
+            for (int i = 0; i < verdict.DockedInside.Count; i++)
+            {
+                ClearanceCandidate c = verdict.DockedInside[i];
+                MyCubeGrid grid;
+                if (moved.Contains(c.Id) || !gridsById.TryGetValue(c.Id, out grid)) continue;
+                Vec3 offset;
+                if (!SpawnClearance.TryPushOut(footprint, c, out offset))
+                {
+                    if (obstruction == null) obstruction = "grid '" + c.Name + "' (" + c.Id + ")";
+                    continue;
+                }
+                Vector3D shift = new Vector3D(offset.X, offset.Y, offset.Z);
+                MatrixD m = grid.WorldMatrix;
+                m.Translation += shift;
+                // Teleport carries the grid's whole physical group, so its subgrids go with it.
+                var group = MyCubeGridGroups.Static.Physical.GetGroup(grid);
+                if (group != null)
+                    foreach (var node in group.Nodes)
+                        if (node.NodeData != null) moved.Add(node.NodeData.EntityId);
+                moved.Add(grid.EntityId);
+                grid.Teleport(m);
+                if (group != null)
+                    foreach (var node in group.Nodes)
+                        if (node.NodeData != null && node.NodeData.Physics != null)
+                        {
+                            node.NodeData.Physics.LinearVelocity = Vector3.Zero;
+                            node.NodeData.Physics.AngularVelocity = Vector3.Zero;
+                        }
+                movedOut++;
+                FactionsPlugin.Log.Info("StationMaterializer: moved docked grid '" + c.Name + "' (" + c.Id + ") "
+                    + Math.Round(shift.Length(), 1).ToString(CultureInfo.InvariantCulture) + " m out of the footprint of "
+                    + factionTag + " station #" + stationId + " (node=" + nodeId + ") before spawning it.");
+            }
+
+            if (verdict.Obstruction != null)
+                obstruction = "grid '" + verdict.Obstruction.Name + "' (" + verdict.Obstruction.Id + ")";
+
+            if (DebugTraces.SpawnCost)
+                FactionsPlugin.Log.Info("STATION_CLEARANCE node=" + nodeId + " station=" + stationId
+                    + " footprint_m=" + Math.Round(search.Size.X).ToString(CultureInfo.InvariantCulture)
+                    + "x" + Math.Round(search.Size.Y).ToString(CultureInfo.InvariantCulture)
+                    + "x" + Math.Round(search.Size.Z).ToString(CultureInfo.InvariantCulture)
+                    + " nearest_block_m=" + NearestBlockOffset(footprint, spawnMatrix.Translation)
+                    + " grids=" + verdict.Examined
+                    + " in_prefab_box=" + boxed
+                    + " colliding=" + (verdict.Examined - verdict.Untouched)
+                    + " docked=" + (docked != null ? docked.Count : 0)
+                    + " moved_out=" + movedOut
+                    + " result=" + (obstruction != null ? "bump" : "in_place"));
+
+            return obstruction != null;
+        }
+
+        /// <summary>World-axis offset, in metres, from <paramref name="origin"/> to the station block nearest
+        /// it: a point a hull can be put on to make a spawn collide. Trace only.</summary>
+        private static string NearestBlockOffset(List<ClearanceGrid> footprint, Vector3D origin)
+        {
+            Vec3 o = new Vec3(origin.X, origin.Y, origin.Z);
+            double best = double.MaxValue;
+            Vec3 bestCell = o;
+            for (int i = 0; i < footprint.Count; i++)
+            {
+                Vec3 cell;
+                if (!footprint[i].TryNearestCellWorld(o, out cell)) continue;
+                double dx = cell.X - o.X, dy = cell.Y - o.Y, dz = cell.Z - o.Z;
+                double d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < best) { best = d2; bestCell = cell; }
+            }
+            return Math.Round(bestCell.X - o.X, 1).ToString(CultureInfo.InvariantCulture) + ","
+                 + Math.Round(bestCell.Y - o.Y, 1).ToString(CultureInfo.InvariantCulture) + ","
+                 + Math.Round(bestCell.Z - o.Z, 1).ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>Every grid in the physical group of a station's grids that is not one of them: ships
+        /// locked to it by connector or landing gear, and what is locked to those. Null when there are
+        /// none.</summary>
+        private static HashSet<long> DockedTo(List<MyCubeGrid> stationGrids)
+        {
+            if (stationGrids == null || stationGrids.Count == 0) return null;
+            var own = new HashSet<long>();
+            for (int i = 0; i < stationGrids.Count; i++)
+                if (stationGrids[i] != null) own.Add(stationGrids[i].EntityId);
+
+            HashSet<long> docked = null;
+            for (int i = 0; i < stationGrids.Count; i++)
+            {
+                MyCubeGrid g = stationGrids[i];
+                if (g == null || g.Closed) continue;
+                var group = MyCubeGridGroups.Static.Physical.GetGroup(g);
+                if (group == null) continue;
+                foreach (var node in group.Nodes)
+                {
+                    MyCubeGrid other = node.NodeData;
+                    if (other == null || own.Contains(other.EntityId)) continue;
+                    if (docked == null) docked = new HashSet<long>();
+                    docked.Add(other.EntityId);
+                }
+            }
+            return docked;
+        }
+
         /// <summary>
         /// True if <paramref name="grid"/> sits under meaningful natural gravity but its Up axis
         /// is not (close to) pointing away from the planet center. Deep-space grids and grids
@@ -2716,6 +3064,7 @@ namespace Factions
             if (stationId == 0 && concrete != null) stationId = concrete.Id;
             var grids = new List<MyCubeGrid>();
             CollectStation(gridEntityId, grids);
+            HashSet<long> dockedNow = DockedTo(grids);
             bool stockFed = StockFedGrids.Contains(gridEntityId);
             Dictionary<string, long> observed = stockFed && StationClosed != null
                 ? new Dictionary<string, long>(StringComparer.Ordinal) : null;
@@ -2732,6 +3081,11 @@ namespace Factions
             if (grids.Count > 0 && closed == 0) return result;
             result.Closed = closed > 0;
             _assemblies.Remove(gridEntityId);
+            if (nodeId != null)
+            {
+                if (dockedNow != null) _dockedAt[nodeId] = dockedNow;
+                else _dockedAt.Remove(nodeId);
+            }
 
             foreach (long id in gridIds)
             {

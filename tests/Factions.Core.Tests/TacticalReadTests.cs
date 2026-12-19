@@ -152,9 +152,9 @@ namespace Factions.Core.Tests
         [InlineData(ActionKind.Raid, true)]
         [InlineData(ActionKind.Retaliate, true)]
         [InlineData(ActionKind.Conquer, true)]
-        [InlineData(ActionKind.Reinforce, false)]
+        [InlineData(ActionKind.Reinforce, true)]
         [InlineData(ActionKind.Trade, false)]
-        public void FightsAtHold_IsTheAttackKindsOnTheirDwell(ActionKind kind, bool fights)
+        public void FightsAtHold_IsTheAttackKindsAndAReinforceOnTheirDwell(ActionKind kind, bool fights)
         {
             var now = new DateTime(2026, 9, 27, 12, 0, 0, DateTimeKind.Utc);
             var fleet = new PendingFleetAction

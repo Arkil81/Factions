@@ -64,11 +64,12 @@ namespace Factions.Core
         public const double BrawlOrbitSpeedMs = 40.0;
 
         /// <summary>Whether <paramref name="fleet"/> fights where it holds: a Raid, Retaliate or
-        /// Conquer on its dwell, or a Guard standing its duty window.</summary>
+        /// Conquer on its dwell, or a defender standing at its node
+        /// (<see cref="PendingFleetAction.StandsAsDefender"/>).</summary>
         public static bool FightsAtHold(PendingFleetAction fleet, DateTime utcNow, FactionTuning tuning)
         {
             if (tuning == null || !fleet.HoldsStation(utcNow, tuning)) return false;
-            return PendingFleetResolver.EngagesOnArrival(fleet.Kind) || fleet.IsActiveGuard(utcNow, tuning);
+            return PendingFleetResolver.EngagesOnArrival(fleet.Kind) || fleet.StandsAsDefender(utcNow, tuning);
         }
 
         /// <summary>The range to fight at for bracket <paramref name="bracketM"/>. The own bands it

@@ -78,7 +78,7 @@ namespace Factions.Core.Tests
         public void TradeOffers_TwoPartners_TwoCandidates()
         {
             var (w, stA) = MakeTradeWorld(partners: 2);
-            Decision d = new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             List<TradePriorityEntry> trades = stA.TradePriority.ToList();
 
@@ -92,7 +92,7 @@ namespace Factions.Core.Tests
         public void TradeOffers_ThreePartners_ThreeCandidates()
         {
             var (w, stA) = MakeTradeWorld(partners: 3);
-            Decision d = new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             int tradeCount = stA.TradePriority.Count;
             Assert.Equal(3, tradeCount);
@@ -111,7 +111,7 @@ namespace Factions.Core.Tests
             AddNode(w, "C1", "C", new Vec3(90, 0, 0), value: 0.1);
 
             FactionState stA = MakeState("A");
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             TradePriorityEntry b = stA.TradePriority.FirstOrDefault(x => x.PartnerTag == "B");
             TradePriorityEntry c = stA.TradePriority.FirstOrDefault(x => x.PartnerTag == "C");
@@ -128,7 +128,7 @@ namespace Factions.Core.Tests
             var (w, stA) = MakeTradeWorld(partners: 2);
             stA.Cooldowns[ActionKind.Trade] = w.UtcNow.AddMinutes(10);
 
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             List<TradePriorityEntry> trades = stA.TradePriority.ToList();
             Assert.NotEmpty(trades);
@@ -141,7 +141,7 @@ namespace Factions.Core.Tests
             var (w, stA) = MakeTradeWorld(partners: 2);
             stA.TradeDestCooldowns["B"] = w.UtcNow.AddMinutes(3); // B blocked; C open
 
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             Assert.Contains(stA.TradePriority, x => x.PartnerTag == "B");
             Assert.Contains(stA.TradePriority, x => x.PartnerTag == "C");
@@ -160,7 +160,7 @@ namespace Factions.Core.Tests
                     Resolved = false, Intercepted = false
                 });
 
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             List<TradePriorityEntry> trades = stA.TradePriority.ToList();
             Assert.NotEmpty(trades);
@@ -355,7 +355,7 @@ namespace Factions.Core.Tests
             });
             // No dest cooldown on B — it has elapsed
 
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             Assert.Contains(stA.TradePriority, x => x.PartnerTag == "B");
         }
@@ -369,7 +369,7 @@ namespace Factions.Core.Tests
             stA.TradeDestCooldowns["B"] = w.UtcNow.AddMinutes(3);
             stA.TradeDestCooldowns["C"] = w.UtcNow.AddMinutes(2);
 
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             var byDest = stA.TradePriority.ToDictionary(c => c.PartnerTag, c => c.Score);
 
@@ -394,7 +394,7 @@ namespace Factions.Core.Tests
                     Resolved = false, Intercepted = false
                 });
 
-            new FactionBrain().Think(stA, MerchantPersona(), w, new SeededRandom(1), w.Tuning);
+            new FactionBrain().Think(TestSupport.KnowingAll(stA, w), MerchantPersona(), w, new SeededRandom(1), w.Tuning);
 
             Assert.Contains(stA.TradePriority, x => x.PartnerTag == "C");
         }

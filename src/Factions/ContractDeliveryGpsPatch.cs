@@ -100,12 +100,12 @@ namespace Factions
             return (int)s_computeHash.Invoke(null, new object[] { name, coords, 0L });
         }
 
+        /// <summary>Over this process's node graph, so a waypoint on a Nexus agent names its node
+        /// from the authority's snapshot (FAC-693).</summary>
         private static string NodeName(long stationId)
         {
-            if (SimulationGate.Deferred) return null;
-            FactionRuntime runtime = FactionsPlugin.Instance != null ? FactionsPlugin.Instance.Runtime : null;
-            if (runtime == null || runtime.World == null) return null;
-            return PlayerScanner.NodeName(TerminalAccess.FindNodeByStation(runtime, stationId));
+            SpatialGraph graph = FactionsPlugin.Instance != null ? FactionsPlugin.Instance.NodeGraph : null;
+            return PlayerScanner.NodeName(ShardNodeGraph.NodeByStation(graph, stationId));
         }
 
         private static string GridName(IMyFactionStation station)

@@ -188,6 +188,18 @@ namespace Factions
             public long AttackerIdentityId;
         }
 
+        /// <summary>The DecisionLog, where every <c>SIEGE_*</c> event line also goes, so a siege is readable
+        /// from the log production keeps. Null writes the Torch log only.</summary>
+        public Action<string> DecisionLine;
+
+        /// <summary>One siege event: the Torch log, and the DecisionLog when attached.</summary>
+        private void Note(string line)
+        {
+            Log.Info(line);
+            Action<string> d = DecisionLine;
+            if (d != null) d(line);
+        }
+
         public PlayerSiegeManager(WorldModel world, FactionTuning tuning, StationMaterializer stations)
         {
             _world = world;
@@ -451,14 +463,14 @@ namespace Factions
 
                 if (step.SiegeStarted)
                 {
-                    Log.Info("SIEGE_BEGAN node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
+                    Note("SIEGE_BEGAN node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
                              + " attacker=" + attacker + " pool=" + step.Integrity.ToString("0"));
                     Tell(attacker, PlayerSiegeNotice.Began(n, _tuning), "White");
                     _nextStatusUtc.Remove(kv.Key);
                 }
                 if (step.Breached)
                 {
-                    Log.Info("SIEGE_BREACHED node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
+                    Note("SIEGE_BREACHED node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
                              + " attacker=" + attacker);
                     Tell(attacker, PlayerSiegeNotice.Breached(n, _tuning), "Red");
                     _nextStatusUtc.Remove(kv.Key);
@@ -497,11 +509,11 @@ namespace Factions
                 PlayerSiege.SiegeStep step = PlayerSiege.AbsorbZoneDamage(n, _tuning, _world.UtcNow, kv.Value, kv.Key.tag);
                 if (!_attackerByNode.ContainsKey(kv.Key.node)) _raidSiegeByNode[kv.Key.node] = kv.Key.tag;
                 if (step.SiegeStarted)
-                    Log.Info("SIEGE_BEGAN node=" + kv.Key.node + " owner=" + (n.OwnerFactionTag ?? "?")
+                    Note("SIEGE_BEGAN node=" + kv.Key.node + " owner=" + (n.OwnerFactionTag ?? "?")
                              + " raid=" + kv.Key.tag + " pool=" + step.Integrity.ToString("0"));
                 if (step.Breached)
                 {
-                    Log.Info("SIEGE_BREACHED node=" + kv.Key.node + " owner=" + (n.OwnerFactionTag ?? "?")
+                    Note("SIEGE_BREACHED node=" + kv.Key.node + " owner=" + (n.OwnerFactionTag ?? "?")
                              + " raid=" + kv.Key.tag + (n.ZoneShieldPool > 0 ? " shield=True" : ""));
                     if (n.ZoneShieldPool > 0)
                         _world.PendingShieldNotices.Add(new ShieldNotice
@@ -543,7 +555,7 @@ namespace Factions
                 // qualifies (PlayerSiege.MayAddRaidDamage); an unrelated player's fire is refused.
                 if (PlayerSiege.EnterOpenedRaid(n, _tuning, _world.UtcNow, attackerFaction))
                 {
-                    Log.Info("SIEGE_BREACHED_BY_RAID node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
+                    Note("SIEGE_BREACHED_BY_RAID node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
                              + " attacker=" + attacker + " faction=" + attackerFaction
                              + " windowLeftS=" + (n.SafeZoneDownUntilUtc - _world.UtcNow).TotalSeconds.ToString("0"));
                     Tell(attacker, PlayerSiegeNotice.Breached(n, _tuning), "Red");
@@ -622,7 +634,7 @@ namespace Factions
 
         private void LogLapse(SpatialNode n, bool materialised)
         {
-            Log.Info("SIEGE_LAPSED node=" + n.Id + " owner=" + (n.OwnerFactionTag ?? "?")
+            Note("SIEGE_LAPSED node=" + n.Id + " owner=" + (n.OwnerFactionTag ?? "?")
                      + " materialised=" + materialised);
             Tell(AttackerFor(n.Id), PlayerSiegeNotice.Lapsed(n), "Red");
             _nextStatusUtc.Remove(n.Id);
@@ -750,7 +762,7 @@ namespace Factions
                 string why = NeutralFaction.IsClaimable(n.OwnerFactionTag) ? "abandoned"
                            : string.Equals(n.OwnerFactionTag, FactionTagOf(attacker), StringComparison.Ordinal) ? "taken"
                            : "changed_hands";
-                Log.Info("SIEGE_ENDED node=" + nodeId + " owner=" + (priorOwner ?? "?")
+                Note("SIEGE_ENDED node=" + nodeId + " owner=" + (priorOwner ?? "?")
                          + " now=" + (n.OwnerFactionTag ?? "?") + " attacker=" + attacker + " why=" + why);
                 EndOccupation(n, why == "taken");
                 if (why == "abandoned")
@@ -1073,14 +1085,14 @@ namespace Factions
         {
             foreach (string id in _heldThisTick)
                 if (_heldForSilence.Add(id))
-                    Log.Info("SIEGE_HELD node=" + id + " reason=agent_silent");
+                    Note("SIEGE_HELD node=" + id + " reason=agent_silent");
             if (_heldForSilence.Count == _heldThisTick.Count) return;
             var ended = new List<string>();
             foreach (string id in _heldForSilence) if (!_heldThisTick.Contains(id)) ended.Add(id);
             for (int i = 0; i < ended.Count; i++)
             {
                 _heldForSilence.Remove(ended[i]);
-                Log.Info("SIEGE_HOLD_ENDED node=" + ended[i]);
+                Note("SIEGE_HOLD_ENDED node=" + ended[i]);
             }
         }
 

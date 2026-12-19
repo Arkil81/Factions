@@ -13,10 +13,10 @@ namespace Factions.Core.Tests
         public void An_account_changed_within_the_window_is_resent()
         {
             var book = new WalletResyncBook(TimeSpan.FromMinutes(10));
-            book.Record(263437434673842544, T0);
+            book.Record(144115188075855902, T0);
             var into = new List<long>();
             book.Recent(T0.AddMinutes(9), into);
-            Assert.Equal(new[] { 263437434673842544L }, into);
+            Assert.Equal(new[] { 144115188075855902L }, into);
         }
 
         [Fact]

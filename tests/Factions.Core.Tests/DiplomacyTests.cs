@@ -85,7 +85,7 @@ namespace Factions.Core.Tests
             var p = Persona(0.6, 0.95, 0.1);     // aggressive raider
             p.Weights[Drive.Rivalry] = 2.0;      // make Rivalry dominate so we enter the conflict branch
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.NotNull(CampaignNomination.Raid(d, w, "B1"));
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Raid);   // the brain nominates, it does not dispatch
         }
@@ -133,7 +133,7 @@ namespace Factions.Core.Tests
             var p = Persona(0.05, 0.2, 0.9);     // mercantile: low xeno, low aggr, high merc
             p.Weights[Drive.Growth] = 2.0;        // Growth dominates so Trade is generated
 
-            brain.Think(s, p, w, new SeededRandom(1), t);
+            brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.Contains(s.TradePriority, c => c.PartnerTag == "B");
         }
 
@@ -226,7 +226,7 @@ namespace Factions.Core.Tests
             var p = new Personality { Temperature = 0.5, Traits = new Traits { Mercantilism = 0.8, Aggression = 0.1 } };
             p.Weights[Drive.Security] = 2.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.ProposePact && c.Intent.TargetFactionTag == "B");
         }
 
@@ -248,7 +248,7 @@ namespace Factions.Core.Tests
             var p = new Personality { Temperature = 0.5, Traits = new Traits { Mercantilism = 0.8, Aggression = 0.1 } };
             p.Weights[Drive.Security] = 2.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.ProposePact);
         }
 
@@ -270,7 +270,7 @@ namespace Factions.Core.Tests
             var p = new Personality { Temperature = 0.5, Traits = new Traits { Aggression = 0.95 } };
             p.Weights[Drive.Rivalry] = 2.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.Null(CampaignNomination.Raid(d, w, "B1"));
         }
 
@@ -343,7 +343,7 @@ namespace Factions.Core.Tests
             for (int i = 0; i < DriveVector.Count; i++) p.Weights[(Drive)i] = 1.0;
             p.Weights[Drive.Rivalry] = 3.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
 
             Assert.NotNull(CampaignNomination.Raid(d, w, "B1"));
         }
@@ -367,7 +367,7 @@ namespace Factions.Core.Tests
             var sA = new FactionState { Tag = "A", RngSeed = 1 };
             sA.Relations["B"] = -0.8;
             sA.TruceUntil["B"] = wA.UtcNow.AddHours(1);
-            Decision dA = brain.Think(sA, p, wA, new SeededRandom(1), t);
+            Decision dA = brain.Think(TestSupport.KnowingAll(sA, wA), p, wA, new SeededRandom(1), t);
             Candidate breachRaid = CampaignNomination.Raid(dA, wA, "B1");
 
             // Scenario B: same target, no truce
@@ -377,7 +377,7 @@ namespace Factions.Core.Tests
             var b1B = wB.Graph.Add(new Vec3(20, 0, 0), 0.9, "B1"); b1B.OwnerFactionTag = "B"; b1B.HoldStrength = 0.3; b1B.Radius = 40;
             var sB = new FactionState { Tag = "A", RngSeed = 1 };
             sB.Relations["B"] = -0.8;
-            Decision dB = brain.Think(sB, p, wB, new SeededRandom(1), t);
+            Decision dB = brain.Think(TestSupport.KnowingAll(sB, wB), p, wB, new SeededRandom(1), t);
             Candidate normalRaid = CampaignNomination.Raid(dB, wB, "B1");
 
             Assert.NotNull(breachRaid);
@@ -403,7 +403,7 @@ namespace Factions.Core.Tests
             var p = Persona(0.05, 0.2, 0.9);     // mercantile
             p.Weights[Drive.Growth] = 2.0;
 
-            Decision d = brain.Think(s, p, w, new SeededRandom(1), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Trade);
         }
     }

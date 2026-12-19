@@ -31,7 +31,8 @@ namespace Factions
             {
                 CombatOutcome o = outcomes[i];
                 string sentence = o.Sentence();
-                SendNearbyFleetMessage(o.PositionKm, sentence);
+                // Agents' players hear it from their own server, through CombatRelaySink below.
+                SendNearbyFleetMessage(o.PositionKm, sentence, toAgents: false);
                 Action<CombatOutcome, string> relay = CombatRelaySink;
                 if (relay != null) relay(o, sentence);
                 Action<CombatOutcome, string, List<CombatNotice>> sink = CombatNoticeSink;

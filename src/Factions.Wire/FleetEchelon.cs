@@ -44,7 +44,7 @@ namespace Factions.Wire
         /// count</description></item>
         /// <item><term>4-6, 7-11, 12-17</term><description>one, two, three bars</description></item>
         /// <item><term>18+</term><description>a cross. The top band is reachable:
-        /// <c>RaidSquadronMaxHulls</c> is 24.</description></item>
+        /// NPC squadrons have no hull ceiling.</description></item>
         /// </list>
         /// </summary>
         /// <param name="convoySize">Hulls. Zero is a legacy fleet whose size was never written,

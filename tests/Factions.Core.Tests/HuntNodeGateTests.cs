@@ -182,7 +182,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "F", RngSeed = 1, PersonalityId = "raider" };
             if (recentNodeRaid)
                 s.Fights.Add(new FightRecord { Utc = w.UtcNow.AddHours(-1), Kind = ActionKind.Raid, Attacking = true, NodeId = "X" });
-            Decision d = new FactionBrain().Think(s, Personalities.Get("raider"), w, new SeededRandom(1), t);
+            Decision d = new FactionBrain().Think(TestSupport.KnowingAll(s, w), Personalities.Get("raider"), w, new SeededRandom(1), t);
             return CampaignNomination.Raid(d, w, "T0");
         }
 
@@ -208,6 +208,7 @@ namespace Factions.Core.Tests
         {
             var cat = new ArmedCatalogue().Add("Fighter", 1000, "Small");
             WorldModel world = TestSupport.World();
+            world.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             world.UtcNow = T0;
             world.PrefabCatalogue = cat;
             target = world.Graph.Add(new Vec3(4000, 0, 0), 0.6, "MARK");

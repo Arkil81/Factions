@@ -59,7 +59,7 @@ namespace Factions.Core.Tests
 
         private static Decision Think(FakeWorld w, FactionState s, Personality p, FactionTuning t)
         {
-            return new FactionBrain().Think(s, p, w, new SeededRandom(1), t);
+            return new FactionBrain().Think(TestSupport.KnowingAll(s, w), p, w, new SeededRandom(1), t);
         }
 
         // ---- choosing where to go ------------------------------------------------------------
@@ -70,12 +70,32 @@ namespace Factions.Core.Tests
             FactionState s; FakeWorld w = World(out s);
             var t = TestSupport.Tuning();
 
-            TerrorCampaigns.Target target = TerrorCampaigns.ChooseTarget(s, w, t);
+            TerrorCampaigns.Target target = TerrorCampaigns.ChooseTarget(TestSupport.KnowingAll(s, w), w, t);
 
             Assert.True(target.Found);
             Assert.Equal(NodeRegion.Feature("Rich Belt"), target.Region);
             Assert.Equal("HOME2", target.StagingNodeId);       // 2900 km away, not HOME at 3000
             Assert.Equal(3, target.Nodes);
+        }
+
+        /// <summary>A region it has never sensed is not one it can choose (FAC-696): knowing nothing past its own
+        /// nest, it finds no region; told of the poor belt alone, it campaigns there, not on the richer belt it has
+        /// never seen.</summary>
+        [Fact]
+        public void ChooseTarget_PassesOverARegionItHasNeverSensed()
+        {
+            FactionState s; FakeWorld w = World(out s);
+            var t = TestSupport.Tuning();
+            Assert.False(TerrorCampaigns.ChooseTarget(s, w, t).Found);
+
+            foreach (string id in new[] { "P1", "P2", "P3" }) s.Knowledge.Touch(w.Graph.Nodes[id], w.UtcNow);
+
+            Assert.Equal(NodeRegion.Feature("Poor Belt"), TerrorCampaigns.ChooseTarget(s, w, t).Region);
+
+            // The belt has since passed to an ally, unseen: it is still SPRT's belt to this faction.
+            s.PactWith.Add("ALLY");
+            foreach (string id in new[] { "P1", "P2", "P3" }) w.Graph.Nodes[id].OwnerFactionTag = "ALLY";
+            Assert.Equal(NodeRegion.Feature("Poor Belt"), TerrorCampaigns.ChooseTarget(s, w, t).Region);
         }
 
         [Fact]
@@ -85,7 +105,7 @@ namespace Factions.Core.Tests
             var t = TestSupport.Tuning();
             s.LastTerrorRegionKey = NodeRegion.Feature("Rich Belt").ToKey();
 
-            TerrorCampaigns.Target target = TerrorCampaigns.ChooseTarget(s, w, t);
+            TerrorCampaigns.Target target = TerrorCampaigns.ChooseTarget(TestSupport.KnowingAll(s, w), w, t);
 
             // The lone rock is worth more per node than the poor belt but holds one node: a raid,
             // not a campaign. The poor belt is the only other region with three.
@@ -101,7 +121,7 @@ namespace Factions.Core.Tests
             s.Relations["IGSL"] = 0.5;                            // not hostile: the rich belt is off the table
             foreach (string id in new[] { "P1", "P2", "P3" }) w.Graph.Nodes[id].OwnerFactionTag = NeutralFaction.Tag;
 
-            Assert.False(TerrorCampaigns.ChooseTarget(s, w, t).Found);
+            Assert.False(TerrorCampaigns.ChooseTarget(TestSupport.KnowingAll(s, w), w, t).Found);
         }
 
         // ---- the brain nominates it, on a cadence, only for the implacable ----------------------

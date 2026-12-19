@@ -113,6 +113,75 @@ namespace Factions.Core.Tests
             Assert.Single(log, l => l.StartsWith("HUNT_REFUSED SPRT reason=standing"));
         }
 
+        /// <summary>FAC-702: outgunned with everything it could field, a hunter with a Raid roster template
+        /// remembers the ship as a shortfall at the least strength the hunt policy commits with; a guardrail
+        /// refusal is not one.</summary>
+        [Fact]
+        public void AnOutgunnedRefusal_IsAShortfallAtTheCommitNeed_AndAGuardrailRefusalIsNot()
+        {
+            WorldModel world = World();
+            world.Tuning.PersonalityRosters["raider"] = new List<FleetRoster>
+            {
+                new FleetRoster
+                {
+                    Id = "raid", Duty = RosterDuty.Raid, Squadrons = 1,
+                    Slots = new List<FleetRosterSlot> { new FleetRosterSlot { PrefabId = "Fighter", Count = 5 } },
+                },
+            };
+            FactionState st;
+            List<FactionState> states = States(world, out st);
+            st.SensedPlayers.Add(Contact(7002, new Vec3(PreyPos.X + 10, PreyPos.Y, 0), dps: 1_000_000));
+            var log = new List<string>();
+            new FleetManager().Tick(states, world, world.Tuning, log);
+
+            RaidShortfallRecord r = Assert.Single(st.RaidShortfalls);
+            Assert.Equal(PlayerHunts.PreyId(Pilot), r.Target);
+            Assert.Equal(HuntPolicy.CommitDps(1_000_000, false, world.Tuning), r.NeedDps, 0);
+            Assert.Contains(log, l => l.StartsWith("HUNT_REFUSED SPRT reason=outgunned prey=player:77") && l.Contains(" short=weak"));
+
+            world = World();
+            world.Tuning.PersonalityRosters["raider"] = new List<FleetRoster>
+            {
+                new FleetRoster
+                {
+                    Id = "raid", Duty = RosterDuty.Raid, Squadrons = 1,
+                    Slots = new List<FleetRosterSlot> { new FleetRosterSlot { PrefabId = "Fighter", Count = 5 } },
+                },
+            };
+            states = States(world, out st);
+            Break("standing", world, states, st);
+            new FleetManager().Tick(states, world, world.Tuning, new List<string>());
+            Assert.Empty(st.RaidShortfalls);
+        }
+
+        /// <summary>FAC-702: a hunt draws the raid roster's hulls with the free ones, since the roster is grown for
+        /// hunts as well: here every hull is the roster's, and the hunt still flies, sized to its prey.</summary>
+        [Fact]
+        public void AHunt_DrawsTheRaidRostersHulls()
+        {
+            WorldModel world = World();
+            world.Tuning.PersonalityRosters["raider"] = new List<FleetRoster>
+            {
+                new FleetRoster
+                {
+                    Id = "raid", Duty = RosterDuty.Raid, Squadrons = 2,
+                    Slots = new List<FleetRosterSlot> { new FleetRosterSlot { PrefabId = "Fighter", Count = 5 } },
+                },
+            };
+            FactionState st;
+            List<FactionState> states = States(world, out st);
+            HullRegistry.Refresh(st, world, world.Tuning, null);
+            Assert.Equal(10, st.Hulls.Count(h => h.RosterId == "raid"));
+            Assert.Equal(0, ShipPool.Drawable(world.Graph.Nodes["YARD"], "Fighter"));
+
+            var log = new List<string>();
+            new FleetManager().Tick(states, world, world.Tuning, log);
+
+            PendingFleetAction hunt = Assert.Single(st.PendingFleets, f => f.IsHunting);
+            Assert.Equal("raid", hunt.RosterId);
+            Assert.Single(hunt.Squadron);   // sized to the unarmed prey, not one squadron as composed
+        }
+
         [Fact]
         public void AStaticGrid_IsNeverPrey()
         {

@@ -49,6 +49,7 @@
          half whose failure - RGG's members not resolving, or the sphere not being remade - leaves a
          gas giant drawn as its voxel core. -->
     <Compile Include="..\..\src\FactionsUI\GasGiants\RggRenderRebuild.cs" LinkBase="FactionsUI" />
+    <Compile Include="..\..\src\FactionsUI\Redraw\RedrawRules.cs" LinkBase="FactionsUI" />
     <!-- The map's words and its legend tables, with the two SE-free tables the legend reads
          (FleetIcons, NodeLabels). The legend is pinned against the rules that draw the markers, so
          a marker change that the legend does not follow fails here rather than in a player's eyes. -->
@@ -140,6 +141,12 @@
     <!-- The viewer relation rule, by source include. SE-free; it decides the colour every
          client surface draws a faction in, and is otherwise only observable on a live client. -->
     <Compile Include="..\..\src\Factions\ViewerRelationRule.cs" LinkBase="Factions" />
+    <!-- The fleet-hull turret rule (FAC-675), by source include. SE-free; a hull whose turrets keep
+         a prefab's neutral targeting shoots every passing player, otherwise seen only in game. -->
+    <Compile Include="..\..\src\Factions\NpcTurretTargetRule.cs" LinkBase="Factions" />
+    <!-- The uplink's feature sets and grant merge (FAC-693), by source include. SE-free; which bits a
+         client on a Nexus agent ends up holding is otherwise only observable on a live cluster. -->
+    <Compile Include="..\..\src\Factions\UplinkFeatureSets.cs" LinkBase="Factions" />
   </ItemGroup>
 
   <ItemGroup>

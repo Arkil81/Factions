@@ -93,14 +93,21 @@ namespace Factions.Core
             if (owner.Rosters.Count == 0)
                 return "No squadron rosters. " + Usage;
             var sb = new StringBuilder();
+            bool anyArmament = false;
             foreach (FleetRoster r in FleetPlanner.ByPriority(owner.Rosters))
-                sb.AppendLine(Describe(owner, r));
+            {
+                RosterArmamentReading armament = RosterArmament.Evaluate(owner, r, world, world.Tuning);
+                anyArmament |= armament.Applies;
+                sb.AppendLine(Describe(owner, r) + RosterArmament.Describe(armament));
+            }
             int free = 0;
             foreach (Hull h in owner.Hulls) if (h.RosterId == null && h.State != HullState.Listed) free++;
             sb.Append(owner.Rosters.Count.ToString(CultureInfo.InvariantCulture)).Append(" roster(s); ")
               .Append(owner.Hulls.Count.ToString(CultureInfo.InvariantCulture)).Append(" named ship(s), ")
               .Append(free.ToString(CultureInfo.InvariantCulture))
               .Append(" in the free pool. A roster keeps its ships for its duty and builds the ones it is short of.");
+            if (anyArmament)
+                sb.Append(" armable= counts the parked ships its home station can arm now with a full load for one fight, the load an attack on an unscouted target takes (a scouted target takes less); short= names the magazine holding the rest back, held/needed.");
             return sb.ToString();
         }
 

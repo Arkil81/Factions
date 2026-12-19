@@ -122,6 +122,30 @@ namespace Factions.Core.Tests
             Assert.DoesNotContain(log, l => l.Contains("unsourced="));
         }
 
+        /// <summary>FAC-686: while mustering, the bulk hull (placeable anywhere) leaves the forge yard to the
+        /// short line that can be built only there; in calm it builds at both.</summary>
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WhileMustering_TheBulkHullYieldsTheForgeYard_ToTheLineThatNeedsIt(bool mustering)
+        {
+            SpatialNode plain, forge; FactionState st;
+            WorldModel world = TwoYards(out plain, out forge, out st);
+            ((ArmedCatalogue)world.PrefabCatalogue).Add("Drone", 2000, "Small");
+            world.Tuning.PersonalityRosters[Planned][0].Slots.Add(new FleetRosterSlot { PrefabId = "Drone", Count = 4 });
+            world.AddNodeInventory(plain.Id, "Ingot:Iron", 1000);
+            if (mustering) st.MusterThreatDps = 1000000;
+            var mgr = new ShipyardManager { PrefabListPicker = NoRoles, CapabilityRecipes = ForgeRecipes() };
+
+            var log = new List<string>();
+            mgr.Tick(new List<FactionState> { st }, world, world.Tuning, log);
+
+            Assert.Contains(forge.BuildQueue, e => e.PrefabId == "Warship");
+            Assert.Contains(log, l => l.Contains("BUILD_QUEUED_BY_PLAN role=- node=A prefab=Drone"));
+            Assert.Equal(!mustering, log.Exists(l => l.Contains("BUILD_QUEUED_BY_PLAN role=- node=B prefab=Drone")));
+            if (mustering) Assert.Contains(log, l => l.Contains("DOCTRINE_BUILD line=PL-Drone") && l.Contains("yielded=1"));
+        }
+
         /// <summary>A player's line is placed as before: the check is for the NPC plan only.</summary>
         [Fact]
         public void APlayersLine_IsNotFilteredBySourcing()
@@ -252,6 +276,16 @@ namespace Factions.Core.Tests
         {
             public IEnumerable<ConversionRecipe> GetRecipesFor(string outputTypeId, string outputSubTypeId)
             {
+                if (outputTypeId == "Prefab" && outputSubTypeId == "Drone")
+                {
+                    yield return new ConversionRecipe
+                    {
+                        BlueprintId = "Drone",
+                        Inputs = new[] { new RecipeItem { TypeId = "MyObjectBuilder_Ingot", SubTypeId = "Iron", Amount = 10 } },
+                        Outputs = new RecipeItem[0],
+                    };
+                    yield break;
+                }
                 if (outputTypeId != "Prefab" || outputSubTypeId != "Warship") yield break;
                 yield return new ConversionRecipe
                 {

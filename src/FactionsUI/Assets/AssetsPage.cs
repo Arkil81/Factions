@@ -778,6 +778,15 @@ internal sealed class AssetsPage
             }
         }
 
+        string installing = Factions.Wire.InstallText.Line(node.InstallCap, node.InstallLevel,
+            node.InstallUntilUtcTicks, DateTime.UtcNow.Ticks);
+        if (installing.Length > 0)
+        {
+            _detail.AppendLine();
+            _detail.AppendText("Installing: " + installing);
+            _detail.AppendLine();
+        }
+
         if (node.ShipsReady > 0 || node.BuildsQueued > 0 || node.ShipsInRepair > 0 || node.ShipyardPaused)
         {
             _detail.AppendLine();

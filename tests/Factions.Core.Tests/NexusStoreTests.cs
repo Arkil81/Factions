@@ -115,5 +115,55 @@ namespace Factions.Core.Tests
             Assert.Null(reply.Shelves[1].Rows);
             Assert.Equal("N2", reply.Shelves[1].Node);
         }
+
+        /// <summary>A restoration bill or design fee charged on an agent reaches the authority's money
+        /// book with its cause, signed amount, node and other party intact.</summary>
+        [Fact]
+        public void AMoneyEntryRidesTheStoreEventQueue()
+        {
+            var outbox = new NexusOutbox<NexusStoreEvent>();
+            outbox.Add(NexusStoreEvent.MoneyEntry(144115188075855900L, 76561198000000001UL, MoneyCause.Restoration, -12500, "N7", "AAA"));
+            outbox.Add(NexusStoreEvent.MoneyEntry(144115188075855900L, 76561198000000001UL, MoneyCause.DesignFee, -5000, null, null));
+            NexusAgentReport back;
+            Assert.True(NexusAgentReport.TryDecode(new NexusAgentReport { Session = "s", StoreEvents = outbox.Pending() }.Encode(), out back));
+            Assert.Equal(2, back.StoreEvents.Count);
+            NexusStoreEvent bill = back.StoreEvents[0];
+            Assert.Equal(NexusStoreEventKind.Money, bill.Kind);
+            Assert.Equal(MoneyCause.Restoration, bill.Cause);
+            Assert.Equal(-12500, bill.Amount);
+            Assert.Equal("N7", bill.Node);
+            Assert.Equal("AAA", bill.Seller);
+            Assert.Equal(144115188075855900L, bill.Buyer);
+            Assert.Equal(76561198000000001UL, bill.Steam);
+            Assert.Equal(MoneyCause.DesignFee, back.StoreEvents[1].Cause);
+            Assert.Null(back.StoreEvents[1].Node);
+
+            long through;
+            Assert.Equal(2, new NexusStoreInbox().Accept(2, "s", back.StoreEvents, out through).Count);
+            Assert.Equal(2, through);
+        }
+
+        /// <summary>A ship bought on an agent names its grid, so the authority can write the sale record
+        /// Restore and design versions read; a sale no shelf made carries no seller.</summary>
+        [Fact]
+        public void AShipSaleCarriesItsGrid()
+        {
+            NexusAgentReport back;
+            Assert.True(NexusAgentReport.TryDecode(new NexusAgentReport
+            {
+                Session = "s",
+                StoreEvents = new List<NexusStoreEvent>
+                {
+                    new NexusStoreEvent { Seq = 1, Kind = NexusStoreEventKind.Ship, Seller = "AAA", Prefab = "Hauler", Credits = 90000, Grid = 98765432101L },
+                    new NexusStoreEvent { Seq = 2, Kind = NexusStoreEventKind.SoldShip, Prefab = "Miner", Grid = 98765432102L },
+                },
+            }.Encode(), out back));
+            Assert.Equal(98765432101L, back.StoreEvents[0].Grid);
+            Assert.Equal("AAA", back.StoreEvents[0].Seller);
+            Assert.Equal(NexusStoreEventKind.SoldShip, back.StoreEvents[1].Kind);
+            Assert.Equal(98765432102L, back.StoreEvents[1].Grid);
+            Assert.Null(back.StoreEvents[1].Seller);
+            Assert.Equal(0, back.StoreEvents[1].Credits);
+        }
     }
 }

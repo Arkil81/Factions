@@ -16,8 +16,9 @@ namespace Factions.Core
     /// <see cref="TrespassLadder.ShadowSeconds"/> the owner would apply at that point.</para>
     ///
     /// <para><b>What a catch costs.</b> The convoy verdict the catch would apply
-    /// (<see cref="PendingFleetResolver.ClassifyConvoy"/>), against the strongest defence the owner can
-    /// field at the catch node or in its region: weaker loses <see cref="FactionTuning.RaidLootFraction"/>
+    /// (<see cref="PendingFleetResolver.ClassifyConvoy"/>), averaged over the fleets of that owner that
+    /// have caught this faction's convoys (<see cref="ConvoyCatchMemory"/>), or, when none has, against the
+    /// strongest defence the owner can field at the catch node or in its region: weaker loses <see cref="FactionTuning.RaidLootFraction"/>
     /// of the cargo and the hulls at <see cref="FactionTuning.ConvoyWeakHullLossChance"/>; equal is a duel
     /// read as even odds, losing at <see cref="FactionTuning.ConvoyDuelHullLossChance"/>; stronger loses
     /// nothing. Scaled by <see cref="FactionTuning.TransitCatchOdds"/>, the chance a Guard is standing at
@@ -48,6 +49,13 @@ namespace Factions.Core
             /// <summary>What the owner can field at <see cref="NodeId"/>: the larger of the node's own
             /// defence and its region's strongest node.</summary>
             public double CatcherDps;
+            /// <summary>An NPC actor has no fresh reading of the catcher's node or region: not none, so the stay is
+            /// priced at the worst convoy verdict and <see cref="CatcherDps"/> is 0 (FAC-696).</summary>
+            public bool CatcherUnknown;
+            /// <summary>The firepower of each fleet of the owner's that has caught this carrier's convoys
+            /// (<see cref="ConvoyCatchMemory"/>), ascending; null when none is remembered. Priced instead of
+            /// <see cref="CatcherDps"/>.</summary>
+            public double[] Met;
             /// <summary>The <see cref="ShockChannel.TransitHazard"/> factor on the catch odds: for an owned
             /// stay, the factor in the zone of <see cref="NodeId"/>; for an ownerless hazard stay
             /// (<see cref="OwnerTag"/> null), the mean factor over its kilometres. 0 or 1 when none.</summary>
@@ -174,52 +182,90 @@ namespace Factions.Core
                     if (closed == null) continue;
                     for (int i = 0; i < closed.Count; i++)
                     {
-                        result.Add(Close(world, t, open[closed[i]], actor.Tag));
+                        result.Add(Close(world, t, open[closed[i]], actor));
                         open.Remove(closed[i]);
                     }
                 }
             }
-            foreach (var kv in open) result.Add(Close(world, t, kv.Value, actor.Tag));
+            foreach (var kv in open) result.Add(Close(world, t, kv.Value, actor));
             return result;
         }
 
         /// <summary>Expected credits lost to one stay: nothing unless it is caught and the owner fields
         /// something there. An ownerless hazard stay is priced by <see cref="HazardLossCredits"/>; an owned
-        /// stay inside a hazard zone has its catch odds scaled by <see cref="Crossing.Hazard"/>.</summary>
+        /// stay inside a hazard zone has its catch odds scaled by <see cref="Crossing.Hazard"/>.
+        /// <paramref name="escort"/> comes over and above <paramref name="hullCredits"/>
+        /// (<see cref="EscortOf"/>).</summary>
         public static double LossCredits(Crossing c, double cargoCredits, double hullCredits, double convoyDps,
-                                         FactionTuning t)
+                                         FactionTuning t, Escort escort = default(Escort))
         {
-            if (c.IsHazardStay) return HazardLossCredits(c, cargoCredits, hullCredits, t);
-            if (!c.Caught || c.CatcherDps <= 0 || t == null) return 0;
+            if (c.IsHazardStay) return HazardLossCredits(c, cargoCredits, hullCredits + escort.Credits, t);
+            if (!c.Caught || (c.CatcherDps <= 0 && !c.CatcherUnknown) || t == null) return 0;
             double cargo = Math.Max(0, cargoCredits), hulls = Math.Max(0, hullCredits);
-            string verdict = PendingFleetResolver.ClassifyConvoy(convoyDps, c.CatcherDps, t);
-            double loss;
-            if (verdict == "stronger") loss = 0;
-            else if (verdict == "equal") loss = 0.5 * (t.RaidLootFraction * cargo + t.ConvoyDuelHullLossChance * hulls);
-            else loss = t.RaidLootFraction * cargo + t.ConvoyWeakHullLossChance * hulls;
+            double loss = 0;
+            if (c.Met != null && c.Met.Length > 0)
+            {
+                for (int i = 0; i < c.Met.Length; i++)
+                    loss += VerdictLoss(PendingFleetResolver.ClassifyConvoy(convoyDps, c.Met[i], t), cargo, hulls, escort, c.Met[i], t);
+                loss /= c.Met.Length;
+            }
+            else
+                loss = VerdictLoss(c.CatcherUnknown ? "weaker" : PendingFleetResolver.ClassifyConvoy(convoyDps, c.CatcherDps, t),
+                                   cargo, hulls, escort, c.CatcherDps, t);
             return CatchOdds(c, t) * loss;
+        }
+
+        /// <summary>What a meeting decided as <paramref name="verdict"/> is expected to cost: an escorted
+        /// convoy's cargo hulls run from a duel its escort fights
+        /// (<see cref="PendingFleetResolver.CoveredLossChance"/>).</summary>
+        private static double VerdictLoss(string verdict, double cargo, double hulls, Escort escort, double catcherDps,
+                                          FactionTuning t)
+        {
+            if (verdict == "stronger") return 0;
+            if (verdict == "equal")
+                return 0.5 * (t.RaidLootFraction * cargo
+                              + PendingFleetResolver.CoveredLossChance(t.ConvoyDuelHullLossChance, t.ConvoyWeakHullLossChance,
+                                                                       escort.Dps, catcherDps) * hulls
+                              + t.ConvoyDuelHullLossChance * escort.Credits);
+            return t.RaidLootFraction * cargo + t.ConvoyWeakHullLossChance * (hulls + escort.Credits);
         }
 
         /// <summary>Expected credits lost over every stay, never more than the cargo and the hulls.</summary>
         public static double RiskCredits(IList<Crossing> crossings, double cargoCredits, double hullCredits,
-                                         double convoyDps, FactionTuning t)
+                                         double convoyDps, FactionTuning t, Escort escort = default(Escort))
         {
             if (crossings == null) return 0;
             double sum = 0;
             for (int i = 0; i < crossings.Count; i++)
-                sum += LossCredits(crossings[i], cargoCredits, hullCredits, convoyDps, t);
-            double cap = Math.Max(0, cargoCredits) + Math.Max(0, hullCredits);
+                sum += LossCredits(crossings[i], cargoCredits, hullCredits, convoyDps, t, escort);
+            double cap = Math.Max(0, cargoCredits) + Math.Max(0, hullCredits) + escort.Credits;
             return sum > cap ? cap : sum;
         }
 
-        /// <summary>The fleet's hulls at their component cost.</summary>
+        /// <summary>A convoy's escort: its hull at component cost and its firepower. Default for none.</summary>
+        public struct Escort
+        {
+            public double Credits;
+            public double Dps;
+        }
+
+        public static Escort EscortOf(PendingFleetAction fleet, IPrefabCatalogue catalogue)
+        {
+            int slot = PendingFleetResolver.EscortSlot(fleet);
+            if (slot < 0 || catalogue == null || string.IsNullOrEmpty(fleet.Squadron[slot])) return default(Escort);
+            string hull = fleet.Squadron[slot];
+            return new Escort { Credits = Math.Max(0, catalogue.Cost(hull)), Dps = ShipPool.TotalDps(catalogue.WeaponBands(hull)) };
+        }
+
+        /// <summary>The fleet's hulls at their component cost, without a convoy's escort
+        /// (<see cref="EscortOf"/>).</summary>
         public static double HullCredits(PendingFleetAction fleet, IPrefabCatalogue catalogue)
         {
             if (catalogue == null) return 0;
             double sum = 0;
             foreach (string hull in FuelMeter.HullsOf(fleet))
                 if (!string.IsNullOrEmpty(hull)) sum += Math.Max(0, catalogue.Cost(hull));
-            return sum;
+            return sum - EscortOf(fleet, catalogue).Credits;
         }
 
         /// <summary>The fleet's firepower as the convoy verdict reads it.</summary>
@@ -233,7 +279,35 @@ namespace Factions.Core
         /// larger, since a Guard answering a mark can come from either.</summary>
         public static double CatcherDps(WorldModel world, FactionTuning t, SpatialNode node, string actorTag)
         {
+            bool known;
+            return CatcherDps(world, t, node, actorTag, null, out known);
+        }
+
+        /// <summary>As <see cref="CatcherDps(WorldModel, FactionTuning, SpatialNode, string)"/>, as an NPC
+        /// <paramref name="actor"/> knows it: the node's defence it last read there and the region's census it knows
+        /// (<see cref="TerrorCampaigns.RegionCensusDps(IWorldView, IPrefabCatalogue, NodeRegion, FactionState, FactionTuning)"/>).
+        /// A player actor, or none, reads the world (FAC-696).</summary>
+        public static double CatcherDps(WorldModel world, FactionTuning t, SpatialNode node, FactionState actor)
+        {
+            bool known;
+            return CatcherDps(world, t, node, actor != null ? actor.Tag : null, actor, out known);
+        }
+
+        private static double CatcherDps(WorldModel world, FactionTuning t, SpatialNode node, string actorTag, FactionState actor,
+                                         out bool known)
+        {
+            known = true;
             if (world == null || node == null) return 0;
+            if (actor != null && !actor.IsPlayerFaction && actor.Knowledge != null)
+            {
+                double here;
+                bool read = KnowledgeView.TryKnownDefenceDps(actor.Tag, new List<FactionKnowledge> { actor.Knowledge }, node,
+                                                             world.UtcNow, t, out here);
+                NodeRegion r = NodeRegion.Of(node);
+                double knownCensus = r.IsNone ? 0 : TerrorCampaigns.RegionCensusDps(world, world.PrefabCatalogue, r, actor, t);
+                known = read || knownCensus > 0;
+                return Math.Max(here, knownCensus);
+            }
             double own = 0;
             if (node.StationWeapons != null)
                 for (int i = 0; i < node.StationWeapons.Count; i++) own += node.StationWeapons[i].Dps;
@@ -257,10 +331,12 @@ namespace Factions.Core
             public Vec3 LastPos;
         }
 
-        private static Crossing Close(WorldModel world, FactionTuning t, Stay stay, string actorTag)
+        private static Crossing Close(WorldModel world, FactionTuning t, Stay stay, FactionState actor)
         {
             Vec3 at = stay.Caught ? stay.CatchPos : stay.LastPos;
             SpatialNode node = TrespassPolicy.NearestOwnedNode(world.Graph, stay.Owner.Tag, at);
+            bool known = true;
+            double catcher = stay.Caught ? CatcherDps(world, t, node, actor != null ? actor.Tag : null, actor, out known) : 0;
             return new Crossing
             {
                 OwnerTag = stay.Owner.Tag,
@@ -270,7 +346,9 @@ namespace Factions.Core
                 Seconds = stay.Seconds,
                 ShadowSeconds = stay.ShadowSeconds == double.MaxValue ? 0 : stay.ShadowSeconds,
                 Caught = stay.Caught,
-                CatcherDps = stay.Caught ? CatcherDps(world, t, node, actorTag) : 0,
+                CatcherDps = catcher,
+                CatcherUnknown = stay.Caught && !known,
+                Met = stay.Caught ? ConvoyCatchMemory.Met(actor, stay.Owner.Tag, world.UtcNow, t) : null,
             };
         }
 

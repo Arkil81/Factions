@@ -144,7 +144,7 @@ namespace Factions.Core.Tests
             var sA = new FactionState { Tag = "A", RngSeed = 1 };
             sA.Relations["B"] = -0.7;
             sA.Grudges["B"] = new GrudgeRecord { Kind = GrudgeKind.TruceBreached, ExpiresUtc = wA.UtcNow.AddDays(7) };
-            Decision dA = brain.Think(sA, AggressorPersona(), wA, Det(), t);
+            Decision dA = brain.Think(TestSupport.KnowingAll(sA, wA), AggressorPersona(), wA, Det(), t);
             Candidate raidWithGrudge = CampaignNomination.Raid(dA, wA, "B1");
 
             // Scenario B: same setup, no grudge
@@ -154,7 +154,7 @@ namespace Factions.Core.Tests
 
             var sB = new FactionState { Tag = "A", RngSeed = 1 };
             sB.Relations["B"] = -0.7;
-            Decision dB = brain.Think(sB, AggressorPersona(), wB, Det(), t);
+            Decision dB = brain.Think(TestSupport.KnowingAll(sB, wB), AggressorPersona(), wB, Det(), t);
             Candidate raidNoGrudge = CampaignNomination.Raid(dB, wB, "B1");
 
             Assert.NotNull(raidWithGrudge);
@@ -182,7 +182,7 @@ namespace Factions.Core.Tests
             for (int i = 0; i < DriveVector.Count; i++) p.Weights[(Drive)i] = 1.0;
             p.Weights[Drive.Security] = 2.0;
 
-            Decision d = brain.Think(s, p, w, Det(), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, Det(), t);
             Assert.DoesNotContain(d.Scored, c => c.Intent.Kind == ActionKind.Gift && c.Intent.TargetFactionTag == "B");
         }
 
@@ -204,7 +204,7 @@ namespace Factions.Core.Tests
             for (int i = 0; i < DriveVector.Count; i++) p.Weights[(Drive)i] = 1.0;
             p.Weights[Drive.Security] = 2.0;
 
-            Decision d = brain.Think(s, p, w, Det(), t);
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), p, w, Det(), t);
             Assert.Contains(d.Scored, c => c.Intent.Kind == ActionKind.Gift && c.Intent.TargetFactionTag == "B");
         }
 
@@ -245,7 +245,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "A", RngSeed = 1 };
             s.Relations["B"] = t.EmbargoRelationThreshold - 0.01;  // just below threshold
 
-            brain.Think(s, MerchantPersona(), w, Det(), t);
+            brain.Think(TestSupport.KnowingAll(s, w), MerchantPersona(), w, Det(), t);
 
             Assert.True(s.Embargoes.Contains("B"), "relation below embargo threshold should trigger auto-embargo");
             Assert.DoesNotContain(s.TradePriority, e => e.PartnerTag == "B");
@@ -266,7 +266,7 @@ namespace Factions.Core.Tests
             s.Embargoes.Add("B");  // embargo was previously placed
             s.Relations["B"] = t.EmbargoRelationThreshold + t.EmbargoHysteresis + 0.01;  // recovered
 
-            brain.Think(s, MerchantPersona(), w, Det(), t);
+            brain.Think(TestSupport.KnowingAll(s, w), MerchantPersona(), w, Det(), t);
 
             Assert.False(s.Embargoes.Contains("B"), "embargo should be lifted when relation recovers above threshold + hysteresis");
             Assert.Contains(s.TradePriority, e => e.PartnerTag == "B");
@@ -290,7 +290,7 @@ namespace Factions.Core.Tests
             s.Relations["B"] = t.EmbargoRelationThreshold + t.EmbargoHysteresis * 0.5;
             s.Embargoes.Add("B");     // manual embargo, stable in hysteresis band
 
-            brain.Think(s, MerchantPersona(), w, Det(), t);
+            brain.Think(TestSupport.KnowingAll(s, w), MerchantPersona(), w, Det(), t);
 
             Assert.DoesNotContain(s.TradePriority, e => e.PartnerTag == "B");
         }
@@ -309,7 +309,7 @@ namespace Factions.Core.Tests
             var s = new FactionState { Tag = "A", RngSeed = 1 };
             s.Relations["B"] = 0.0;  // neutral, no embargo
 
-            brain.Think(s, MerchantPersona(), w, Det(), t);
+            brain.Think(TestSupport.KnowingAll(s, w), MerchantPersona(), w, Det(), t);
 
             Assert.Contains(s.TradePriority, e => e.PartnerTag == "B");
         }
@@ -360,7 +360,7 @@ namespace Factions.Core.Tests
             wA.Graph.Connect("N1", "N2");
 
             var sA = new FactionState { Tag = "A", RngSeed = 1 };
-            Decision dA = brain.Think(sA, p, wA, Det(), t);
+            Decision dA = brain.Think(TestSupport.KnowingAll(sA, wA), p, wA, Det(), t);
             // The chain bonus should make the best Develop candidate score higher.
             // We compare the best Develop quality rather than insisting on a specific node,
             // since the scoring pass selects the highest-scoring (node, cap) pair.
@@ -376,7 +376,7 @@ namespace Factions.Core.Tests
             n3B.OwnerFactionTag = "A"; n3B.HoldStrength = 1.0; n3B.StableStationId = 1003;
 
             var sB = new FactionState { Tag = "A", RngSeed = 1 };
-            Decision dB = brain.Think(sB, p, wB, Det(), t);
+            Decision dB = brain.Think(TestSupport.KnowingAll(sB, wB), p, wB, Det(), t);
             Candidate noChain = dB.Scored
                 .Where(c => c.Intent.Kind == ActionKind.Develop)
                 .OrderByDescending(c => c.Quality)

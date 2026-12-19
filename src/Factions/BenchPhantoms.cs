@@ -5,7 +5,12 @@ using System.Text;
 using Factions.Core;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Character;
+using Sandbox.Game.Entities.Cube;
+using Sandbox.Game.GameSystems;
+using Sandbox.Game.Multiplayer;
 using Sandbox.Game.World;
+using VRage.Game;
+using VRage.Game.Entity;
 using VRage.Game.ModAPI;
 using VRageMath;
 
@@ -50,9 +55,22 @@ namespace Factions
             public Vec3 AnchorKm;
             public PhantomPatrol Patrol;
             public int Teleports;
+            /// <summary>The SE faction it was put in with <c>faction=</c>; null for none.</summary>
+            public string FactionTag;
+            public long GrindGrid;
+            public int GrindSecondsLeft;
+            public float GrindPerSecond;
+            public int GrindBlocks;
+            public float GrindIntegrity;
+            public long GrindFactionId;
         }
 
         private static readonly List<Phantom> Phantoms = new List<Phantom>();
+        /// <summary>SE factions this bench founded with <c>faction=</c>: removed with their last phantom.</summary>
+        private static readonly HashSet<long> CreatedFactions = new HashSet<long>();
+        private const float DefaultGrindPerSecond = 200f;
+        private const int DefaultGrindSeconds = 30;
+        private const double GrindReachKm = 2.0;
         private static int _frame;
         private static ulong _serial;
 
@@ -64,11 +82,46 @@ namespace Factions
         private const double DefaultWithinKm = 100;
 
         internal const string Usage =
-            "bench phantom: usage 'factions bench phantom add <label> park <nodeId|here|spread> [n=N] [hull=<prefabId>] [character=0] [standoff=km] [seed=S]'"
-            + " | 'factions bench phantom add <label> patrol <speedMs> [n=N] [hops=K] [near=<nodeId> [within=km]] [hull=<prefabId>] [character=0] [standoff=km] [seed=S]'"
+            "bench phantom: usage 'factions bench phantom add <label> park <nodeId|here|spread> [n=N] [hull=<prefabId>] [character=0] [standoff=km] [seed=S] [faction=TAG]'"
+            + " | 'factions bench phantom add <label> patrol <speedMs> [n=N] [hops=K] [near=<nodeId> [within=km]] [hull=<prefabId>] [character=0] [standoff=km] [seed=S] [faction=TAG]'"
+            + " | 'factions bench phantom grind <label> <gridEntityId|nearest> [seconds=N] [rate=integrityPerSecond]'"
             + " | 'factions bench phantom clear [label]' | 'factions bench phantom list'";
 
         internal static int Count { get { return Phantoms.Count; } }
+
+        /// <summary>Where the phantom <paramref name="label"/>'s live character stands.</summary>
+        internal static bool TryCharacterPosition(string label, out Vector3D pos)
+        {
+            pos = Vector3D.Zero;
+            Phantom p = Find(label);
+            if (p == null || !CharacterAlive(p)) return false;
+            pos = p.Character.PositionComp.GetPosition();
+            return true;
+        }
+
+        /// <summary>The position and facing of the first phantom with a live character.</summary>
+        internal static bool TryFirstCharacterFrame(out Vector3D pos, out Vector3D forward, out Vector3D right)
+        {
+            pos = forward = right = Vector3D.Zero;
+            for (int i = 0; i < Phantoms.Count; i++)
+            {
+                if (!CharacterAlive(Phantoms[i])) continue;
+                MatrixD m = Phantoms[i].Character.WorldMatrix;
+                pos = m.Translation;
+                forward = Vector3D.Normalize(m.Forward);
+                right = Vector3D.Normalize(m.Right);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>True for the identity of a phantom that is out.</summary>
+        internal static bool IsPhantomIdentity(long identityId)
+        {
+            if (identityId == 0) return false;
+            foreach (Phantom p in Phantoms) if (p.IdentityId == identityId) return true;
+            return false;
+        }
 
         /// <summary>The <paramref name="index"/>th phantom as the player cache wants it: where it is
         /// (its hull, else its character, else the bare presence point), how fast it moves, and who
@@ -101,6 +154,7 @@ namespace Factions
             switch (sub)
             {
                 case "add": return Add(t);
+                case "grind": return Grind(t);
                 case "clear": return Clear(t.Length > 4 ? t[4] : null);
                 case "list": return List();
                 default: return Usage;
@@ -145,6 +199,15 @@ namespace Factions
             options.TryGetValue("hull", out prefab);
             if (prefab != null && rt.Catalogue != null && !rt.Catalogue.Contains(prefab))
                 return "bench phantom: prefab '" + prefab + "' is not in the prefab catalogue.";
+            string factionTag;
+            options.TryGetValue("faction", out factionTag);
+            if (factionTag != null)
+            {
+                if (factionTag.Length < 1 || factionTag.Length > 5) return "bench phantom: faction must be a tag of 1..5 characters.";
+                MyFaction existing = MySession.Static.Factions.TryGetFactionByTag(factionTag);
+                if (existing != null && MySession.Static.Factions.IsNpcFaction(factionTag))
+                    return "bench phantom: faction '" + factionTag + "' is an NPC faction; a phantom stands in for a player.";
+            }
             if (mode == "patrol" && (!TryDouble(a[2], out speed) || speed <= 0 || speed > 1000))
                 return "bench phantom: patrol speed must be 0..1000 m/s.";
 
@@ -225,7 +288,9 @@ namespace Factions
             for (int i = 0; i < labels.Count; i++)
             {
                 Phantom p = Spawn(labels[i], group, prefab, wantsCharacter, starts[i], wheres[i], patrols[i]);
-                sb.Append(" ").Append(p.Label).Append(" ").Append(p.Where).Append(";");
+                sb.Append(" ").Append(p.Label).Append(" ").Append(p.Where);
+                if (factionTag != null) sb.Append(" faction=").Append(JoinFaction(p, factionTag));
+                sb.Append(";");
             }
             FactionsPlugin.Log.Info("Bench: phantoms out " + labels.Count + " group=" + group
                                     + " hull=" + (prefab ?? "none") + " character=" + (wantsCharacter ? 1 : 0)
@@ -327,11 +392,9 @@ namespace Factions
                     || string.Equals(p.Group, label, StringComparison.OrdinalIgnoreCase)) drop.Add(p);
             if (drop.Count == 0) return label == null ? "bench phantom: none out." : "bench phantom: nothing out under '" + label + "'.";
             int grids = 0;
-            foreach (Phantom p in drop)
-            {
-                grids += Remove(p);
-                Phantoms.Remove(p);
-            }
+            foreach (Phantom p in drop) Phantoms.Remove(p);
+            LeaveFactions(drop);
+            foreach (Phantom p in drop) grids += Remove(p);
             FactionsPlugin.Log.Info("Bench: phantoms cleared " + drop.Count + ", " + grids + " grid(s).");
             return "bench phantom: cleared " + drop.Count + " phantom(s), " + grids + " grid(s), and their identities.";
         }
@@ -374,6 +437,8 @@ namespace Factions
                   .Append(" speed=").Append(vel.Length().ToString("0", CultureInfo.InvariantCulture)).Append("m/s")
                   .Append(p.Patrol != null ? " leg=" + p.Patrol.Next + " laps=" + p.Patrol.Laps : "")
                   .Append(p.Teleports > 0 ? " teleports=" + p.Teleports : "")
+                  .Append(p.FactionTag != null ? " faction=" + p.FactionTag : "")
+                  .Append(p.GrindSecondsLeft > 0 ? " grinding=" + p.GrindGrid + " left=" + p.GrindSecondsLeft + "s" : "")
                   .Append(" km=").Append(Km(pos)).Append(";");
             }
             return sb.ToString();
@@ -398,6 +463,8 @@ namespace Factions
         {
             if (p.HullPending) return;
             MyCubeGrid hull = MainGrid(p);
+            if (p.FactionTag != null) JoinFaction(p, p.FactionTag);
+            if (p.GrindSecondsLeft > 0 && CharacterAlive(p)) { GrindStep(p); return; }
 
             if (p.WantsCharacter && !CharacterAlive(p))
             {
@@ -524,6 +591,168 @@ namespace Factions
             }
             foreach (long id in stale) MySession.Static.Players.RemoveIdentity(id);
             if (stale.Count > 0) FactionsPlugin.Log.Info("Bench: removed " + stale.Count + " phantom identities left in the save.");
+        }
+
+        // ---- faction -----------------------------------------------------------------------------
+
+        /// <summary>Puts the phantom in the player faction <paramref name="tag"/>, founding it when no
+        /// faction has the tag. A founded faction is unregistered with Factions, as a player's own is
+        /// until it acts. Answers the tag with its state for the reply.</summary>
+        private static string JoinFaction(Phantom p, string tag)
+        {
+            p.FactionTag = tag;
+            MyFactionCollection factions = MySession.Static.Factions;
+            MyFaction mine = factions.GetPlayerFaction(p.IdentityId);
+            if (mine != null) return mine.Tag == tag ? tag : tag + "(in " + mine.Tag + ")";
+            MyFaction f = factions.TryGetFactionByTag(tag);
+            if (f == null)
+            {
+                factions.CreateFaction(p.IdentityId, tag, "Bench " + tag, "", "", "PlayerMade");
+                f = factions.TryGetFactionByTag(tag);
+                if (f == null) return tag + "(pending)";
+                CreatedFactions.Add(f.FactionId);
+                FactionsPlugin.Log.Info("Bench: phantom '" + p.Label + "' founded faction " + tag + " id=" + f.FactionId + ".");
+                return tag + "(founded)";
+            }
+            factions.AddPlayerToFaction(p.IdentityId, f.FactionId);
+            return tag;
+        }
+
+        /// <summary>Takes <paramref name="dropped"/> out of their factions: a faction the bench
+        /// founded goes when no phantom still out is in it.</summary>
+        private static void LeaveFactions(List<Phantom> dropped)
+        {
+            MyFactionCollection factions = MySession.Static != null ? MySession.Static.Factions : null;
+            if (factions == null) return;
+            foreach (Phantom p in dropped)
+            {
+                MyFaction f = factions.GetPlayerFaction(p.IdentityId);
+                if (f == null) continue;
+                bool stillUsed = false;
+                foreach (Phantom q in Phantoms) if (q.FactionTag == f.Tag) stillUsed = true;
+                if (CreatedFactions.Contains(f.FactionId) && !stillUsed)
+                {
+                    CreatedFactions.Remove(f.FactionId);
+                    MyFactionCollection.RemoveFaction(f.FactionId);
+                    FactionsPlugin.Log.Info("Bench: removed faction " + f.Tag + " id=" + f.FactionId + ".");
+                }
+                else MyFactionCollection.KickMember(f.FactionId, p.IdentityId);
+            }
+        }
+
+        // ---- grind -------------------------------------------------------------------------------
+
+        /// <summary><c>factions bench phantom grind &lt;label&gt; &lt;gridEntityId|nearest&gt;</c>: the phantom's
+        /// character grinds the grid the way a hand grinder does, once a second: SE's before- and
+        /// after-damage events with the character as attacker, the block's mount level, the owner
+        /// faction's reputation penalty, and the block razed when it is dismounted.</summary>
+        private static string Grind(string[] t)
+        {
+            if (t.Length < 6) return Usage;
+            Phantom p = Find(t[4]);
+            if (p == null) return "bench phantom: nothing out under '" + t[4] + "'.";
+            if (!CharacterAlive(p)) return "bench phantom: '" + p.Label + "' has no live character.";
+            int seconds = DefaultGrindSeconds;
+            float rate = DefaultGrindPerSecond;
+            for (int i = 6; i < t.Length; i++)
+            {
+                int eq = t[i].IndexOf('=');
+                if (eq <= 0) continue;
+                string key = t[i].Substring(0, eq).ToLowerInvariant(), v = t[i].Substring(eq + 1);
+                double d = 0;
+                if (key == "seconds" && (!int.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out seconds) || seconds < 1 || seconds > 600))
+                    return "bench phantom: seconds must be 1..600.";
+                if (key == "rate" && (!TryDouble(v, out d) || d <= 0 || d > 100000)) return "bench phantom: rate must be above 0.";
+                if (key == "rate") rate = (float)d;
+            }
+            Vector3D me = p.Character.PositionComp.GetPosition();
+            MyCubeGrid target = null;
+            if (string.Equals(t[5], "nearest", StringComparison.OrdinalIgnoreCase))
+            {
+                double best = GrindReachKm * 1000.0;
+                foreach (MyEntity e in MyEntities.GetEntities())
+                {
+                    var g = e as MyCubeGrid;
+                    if (g == null || g.Closed || g.MarkedForClose || p.Grids.Contains(g)) continue;
+                    if (g.BigOwners == null || g.BigOwners.Count == 0 || g.BigOwners[0] == p.IdentityId) continue;
+                    double dist = Vector3D.Distance(me, g.PositionComp.GetPosition());
+                    if (dist < best) { best = dist; target = g; }
+                }
+                if (target == null) return "bench phantom: no owned grid within " + GrindReachKm.ToString("0.#", CultureInfo.InvariantCulture) + " km of '" + p.Label + "'.";
+            }
+            else
+            {
+                long eid;
+                MyEntity e;
+                if (!long.TryParse(t[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out eid)
+                    || !MyEntities.TryGetEntityById(eid, out e) || (target = e as MyCubeGrid) == null)
+                    return "bench phantom: no grid with entity id '" + t[5] + "'.";
+            }
+            p.GrindGrid = target.EntityId;
+            p.GrindSecondsLeft = seconds;
+            p.GrindPerSecond = rate;
+            p.GrindBlocks = 0;
+            p.GrindIntegrity = 0;
+            long owner = target.BigOwners.Count > 0 ? target.BigOwners[0] : 0;
+            MyFaction of = owner != 0 ? MySession.Static.Factions.GetPlayerFaction(owner) : null;
+            p.GrindFactionId = of != null ? of.FactionId : 0;
+            string what = "'" + target.DisplayName + "' eid=" + target.EntityId + " owner=" + owner + " tag=" + (of != null ? of.Tag : "-");
+            FactionsPlugin.Log.Info("Bench: phantom '" + p.Label + "' grinding " + what + " for " + seconds + " s at " + rate.ToString("0", CultureInfo.InvariantCulture) + "/s.");
+            return "bench phantom: '" + p.Label + "' grinds " + what + " for " + seconds + " s.";
+        }
+
+        private static void GrindStep(Phantom p)
+        {
+            MyEntity e;
+            MyCubeGrid grid = MyEntities.TryGetEntityById(p.GrindGrid, out e) ? e as MyCubeGrid : null;
+            if (grid == null || grid.Closed || grid.MarkedForClose) { EndGrind(p, "grid gone"); return; }
+            MyCharacter c = p.Character;
+            Vector3D me = c.PositionComp.GetPosition();
+            MySlimBlock block = null;
+            double best = double.MaxValue;
+            foreach (MySlimBlock b in grid.GetBlocks())
+            {
+                double d = Vector3D.DistanceSquared(me, grid.GridIntegerToWorld(b.Position));
+                if (d < best) { best = d; block = b; }
+            }
+            if (block == null) { EndGrind(p, "no blocks"); return; }
+            Vector3D at = grid.GridIntegerToWorld(block.Position);
+            if (Math.Sqrt(best) > 4.0)
+            {
+                Vector3D dir = me - at;
+                dir = dir.LengthSquared() > 1e-6 ? Vector3D.Normalize(dir) : Vector3D.Up;
+                TeleportCharacter(c, at + dir * (grid.GridSize + 1.5));
+            }
+            if (!grid.Immune && grid.Editable)
+            {
+                var info = new MyDamageInformation(false, p.GrindPerSecond, MyDamageType.Grind, c.EntityId);
+                if (block.UseDamageSystem) MyDamageSystem.Static.RaiseBeforeDamageApplied(block, ref info);
+                float before = block.Integrity;
+                block.DecreaseMountLevel(info.Amount, c.GetInventory(), false, p.IdentityId);
+                long owner = grid.BigOwners.Count > 0 ? grid.BigOwners[0] : 0;
+                if (owner != p.IdentityId)
+                    MySession.Static.Factions.DamageFactionPlayerReputation(p.IdentityId, owner, MyReputationDamageType.GrindingWelding, before - block.Integrity);
+                p.GrindIntegrity += before - block.Integrity;
+                if (block.UseDamageSystem) MyDamageSystem.Static.RaiseAfterDamageApplied(block, info);
+                if (block.IsFullyDismounted)
+                {
+                    if (block.UseDamageSystem) MyDamageSystem.Static.RaiseDestroyed(block, info);
+                    grid.RazeBlock(block.Min);
+                    p.GrindBlocks++;
+                }
+            }
+            if (--p.GrindSecondsLeft <= 0) EndGrind(p, "done");
+        }
+
+        private static void EndGrind(Phantom p, string why)
+        {
+            FactionsPlugin.Log.Info("Bench: phantom '" + p.Label + "' grind ended (" + why + "): grid=" + p.GrindGrid
+                                    + " blocks=" + p.GrindBlocks + " integrity=" + p.GrindIntegrity.ToString("0", CultureInfo.InvariantCulture)
+                                    + (p.GrindFactionId != 0
+                                        ? " rep=" + MySession.Static.Factions.GetRelationBetweenPlayerAndFaction(p.IdentityId, p.GrindFactionId).Item2
+                                        : "") + ".");
+            p.GrindSecondsLeft = 0;
+            p.GrindGrid = 0;
         }
 
         // ---- helpers -----------------------------------------------------------------------------

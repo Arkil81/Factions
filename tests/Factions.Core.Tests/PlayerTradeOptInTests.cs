@@ -28,6 +28,7 @@ namespace Factions.Core.Tests
             params FactionState[] states)
         {
             var log = new List<string>();
+            foreach (FactionState s in states) TestSupport.KnowingAll(s, world);
             manager.Tick(states.ToList(), world, tuning, log);
             return log;
         }
@@ -221,7 +222,7 @@ namespace Factions.Core.Tests
             player.TradeSellOptIn = true;
             player.Relations["N"] = 0.5;
 
-            FactionLifecycle.ProjectPlayerTradePriority(player, world, tuning);
+            FactionLifecycle.ProjectPlayerTradePriority(TestSupport.KnowingAll(player, world), world, tuning);
 
             Assert.Contains(player.TradePriority, e => e.PartnerTag == "N");
         }

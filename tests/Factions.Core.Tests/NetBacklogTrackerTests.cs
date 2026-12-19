@@ -10,7 +10,7 @@ namespace Factions.Core.Tests
         private const ulong A = 76561198000000001UL;
         private const ulong B = 76561198000000002UL;
 
-        private static NetBacklogTracker.Sample Quiet(ulong id, string name = "Apex")
+        private static NetBacklogTracker.Sample Quiet(ulong id, string name = "Carol")
         {
             return new NetBacklogTracker.Sample
             {
@@ -42,7 +42,7 @@ namespace Factions.Core.Tests
 
             Assert.Single(all);
             string w = all[0];
-            Assert.StartsWith("NET_QUEUE steam=76561198000000001 name=Apex win=10s", w);
+            Assert.StartsWith("NET_QUEUE steam=76561198000000001 name=Carol win=10s", w);
             Assert.Contains(" steamKB=0.5/20.0 ", w);
             Assert.Contains(" streaming=2 ", w);
             Assert.Contains(" maxGap=180ms", w);
@@ -58,7 +58,7 @@ namespace Factions.Core.Tests
             big.SteamBytes = 300 * 1024; big.SteamPackets = 260; big.Streaming = 1;
             List<string> start = Step(t, 1, big);
             Assert.Single(start);
-            Assert.StartsWith("NET_BACKLOG_START steam=76561198000000001 name=Apex steamKB=300.0 pkts=260", start[0]);
+            Assert.StartsWith("NET_BACKLOG_START steam=76561198000000001 name=Carol steamKB=300.0 pkts=260", start[0]);
             Assert.EndsWith(" priorStall=none", start[0]);
 
             big.SteamBytes = 600 * 1024;
@@ -66,7 +66,7 @@ namespace Factions.Core.Tests
 
             List<string> end = Step(t, 3, Quiet(A));
             Assert.Single(end);
-            Assert.StartsWith("NET_BACKLOG_END steam=76561198000000001 name=Apex secs=2 end=drained peakKB=600.0 peakPkts=260", end[0]);
+            Assert.StartsWith("NET_BACKLOG_END steam=76561198000000001 name=Carol secs=2 end=drained peakKB=600.0 peakPkts=260", end[0]);
             Assert.Contains(" peakStreaming=1 ", end[0]);
         }
 
@@ -103,7 +103,7 @@ namespace Factions.Core.Tests
                 after.AddRange(Step(t, s, Quiet(A), Quiet(B, "X Fluffy")).Where(l => l.StartsWith("NET_AFTER_STALL")));
 
             Assert.Equal(2 * NetBacklogTracker.FollowSamples, after.Count);
-            Assert.StartsWith("NET_AFTER_STALL gap=2400ms t=+1s steam=76561198000000001 name=Apex", after[0]);
+            Assert.StartsWith("NET_AFTER_STALL gap=2400ms t=+1s steam=76561198000000001 name=Carol", after[0]);
             Assert.Contains("name=X_Fluffy", after[1]);
             Assert.StartsWith("NET_AFTER_STALL gap=2400ms t=+30s", after[after.Count - 1]);
         }
@@ -147,7 +147,7 @@ namespace Factions.Core.Tests
         public void AnUnreadableLayerPrintsDashes_AndCannotStartAnEpisode()
         {
             var t = new NetBacklogTracker();
-            var s = new NetBacklogTracker.Sample { SteamId = A, Name = "Apex", SteamBytes = 999999, Unacked = 249, AckFrozen = true };
+            var s = new NetBacklogTracker.Sample { SteamId = A, Name = "Carol", SteamBytes = 999999, Unacked = 249, AckFrozen = true };
             Assert.False(NetBacklogTracker.IsBacklogged(s));
 
             var all = new List<string>();

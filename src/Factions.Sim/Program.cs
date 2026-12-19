@@ -25,7 +25,7 @@ namespace Factions.Sim
     ///   truce   : war fatigue -> a negotiated truce resolves a stalemate — ... -- truce [seed] [ticks]
     ///   trade   : peaceful trade model — peaceful pair warm together; opposing pair trades+raids — ... -- trade [seed] [ticks]
     ///   knowledge: fog-of-war growth + the economy control run slice C is measured against
-    ///             — dotnet run --project src/Factions.Sim -- knowledge [seed|brainsPath] [ticks] [factions] [gated] [probefleets] [birthright=<km>]
+    ///             — dotnet run --project src/Factions.Sim -- knowledge [seed|brainsPath] [ticks] [factions] [probefleets] [birthright=<km>] [now=<ISO time>]
     ///               named arguments go AFTER the positional ones — they are matched by name, and
     ///               one sitting in a positional slot silently costs that slot its value
     ///   news    : the news desk over the station-shell world plus the resurgent pirates; every broadcast
@@ -78,7 +78,18 @@ namespace Factions.Sim
                 foreach (string a in args)
                 {
                     if (a == "probefleets") _probeFleets = true;
-                    if (a == "gated") _gated = true;
+                    if (a != null && a.StartsWith("now=", StringComparison.Ordinal))
+                    {
+                        DateTime at;
+                        if (DateTime.TryParse(a.Substring(4), CultureInfo.InvariantCulture,
+                                              DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out at))
+                            _now = at;
+                        else
+                        {
+                            Console.Error.WriteLine("knowledge: could not read '" + a + "'. Expected now=<ISO time>, e.g. now=2026-12-17T12:00:00Z.");
+                            return 2;
+                        }
+                    }
                     if (a != null && a.StartsWith("birthright=", StringComparison.Ordinal))
                     {
                         double km;
@@ -129,6 +140,18 @@ namespace Factions.Sim
                 int offset = modelPath != null ? 1 : 0;
                 return RunProduction(modelPath, ParseOr(args, 1 + offset, 24), ParseOr(args, 2 + offset, 5000));
             }
+            if (args.Length > 1 && args[0] == "active-war")
+                return ActiveWarScenario.Run(args[1], ParseOr(args, 2, 1), ParseOr(args, 3, 4), args.Length > 4 ? args[4] : null);
+            if (args.Length > 1 && args[0] == "fctm-guards")
+                return GuardRosterScenario.Run(args);
+            if (args.Length > 2 && args[0] == "replay-refusals")
+                return RefusalReplayScenario.Run(args[1], args[2], args.Length > 3 && args[3] == "old");
+            if (args.Length > 2 && args[0] == "sighting-reach")
+                return SightingReachScenario.Reach(args[1], args[2], args.Skip(3).ToList());
+            if (args.Length > 1 && args[0] == "war-cost")
+                return WarCostScenario.Run(args[1], ParseOr(args, 2, 20), ParseOr(args, 3, 50));
+            if (args.Length > 0 && args[0] == "sighting-cost")
+                return SightingReachScenario.Cost(ParseOr(args, 1, 16), ParseOr(args, 2, 60), ParseOr(args, 3, 300));
             if (args.Length > 0 && args[0] == "fuel")
             {
                 // fuel <dataDir> [days]
@@ -547,8 +570,7 @@ namespace Factions.Sim
 
         /// <summary>
         /// Runs a station-only world -- the shape a fresh `factions init` + `factions scan` produces
-        /// -- with the knowledge sweep active and nothing gated on it, which is exactly what ships
-        /// today.
+        /// -- with the knowledge sweep active and the brains gated on it (slice C), as the server runs.
         ///
         /// <para>It answers two questions that are otherwise guesses. **How fast does knowledge
         /// grow?** -- the sweep and fleet traffic are the only channels, and if the curve is flat
@@ -653,7 +675,7 @@ namespace Factions.Sim
                 return 1;
             }
 
-            world.UtcNow = DateTime.UtcNow;
+            world.UtcNow = _now ?? DateTime.UtcNow;
             var factions = new List<(FactionState st, Personality p)>();
             foreach (IndexEntry e in entries)
             {
@@ -692,12 +714,6 @@ namespace Factions.Sim
         /// channel untested rather than shown redundant.</para></summary>
         private static bool _probeFleets;
 
-        /// <summary>Set by the `gated` argument: turns <see cref="FactionTuning.KnowledgeGatedBrains"/>
-        /// on for the run. The whole purpose of this scenario is that the same seed, world and tick
-        /// count can be run both ways and the columns compared -- a stall is a shape in those numbers,
-        /// not an error in a log.</summary>
-        private static bool _gated;
-
         /// <summary>Set by the <c>birthright=&lt;km&gt;</c> argument: overrides
         /// <see cref="FactionTuning.BirthrightRangeKm"/> for the run. Negative leaves the tuning value
         /// alone, which is the default.
@@ -708,11 +724,14 @@ namespace Factions.Sim
         /// lines instead of quietly reporting the default.</para></summary>
         private static double _birthrightKm = -1;
 
+        /// <summary>Set by the <c>now=&lt;ISO time&gt;</c> argument: the clock a run over brains starts at, so two
+        /// runs over one snapshot read its knowledge at the same age. Null starts at the wall clock.</summary>
+        private static DateTime? _now;
+
         private static int RunKnowledgeLoop(
             FactionTuning tuning, WorldModel world, FactionBrain brain,
             List<(FactionState st, Personality p)> factions, int ticks, int seed, string label)
         {
-            tuning.KnowledgeGatedBrains = _gated;
             if (_birthrightKm >= 0) tuning.BirthrightRangeKm = _birthrightKm;
             int scanLinks = world.DensifyTopology(true).LinksAdded;
             NodeProximityIndex index = NodeProximityIndex.Build(
@@ -726,17 +745,8 @@ namespace Factions.Sim
             Console.WriteLine("horizon=" + (int)tuning.DiscoveryHorizon.TotalDays + "d  birthright="
                               + tuning.BirthrightRangeKm + "km  nodeSensor=" + tuning.SensorNodePassiveRangeKm
                               + "km  fleetSensor=" + tuning.SensorFleetRangeKm + "km");
-            if (_gated)
-            {
-                Console.WriteLine("KnowledgeGatedBrains=TRUE. Brains generate candidates only for nodes they know, and");
-                Console.WriteLine("read a rival node's owner/hold/value as of last detection. Compare against the same");
-                Console.WriteLine("seed and tick count with the flag off.");
-            }
-            else
-            {
-                Console.WriteLine("Nothing is gated on knowledge: this is the CONTROL run. Re-run it with `gated`,");
-                Console.WriteLine("same seed and ticks, and compare the economy columns.");
-            }
+            Console.WriteLine("Brains generate candidates only for nodes they know, and read a rival node's");
+            Console.WriteLine("owner/hold/value as of last detection.");
             if (_probeFleets)
             {
                 Console.WriteLine();
@@ -1993,7 +2003,7 @@ namespace Factions.Sim
                         world.UtcNow, intent.TargetNodeId, members);
                     break;
                 }
-                case ActionKind.Trade: Diplomacy.LiftRelation(st, intent.TargetFactionTag, t); break;
+                case ActionKind.Trade: Diplomacy.LiftFromTrade(st, intent.TargetFactionTag, t.TradeRelationBoost, world.UtcNow, t); break;
                 case ActionKind.Found:
                 case ActionKind.FinishBuild: break; // no-op in sim
             }

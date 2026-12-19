@@ -322,6 +322,7 @@ namespace Factions.Core.Tests
         {
             var cat = new ArmedCatalogue().Add("Fighter", 1000, "Small").Add("Hauler", 0, "Large", 100000);
             WorldModel world = TestSupport.World();
+            world.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             world.UtcNow = T0;
             world.PrefabCatalogue = cat;
             Node(world, "BELT", new Vec3(0, 0, 0), Owner).FeatureKey = Region;

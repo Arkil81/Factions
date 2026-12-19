@@ -39,11 +39,10 @@ namespace Factions.Core.Tests
             return n;
         }
 
-        // The squadron is drawn from one pool across the estate (FAC-422), strongest first, so the
-        // ceiling is the best hulls wherever they are parked -- and no more of them than one squadron
-        // carries, however many sit in stock. SPRT's 40 extra Wakizashi did not move it past 23.
+        // The squadron is drawn from one pool across the estate (FAC-422) and has no hull ceiling
+        // (FAC-684), so the ceiling is every armed hull wherever it is parked. Unarmed hulls add nothing.
         [Fact]
-        public void Ceiling_IsTheStrongestHullsAcrossTheEstate_UpToOneSquadron()
+        public void Ceiling_IsEveryArmedHullAcrossTheEstate()
         {
             var g = new SpatialGraph();
             SpatialNode a = Node(g, "A");
@@ -56,10 +55,8 @@ namespace Factions.Core.Tests
             cat.Dps["Light"] = 100;
             var t = TestSupport.Tuning();
             t.RaidSquadronMaxFighters = 4;
-            t.RaidSquadronMaxHulls = 24;
 
-            Assert.Equal(24, RaidReach.SquadronHullCap(t));
-            Assert.Equal(3 * 1000 + 21 * 100, RaidReach.CeilingDps(new[] { a, b }, cat, t), 3);
+            Assert.Equal(3 * 1000 + 50 * 100, RaidReach.CeilingDps(new[] { a, b }, cat, t), 3);
         }
 
         // Paired: the fortress refuses and the soft node admits under the one ceiling, so neither

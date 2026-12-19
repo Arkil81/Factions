@@ -22,7 +22,9 @@ namespace Factions
     /// drawn ones. Only magazines a weapon on the grids can load are removed, from every inventory
     /// — a cargo hold feeds the guns over the conveyors — so unrelated loot stays where it was.</para>
     ///
-    /// <para>Weapons are filled first. A load sized by estimated use (<c>FleetMunitions.SortieLoad</c>)
+    /// <para>Weapons are filled first, one magazine per gun before any gun takes a second, so a
+    /// load sized to a known target (<c>FleetMunitions.TargetLoad</c>, one magazine per gun at
+    /// least) arms every gun. A load sized by estimated use (<c>FleetMunitions.SortieLoad</c>)
     /// is usually more than the guns hold, and the rest goes to the assembly's cargo containers,
     /// which feed the guns over the conveyors. What neither takes stays in the pool the caller
     /// passed in, for the caller to carry.</para>
@@ -78,6 +80,34 @@ namespace Factions
             if (grids == null || grids.Count == 0 || pool == null || pool.Count == 0) return 0;
             Dictionary<string, MyDefinitionId> accepted = AcceptedMagazines(grids);
             if (accepted.Count == 0) return 0;
+
+            // One magazine per gun before any gun is filled: a load sized to a known target carries
+            // little more than that, and filling in block order would arm the first guns and leave
+            // the rest empty.
+            foreach (MyCubeGrid grid in grids)
+            {
+                if (grid == null || grid.MarkedForClose) continue;
+                foreach (MyCubeBlock block in grid.GetFatBlocks())
+                {
+                    List<MyDefinitionId> magazines = MagazinesOf(block);
+                    if (magazines == null || !block.HasInventory) continue;
+                    MyInventory inv = block.GetInventory(0);
+                    if (inv == null) continue;
+                    for (int m = 0; m < magazines.Count; m++)
+                    {
+                        string key = KeyOf(magazines[m]);
+                        long have;
+                        if (key == null || !pool.TryGetValue(key, out have) || have <= 0) continue;
+                        if (!inv.CheckConstraint(magazines[m])) continue;
+                        if ((long)inv.ComputeAmountThatFits(magazines[m]) < 1) continue;
+                        var one = (MyObjectBuilder_PhysicalObject)MyObjectBuilderSerializer.CreateNewObject(magazines[m]);
+                        if (!inv.AddItems((MyFixedPoint)1, one)) continue;
+                        pool[key] = have - 1;
+                        loaded += 1;
+                        break;
+                    }
+                }
+            }
 
             foreach (MyCubeGrid grid in grids)
             {

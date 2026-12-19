@@ -50,6 +50,18 @@ namespace Factions.Commands
             Context.Respond(FactionsPlugin.Instance.HandlePrefabBan(t.ToArray()));
         }
 
+        [Command("factions restart",
+            "Restart after a chat countdown, saving at zero and restarting only once the save has succeeded: !factions restart <seconds>|cancel")]
+        [Permission(MyPromoteLevel.Admin)]
+        public void Restart(string arg = null)
+        {
+            if (FactionsPlugin.Instance == null) { Context.Respond("Factions plugin not initialised."); return; }
+            var t = new List<string> { "factions", "restart" };
+            if (arg != null) t.Add(arg);
+            string source = Context.Player != null ? "chat:" + Context.Player.SteamUserId : "console";
+            Context.Respond(FactionsPlugin.Instance.HandleRestart(t.ToArray(), source));
+        }
+
         [Command("factions init", "Initialise the registry from in-game NPC factions.")]
         [Permission(MyPromoteLevel.Admin)]
         public void Init()

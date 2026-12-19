@@ -44,10 +44,12 @@ namespace Factions
             public string MunitionsId;
             public DateTime BornUtc;
             public bool InCombat, Fighting;
+            /// <summary>The last ask had it defend itself; <see cref="Fighting"/> then says its lead has turned.</summary>
+            public bool InDefence;
             public bool InWing, Winged;
             /// <summary>The fleet's waypoint as last ordered: where a lapsed wing order hands it back.</summary>
             public Vec3 TargetKm;
-            public double Dealt, Taken;
+            public double Dealt, Taken, ShieldHits;
             public DateTime UnheldSince = DateTime.MinValue;
             public NexusFleetAsk Ask;
             public bool Launching, Approaching, Escorting, Escorted;
@@ -165,7 +167,7 @@ namespace Factions
                 {
                     if (a == null) continue;
                     asks[a.Eid] = a;
-                    if (a.Combat == NexusCombat.Fight && a.Label != null)
+                    if ((a.Combat == NexusCombat.Fight || a.Combat == NexusCombat.Defend) && a.Label != null)
                         _opponents[a.Label] = new KeyValuePair<string, List<long>>(a.OpponentsLabel, a.Opponents);
                 }
             var bands = new Dictionary<long, List<WeaponBand>>();
@@ -225,7 +227,7 @@ namespace Factions
                     return;
                 case NexusFleetOp.Withhold:
                     if (!_grids.TryGetValue(o.Eid, out h)) return;
-                    h.Ask = null; h.Escorted = h.Escorting = h.InCombat = h.Fighting = false;
+                    h.Ask = null; h.Escorted = h.Escorting = h.InCombat = h.InDefence = h.Fighting = false;
                     _spawner.Withhold(o.Eid);
                     return;
                 case NexusFleetOp.Unwithhold:
@@ -321,10 +323,13 @@ namespace Factions
                 if (g.Arrived) continue;
                 NexusFleetAsk a = g.Ask;
                 StallWatchdog.Enter("fleets.orders.launch");
-                g.Launching = a != null && a.Launch
+                // A lead turned to defend itself is flown by its fight; a leg ask still on the wire
+                // would re-aim it.
+                bool defending = g.InDefence && g.Fighting;
+                g.Launching = a != null && a.Launch && !defending
                               && _spawner.BeginLaunch(g.Eid, new Vec3(a.Lx, a.Ly, a.Lz), a.Through);
                 StallWatchdog.Enter("fleets.orders.approach");
-                g.Approaching = !g.Launching && a != null && a.Approach
+                g.Approaching = !g.Launching && a != null && a.Approach && !defending
                                 && _spawner.BeginManoeuvre(g.Eid, new Vec3(a.Ax, a.Ay, a.Az));
                 StallWatchdog.Enter("fleets.orders.escort");
                 bool wing = a != null && a.Wing;
@@ -364,7 +369,19 @@ namespace Factions
                 _spawner.HoldTurrets(g.Eid, null, a != null && a.Hold);
                 StallWatchdog.Enter("fleets.orders.combat");
                 NexusCombat combat = a != null ? a.Combat : NexusCombat.None;
-                if (combat == NexusCombat.Fight)
+                if (g.InDefence && combat != NexusCombat.Defend)
+                {
+                    _spawner.StopDefending(g.Eid, g.TargetKm);
+                    g.InDefence = g.Fighting = false;
+                }
+                if (combat == NexusCombat.Defend)
+                {
+                    if (g.InCombat) { _spawner.StopFighting(g.Eid); g.InCombat = false; }
+                    g.Fighting = _spawner.Defend(g.Eid, a.FightBands, a.Label, a.Scope, a.Tactic, a.Learned, a.Turns,
+                                                 new Vec3(a.Hx, a.Hy, a.Hz));
+                    g.InDefence = true;
+                }
+                else if (combat == NexusCombat.Fight)
                 {
                     g.Fighting = _spawner.FightAtHold(g.Eid, new Vec3(a.Hx, a.Hy, a.Hz), a.FightBands, a.Label, a.Aimed,
                                                       a.Scope, a.Tactic, a.Learned, a.Pursue);
@@ -526,7 +543,7 @@ namespace Factions
                     {
                         eid = _spawner.SpawnOrdered(key, (ActionKind)o.Kind, o.Tag, o.FactionId,
                                                     new Vec3(o.X, o.Y, o.Z), new Vec3(o.Tx, o.Ty, o.Tz), o.Prefab,
-                                                    o.MunitionsId, o.Munitions);
+                                                    o.MunitionsId, o.Munitions, o.Hulls);
                         if (eid == 0 && o.Priority) _spawner.PrioritiseQueued(key);
                         if (eid == 0) continue;
                     }
@@ -595,6 +612,7 @@ namespace Factions
                 double dealt, taken;
                 _spawner.TakeFightDamage(g.Eid, out dealt, out taken);
                 g.Dealt += dealt; g.Taken += taken;
+                g.ShieldHits += _spawner.TakeShieldHits(g.Eid);
                 ManoeuvreKind? manoeuvre = _spawner.CombatManoeuvre(g.Eid);
                 double? integrity = _spawner.ReadIntegrity(g.Eid);
                 if (report.Grids == null) report.Grids = new List<NexusFleetGrid>();
@@ -614,7 +632,7 @@ namespace Factions
                     Manoeuvre = manoeuvre.HasValue ? (int)manoeuvre.Value : -1,
                     Integrity = integrity ?? -1, OutOfAction = _spawner.IsOutOfAction(g.Eid),
                     Leaving = !_spawner.IsLeaveDone(g.Eid), Winged = g.InWing && g.Winged,
-                    Dealt = g.Dealt, Taken = g.Taken,
+                    Dealt = g.Dealt, Taken = g.Taken, ShieldHits = g.ShieldHits,
                 };
                 long by;
                 DateTime? hit = _spawner.LastHostileHit(g.Eid, g.Tag, out by);

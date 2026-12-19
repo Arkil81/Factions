@@ -403,6 +403,7 @@ namespace Factions.Core.Tests
         public void ARaid_IsRoutedForItsOwnHulls_NotOnTheOrbitShell()
         {
             WorldModel world = TestSupport.World(7);
+            world.Tuning.NpcAttackStrengthShare = 0;   // the attack reserve is ActiveWarTests'
             world.Planets = new SeGravityCatalogue(Tellus);
             var cat = new ArmedAtmoCatalogue();
             world.PrefabCatalogue = cat;

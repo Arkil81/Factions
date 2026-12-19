@@ -77,6 +77,37 @@ namespace Factions
             return true;
         }
 
+        /// <summary>A convoy has lost its cargo hull to hostile action: its escorts, whose hulls Core lands
+        /// with the failed convoy, break off and fly out rather than close in sight. Takes each one that
+        /// was sent off out of the fleet's escort list and returns how many; none for any other kind.</summary>
+        private int DepartConvoyEscorts(PendingFleetAction fleet, DateTime now)
+        {
+            List<long> escorts = fleet.EscortEntityIds;
+            var vanilla = _spawner as VanillaFleetSpawner;
+            if (vanilla == null || escorts == null || !IsConvoy(fleet.Kind)) return 0;
+            Vec3 from = fleet.CurrentPosKm(now, _tuning);
+            Vec3 home = fleet.Kind == ActionKind.Haul ? fleet.TargetPosKm : HomeKm(fleet);
+            int sent = 0;
+            for (int i = escorts.Count - 1; i >= 0; i--)
+            {
+                long eid = escorts[i];
+                if (eid <= 0 || !_spawner.GridExists(eid)) continue;
+                bool breaking = vanilla.LeaveFrom(eid, from, CombatLeash.DisengageClearM, "lead_lost");
+                if (!breaking && !_spawner.Retarget(eid, home)) continue;
+                _departing[eid] = new Departure
+                {
+                    Fleet = fleet.LogId,
+                    BenchLabel = fleet.BenchLabel,
+                    HomeKm = home,
+                    Cruising = !breaking,
+                    GiveUpUtc = now + (breaking ? DepartClearTimeout : DepartCruiseCap),
+                };
+                escorts.RemoveAt(i);
+                sent++;
+            }
+            return sent;
+        }
+
         /// <summary>What a departing grid breaks away from: a bench attacker's scenario defender,
         /// else the node it attacked, else where it held.</summary>
         private Vec3 DepartAnchorKm(PendingFleetAction fleet)

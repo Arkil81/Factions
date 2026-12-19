@@ -415,6 +415,42 @@ namespace Factions.Core
         }
     }
 
+    public sealed class RaidShortfallDoc
+    {
+        public string Target { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Tag { get; set; }
+        public double Need { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public double Have { get; set; }
+        public DateTime Utc { get; set; }
+
+        internal static List<RaidShortfallDoc> From(List<RaidShortfallRecord> records)
+        {
+            if (records == null || records.Count == 0) return null;
+            var docs = new List<RaidShortfallDoc>(records.Count);
+            foreach (RaidShortfallRecord r in records)
+                if (r != null && !string.IsNullOrEmpty(r.Target))
+                    docs.Add(new RaidShortfallDoc
+                    {
+                        Target = r.Target, Tag = r.TargetTag, Need = Math.Round(r.NeedDps), Have = Math.Round(r.HaveDps), Utc = r.Utc,
+                    });
+            return docs.Count > 0 ? docs : null;
+        }
+
+        internal static void Into(List<RaidShortfallDoc> docs, List<RaidShortfallRecord> records)
+        {
+            if (docs == null) return;
+            foreach (RaidShortfallDoc d in docs)
+            {
+                if (d == null || string.IsNullOrEmpty(d.Target) || d.Need <= 0) continue;
+                records.Add(new RaidShortfallRecord
+                {
+                    Target = d.Target, TargetTag = d.Tag, NeedDps = d.Need, HaveDps = d.Have,
+                    Utc = DateTime.SpecifyKind(d.Utc, DateTimeKind.Utc),
+                });
+            }
+        }
+    }
+
     public sealed class RosterSlotDoc
     {
         public string PrefabId { get; set; }
@@ -619,6 +655,11 @@ namespace Factions.Core
         /// rule.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public SiegeDoc Siege { get; set; }
+        /// <summary>A player's station upgrade under way (<see cref="SpatialNode.PendingInstall"/>),
+        /// written only while one is. A brain written before it existed has none, which is what
+        /// every node loads as.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public InstallDoc Install { get; set; }
         /// <summary>Ship-traffic credit and the stamp it was written at — see
         /// <see cref="SpatialNode.ShipActivityCredits"/>. Durable: an accumulator, rebuildable from
         /// nothing else. Both omitted at their defaults, which is every node that has never had an
@@ -641,6 +682,9 @@ namespace Factions.Core
         /// which loads stamped at load time: those nodes get one grace from the first boot.</summary>
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public DateTime OwnedSinceUtc { get; set; }
+        /// <summary>See <see cref="SpatialNode.RetakeBy"/>. Omitted when null.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string RetakeBy { get; set; }
         /// <summary>UTC timestamp of the last Haul convoy dispatched FROM this node.
         /// DateTime.MinValue = never -- the correct default for every node, old or new (no scan-backed
         /// fallback the way LastReinforcedUtc has). docs/material-vectors.md's DemandHistory addendum.</summary>
@@ -768,6 +812,54 @@ namespace Factions.Core
     /// <c>Resolved</c> IS stored so a patrol doesn't re-apply its arrival effect.
     /// <c>ForcedRatio</c> IS stored so a force-failed grid's ratio=0 survives a reboot, together
     /// with <c>ForcedRatioCause</c> naming the writer that set it.</summary>
+    /// <summary>A player's station upgrade under way. The capability is written by name, as the
+    /// capability map is, so a reordered enum cannot turn it into another one.</summary>
+    public sealed class InstallDoc
+    {
+        public string Cap { get; set; }
+        public int Level { get; set; }
+        public string Owner { get; set; }
+        public DateTime StartedUtc { get; set; }
+        public DateTime CompletesUtc { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Credits { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Parts { get; set; }
+
+        public static InstallDoc From(PendingInstall p)
+        {
+            if (p == null) return null;
+            return new InstallDoc
+            {
+                Cap = p.Capability.ToString(),
+                Level = p.Level,
+                Owner = p.OwnerTag,
+                StartedUtc = p.StartedUtc,
+                CompletesUtc = p.CompletesUtc,
+                Credits = p.Credits,
+                Parts = p.Parts,
+            };
+        }
+
+        /// <summary>Null for a doc naming no capability this build knows, or no level: an upgrade
+        /// that cannot be landed is not loaded at all.</summary>
+        public PendingInstall ToPending()
+        {
+            NodeCapabilityKind cap;
+            if (Level < 1 || !CapabilityTokens.TryParse(Cap, out cap)) return null;
+            return new PendingInstall
+            {
+                Capability = cap,
+                Level = Level,
+                OwnerTag = Owner,
+                StartedUtc = StartedUtc,
+                CompletesUtc = CompletesUtc,
+                Credits = Credits,
+                Parts = Parts,
+            };
+        }
+    }
+
     /// <summary>A player siege against one node's station safe zone. Persisted so a restart cannot
     /// hand a besieged or breached station its protection back for free, and so the conquer clock —
     /// ten minutes, long enough to span a restart — survives one.</summary>
@@ -993,6 +1085,10 @@ namespace Factions.Core
         /// persisted ratio=0 says which mechanism produced it. Omitted when null.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string ForcedRatioCause { get; set; }
+        /// <summary>An attack's standing charge so far against each third-party defender, raid units
+        /// (see <c>PendingFleetAction.DefenceCharged</c>). Omitted when none.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, double> DefenceCharged { get; set; }
         public string FerryRole { get; set; }        // Ferry only: ship role being repositioned ("Trade", "Raid", etc.)
         public string RelocationRole { get; set; }   // 0-cargo repositioning Haul only: role being relocated ("Trade"/"Mine"); Ferry stays reserved for ship-carries-ship
         /// <summary>Trade only: this convoy flies the acquisition direction, so its Pickup leg buys
@@ -1039,6 +1135,12 @@ namespace Factions.Core
         /// <summary><see cref="PendingFleetAction.HullsSettled"/>. Omitted when false.</summary>
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool HullsSettled { get; set; }
+        /// <summary><see cref="PendingFleetAction.HullsLostUnfiled"/>. Omitted when 0.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public int HullsLostUnfiled { get; set; }
+        /// <summary><see cref="PendingFleetAction.HullsSailedUnfiled"/>. Omitted when 0.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public int HullsSailedUnfiled { get; set; }
     }
 
     /// <summary>Persistence DTO for a <see cref="FightProgress"/>. The decided segment it may hold
@@ -1062,6 +1164,10 @@ namespace Factions.Core
         public bool FoughtPhysically { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public bool FoughtAbstractly { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public double AttackerShield { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public double DefenderShield { get; set; }
 
         public static FightProgressDoc From(FightProgress p)
         {
@@ -1077,6 +1183,8 @@ namespace Factions.Core
                 Physical = p.Physical,
                 FoughtPhysically = p.FoughtPhysically,
                 FoughtAbstractly = p.FoughtAbstractly,
+                AttackerShield = p.Shields != null ? p.Shields.Attacker : 0,
+                DefenderShield = p.Shields != null ? p.Shields.Defender : 0,
             };
         }
 
@@ -1094,6 +1202,8 @@ namespace Factions.Core
                 Physical = d.Physical,
                 FoughtPhysically = d.FoughtPhysically,
                 FoughtAbstractly = d.FoughtAbstractly,
+                Shields = d.AttackerShield > 0 || d.DefenderShield > 0
+                    ? new DuelShields { Attacker = d.AttackerShield, Defender = d.DefenderShield } : null,
             };
         }
     }
@@ -1206,6 +1316,69 @@ namespace Factions.Core
     }
 
     /// <summary>Persistence DTO for one <see cref="PlayerAct"/>. Kind travels as its name.</summary>
+    /// <summary>Persistence DTO for one <see cref="StationTake"/>.</summary>
+    public sealed class StationTakeDoc
+    {
+        public DateTime T { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Node { get; set; }
+        public string With { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool ByPlayer { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="WarRaid"/>.</summary>
+    /// <summary>One <see cref="FleetSighting"/>: strongest DPS seen, and when.</summary>
+    public sealed class FleetSightingDoc
+    {
+        public float S { get; set; }
+        public DateTime T { get; set; }
+    }
+
+    public sealed class WarRaidDoc
+    {
+        public DateTime T { get; set; }
+        public string With { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Fleet { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool In { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long Dps { get; set; }
+        /// <summary><see cref="WarRaid.ForVictim"/>.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string For { get; set; }
+    }
+
+    /// <summary><see cref="ConvoyCatch"/>.</summary>
+    public sealed class ConvoyCatchDoc
+    {
+        public DateTime T { get; set; }
+        public string By { get; set; }
+        public float Dps { get; set; }
+    }
+
+    /// <summary>Persistence DTO for one <see cref="PartnerGuardSighting"/>.</summary>
+    public sealed class PartnerGuardDoc
+    {
+        public DateTime T { get; set; }
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Meet { get; set; }
+        public string Partner { get; set; }
+        public string For { get; set; }
+        /// <summary><see cref="PartnerGuardMemory.FormatHulls"/>; absent for a response of nothing.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Hulls { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public float Dps { get; set; }
+        /// <summary><see cref="PartnerGuardSighting.Against"/>; absent when not recorded.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public float Vs { get; set; }
+        /// <summary><see cref="PartnerGuardSighting.Prevailed"/>; absent when false.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public bool Won { get; set; }
+    }
+
     public sealed class PlayerActDoc
     {
         public string Owner { get; set; }
@@ -1312,6 +1485,10 @@ namespace Factions.Core
         public double Ratio { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int HullsLost { get; set; }
+        /// <summary><see cref="FightRecord.AttackerHulls"/>; omitted when 0, as in every record written
+        /// before it existed.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public int Hulls { get; set; }
         /// <summary>"AttackerArm/BreakOff:DefenderArm/BreakOff", e.g. "Kite/High:Standoff/Mid";
         /// omitted when range was not contested.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -1596,6 +1773,8 @@ namespace Factions.Core
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<NestResponseDoc> NestResponses { get; set; }   // sized defence responses (escalation), omitted when empty
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<RaidShortfallDoc> RaidShortfalls { get; set; } // raids it could not field, what its raid roster is sized to; omitted when empty
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<ShelfLineDoc> Shelf { get; set; }              // what this faction keeps on sale (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<SalesDayDoc> Sales { get; set; }               // store and bank proceeds per UTC day, last 14 days (omitted when empty)
@@ -1617,12 +1796,26 @@ namespace Factions.Core
         public Dictionary<string, double> Fatigue { get; set; }     // per-enemy war fatigue (omitted when none)
         public Dictionary<string, DateTime> TruceUntil { get; set; }// per-enemy non-aggression expiry (omitted when none)
         public Dictionary<string, DateTime> LastHostileActUtc { get; set; } // per-enemy last blow exchanged (omitted when none)
+        /// <summary>Per destroyer, when this faction last lost ships to it (<c>FactionState.LastShipLossUtc</c>).
+        /// Omitted when none.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, DateTime> LastShipLossUtc { get; set; }
         public List<string> PactWith { get; set; }                 // tags of formally allied factions (omitted when none)
         public Dictionary<string, GrudgeDoc> Grudges { get; set; } // per-enemy grudge records (omitted when empty)
         public List<PlayerSiteDoc> PlayerSites { get; set; }       // sensed player sites (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<PlayerForceDoc> PlayerForces { get; set; }     // sensed armed player ships (omitted when empty)
         public List<PlayerActDoc> PlayerActs { get; set; }         // player acts against this faction (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<StationTakeDoc> StationTakes { get; set; }     // station limit ledger, StationTakeLimit (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<WarRaidDoc> WarRaids { get; set; }             // active-war raid ledger, WarLedger (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<PartnerGuardDoc> PartnerGuards { get; set; }   // partners' Guards met, PartnerGuardMemory (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public List<ConvoyCatchDoc> ConvoyCatches { get; set; }    // fleets that caught its convoys, ConvoyCatchMemory (omitted when empty)
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public Dictionary<string, FleetSightingDoc> Sightings { get; set; } // player fleets seen at Armament, NpcFleetSightings (omitted when empty)
         public Dictionary<string, ProposalDoc> Proposals { get; set; } // outstanding diplomatic offers by recipient (omitted when none)
         public List<string> Embargoes { get; set; }                 // embargoed faction tags (omitted when empty)
         public List<string> Log { get; set; }
@@ -1977,6 +2170,9 @@ namespace Factions.Core
             // Every live server persisted 0.025, set when ice was booked at 50 credits; at the 6 it
             // is booked at now (the gas it makes) a crop's ice is again about half its price at 0.21.
             target.FarmIceScale = defaults.FarmIceScale;
+            // Every live server persisted 25, under which FCTM's nest guards held about 93 % of its armed
+            // hulls on production; halved to 50 (operator 2026-12-18) so the rest are free to raid.
+            target.NodesPerGuardSquadron = defaults.NodesPerGuardSquadron;
         }
 
         /// <summary>Strips the Ingot free-mint channel from a persisted tuning: the yield-table rows
@@ -2919,11 +3115,13 @@ namespace Factions.Core
                     // -1 is "never besieged", which is almost every node; writing nothing for those
                     // is the whole point of the nested doc, and SiegeDoc.From owns that test.
                     Siege = SiegeDoc.From(n),
+                    Install = InstallDoc.From(n.PendingInstall),
                     ShipActivityCredits = n.ShipActivityCredits,
                     ShipActivityAtUtc = n.ShipActivityAtUtc,
                     AbandonedByTag = n.OwnerFactionTag == NeutralFaction.Tag ? n.AbandonedByTag : null,
                     AbandonedUtc = n.AbandonedUtc,
                     OwnedSinceUtc = n.OwnedSinceUtc,
+                    RetakeBy = n.RetakeBy,
                     LastHaulDepartedUtc = n.LastHaulDepartedUtc,
                     LastHaulArrivedUtc = n.LastHaulArrivedUtc,
                     LastMinedUtc = n.LastMinedUtc,
@@ -3017,6 +3215,8 @@ namespace Factions.Core
                     FleetId    = pf.FleetId,
                     ForcedRatio         = pf.ForcedRatio.HasValue ? (double?)pf.ForcedRatio.Value : null,
                     ForcedRatioCause    = pf.ForcedRatioCause,
+                    DefenceCharged      = pf.DefenceCharged != null && pf.DefenceCharged.Count > 0
+                        ? new Dictionary<string, double>(pf.DefenceCharged, StringComparer.Ordinal) : null,
                     FerryRole           = pf.FerryRole,
                     RelocationRole      = pf.RelocationRole,
                     IsProcurement       = pf.IsProcurement,
@@ -3030,7 +3230,9 @@ namespace Factions.Core
                                           ? new List<double>(pf.HullIntegrity) : null,
                     Fight               = FightProgressDoc.From(pf.Fight),
                     HullsMeasured       = pf.HullsMeasured,
-                    HullsSettled        = pf.HullsSettled
+                    HullsSettled        = pf.HullsSettled,
+                    HullsLostUnfiled    = pf.HullsLostUnfiled,
+                    HullsSailedUnfiled  = pf.HullsSailedUnfiled
                 });
             }
 
@@ -3061,6 +3263,44 @@ namespace Factions.Core
                         Owner = a.OwnerKey, Kind = a.Kind.ToString(), Place = a.Place, Id = a.IdentityId,
                         N = a.Count, First = a.FirstUtc, T = a.Utc,
                     });
+            }
+
+            List<StationTakeDoc> stationTakes = null;
+            if (s.StationTakes.Count > 0)
+            {
+                stationTakes = new List<StationTakeDoc>(s.StationTakes.Count);
+                foreach (StationTake k in s.StationTakes)
+                    stationTakes.Add(new StationTakeDoc { T = k.Utc, Node = k.NodeId, With = k.OtherTag, ByPlayer = k.ByPlayer });
+            }
+            Dictionary<string, FleetSightingDoc> sightings = null;
+            if (s.Sightings.Count > 0)
+            {
+                sightings = new Dictionary<string, FleetSightingDoc>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, FleetSighting> e in s.Sightings.Entries)
+                    sightings[e.Key] = new FleetSightingDoc { S = e.Value.Dps, T = e.Value.Utc };
+            }
+            List<PartnerGuardDoc> partnerGuards = null;
+            if (s.PartnerGuards.Count > 0)
+            {
+                partnerGuards = new List<PartnerGuardDoc>(s.PartnerGuards.Count);
+                foreach (PartnerGuardSighting g in s.PartnerGuards)
+                    partnerGuards.Add(new PartnerGuardDoc { T = g.Utc, Meet = g.Meeting, Partner = g.Partner, For = g.Defended,
+                                                           Hulls = PartnerGuardMemory.FormatHulls(g.Hulls), Dps = g.Dps, Vs = g.Against,
+                                                           Won = g.Prevailed });
+            }
+            List<ConvoyCatchDoc> convoyCatches = null;
+            if (s.ConvoyCatches.Count > 0)
+            {
+                convoyCatches = new List<ConvoyCatchDoc>(s.ConvoyCatches.Count);
+                foreach (ConvoyCatch c in s.ConvoyCatches)
+                    convoyCatches.Add(new ConvoyCatchDoc { T = c.Utc, By = c.By, Dps = c.Dps });
+            }
+            List<WarRaidDoc> warRaids = null;
+            if (s.WarRaids.Count > 0)
+            {
+                warRaids = new List<WarRaidDoc>(s.WarRaids.Count);
+                foreach (WarRaid w in s.WarRaids)
+                    warRaids.Add(new WarRaidDoc { T = w.Utc, With = w.OpponentTag, Fleet = w.FleetId, In = w.Incoming, Dps = w.Dps, For = w.ForVictim });
             }
 
             List<PlayerSiteDoc> playerSites = null;
@@ -3239,6 +3479,7 @@ namespace Factions.Core
                 Rosters = RosterDoc.From(s.Rosters),
                 RosterSeq = s.RosterSeq,
                 NestResponses = NestResponseDoc.From(s.NestResponses),
+                RaidShortfalls = RaidShortfallDoc.From(s.RaidShortfalls),
                 Shelf = shelf,
                 Sales = sales,
                 ShelfSeq = s.ShelfSeq,
@@ -3256,11 +3497,17 @@ namespace Factions.Core
                 Fatigue = s.Fatigue.Count > 0 ? new Dictionary<string, double>(s.Fatigue) : null,
                 TruceUntil = s.TruceUntil.Count > 0 ? new Dictionary<string, DateTime>(s.TruceUntil) : null,
                 LastHostileActUtc = s.LastHostileActUtc.Count > 0 ? new Dictionary<string, DateTime>(s.LastHostileActUtc) : null,
+                LastShipLossUtc = s.LastShipLossUtc.Count > 0 ? new Dictionary<string, DateTime>(s.LastShipLossUtc) : null,
                 PactWith = s.PactWith.Count > 0 ? new List<string>(s.PactWith) : null,
                 Grudges = grudges,
                 PlayerSites = playerSites,
                 PlayerForces = playerForces,
                 PlayerActs = playerActs,
+                WarRaids = warRaids,
+                PartnerGuards = partnerGuards,
+                ConvoyCatches = convoyCatches,
+                Sightings = sightings,
+                StationTakes = stationTakes,
                 Proposals = proposals,
                 Embargoes = s.Embargoes.Count > 0 ? new List<string>(s.Embargoes) : null,
                 Log = log,
@@ -3452,6 +3699,7 @@ namespace Factions.Core
                     DefenderDps = f.DefenderDps,
                     Ratio = f.AttackerRatio,
                     HullsLost = f.AttackerHullsLost,
+                    Hulls = f.AttackerHulls,
                     Arms = f.Tactic != null ? ArmsText(f.Tactic) : null,
                     Brackets = f.Tactic != null ? BracketsText(f.Tactic) : null,
                 });
@@ -3657,6 +3905,7 @@ namespace Factions.Core
                         DefenderDps = f.DefenderDps,
                         AttackerRatio = f.Ratio,
                         AttackerHullsLost = f.HullsLost,
+                        AttackerHulls = f.Hulls,
                         Tactic = ParseTactic(f.Arms, f.Brackets),
                     });
                 }
@@ -3779,6 +4028,7 @@ namespace Factions.Core
             RosterDoc.Into(d.Rosters, s.Rosters);
             s.RosterSeq = d.RosterSeq;
             NestResponseDoc.Into(d.NestResponses, s.NestResponses);
+            RaidShortfallDoc.Into(d.RaidShortfalls, s.RaidShortfalls);
             // Doctrine lines are retired: rosters are a faction's fleet plan. A line is dropped, not
             // converted, and the next save omits it. Dropping it scraps no hull.
             if (d.FleetDoctrine != null && log != null)
@@ -3907,6 +4157,8 @@ namespace Factions.Core
                 foreach (var kv in d.TruceUntil) s.TruceUntil[kv.Key] = kv.Value;
             if (d.LastHostileActUtc != null)
                 foreach (var kv in d.LastHostileActUtc) s.LastHostileActUtc[kv.Key] = kv.Value;
+            if (d.LastShipLossUtc != null)
+                foreach (var kv in d.LastShipLossUtc) s.LastShipLossUtc[kv.Key] = kv.Value;
 
             if (d.PactWith != null)
                 foreach (string tag in d.PactWith) s.PactWith.Add(tag);
@@ -3963,6 +4215,42 @@ namespace Factions.Core
                         OwnerKey = ad.Owner, Kind = kind, Place = ad.Place, IdentityId = ad.Id,
                         Count = Math.Max(1, ad.N), FirstUtc = ad.First, Utc = ad.T,
                     });
+                }
+
+            if (d.StationTakes != null)
+                foreach (StationTakeDoc kd in d.StationTakes)
+                {
+                    if (kd == null || string.IsNullOrEmpty(kd.With)) continue;
+                    s.StationTakes.Add(new StationTake { Utc = kd.T, NodeId = kd.Node, OtherTag = kd.With, ByPlayer = kd.ByPlayer });
+                }
+            if (d.Sightings != null)
+                foreach (KeyValuePair<string, FleetSightingDoc> e in d.Sightings)
+                    if (e.Value != null)
+                        s.Sightings.Load(e.Key, new FleetSighting
+                        {
+                            Dps = e.Value.S,
+                            Utc = e.Value.T.Kind == DateTimeKind.Utc ? e.Value.T : DateTime.SpecifyKind(e.Value.T.ToUniversalTime(), DateTimeKind.Utc),
+                        });
+            if (d.WarRaids != null)
+                foreach (WarRaidDoc wd in d.WarRaids)
+                {
+                    if (wd == null || string.IsNullOrEmpty(wd.With)) continue;
+                    s.WarRaids.Add(new WarRaid { Utc = wd.T, OpponentTag = wd.With, FleetId = wd.Fleet, Incoming = wd.In, Dps = wd.Dps, ForVictim = wd.For });
+                }
+            if (d.ConvoyCatches != null)
+                foreach (ConvoyCatchDoc cd in d.ConvoyCatches)
+                    if (cd != null && !string.IsNullOrEmpty(cd.By) && cd.Dps > 0)
+                        s.ConvoyCatches.Add(new ConvoyCatch { Utc = cd.T, By = cd.By, Dps = cd.Dps });
+            if (d.PartnerGuards != null)
+                foreach (PartnerGuardDoc pd in d.PartnerGuards)
+                {
+                    if (pd == null || string.IsNullOrEmpty(pd.Partner) || string.IsNullOrEmpty(pd.For)) continue;
+                    List<string> hulls = PartnerGuardMemory.ParseHulls(pd.Hulls);
+                    // An empty response is kept only as the owner's own: an attack on its ground no Guard met.
+                    if (hulls.Count == 0 && pd.Partner != pd.For) continue;
+                    s.PartnerGuards.Add(new PartnerGuardSighting { Utc = pd.T, Meeting = pd.Meet, Partner = pd.Partner,
+                                                                   Defended = pd.For, Hulls = hulls, Dps = pd.Dps, Against = pd.Vs,
+                                                                   Prevailed = pd.Won });
                 }
 
             if (d.Embargoes != null)
@@ -4079,6 +4367,8 @@ namespace Factions.Core
                         FleetId             = pfd.FleetId,  // null for old brain docs — LogId falls back to DeriveId
                         ForcedRatio         = pfd.ForcedRatio,
                         ForcedRatioCause    = pfd.ForcedRatioCause,
+                        DefenceCharged      = pfd.DefenceCharged != null && pfd.DefenceCharged.Count > 0
+                            ? new Dictionary<string, double>(pfd.DefenceCharged, StringComparer.Ordinal) : null,
                         FerryRole           = pfd.FerryRole,
                         RelocationRole      = pfd.RelocationRole,
                         IsProcurement       = pfd.IsProcurement,
@@ -4094,6 +4384,8 @@ namespace Factions.Core
                         Fight               = FightProgressDoc.To(pfd.Fight),
                         HullsMeasured       = pfd.HullsMeasured,
                         HullsSettled        = pfd.HullsSettled,
+                        HullsLostUnfiled    = pfd.HullsLostUnfiled,
+                        HullsSailedUnfiled  = pfd.HullsSailedUnfiled,
                         Intercepted         = false,  // transient — intercepted fleets are cleaned up before flush
                         LastResolvedSegment = -1    // transient — fast-forwarded by ReconcileAndResolveOnLoad
                     });
@@ -4171,8 +4463,15 @@ namespace Factions.Core
                     n.ContestedUntilUtc = sd.ContestedUntilUtc;
                     n.ContestedByTag = sd.ContestedByTag;
                     n.LastPlayerAggressionUtc = sd.LastPlayerAggressionUtc;
-                    if (sd.Siege != null) sd.Siege.ApplyTo(n);
-                    else n.ZoneIntegrity = -1;   // never besieged; the field's own "full" sentinel
+                    if (sd.Siege != null)
+                    {
+                        sd.Siege.ApplyTo(n);
+                    }
+                    else
+                    {
+                        n.ZoneIntegrity = -1;   // never besieged; the field's own "full" sentinel
+                    }
+                    if (sd.Install != null) n.PendingInstall = sd.Install.ToPending();
                     n.LastReinforcedUtc = (sd.LastReinforcedUtc != DateTime.MinValue)
                         ? sd.LastReinforcedUtc
                         : (SourceMapping.IsScanBacked(sd.Id) ? DateTime.UtcNow : DateTime.MinValue);
@@ -4183,6 +4482,7 @@ namespace Factions.Core
                     // A player node from before FAC-564 has no stamp; it gets its grace from this
                     // load (operator, 2026-11-30). It is written back with the next flush, so this
                     // runs once. An NPC node without one carries no grace.
+                    n.RetakeBy = sd.RetakeBy;
                     n.OwnedSinceUtc = sd.OwnedSinceUtc != default(DateTime) || !s.IsPlayerFaction
                         ? sd.OwnedSinceUtc
                         : DateTime.UtcNow;
