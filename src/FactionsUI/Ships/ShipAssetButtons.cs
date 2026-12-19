@@ -138,7 +138,7 @@ internal sealed class ShipAssetButtons
         // every slot overlapped the buttons before it and hovering one lit all of those as well
         // (operator, 2026-09-25). In a panel each button owns its own slot, and a collapsed one
         // takes no space, which is also what packs the row.
-        var panel = new StackPanel
+        var panel = new ButtonRow
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Left,
@@ -173,6 +173,20 @@ internal sealed class ShipAssetButtons
     }
 
     // ---- Tree surgery -------------------------------------------------------------------------
+
+    /// <summary>A horizontal panel that measures its buttons at unlimited width (FAC-703).
+    ///
+    /// <para>EmptyKeys' <see cref="StackPanel"/> offers each child only the width its predecessors
+    /// left, and <see cref="UIElement.Measure"/> returns early for a child that is not dirty, whatever
+    /// width it is now offered. A row first measured narrower than its buttons therefore keeps the
+    /// later ones at zero width, stacked at one point, after the host has widened.</para></summary>
+    private sealed class ButtonRow : StackPanel
+    {
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            return base.MeasureOverride(new Size(float.PositiveInfinity, availableSize.Height));
+        }
+    }
 
     /// <summary>Re-applies the current screen's buttons, for a pending request that began or ended.
     /// No-op without a Services Terminal open.</summary>
