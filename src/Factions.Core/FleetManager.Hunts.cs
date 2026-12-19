@@ -189,7 +189,10 @@ namespace Factions.Core
         {
             DateTime now = world.UtcNow;
             long cost = tuning.RaidCost;
+            // Sized to take the prey without a fight when the hulls are free; what flies must still commit.
+            double leastLossDps = HuntPolicy.LeastLossDps(preyDps, tuning);
             double wanted = Math.Max(1.0, preyDps * Math.Max(1.0, tuning.RaidOverwhelmMargin));
+            if (!double.IsInfinity(leastLossDps) && leastLossDps > wanted) wanted = leastLossDps;
             double marginS = Math.Max(0, tuning.HuntArrivalMarginSeconds);
             DateTime deadline = meet.AtDwell ? meet.HoldUntilUtc : meet.PreyAtUtc;
 
@@ -238,8 +241,8 @@ namespace Factions.Core
                 if (refused == "outgunned" && RaidShortfall.Tracks(st, tuning))
                 {
                     double needDps = HuntPolicy.CommitDps(preyDps, atParity, tuning);
-                    shortTokens = RaidShortfall.Tokens(st, needDps, refusedHave);
-                    RaidShortfall.Record(st, shortfallKey, owner.Tag, needDps, refusedHave, now, tuning);
+                    shortTokens = RaidShortfall.Tokens(st, needDps, leastLossDps, refusedHave);
+                    RaidShortfall.Record(st, shortfallKey, owner.Tag, needDps, leastLossDps, refusedHave, now, tuning);
                 }
                 log.Add("HUNT_REFUSED " + st.Tag + " reason=" + refused
                         + " prey=fleet:" + prey.FleetId
@@ -251,7 +254,8 @@ namespace Factions.Core
                         + shortTokens);
                 return false;
             }
-            NoteHuntFlown(st, shortfallKey, owner.Tag, wanted, ShipPool.TotalDps(fleet.WeaponBands), now, tuning);
+            NoteHuntFlown(st, shortfallKey, owner.Tag, HuntPolicy.CommitDps(preyDps, atParity, tuning), wanted,
+                          ShipPool.TotalDps(fleet.WeaponBands), now, tuning);
 
             DateTime arrival = now;
             for (int i = st.PendingFleets.Count - 1; i >= 0; i--)

@@ -248,7 +248,7 @@ namespace Factions.Core
                 string shortTokens = "";
                 if (RaidShortfall.Tracks(st, tuning))
                 {
-                    shortTokens = RaidShortfall.Tokens(st, wanted, refusedHave);
+                    shortTokens = RaidShortfall.Tokens(st, wanted, wanted, refusedHave);
                     RaidShortfall.Record(st, RaidShortfall.SitePrefix + site.SiteId, site.OwnerKey, wanted, refusedHave, now, tuning);
                 }
                 log.Add(st.Tag + " RAID_REFUSED target=" + SiteRaids.TargetPrefix + site.SiteId

@@ -846,6 +846,8 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Rosters
                           // The roster editor's fit line: read-only, relayable for the same reason.
                           | Factions.Wire.WireFeatures.RosterFit
+                          // Replacing a roster's design: relayable for the reason the Rosters window is.
+                          | Factions.Wire.WireFeatures.RosterSwap
                           // The Tactics window off it: read-only, relayable for the same reason.
                           | Factions.Wire.WireFeatures.Tactics
                           | Factions.Wire.WireFeatures.PlayerShelf

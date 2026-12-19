@@ -225,6 +225,12 @@ namespace Factions.Core
         /// <summary>For a refit, the share of the target design's bill that changes, 0..1: what sets
         /// its yard time in place of <see cref="Integrity"/>.</summary>
         public double RefitShare;
+        /// <summary>The roster whose design swap this refit serves (<see cref="RosterSwap"/>); null for a
+        /// repair and for a refit between versions (<see cref="HullRefit"/>).</summary>
+        public string RosterId;
+        /// <summary>With <see cref="RosterId"/>, the <see cref="Hull.Serial"/> of the ship in the yard, so it
+        /// keeps its id, name and roster as the new design.</summary>
+        public long HullSerial;
 
         public bool IsRefit { get { return !string.IsNullOrEmpty(RefitTo); } }
 
@@ -2987,6 +2993,13 @@ namespace Factions.Core
         /// <summary>The raid roster's squadrons the last <c>RAID_ROSTER_RESIZED</c> line named; -1 before the
         /// first. Not persisted, so a restart names a grown size once.</summary>
         public int RaidSizingLoggedSquadrons = -1;
+        /// <summary>The raid roster's squadrons as last sized (<see cref="FleetPlanner.DeriveRosters"/>), -1 before
+        /// the first: a record ageing out may lower it and never raise it; only a refusal newer than
+        /// <see cref="RaidSizedUtc"/> raises it. Persisted, omitted while -1.</summary>
+        public int RaidSizedSquadrons = -1;
+        /// <summary>The newest shortfall the raid roster's size has taken in; <c>default</c> when none.
+        /// Persisted with <see cref="RaidSizedSquadrons"/>.</summary>
+        public DateTime RaidSizedUtc;
         /// <summary>Strength refusals since the last <c>ROSTER_SPLIT</c>, by <see cref="RaidShortfall.Tokens"/>'
         /// reading: too weak, or short only because hulls were out on other raids. Not persisted.</summary>
         public int RaidRefusedWeak, RaidRefusedBusy;

@@ -70,6 +70,21 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void RosterFit_ADesignBeingReplaced_IsJudgedWithItsReplacement()
+        {
+            WorldModel world;
+            FactionState st = FitWorld(out world);
+            FleetRoster r = MineRoster("Lifter");
+            r.Slots[0].SwapTo = "Brick";
+            r.Slots[0].SwapCap = 1;
+
+            List<RosterSlotFit> fits = RosterMineFit.Evaluate(st, r, new List<FactionState> { st }, world, world.Tuning);
+
+            Assert.True(FitOf(fits, "Lifter").Fits);
+            Assert.Equal("cannot_reach", FitOf(fits, "Brick").Codes);
+        }
+
+        [Fact]
         public void RosterFit_ADesignThatLiftsPartOfItsHold_IsPartialLoad_AtTheDispatchCut()
         {
             WorldModel world;

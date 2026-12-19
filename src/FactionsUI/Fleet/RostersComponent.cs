@@ -41,6 +41,7 @@ public class RostersComponent : MySessionComponentBase
         UplinkComponent.RegisterHandler(WireMessageKind.RostersSnapshot, OnSnapshot);
         UplinkComponent.RegisterHandler(WireMessageKind.RosterCommandResult, OnCommandResult);
         UplinkComponent.RegisterHandler(WireMessageKind.RosterFitResult, OnFitResult);
+        UplinkComponent.RegisterHandler(WireMessageKind.RosterSwapQuoteResult, OnSwapQuote);
     }
 
     protected override void UnloadData()
@@ -132,6 +133,102 @@ public class RostersComponent : MySessionComponentBase
                 if (asked.Key.StartsWith(home + "|", StringComparison.Ordinal) && !_fits.ContainsKey(asked.Key))
                     _fits[asked.Key] = new KeyValuePair<DateTime, WireRosterFit?>(now, null);
         if (_fits.Count > 1024) { _fits.Clear(); _fitAsked.Clear(); }
+    }
+
+    // ---- Replacing a design (docs/roster-design-swap.md) ---------------------------------------
+
+    /// <summary>How long a quote, or an unanswered request for one, stands before it is asked for again.
+    /// Short, because stock and ship positions move.</summary>
+    internal const double SwapQuoteSeconds = 10.0;
+    private readonly Dictionary<string, KeyValuePair<DateTime, WireRosterSwapQuote>> _quotes =
+        new Dictionary<string, KeyValuePair<DateTime, WireRosterSwapQuote>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _quoteAsked = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+    /// <summary>True when the server can replace a roster's design.</summary>
+    internal static bool SwapAvailable
+    {
+        get
+        {
+            UplinkComponent uplink = UplinkComponent.Instance;
+            return uplink != null && uplink.HasFeature(WireFeatures.RosterSwap);
+        }
+    }
+
+    private static string QuoteKey(string rosterId, string from, string to) { return rosterId + "|" + from + "|" + to; }
+
+    /// <summary>The server's last quote for replacing <paramref name="from"/> with <paramref name="to"/> in a
+    /// roster. False while none has arrived. Asks for one when there is none or it is
+    /// <see cref="SwapQuoteSeconds"/> old, so a screen calls it every frame. <see cref="Revision"/> moves when an
+    /// answer arrives.</summary>
+    internal bool TryGetSwapQuote(string rosterId, string from, string to, out WireRosterSwapQuote quote)
+    {
+        quote = default;
+        if (string.IsNullOrEmpty(rosterId) || string.IsNullOrEmpty(from) || string.IsNullOrEmpty(to) || !SwapAvailable) return false;
+        string key = QuoteKey(rosterId, from, to);
+        DateTime now = DateTime.UtcNow;
+        bool have = _quotes.TryGetValue(key, out KeyValuePair<DateTime, WireRosterSwapQuote> known);
+        if (have) quote = known.Value;
+        if (have && (now - known.Key).TotalSeconds < SwapQuoteSeconds) return true;
+        if (!_quoteAsked.TryGetValue(key, out DateTime asked) || (now - asked).TotalSeconds >= SwapQuoteSeconds)
+        {
+            _quoteAsked[key] = now;
+            try
+            {
+                MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId,
+                    FactionsWire.WriteRosterSwapQuoteRequest(rosterId, from, to), true);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("roster swap quote request failed: " + ex);
+            }
+        }
+        return have;
+    }
+
+    private void OnSwapQuote(byte[] data)
+    {
+        if (!FactionsWire.TryReadRosterSwapQuote(data, out WireRosterSwapQuote q))
+        {
+            Plugin.Log("ROSTER_SWAP_QUOTE unreadable");
+            return;
+        }
+        if (_quotes.Count > 256) { _quotes.Clear(); _quoteAsked.Clear(); }
+        _quotes[QuoteKey(q.RosterId, q.From, q.To)] = new KeyValuePair<DateTime, WireRosterSwapQuote>(DateTime.UtcNow, q);
+        Revision++;
+    }
+
+    /// <summary>Drops every quote held, so the next <see cref="TryGetSwapQuote"/> asks afresh.</summary>
+    internal void ForgetSwapQuotes()
+    {
+        _quotes.Clear();
+        _quoteAsked.Clear();
+    }
+
+    /// <summary>Starts replacing <paramref name="from"/> with <paramref name="to"/>, <paramref name="cap"/> ships at
+    /// a time, or changes the target of the replacement already running.</summary>
+    internal void SendSwap(string rosterId, string from, string to, int cap)
+    {
+        ForgetSwapQuotes();
+        SendCommand("swap", rosterId, from, to, SwapCapToken(cap), "confirm");
+    }
+
+    /// <summary>Changes how many ships a running replacement refits at once; 0 pauses it.</summary>
+    internal void SendSwapCap(string rosterId, string from, int cap)
+    {
+        ForgetSwapQuotes();
+        SendCommand("swap", rosterId, from, SwapCapToken(cap));
+    }
+
+    /// <summary>Ends a running replacement.</summary>
+    internal void SendSwapCancel(string rosterId, string from)
+    {
+        ForgetSwapQuotes();
+        SendCommand("swap", rosterId, from, "cancel");
+    }
+
+    private static string SwapCapToken(int cap)
+    {
+        return "cap=" + cap.ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     /// <summary>Subscribe or unsubscribe. Idempotent; the screen calls it every frame it is up.</summary>

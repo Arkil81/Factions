@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using HarmonyLib;
 using Sandbox.Graphics.GUI;
 
@@ -36,6 +38,48 @@ internal static class TableRows
         rebuild();
         if (table != null && table.ScrollBar != null && offset > 0f)
             table.ScrollBar.Value = offset;
+    }
+
+    /// <summary>Replaces a table's rows when their keys, texts or tooltips differ from what is drawn,
+    /// keeping the scroll position and the column last sorted by. The selection is the caller's to
+    /// put back (<see cref="Reselect"/>).</summary>
+    internal static void Fill(MyGuiControlTable table, List<MyGuiControlTable.Row> rows, ref string drawn)
+    {
+        var signature = new StringBuilder("rows");
+        foreach (MyGuiControlTable.Row row in rows)
+        {
+            signature.Append('\n').Append(row.UserData as string);
+            for (int i = 0; i < row.CellCount; i++)
+            {
+                MyGuiControlTable.Cell cell = row.GetCell(i);
+                signature.Append('\t').Append(cell.Text);
+                if (cell.ToolTip == null) continue;
+                foreach (MyColoredText line in cell.ToolTip.ToolTips) signature.Append('\v').Append(line.Text);
+            }
+        }
+        if (!Changed(ref drawn, signature.ToString())) return;
+        PreservingScroll(table, () =>
+        {
+            table.Clear();
+            foreach (MyGuiControlTable.Row row in rows) table.Add(row);
+            // A no-op until a header is clicked, so the order the rows came in is the default.
+            table.Sort(switchSort: false);
+        });
+    }
+
+    /// <summary>Puts a table's selection on the row with this key. False, with nothing selected, when
+    /// it has no such row.</summary>
+    internal static bool Reselect(MyGuiControlTable table, string key)
+    {
+        if (key != null)
+            for (int i = 0; i < table.RowsCount; i++)
+                if (string.Equals(table.GetRow(i).UserData as string, key, StringComparison.Ordinal))
+                {
+                    table.SelectedRowIndex = i;
+                    return true;
+                }
+        table.SelectedRowIndex = null;
+        return false;
     }
 
     private static readonly MethodInfo TextScaleSetter = AccessTools.PropertySetter(typeof(MyGuiControlTable), "TextScale");

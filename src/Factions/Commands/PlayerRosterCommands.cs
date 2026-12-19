@@ -30,7 +30,7 @@ namespace Factions.Commands
                 Context.Respond("!factions " + RosterCommands.Usage);
                 return;
             }
-            if (tokens.Count > 0 && RosterCommands.IsMutation(tokens[0]) && PlayerCommandHelpers.RefuseSpend(Context, owner))
+            if (RosterCommands.IsMutation(tokens, 0) && PlayerCommandHelpers.RefuseSpend(Context, owner))
                 return;
 
             Context.Respond(FactionsPlugin.Instance.Runtime.RosterForPlayer(owner, tokens, 0));

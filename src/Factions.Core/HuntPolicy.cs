@@ -72,6 +72,14 @@ namespace Factions.Core
                 h => Commits(PendingFleetResolver.ClassifyConvoy(preyDps, h, tuning), atParity), from);
         }
 
+        /// <summary>The least hunter DPS that takes prey of <paramref name="preyDps"/> without a fight: the prey
+        /// classed <c>weaker</c>, which the convoy encounter robs with no duel and so no hunter hull lost. The
+        /// hunt's least-loss strength, and a no-loss one since no duel is fought; for an opportunist it is also the commit bar. Provenance: FAC-702.</summary>
+        public static double LeastLossDps(double preyDps, FactionTuning tuning)
+        {
+            return CommitDps(preyDps, false, tuning);
+        }
+
         /// <summary>Whether <paramref name="objective"/> under <paramref name="focus"/> is a terror
         /// campaign that hunts before it raids nodes (FAC-617 slice 4c): the antagonist's own
         /// (<see cref="CampaignCause.Terror"/>), brain-issued, on a hunter.</summary>

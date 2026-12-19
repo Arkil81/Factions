@@ -3842,10 +3842,14 @@ namespace Factions.Core
                 if (r == null || r.Squadrons <= 0 || r.Slots == null || !RosterDuty.Answers(r.Duty, "Mine")) continue;
                 foreach (FleetRosterSlot slot in r.Slots)
                 {
-                    if (slot == null || slot.Count <= 0 || string.IsNullOrEmpty(slot.PrefabId)) continue;
-                    if (!ShipPool.IsMineSuitable(cat, slot.PrefabId)) continue;
-                    (result ?? (result = new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
-                        .Add(PrefabVersions.FamilyOf(cat, slot.PrefabId));
+                    if (slot == null || slot.Count <= 0) continue;
+                    // A slot being changed to another design holds hulls of both.
+                    foreach (string prefabId in new[] { slot.PrefabId, slot.SwapTo })
+                    {
+                        if (string.IsNullOrEmpty(prefabId) || !ShipPool.IsMineSuitable(cat, prefabId)) continue;
+                        (result ?? (result = new HashSet<string>(StringComparer.OrdinalIgnoreCase)))
+                            .Add(PrefabVersions.FamilyOf(cat, prefabId));
+                    }
                 }
             }
             return result;

@@ -36,7 +36,7 @@ internal sealed class StatusWriter
 
         bool more;
         string line = StatusText.FirstLine(message, out more);
-        string fitted = Fit(label, line, maxWidth, more);
+        string fitted = Fit(label, line, maxWidth, StatusText.MoreMarker, more);
         bool cut = more || !string.Equals(fitted, line);
         label.Text = cut ? fitted + StatusText.MoreMarker : fitted;
 
@@ -52,19 +52,20 @@ internal sealed class StatusWriter
         _label = null;
     }
 
-    /// <summary>The longest clip of <paramref name="line"/> that, with the marker when one will be
-    /// added, still fits the width. Binary search on length; whole line when it fits.</summary>
-    private static string Fit(MyGuiControlLabel label, string line, float maxWidth, bool more)
+    /// <summary>The longest clip of <paramref name="line"/> that still fits the width with
+    /// <paramref name="marker"/> after it, which the caller adds when the line was cut or
+    /// <paramref name="more"/> is true. Binary search on length; whole line when it fits.</summary>
+    internal static string Fit(MyGuiControlLabel label, string line, float maxWidth, string marker, bool more = false)
     {
         if (maxWidth <= 0f || string.IsNullOrEmpty(line)) return line;
-        if (Width(label, more ? line + StatusText.MoreMarker : line) <= maxWidth) return line;
+        if (Width(label, more ? line + marker : line) <= maxWidth) return line;
         int lo = 4, hi = line.Length - 1;
         string best = StatusText.Clip(line, lo);
         while (lo <= hi)
         {
             int mid = (lo + hi) / 2;
             string candidate = StatusText.Clip(line, mid);
-            if (Width(label, candidate + StatusText.MoreMarker) <= maxWidth) { best = candidate; lo = mid + 1; }
+            if (Width(label, candidate + marker) <= maxWidth) { best = candidate; lo = mid + 1; }
             else hi = mid - 1;
         }
         return best;

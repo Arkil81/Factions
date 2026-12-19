@@ -45,6 +45,7 @@ namespace Factions.Core.Tests
         private static FactionTuning Tuning()
         {
             FactionTuning t = TestSupport.Tuning();
+            t.NpcAttackStrengthShare = 0;   // the attack reserve's bound is ReserveBound_* below
             t.PersonalityRosters[Personality] = new List<FleetRoster>
             {
                 new FleetRoster
@@ -155,8 +156,14 @@ namespace Factions.Core.Tests
             Refresh(st, w, t);
             Assert.Equal(4, Raid(st, t).Squadrons);
 
+            // N1 flew. N2 is older than the size, so it does not raise it; refused again, it does.
             Assert.True(RaidShortfall.Clear(st, "node:N1"));
             w.UtcNow = T0.AddMinutes(1);
+            Refresh(st, w, t);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+            Assert.True(st.RaidSizing.Held);
+            RaidShortfall.Record(st, "node:N2", "IGSL", 70000, 14000, w.UtcNow, t);
+            w.UtcNow = T0.AddMinutes(2);
             Refresh(st, w, t);
             Assert.Equal(10, Raid(st, t).Squadrons);
         }
@@ -257,6 +264,164 @@ namespace Factions.Core.Tests
             Assert.Equal(DateTimeKind.Utc, r.Utc.Kind);
         }
 
+        /// <summary>The least-loss strength and the size the roster last took in survive a save and load; neither is
+        /// written for a record whose least-loss strength is its bar, nor before the roster was first sized.</summary>
+        [Fact]
+        public void TheLeastLossStrength_AndTheHeldSize_SurviveASaveAndLoad()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            RaidShortfall.Record(st, "node:N1", "SPRT", 23000, 14000, T0, t);
+            string plain = JsonConvert.SerializeObject(FactionStore.ToBrainDoc(st, w.Graph.OwnedBy(Tag), FactionStore.DefaultLogCap));
+            Assert.DoesNotContain("LeastLoss", plain);
+            Assert.DoesNotContain("RaidSized", plain);
+
+            RaidShortfall.Record(st, "node:N2", "IGSL", 30000, 61000, 14000, T0, t);
+            RaidShortfall.Record(st, "node:N3", "ISBT", 40000, double.PositiveInfinity, 14000, T0, t);
+            Refresh(st, w, t);
+            BrainDoc doc = JsonConvert.DeserializeObject<BrainDoc>(JsonConvert.SerializeObject(
+                FactionStore.ToBrainDoc(st, w.Graph.OwnedBy(Tag), FactionStore.DefaultLogCap)));
+            FactionState back = FactionStore.ApplyBrainDoc(doc, new SpatialGraph(), null, null);
+
+            Assert.Equal(23000, back.RaidShortfalls.Single(r => r.Target == "node:N1").LeastLossDps);
+            Assert.Equal(61000, back.RaidShortfalls.Single(r => r.Target == "node:N2").LeastLossDps);
+            Assert.True(double.IsPositiveInfinity(back.RaidShortfalls.Single(r => r.Target == "node:N3").LeastLossDps));
+            Assert.Equal(st.RaidSizedSquadrons, back.RaidSizedSquadrons);
+            Assert.Equal(4, back.RaidSizedSquadrons);
+            Assert.Equal(T0, back.RaidSizedUtc);
+            Assert.Equal(DateTimeKind.Utc, back.RaidSizedUtc.Kind);
+        }
+
+        // ---- the roster is sized to bring every raid home with the least loss ----------------------
+
+        /// <summary>The roster grows to the least-loss strength of the least demanding refusal, not to its
+        /// acceptable-loss bar: ceil(40,000 / 7,000) = 6 squadrons where the bar alone would have made 4.</summary>
+        [Fact]
+        public void TheRosterGrowsToTheLeastLossStrength_NotTheAcceptableBar()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            RaidShortfall.Record(st, "node:N1", "SPRT", 23000, 40000, 14000, T0, t);
+            var log = new List<string>();
+            Refresh(st, w, t, log);
+            Assert.Equal(6, Raid(st, t).Squadrons);
+            Assert.Contains(log, l => l.Contains(" RAID_ROSTER_RESIZED squadrons=6 ") && l.Contains(" need_dps=40000 accept_dps=23000 "));
+        }
+
+        /// <summary>A target no size brings home short of its floor (least-loss strength unreachable) sizes the
+        /// roster at its acceptable-loss bar.</summary>
+        [Fact]
+        public void AnUnreachableLeastLoss_SizesAtTheAcceptableBar()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            RaidShortfall.Record(st, "node:N1", "SPRT", 23000, double.PositiveInfinity, 14000, T0, t);
+            Refresh(st, w, t);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+        }
+
+        // ---- expiry only shrinks -------------------------------------------------------------------
+
+        /// <summary>The hold run that went 18 -> 65 squadrons: a cheap refusal sets the size, a dearer one lands
+        /// later, and when the cheap one ages out the dearer one does not raise the roster. Only a refusal newer
+        /// than the one the size took in raises it; when everything has aged out the roster is back at the
+        /// floor.</summary>
+        [Fact]
+        public void ARefusalAgeingOut_NeverRaisesTheRoster_OnlyAFreshRefusalDoes()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            var log = new List<string>();
+            RaidShortfall.Record(st, "node:N1", "SPRT", 23000, 14000, T0, t);
+            Refresh(st, w, t, log);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+
+            w.UtcNow = T0.AddHours(1);
+            RaidShortfall.Record(st, "node:N2", "IGSL", 70000, 14000, w.UtcNow, t);
+            Refresh(st, w, t, log);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+
+            // N1 ages out; N2 alone would make 10.
+            w.UtcNow = T0 + t.DefenceMemoryWindow + TimeSpan.FromMinutes(1);
+            log.Clear();
+            Refresh(st, w, t, log);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+            Assert.True(st.RaidSizing.Held);
+            Assert.Equal("node:N2", st.RaidSizing.Least.Target);
+            Assert.DoesNotContain(log, l => l.Contains("RAID_ROSTER_RESIZED"));
+
+            // A fresh refusal raises it, to the least demanding of what is remembered.
+            w.UtcNow = w.UtcNow.AddMinutes(1);
+            RaidShortfall.Record(st, "node:N3", "ISBT", 50000, 14000, w.UtcNow, t);
+            Refresh(st, w, t);
+            Assert.Equal(8, Raid(st, t).Squadrons);
+            Assert.False(st.RaidSizing.Held);
+
+            // Everything ages out: the floor.
+            w.UtcNow = w.UtcNow + t.DefenceMemoryWindow;
+            Refresh(st, w, t);
+            Assert.Equal(2, Raid(st, t).Squadrons);
+        }
+
+        /// <summary>A size held below what the remembered refusals would make is lowered by a cheaper one that
+        /// ages out no further: the held size never exceeds what is derived.</summary>
+        [Fact]
+        public void AHeldSize_StillFalls_WhenWhatIsRememberedWouldMakeLess()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            RaidShortfall.Record(st, "node:N1", "SPRT", 70000, 14000, T0, t);
+            Refresh(st, w, t);
+            Assert.Equal(10, Raid(st, t).Squadrons);
+            Assert.True(RaidShortfall.Clear(st, "node:N1"));
+            w.UtcNow = T0.AddMinutes(1);
+            Refresh(st, w, t);
+            Assert.Equal(2, Raid(st, t).Squadrons);
+        }
+
+        // ---- the attack reserve bounds what sizes the roster ---------------------------------------
+
+        /// <summary>With no other armed hull, the reserve keeps half of whatever the roster grows to at home, so
+        /// no size lets a 60,000 raid fly: the refusal is reserve-bound and the roster stays at its floor.</summary>
+        [Fact]
+        public void AReserveBoundRefusal_DoesNotSizeTheRoster()
+        {
+            FactionTuning t = Tuning();
+            t.NpcAttackStrengthShare = 0.5;
+            FactionState st;
+            WorldModel w = World(t, out st);
+            RaidShortfall.Record(st, "node:N1", "SPRT", 60000, 14000, T0, t);
+            var log = new List<string>();
+            Refresh(st, w, t, log);
+            Assert.Equal(2, Raid(st, t).Squadrons);
+            Assert.Equal(1, st.RaidSizing.ReserveBound);
+            Assert.Null(st.RaidSizing.Least);
+            Assert.DoesNotContain(log, l => l.Contains("RAID_ROSTER_RESIZED"));
+        }
+
+        /// <summary>The control: 100 drones at home besides the roster's own, so half of everything once the
+        /// roster is at 4 squadrons (40,000 + 28,000 = 68,000 -> 34,000) lets the 23,000 raid fly.</summary>
+        [Fact]
+        public void ARefusalTheReserveWouldLetFly_SizesTheRoster()
+        {
+            FactionTuning t = Tuning();
+            t.NpcAttackStrengthShare = 0.5;
+            FactionState st;
+            WorldModel w = World(t, out st);
+            w.Graph.Nodes["H01"].ShipStock["Drone"] = 100;
+            Refresh(st, w, t);
+            RaidShortfall.Record(st, "node:N1", "SPRT", 23000, 14000, w.UtcNow, t);
+            w.UtcNow = T0.AddMinutes(1);
+            Refresh(st, w, t);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+            Assert.Equal(0, st.RaidSizing.ReserveBound);
+        }
+
         // ---- telemetry -----------------------------------------------------------------------------
 
         [Fact]
@@ -276,7 +441,7 @@ namespace Factions.Core.Tests
             Refresh(st, w, t, log);
             Assert.Equal(new[]
             {
-                Tag + " RAID_ROSTER_RESIZED squadrons=4 was=2 floor=2 squadron_dps=7000 target=node:N1 target_tag=SPRT need_dps=23000 shortfalls=1",
+                Tag + " RAID_ROSTER_RESIZED squadrons=4 was=2 floor=2 squadron_dps=7000 target=node:N1 target_tag=SPRT need_dps=23000 accept_dps=23000 shortfalls=1 held=0 reserve_bound=0",
             }, log);
 
             log.Clear();
@@ -284,7 +449,7 @@ namespace Factions.Core.Tests
             Refresh(st, w, t, log);
             Assert.Equal(new[]
             {
-                Tag + " RAID_ROSTER_RESIZED squadrons=2 was=4 floor=2 squadron_dps=7000 target=none target_tag=none need_dps=0 shortfalls=0",
+                Tag + " RAID_ROSTER_RESIZED squadrons=2 was=4 floor=2 squadron_dps=7000 target=none target_tag=none need_dps=0 accept_dps=0 shortfalls=0 held=0 reserve_bound=0",
             }, log);
         }
 
@@ -314,14 +479,14 @@ namespace Factions.Core.Tests
             FactionTuning t = Tuning();
             FactionState st;
             World(t, out st);
-            Assert.Contains(" needDps=23000 awayDps=0 short=weak", RaidShortfall.Tokens(st, 23000, 14000));
+            Assert.Contains(" needDps=23000 leastLossDps=23000 awayDps=0 short=weak", RaidShortfall.Tokens(st, 23000, 14000));
             st.PendingFleets.Add(new PendingFleetAction
             {
                 Kind = ActionKind.Raid, FleetId = "F1",
                 WeaponBands = new List<WeaponBand> { new WeaponBand { Dps = 10000, RangeM = 800 } },
             });
-            Assert.Contains(" needDps=23000 awayDps=10000 short=busy", RaidShortfall.Tokens(st, 23000, 14000));
-            Assert.Contains(" needDps=inf awayDps=10000 short=beyond", RaidShortfall.Tokens(st, double.PositiveInfinity, 14000));
+            Assert.Contains(" needDps=23000 leastLossDps=23000 awayDps=10000 short=busy", RaidShortfall.Tokens(st, 23000, 14000));
+            Assert.Contains(" needDps=inf leastLossDps=inf awayDps=10000 short=beyond", RaidShortfall.Tokens(st, double.PositiveInfinity, 14000));
             Assert.Equal(1, st.RaidRefusedWeak);
             Assert.Equal(1, st.RaidRefusedBusy);
         }

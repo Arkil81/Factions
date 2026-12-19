@@ -35,7 +35,7 @@ namespace Factions.Core
                 return;
             }
             Reconcile(st, world, log);
-            AutoFill(st, rosters);
+            AutoFill(st, RosterSwap.Effective(st, rosters));
             DeriveHeld(st, world, rosters);
         }
 
@@ -73,6 +73,11 @@ namespace Factions.Core
         /// a hull was named or lost.</summary>
         public static void Reconcile(FactionState st, WorldModel world, List<string> log)
         {
+            // A ship in the yard for a design swap is named by its refit, so it is placed outright and takes no
+            // part in the matching: it must come out as the ship that went in.
+            Dictionary<long, Hull> bySerial = null;
+            HashSet<Hull> pinned = null;
+
             var want = new Dictionary<Place, int>();
             var order = new List<Place>();
             Action<Place, int> add = (p, n) =>
@@ -96,7 +101,27 @@ namespace Factions.Core
                     add(new Place(node.Id, HullState.Listed, kv.Key), listed);
                 }
                 foreach (DamagedHull dh in node.DamagedHulls)
-                    if (dh != null) add(new Place(node.Id, HullState.Repair, dh.PrefabId), 1);
+                {
+                    if (dh == null) continue;
+                    if (dh.HullSerial > 0)
+                    {
+                        if (bySerial == null)
+                        {
+                            bySerial = new Dictionary<long, Hull>();
+                            pinned = new HashSet<Hull>();
+                            foreach (Hull h in st.Hulls) bySerial[h.Serial] = h;
+                        }
+                        Hull named;
+                        if (bySerial.TryGetValue(dh.HullSerial, out named) && pinned.Add(named))
+                        {
+                            named.PrefabId = dh.PrefabId;
+                            named.Where = node.Id;
+                            named.State = HullState.Repair;
+                            continue;
+                        }
+                    }
+                    add(new Place(node.Id, HullState.Repair, dh.PrefabId), 1);
+                }
             }
 
             var fleets = new Dictionary<string, PendingFleetAction>(StringComparer.Ordinal);
@@ -111,6 +136,7 @@ namespace Factions.Core
             var at = new Dictionary<Place, List<Hull>>();
             foreach (Hull h in st.Hulls)
             {
+                if (pinned != null && pinned.Contains(h)) continue;
                 var p = new Place(h.Where, h.State, h.PrefabId);
                 List<Hull> list;
                 if (!at.TryGetValue(p, out list)) { list = new List<Hull>(); at[p] = list; }

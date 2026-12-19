@@ -90,10 +90,21 @@ namespace Factions.Core
                 for (int i = r.Slots.Count - 1; i >= 0; i--)
                 {
                     FleetRosterSlot slot = r.Slots[i];
-                    if (slot == null || !Matches(cat, slot.PrefabId, family)) continue;
+                    if (slot == null) continue;
+                    if (!Matches(cat, slot.PrefabId, family))
+                    {
+                        // The slot is being changed to this design: the change ends, the slot stays.
+                        if (!Matches(cat, slot.SwapTo, family)) continue;
+                        named = true;
+                        if (apply) RosterSwap.End(st, world, r, slot, false, log);
+                        continue;
+                    }
                     named = true;
                     if (!apply) continue;
-                    r.Slots.RemoveAt(i);
+                    // Being changed to another design: the ships already changed keep a slot of their own,
+                    // unless that design is a version of the one leaving.
+                    if (RosterSwap.IsSwapping(slot)) RosterSwap.End(st, world, r, slot, !Matches(cat, slot.SwapTo, family), log);
+                    r.Slots.Remove(slot);
                     if (log != null)
                         log.Add(st.Tag + " ROSTER_SLOT_REMOVED roster=" + r.Id + " prefab=" + slot.PrefabId
                                 + " reason=decommission");
@@ -346,7 +357,7 @@ namespace Factions.Core
             foreach (FleetRoster r in st.Rosters)
                 if (r != null && r.Slots != null)
                     foreach (FleetRosterSlot slot in r.Slots)
-                        if (slot != null && Matches(cat, slot.PrefabId, family)) return true;
+                        if (slot != null && (Matches(cat, slot.PrefabId, family) || Matches(cat, slot.SwapTo, family))) return true;
             foreach (ShelfLine line in st.Shelf)
                 if (line != null && Matches(cat, line.PrefabId, family)) return true;
             return false;

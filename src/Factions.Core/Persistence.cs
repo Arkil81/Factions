@@ -355,7 +355,11 @@ namespace Factions.Core
                 {
                     slots = new List<RosterSlotDoc>(r.Slots.Count);
                     foreach (FleetRosterSlot sl in r.Slots)
-                        slots.Add(new RosterSlotDoc { PrefabId = sl.PrefabId, Count = sl.Count, Concurrent = sl.Concurrent });
+                        slots.Add(new RosterSlotDoc
+                        {
+                            PrefabId = sl.PrefabId, Count = sl.Count, Concurrent = sl.Concurrent,
+                            SwapTo = string.IsNullOrEmpty(sl.SwapTo) ? null : sl.SwapTo, SwapCap = sl.SwapCap,
+                        });
                 }
                 docs.Add(new RosterDoc
                 {
@@ -381,7 +385,11 @@ namespace Factions.Core
                 if (d.Slots != null)
                     foreach (RosterSlotDoc sl in d.Slots)
                         if (sl != null && !string.IsNullOrEmpty(sl.PrefabId))
-                            r.Slots.Add(new FleetRosterSlot { PrefabId = sl.PrefabId, Count = sl.Count, Concurrent = sl.Concurrent });
+                            r.Slots.Add(new FleetRosterSlot
+                            {
+                                PrefabId = sl.PrefabId, Count = sl.Count, Concurrent = sl.Concurrent,
+                                SwapTo = string.IsNullOrEmpty(sl.SwapTo) ? null : sl.SwapTo, SwapCap = Math.Max(0, sl.SwapCap),
+                            });
                 rosters.Add(r);
             }
         }
@@ -420,6 +428,9 @@ namespace Factions.Core
         public string Target { get; set; }
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string Tag { get; set; }
         public double Need { get; set; }
+        /// <summary>The least-loss strength when it differs from <see cref="Need"/>; -1 when no size in reach commits.
+        /// Omitted when equal, and on a record written before it was kept.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public double LeastLoss { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public double Have { get; set; }
         public DateTime Utc { get; set; }
 
@@ -431,7 +442,10 @@ namespace Factions.Core
                 if (r != null && !string.IsNullOrEmpty(r.Target))
                     docs.Add(new RaidShortfallDoc
                     {
-                        Target = r.Target, Tag = r.TargetTag, Need = Math.Round(r.NeedDps), Have = Math.Round(r.HaveDps), Utc = r.Utc,
+                        Target = r.Target, Tag = r.TargetTag, Need = Math.Round(r.NeedDps),
+                        LeastLoss = double.IsInfinity(r.LeastLossDps) || double.IsNaN(r.LeastLossDps) ? -1
+                               : Math.Round(r.LeastLossDps) == Math.Round(r.NeedDps) ? 0 : Math.Round(r.LeastLossDps),
+                        Have = Math.Round(r.HaveDps), Utc = r.Utc,
                     });
             return docs.Count > 0 ? docs : null;
         }
@@ -444,7 +458,9 @@ namespace Factions.Core
                 if (d == null || string.IsNullOrEmpty(d.Target) || d.Need <= 0) continue;
                 records.Add(new RaidShortfallRecord
                 {
-                    Target = d.Target, TargetTag = d.Tag, NeedDps = d.Need, HaveDps = d.Have,
+                    Target = d.Target, TargetTag = d.Tag, NeedDps = d.Need,
+                    LeastLossDps = d.LeastLoss < 0 ? double.PositiveInfinity : d.LeastLoss > 0 ? d.LeastLoss : d.Need,
+                    HaveDps = d.Have,
                     Utc = DateTime.SpecifyKind(d.Utc, DateTimeKind.Utc),
                 });
             }
@@ -456,6 +472,9 @@ namespace Factions.Core
         public string PrefabId { get; set; }
         public int Count { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int Concurrent { get; set; }
+        /// <summary>A running design swap (<see cref="RosterSwap"/>); absent for a slot without one.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)] public string SwapTo { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)] public int SwapCap { get; set; }
     }
 
     /// <summary>A retired doctrine line as a brain written before rosters replaced it carries it. Read only, so
@@ -1224,6 +1243,11 @@ namespace Factions.Core
         public string RefitTo { get; set; }
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public double RefitShare { get; set; }
+        /// <summary>The roster and ship a design swap's refit serves; absent otherwise.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string RosterId { get; set; }
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long HullSerial { get; set; }
     }
 
     /// <summary>Reads <see cref="PendingFleetDoc.Squadron"/> as either the current flat
@@ -1774,6 +1798,10 @@ namespace Factions.Core
         public List<NestResponseDoc> NestResponses { get; set; }   // sized defence responses (escalation), omitted when empty
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<RaidShortfallDoc> RaidShortfalls { get; set; } // raids it could not field, what its raid roster is sized to; omitted when empty
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public int? RaidSized { get; set; }                        // raid roster squadrons as last sized; omitted before the first
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? RaidSizedUtc { get; set; }                // newest shortfall that size took in; omitted when none
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<ShelfLineDoc> Shelf { get; set; }              // what this faction keeps on sale (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -2543,6 +2571,8 @@ namespace Factions.Core
                     Collected        = h.Collected.Count > 0 ? new Dictionary<string, long>(h.Collected) : null,
                     RefitTo          = h.IsRefit ? h.RefitTo : null,
                     RefitShare       = h.IsRefit ? h.RefitShare : 0,
+                    RosterId         = h.IsRefit ? h.RosterId : null,
+                    HullSerial       = h.IsRefit ? h.HullSerial : 0,
                 });
             return docs;
         }
@@ -2563,6 +2593,8 @@ namespace Factions.Core
                     PartsCompleteUtc = d.PartsCompleteUtc,
                     RefitTo          = string.IsNullOrEmpty(d.RefitTo) ? null : d.RefitTo,
                     RefitShare       = double.IsNaN(d.RefitShare) ? 0 : Math.Max(0, Math.Min(1, d.RefitShare)),
+                    RosterId         = string.IsNullOrEmpty(d.RosterId) ? null : d.RosterId,
+                    HullSerial       = Math.Max(0, d.HullSerial),
                 };
                 if (d.Bill != null) foreach (var kv in d.Bill) if (kv.Value > 0) h.Bill[kv.Key] = kv.Value;
                 if (d.Collected != null) foreach (var kv in d.Collected) if (kv.Value > 0) h.Collected[kv.Key] = kv.Value;
@@ -3480,6 +3512,8 @@ namespace Factions.Core
                 RosterSeq = s.RosterSeq,
                 NestResponses = NestResponseDoc.From(s.NestResponses),
                 RaidShortfalls = RaidShortfallDoc.From(s.RaidShortfalls),
+                RaidSized = s.RaidSizedSquadrons >= 0 ? s.RaidSizedSquadrons : (int?)null,
+                RaidSizedUtc = s.RaidSizedUtc != default(DateTime) ? s.RaidSizedUtc : (DateTime?)null,
                 Shelf = shelf,
                 Sales = sales,
                 ShelfSeq = s.ShelfSeq,
@@ -4029,6 +4063,8 @@ namespace Factions.Core
             s.RosterSeq = d.RosterSeq;
             NestResponseDoc.Into(d.NestResponses, s.NestResponses);
             RaidShortfallDoc.Into(d.RaidShortfalls, s.RaidShortfalls);
+            s.RaidSizedSquadrons = d.RaidSized.HasValue && d.RaidSized.Value >= 0 ? d.RaidSized.Value : -1;
+            s.RaidSizedUtc = d.RaidSizedUtc.HasValue ? DateTime.SpecifyKind(d.RaidSizedUtc.Value, DateTimeKind.Utc) : default(DateTime);
             // Doctrine lines are retired: rosters are a faction's fleet plan. A line is dropped, not
             // converted, and the next save omits it. Dropping it scraps no hull.
             if (d.FleetDoctrine != null && log != null)

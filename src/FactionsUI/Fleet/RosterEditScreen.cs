@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using Factions.Wire;
-using FactionsUI.Settings;
 using Sandbox;
 using Sandbox.Game.Entities.Character;
 using Sandbox.Game.World;
@@ -28,7 +27,8 @@ internal sealed class RosterEditScreen : FactionsWindow
 {
     private static readonly Vector2 WindowSize = FullSize;
 
-    private const int ColStar = 0, ColDesign = 1, ColBuilt = 2, ColPer = 3, ColStats = 4;
+    /// <summary>After the three columns of <see cref="DesignChoices.LeadTitles"/>.</summary>
+    private const int ColPer = 3, ColStats = 4;
     private const int Columns = ColStats + HullStatCells.Count;
     /// <summary>Below SE's 0.8 table default: eleven columns share the window's width.</summary>
     private const float DesignTextScale = 0.65f;
@@ -176,9 +176,7 @@ internal sealed class RosterEditScreen : FactionsWindow
             VisibleRowsCount = 9,
         };
         TableRows.SetTextScale(_designs, DesignTextScale);
-        _designs.SetColumnName(ColStar, new StringBuilder("*"));
-        _designs.SetColumnName(ColDesign, new StringBuilder("Design"));
-        _designs.SetColumnName(ColBuilt, new StringBuilder("Built (free)"));
+        for (int i = 0; i < ColPer; i++) _designs.SetColumnName(i, new StringBuilder(DesignChoices.LeadTitles[i]));
         _designs.SetColumnName(ColPer, new StringBuilder("Per (total)"));
         for (int i = 0; i < HullStatCells.Count; i++)
             _designs.SetColumnName(ColStats + i, new StringBuilder(HullStatCells.Titles[i]));
@@ -200,7 +198,8 @@ internal sealed class RosterEditScreen : FactionsWindow
         _more = Button(new Vector2(left + 0.11f, row), small, "+1",
             "One more of the selected design per squadron. Double-clicking a design does the same.", _ => Step(+1));
         _clear = Button(new Vector2(left + 0.22f, row), new Vector2(0.16f, 0.04f), "Take out",
-            "Take the selected design out of this roster.", _ => SetCount(_selectedDesign, 0));
+            "Take the selected design out of this roster. Its ships go back to ordinary work, and a replacement of it "
+            + "that is running ends. To change them to another design instead, use Replace design... in the Fleet window.", _ => SetCount(_selectedDesign, 0));
         _listHint = AddLabel(new Vector2(left + 0.40f, row + 0.01f), "", 0.65f);
 
         row += 0.065f;
@@ -300,7 +299,7 @@ internal sealed class RosterEditScreen : FactionsWindow
             }
         }
 
-        WireRoster? found = _rosterId == null ? null : RostersScreen.FindRoster(s, _rosterId);
+        WireRoster? found = _rosterId == null ? null : RosterText.FindRoster(s, _rosterId);
         string stationId;
         int taskIndex;
         if (found.HasValue)
@@ -310,7 +309,7 @@ internal sealed class RosterEditScreen : FactionsWindow
             _squadrons.Text = r.Squadrons.ToString(CultureInfo.InvariantCulture);
             foreach (WireRosterSlot slot in r.Slots) _slots.Add(new KeyValuePair<string, int>(slot.PrefabId, slot.Count));
             taskIndex = RosterTasks.IndexOf(r.Duty);
-            RostersScreen.StationText(r, out stationId);
+            RosterText.StationText(r, out stationId);
         }
         else if (_mineHome != null)
         {
@@ -404,7 +403,7 @@ internal sealed class RosterEditScreen : FactionsWindow
         if (_star != null)
         {
             _star.Enabled = design;
-            _star.Text = design && IsStarred(_selectedDesign) ? "Unstar" : "Star";
+            _star.Text = design && DesignChoices.IsStarred(_selectedDesign) ? "Unstar" : "Star";
         }
         if (_less != null) _less.Enabled = design && CountOf(_selectedDesign) > 0;
         if (_more != null) _more.Enabled = design;
@@ -430,17 +429,9 @@ internal sealed class RosterEditScreen : FactionsWindow
         if (mine && _selectedDesign != null && stationKey >= 0 && stationKey < _stationList.Length
             && RostersComponent.FitAvailable && component.HasSnapshot)
         {
-            string design = RostersScreen.DesignName(component.Snapshot, _selectedDesign);
-            if (!component.TryGetFit(_stationList[stationKey].Id, _selectedDesign, out WireRosterFit? fit))
-                text = "Checking " + design + " against this station's deposits...";
-            else if (!fit.HasValue)
-                text = "This station has no deposits in reach to mine.";
-            else if (string.IsNullOrEmpty(fit.Value.Fit))
-                text = design + " can fly to all " + fit.Value.Deposits + (fit.Value.Deposits == 1 ? " deposit" : " deposits")
-                       + " in reach and lifts home "
-                       + (fit.Value.MedianLoadPercent >= 100 ? "a full hold." : "about " + fit.Value.MedianLoadPercent + "% of its hold.");
-            else
-                text = "Warning: " + design + " " + fit.Value.FitText + ".";
+            string design = RosterText.DesignName(component.Snapshot, _selectedDesign);
+            bool answered = component.TryGetFit(_stationList[stationKey].Id, _selectedDesign, out WireRosterFit? fit);
+            text = RosterText.MiningFit(design, answered, fit);
         }
         _fitHint.Text = text;
     }
@@ -462,19 +453,6 @@ internal sealed class RosterEditScreen : FactionsWindow
 
     // ---- Designs ------------------------------------------------------------------------------
 
-    private struct DesignRow
-    {
-        internal string PrefabId;
-        internal string Name;
-        internal bool Own;
-        internal bool Starred;
-        internal int Built;
-        internal int Free;
-        internal int Per;
-        internal bool HasStats;
-        internal WireBuildPrefab Stats;
-    }
-
     private void RebuildDesigns()
     {
         if (_designs == null) return;
@@ -482,34 +460,11 @@ internal sealed class RosterEditScreen : FactionsWindow
         if (component == null || !component.HasSnapshot || !component.Snapshot.Ok) return;
         WireRosters s = component.Snapshot;
 
-        var built = new Dictionary<string, int>(StringComparer.Ordinal);
-        var free = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (WireHull h in s.Hulls)
-        {
-            if (h.State == "Listed") continue;
-            Bump(built, h.PrefabId);
-            if (string.IsNullOrEmpty(h.RosterId)) Bump(free, h.PrefabId);
-        }
-
-        var rows = new List<DesignRow>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        if (s.DesignInfo != null && s.DesignInfo.Length > 0)
-            foreach (WireRosterDesign d in s.DesignInfo) AddRow(rows, seen, d, built, free);
-        else if (s.Designs != null)
-            foreach (string id in s.Designs) AddRow(rows, seen, new WireRosterDesign { PrefabId = id }, built, free);
-        foreach (KeyValuePair<string, int> slot in _slots)
-            AddRow(rows, seen, new WireRosterDesign { PrefabId = slot.Key }, built, free);
-
+        List<DesignChoices.Choice> rows = DesignChoices.Collect(s, _slots);
         bool anyShort = false;
-        foreach (DesignRow r in rows) if (r.Starred || r.Own || r.Per > 0) { anyShort = true; break; }
+        foreach (DesignChoices.Choice r in rows) anyShort |= r.Short;
         bool showAll = (_showAll != null && _showAll.IsChecked) || !anyShort;
         string filter = _filter == null ? "" : (_filter.Text ?? "").Trim();
-
-        rows.Sort((a, b) =>
-        {
-            int rank = Rank(a).CompareTo(Rank(b));
-            return rank != 0 ? rank : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
-        });
 
         int squadrons = ParseSquadrons();
         int hidden = 0;
@@ -517,23 +472,12 @@ internal sealed class RosterEditScreen : FactionsWindow
         {
             _designs.Clear();
             int selectedIndex = -1;
-            foreach (DesignRow r in rows)
+            foreach (DesignChoices.Choice r in rows)
             {
-                if (!showAll && !r.Starred && !r.Own && r.Per == 0) { hidden++; continue; }
-                if (!MatchesFilter(r, filter)) continue;
+                if (!showAll && !r.Short) { hidden++; continue; }
+                if (!DesignChoices.Matches(r, filter)) continue;
                 var row = new MyGuiControlTable.Row(r.PrefabId);
-                row.AddCell(new MyGuiControlTable.Cell(r.Starred ? "*" : "", r.Starred ? "*" : "", r.Starred ? "Starred" : null));
-                bool stranded = r.HasStats && !r.Stats.CanFlyFromHere;
-                row.AddCell(new MyGuiControlTable.Cell(r.Name, r.Name,
-                    (r.Own ? "Your faction's design. " : "")
-                    + (stranded ? "None of your shipyards can launch this design. " : "")
-                    + "Design id " + r.PrefabId,
-                    stranded ? Palette.HullCannotLeave : (Color?)null));
-                row.AddCell(new MyGuiControlTable.Cell(
-                    r.Built.ToString(CultureInfo.InvariantCulture) + " (" + r.Free.ToString(CultureInfo.InvariantCulture) + ")",
-                    (double)r.Built,
-                    r.Built + " of this design built and yours; " + r.Free
-                    + " of them in no roster, which a roster that needs this design takes first."));
+                DesignChoices.AddLead(row, r);
                 Color? chosen = r.Per > 0 ? Palette.Good : (Color?)null;
                 row.AddCell(new MyGuiControlTable.Cell(
                     r.Per > 0 ? r.Per.ToString(CultureInfo.InvariantCulture) + " (" + (r.Per * squadrons).ToString(CultureInfo.InvariantCulture) + ")" : "-",
@@ -560,51 +504,6 @@ internal sealed class RosterEditScreen : FactionsWindow
                 : hidden > 0 ? hidden + " design(s) hidden: tick Show all to see them." : "";
     }
 
-    private static int Rank(DesignRow r)
-    {
-        return r.Starred ? 0 : r.Own ? 1 : r.Per > 0 ? 2 : 3;
-    }
-
-    private void AddRow(List<DesignRow> rows, HashSet<string> seen, WireRosterDesign design,
-                        Dictionary<string, int> built, Dictionary<string, int> free)
-    {
-        string prefabId = design.PrefabId;
-        if (string.IsNullOrEmpty(prefabId) || !seen.Add(prefabId)) return;
-        built.TryGetValue(prefabId, out int b);
-        free.TryGetValue(prefabId, out int f);
-        rows.Add(new DesignRow
-        {
-            PrefabId = prefabId,
-            Name = UiText.Design(design.Label, prefabId),
-            Own = design.Own,
-            Starred = IsStarred(prefabId),
-            Built = b,
-            Free = f,
-            Per = CountOf(prefabId),
-            HasStats = design.HasStats,
-            Stats = design.Stats,
-        });
-    }
-
-    /// <summary>The filter matches a design's name or id, and its roles, size or thrust once the
-    /// server has sent them.</summary>
-    private static bool MatchesFilter(DesignRow r, string filter)
-    {
-        if (filter.Length == 0) return true;
-        if (Contains(r.Name, filter) || Contains(r.PrefabId, filter)) return true;
-        if (!r.HasStats) return false;
-        if (Contains(r.Stats.GridSize, filter) || Contains(HullStatCells.Thrust(r.Stats), filter)) return true;
-        if (r.Stats.Roles != null)
-            foreach (string role in r.Stats.Roles)
-                if (Contains(role, filter) || Contains(UiText.Role(role), filter)) return true;
-        return false;
-    }
-
-    private static bool Contains(string text, string filter)
-    {
-        return !string.IsNullOrEmpty(text) && text.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
     /// <summary>Puts the table's selection back on <see cref="_selectedDesign"/> after a header-click sort.</summary>
     private void ReselectDesign()
     {
@@ -616,13 +515,6 @@ internal sealed class RosterEditScreen : FactionsWindow
                 return;
             }
         _designs.SelectedRowIndex = null;
-    }
-
-    private static void Bump(Dictionary<string, int> counts, string key)
-    {
-        if (string.IsNullOrEmpty(key)) return;
-        counts.TryGetValue(key, out int n);
-        counts[key] = n + 1;
     }
 
     private int CountOf(string prefabId)
@@ -654,18 +546,9 @@ internal sealed class RosterEditScreen : FactionsWindow
         RebuildDesigns();
     }
 
-    private static bool IsStarred(string prefabId)
-    {
-        return prefabId != null && Config.Current.FavouriteDesigns.Contains(prefabId);
-    }
-
     private void ToggleStar()
     {
-        if (_selectedDesign == null) return;
-        List<string> stars = Config.Current.FavouriteDesigns;
-        if (!stars.Remove(_selectedDesign)) stars.Add(_selectedDesign);
-        try { ConfigStorage.Save(Config.Current); }
-        catch (Exception ex) { Plugin.Log("favourite designs save failed: " + ex.Message); }
+        DesignChoices.ToggleStar(_selectedDesign);
         RebuildDesigns();
     }
 

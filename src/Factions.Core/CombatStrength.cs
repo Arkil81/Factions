@@ -608,9 +608,26 @@ namespace Factions.Core
             return "prevails";
         }
 
+        /// <summary><see cref="ExpectedOutcome(ShipDuel.Result,IReadOnlyList{WeaponBand},SpatialNode,FactionTuning)"/>,
+        /// and <c>pyrrhic</c> for a duel it would call <c>prevails</c> that leaves the attacker below the share it
+        /// stays in a fight to (<see cref="TacticChoice.BreakOffFraction"/> of <paramref name="matchup"/>'s attacker
+        /// stance). The duel checks break-off only while both sides stand, so a squadron that destroys the defence
+        /// in the turn that strips it past that share is not broken off, yet has lost more than it would have stayed
+        /// to lose. Those are the losses this faction does not accept. Provenance: FAC-702.</summary>
+        public static string ExpectedOutcome(ShipDuel.Result r, IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, DuelMatchup matchup)
+        {
+            string outcome = ExpectedOutcome(r, defenceBands, node, tuning);
+            if (outcome == "prevails" && matchup != null
+                && r.AttackerRatio < TacticChoice.BreakOffFraction(matchup.Attacker.BreakOff)) return "pyrrhic";
+            return outcome;
+        }
+
         /// <summary>Whether a raid of <paramref name="attackDps"/> expects to win the duel at
         /// <paramref name="node"/>, by its own estimate (<see cref="ExpectedDuel"/>): neither destroyed,
-        /// nor broken off, nor repelled. True without a matchup, which leaves the decision to
+        /// nor broken off, nor repelled, nor left below the share its stance stays in a fight to (<c>pyrrhic</c>,
+        /// <see cref="ExpectedOutcome(ShipDuel.Result,IReadOnlyList{WeaponBand},SpatialNode,FactionTuning,DuelMatchup)"/>):
+        /// the losses it accepts are the ones it would stay in the fight for. True without a matchup, which leaves the decision to
         /// <see cref="Survives(IReadOnlyList{WeaponBand},SpatialNode,FactionTuning,double,double,DuelMatchup)"/>.
         ///
         /// <para>The narrowing of the break-off rule in <c>Survives</c>: a raid a bad roll would drive off
@@ -624,7 +641,7 @@ namespace Factions.Core
             if (attackDps <= 0) return false;
             ShipDuel.Result? r = ExpectedDuel(defenceBands, node, tuning, attackDps, matchup);
             if (!r.HasValue) return true;
-            return ExpectedOutcome(r.Value, defenceBands, node, tuning) == "prevails";
+            return ExpectedOutcome(r.Value, defenceBands, node, tuning, matchup) == "prevails";
         }
 
         /// <summary>The raid commit gate: <see cref="Survives(IReadOnlyList{WeaponBand},SpatialNode,FactionTuning,double,double,DuelMatchup)"/>
@@ -664,6 +681,60 @@ namespace Factions.Core
                 if (admits(mid)) hi = mid; else lo = mid;
             }
             return hi;
+        }
+
+        /// <summary>The hulls a squadron of <paramref name="attackDps"/>, of <paramref name="hullDps"/> a hull on
+        /// average, expects to lose in <see cref="ExpectedDuel"/> at <paramref name="node"/>: every hull when the mean
+        /// roll destroys it, otherwise the whole hulls inside the capacity it lost, the abstract duel's own reading
+        /// (<see cref="PendingFleetResolver.DuelHullsLost"/>). -1 without a matchup or a hull size.</summary>
+        public static int ExpectedHullsLost(IReadOnlyList<WeaponBand> defenceBands, SpatialNode node,
+            FactionTuning tuning, double attackDps, double hullDps, DuelMatchup matchup)
+        {
+            if (attackDps <= 0 || hullDps <= 0 || double.IsInfinity(attackDps) || double.IsNaN(attackDps)) return -1;
+            ShipDuel.Result? r = ExpectedDuel(defenceBands, node, tuning, attackDps, matchup);
+            if (!r.HasValue) return -1;
+            double n = Math.Round(attackDps / hullDps);
+            int hulls = n >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)n);
+            return PendingFleetResolver.DuelHullsLost(hulls, r.Value.AttackerRatio, r.Value.AttackerDestroyed);
+        }
+
+        /// <summary>The least squadron DPS, of the make <paramref name="matchup"/> carries and
+        /// <paramref name="hullDps"/> a hull, past which more hulls save none: the raid commit gate admits it against
+        /// the defence it expects at each size (<paramref name="bandsAt"/>), out-shooting it when
+        /// <paramref name="outShoot"/> as the NPC gate asks of a raid priced on an estimate, and it expects to lose
+        /// no more hulls (<see cref="ExpectedHullsLost"/>) than <see cref="LossFloor"/>, the loss no size avoids.
+        /// That floor is zero where the model lets a raid come home whole (shields that take the first turn, a
+        /// range the defence cannot reach), and then this is the no-loss size. Searched around
+        /// <paramref name="aroundDps"/> with <see cref="LeastAdmittedDps"/>'s doubling and bisection: down to a
+        /// 1,024th of it when it already loses no more, up to 1,024 times it otherwise; infinity when nothing in
+        /// reach commits.</summary>
+        public static double LeastLossDps(Func<double, List<WeaponBand>> bandsAt, SpatialNode node, FactionTuning tuning,
+            double aroundDps, double hullDps, double margin, DuelMatchup matchup, bool outShoot)
+        {
+            int floor = LossFloor(bandsAt, node, tuning, aroundDps, hullDps, margin, matchup, outShoot);
+            if (floor < 0) return double.PositiveInfinity;
+            Func<double, bool> whole = d =>
+            {
+                List<WeaponBand> b = bandsAt(d);
+                if ((outShoot && d <= ShipPool.TotalDps(b)) || !RaidCommits(b, node, tuning, d, margin, matchup)) return false;
+                int lost = ExpectedHullsLost(b, node, tuning, d, hullDps, matchup);
+                return lost >= 0 && lost <= floor;
+            };
+            return whole(aroundDps) ? LeastAdmittedDps(whole, aroundDps / 1024.0) : LeastAdmittedDps(whole, aroundDps);
+        }
+
+        /// <summary>The hulls a squadron of this make expects to lose however large it is: its expected loss at
+        /// the top of <see cref="LeastAdmittedDps"/>'s reach, 1,024 times <paramref name="aroundDps"/>. A defence
+        /// fires its first turn whatever the attacker sends, so past the size that kills it in the earliest turn
+        /// it can, more hulls spread the same damage and save none. -1 when nothing in reach commits.</summary>
+        public static int LossFloor(Func<double, List<WeaponBand>> bandsAt, SpatialNode node, FactionTuning tuning,
+            double aroundDps, double hullDps, double margin, DuelMatchup matchup, bool outShoot)
+        {
+            if (bandsAt == null || hullDps <= 0 || matchup == null || aroundDps <= 0) return -1;
+            double top = aroundDps * 1024.0;
+            List<WeaponBand> b = bandsAt(top);
+            if ((outShoot && top <= ShipPool.TotalDps(b)) || !RaidCommits(b, node, tuning, top, margin, matchup)) return -1;
+            return ExpectedHullsLost(b, node, tuning, top, hullDps, matchup);
         }
 
         /// <summary>Every roll at its mean: <see cref="ShipDuel"/>'s jitter is 1 at 0.5.</summary>

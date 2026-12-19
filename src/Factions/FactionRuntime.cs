@@ -4522,6 +4522,7 @@ namespace Factions
             if (_world == null) return new RosterCommands.Result { Ok = false, Text = "Factions runtime not ready." };
             if (owner == null) return new RosterCommands.Result { Ok = false, Text = "Your faction is not registered with Factions yet." };
             RosterCommands.Result result = RosterCommands.Run(owner, _world, _tuning, tokens, start, _states);
+            if (result.Log != null) foreach (string line in result.Log) _log.Write(line);
             if (result.Changed)
             {
                 Flush();

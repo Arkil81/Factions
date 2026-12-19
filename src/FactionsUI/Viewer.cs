@@ -58,6 +58,15 @@ internal static class Viewer
         DisabledReason.Apply(button, button.Enabled && why == null, why);
     }
 
+    /// <summary>Enables a button that spends or commands for the faction, or says on it why not: that this
+    /// player may not, else <paramref name="whyNot"/>. For a button with a reason of its own, which
+    /// <see cref="GateCommand"/> would put the built tooltip back over.</summary>
+    internal static void Gate(MyGuiControlButton button, bool enabled, string whyNot = null)
+    {
+        string blocked = CommandBlocked;
+        DisabledReason.Apply(button, enabled && blocked == null, blocked ?? whyNot);
+    }
+
     internal static void Register()
     {
         UplinkComponent.RegisterHandler(WireMessageKind.ViewerStanding, OnStanding);

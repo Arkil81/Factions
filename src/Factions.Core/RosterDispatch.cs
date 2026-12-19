@@ -88,22 +88,35 @@ namespace Factions.Core
             if (st == null || world == null || r == null || r.Slots == null) return squadron;
             string home = HomeOf(r);
 
-            foreach (FleetRosterSlot slot in r.Slots)
+            // A slot being changed to another design is filled last, from either design, so it cannot take the
+            // ships a slot naming the new design outright is owed. The squadron is listed in slot order.
+            var slots = new List<FleetRosterSlot>();
+            foreach (FleetRosterSlot slot in r.Slots) if (slot != null && !RosterSwap.IsSwapping(slot)) slots.Add(slot);
+            foreach (FleetRosterSlot slot in r.Slots) if (RosterSwap.IsSwapping(slot)) slots.Add(slot);
+            var drawn = new Dictionary<FleetRosterSlot, List<KeyValuePair<string, string>>>();
+
+            foreach (FleetRosterSlot slot in slots)
             {
-                if (slot == null || string.IsNullOrEmpty(slot.PrefabId) || slot.Count <= 0) continue;
+                if (string.IsNullOrEmpty(slot.PrefabId) || slot.Count <= 0) continue;
                 var candidates = new List<Hull>();
                 foreach (Hull h in st.Hulls)
                     if (h.State == HullState.Parked
                         && string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)
-                        && string.Equals(h.PrefabId, slot.PrefabId, StringComparison.Ordinal))
+                        && (string.Equals(h.PrefabId, slot.PrefabId, StringComparison.Ordinal)
+                            || (RosterSwap.IsSwapping(slot) && string.Equals(h.PrefabId, slot.SwapTo, StringComparison.Ordinal))))
                         candidates.Add(h);
                 candidates.Sort((a, b) =>
                 {
                     int ha = home != null && a.Where == home ? 0 : 1, hb = home != null && b.Where == home ? 0 : 1;
                     if (ha != hb) return ha.CompareTo(hb);
+                    int oa = a.PrefabId == slot.PrefabId ? 1 : 0, ob = b.PrefabId == slot.PrefabId ? 1 : 0;
+                    if (oa != ob) return oa.CompareTo(ob);
                     int c = string.CompareOrdinal(a.Where, b.Where);
                     return c != 0 ? c : a.Serial.CompareTo(b.Serial);
                 });
+                if (RosterSwap.IsSwapping(slot)) OwedLast(r, slot, candidates);
+                List<KeyValuePair<string, string>> fromSlot;
+                drawn[slot] = fromSlot = new List<KeyValuePair<string, string>>();
 
                 int taken = 0;
                 foreach (Hull h in candidates)
@@ -118,15 +131,40 @@ namespace Factions.Core
                     // the next reconcile places it in the fleet.
                     h.State = HullState.Away;
                     h.Where = "";
-                    squadron.Add(h.PrefabId);
-                    sources.Add(node.Id);
+                    fromSlot.Add(new KeyValuePair<string, string>(h.PrefabId, node.Id));
                     taken++;
                 }
+            }
+            foreach (FleetRosterSlot slot in r.Slots)
+            {
+                List<KeyValuePair<string, string>> fromSlot;
+                if (slot == null || !drawn.TryGetValue(slot, out fromSlot)) continue;
+                foreach (KeyValuePair<string, string> ship in fromSlot) { squadron.Add(ship.Key); sources.Add(ship.Value); }
             }
 
             if (squadron.Count == 0) return squadron;
             originNodeId = home != null && sources.Contains(home) ? home : sources[0];
             return squadron;
+        }
+
+        /// <summary>For a slot being changed to another design: ships of the new design that the slots naming it
+        /// outright still need for the roster's other squadrons move to the end of
+        /// <paramref name="candidates"/>, so they are taken only when nothing else is left.</summary>
+        private static void OwedLast(FleetRoster r, FleetRosterSlot swapping, List<Hull> candidates)
+        {
+            long owed = 0;
+            foreach (FleetRosterSlot slot in r.Slots)
+                if (slot != null && !RosterSwap.IsSwapping(slot) && string.Equals(slot.PrefabId, swapping.SwapTo, StringComparison.Ordinal))
+                    owed += (long)Math.Max(0, slot.Count) * Math.Max(0, r.Squadrons - 1);
+            if (owed <= 0) return;
+            var last = new List<Hull>();
+            for (int i = candidates.Count - 1; i >= 0 && last.Count < owed; i--)
+            {
+                if (!string.Equals(candidates[i].PrefabId, swapping.SwapTo, StringComparison.Ordinal)) continue;
+                last.Add(candidates[i]);
+                candidates.RemoveAt(i);
+            }
+            candidates.AddRange(last);
         }
 
         /// <summary>Puts a drawn squadron back: each hull into its source node's stock and back under
@@ -215,7 +253,7 @@ namespace Factions.Core
             return sent;
         }
 
-        private static void AdjustHeld(SpatialNode node, string prefabId, int delta)
+        internal static void AdjustHeld(SpatialNode node, string prefabId, int delta)
         {
             int n;
             node.RosterHeld.TryGetValue(prefabId, out n);
@@ -225,7 +263,8 @@ namespace Factions.Core
         }
 
         /// <summary>Flies every roster's parked hulls that sit away from home back to it, one flight per
-        /// design and node. A home the faction no longer owns musters nothing. Writes
+        /// design and node. A home the faction no longer owns musters nothing. A ship waiting at a yard to be
+        /// refitted to the roster's new design stays there (<see cref="RosterSwap.HeldForYard"/>). Writes
         /// <c>ROSTER_MUSTER</c> per flight.</summary>
         public static void Muster(FactionState st, WorldModel world, FactionTuning tuning, List<string> log)
         {
@@ -239,9 +278,10 @@ namespace Factions.Core
                     || !string.Equals(homeNode.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase))
                     continue;
 
+                HashSet<Hull> held = RosterSwap.AnySwap(r) ? RosterSwap.HeldForYard(st, world, tuning, r) : null;
                 var groups = new SortedDictionary<string, int>(StringComparer.Ordinal);
                 foreach (Hull h in st.Hulls)
-                    if (h.State == HullState.Parked && h.Where != home
+                    if (h.State == HullState.Parked && h.Where != home && (held == null || !held.Contains(h))
                         && string.Equals(h.RosterId, r.Id, StringComparison.Ordinal))
                     {
                         string key = h.Where + "\u0001" + h.PrefabId;
@@ -268,26 +308,36 @@ namespace Factions.Core
                     {
                         if (marked >= took) break;
                         if (h.State != HullState.Parked || h.Where != from.Id || h.PrefabId != parts[1]
+                            || (held != null && held.Contains(h))
                             || !string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) continue;
                         h.State = HullState.Away;
                         h.Where = "";
                         marked++;
                     }
-                    PendingFleetAction fleet = HullRelocation.Fly(st, world, tuning, from, homeNode, parts[1], took, 1.0,
-                        MusterRole, from.Id + ":muster:" + r.Id + ":" + parts[1], log);
-                    int last = st.PendingFleets.Count - 1;
-                    if (last >= 0 && st.PendingFleets[last].FleetId == fleet.FleetId)
-                    {
-                        PendingFleetAction tagged = st.PendingFleets[last];
-                        tagged.RosterId = r.Id;
-                        st.PendingFleets[last] = tagged;
-                    }
+                    string fleetLogId = FlyForRoster(st, world, tuning, from, homeNode, parts[1], took, MusterRole,
+                        from.Id + ":muster:" + r.Id + ":" + parts[1], r.Id, log);
                     if (log != null)
                         log.Add(st.Tag + " ROSTER_MUSTER roster=" + r.Id + " prefab=" + parts[1]
                                 + " count=" + took.ToString(CultureInfo.InvariantCulture)
-                                + " from=" + from.Id + " to=" + home + " fleet=" + fleet.LogId);
+                                + " from=" + from.Id + " to=" + home + " fleet=" + fleetLogId);
                 }
             }
+        }
+
+        /// <summary>Flies <paramref name="count"/> whole hulls, already taken out of stock, between two of the
+        /// faction's nodes as a flight of roster <paramref name="rosterId"/>. Returns the fleet's log id.</summary>
+        internal static string FlyForRoster(FactionState st, WorldModel world, FactionTuning tuning, SpatialNode from,
+            SpatialNode to, string prefabId, int count, string role, string idSalt, string rosterId, List<string> log)
+        {
+            PendingFleetAction fleet = HullRelocation.Fly(st, world, tuning, from, to, prefabId, count, 1.0, role, idSalt, log);
+            int last = st.PendingFleets.Count - 1;
+            if (last >= 0 && st.PendingFleets[last].FleetId == fleet.FleetId)
+            {
+                PendingFleetAction tagged = st.PendingFleets[last];
+                tagged.RosterId = rosterId;
+                st.PendingFleets[last] = tagged;
+            }
+            return fleet.LogId;
         }
     }
 }

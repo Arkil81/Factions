@@ -52,7 +52,11 @@ namespace Factions.Core
             if (!string.Equals(r.Duty, RosterDuty.Mine, StringComparison.OrdinalIgnoreCase)) return result;
             var designs = new List<string>();
             foreach (FleetRosterSlot slot in r.Slots)
-                if (slot != null) designs.Add(slot.PrefabId);
+                if (slot != null)
+                {
+                    designs.Add(slot.PrefabId);
+                    if (RosterSwap.IsSwapping(slot) && !designs.Contains(slot.SwapTo)) designs.Add(slot.SwapTo);
+                }
             return EvaluateDesigns(owner, r.HomeNodeId, designs, roster, world, tuning);
         }
 

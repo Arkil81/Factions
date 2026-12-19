@@ -53,6 +53,32 @@ namespace Factions.Core.Tests
             Assert.Equal(10_000_000 - world.Tuning.RaidCost, world.GetTreasury(Hunter));
         }
 
+        /// <summary>With the hulls free, a hunt is drawn to take its prey without a fight (FAC-702): the carrier
+        /// classes <c>weaker</c> against what flies, more than a fighter past the overwhelm margin's size.</summary>
+        [Fact]
+        public void WithHullsFree_AHuntIsSizedToRobWithoutAFight()
+        {
+            WorldModel world = World();
+            FactionState st, owner;
+            List<FactionState> states = States(world, out st, out owner);
+            PendingFleetAction armed = owner.PendingFleets[0];
+            armed.WeaponBands = new List<WeaponBand> { new WeaponBand { Dps = 3000, RangeM = 800 } };
+            owner.PendingFleets[0] = armed;
+            var log = new List<string>();
+
+            new FleetManager().Tick(states, world, world.Tuning, log);
+
+            PendingFleetAction hunt = Assert.Single(st.PendingFleets, f => f.IsHunting);
+            double have = ShipPool.TotalDps(hunt.WeaponBands);
+            string line = Assert.Single(log, l => l.StartsWith("HUNT_COMMITTED SPRT"));
+            int at = line.IndexOf(" preyDps=", StringComparison.Ordinal) + 9;
+            double prey = double.Parse(line.Substring(at, line.IndexOf(' ', at) - at), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(prey > 0, line);
+            Assert.True(have > prey * world.Tuning.RaidOverwhelmMargin + 1000, "have " + have + " prey " + prey);
+            Assert.True(have >= HuntPolicy.LeastLossDps(prey, world.Tuning), "have " + have + " prey " + prey);
+            Assert.Equal("weaker", PendingFleetResolver.ClassifyConvoy(prey, have, world.Tuning));
+        }
+
         [Fact]
         public void APlayerFactionsCarrier_IsNotPrey()
         {

@@ -215,7 +215,7 @@ namespace Factions.Core.Tests
             Assert.False(CombatStrength.RaidCommits(defence, node, t, need * 0.99, t.RaidSurvivalMargin, m));
         }
 
-        private static List<WeaponBand> Bands(IPrefabCatalogue cat, params object[] pairs)
+        internal static List<WeaponBand> Bands(IPrefabCatalogue cat, params object[] pairs)
         {
             var bands = new List<WeaponBand>();
             for (int i = 0; i < pairs.Length; i += 2)
@@ -223,7 +223,7 @@ namespace Factions.Core.Tests
             return bands;
         }
 
-        private static void Squadron(SpatialNode origin, int corvettes, int drones, int scouts)
+        internal static void Squadron(SpatialNode origin, int corvettes, int drones, int scouts)
         {
             if (corvettes > 0) origin.ShipStock["DS_FactorumCorvette"] = corvettes;
             if (drones > 0) origin.ShipStock["DS_Factorum_RailDrone"] = drones;
@@ -233,7 +233,7 @@ namespace Factions.Core.Tests
         /// <summary>FCTM-like "A" (factorum) with a standing raid campaign on IGSL-like "B"'s MARK
         /// (mercantile, no turrets), whose depot a kilometre away holds the Guards the marshal would
         /// sail.</summary>
-        private static WorldModel Raid(out FactionState st, out FactionState owner, out SpatialNode origin,
+        internal static WorldModel Raid(out FactionState st, out FactionState owner, out SpatialNode origin,
                                        out SpatialNode target, int alsvidr, int nagamaki, bool player = false, bool met = true)
         {
             WorldModel world = TestSupport.World();

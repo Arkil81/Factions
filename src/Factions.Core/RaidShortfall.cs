@@ -11,8 +11,14 @@ namespace Factions.Core
         /// <summary>What was refused: <c>node:&lt;id&gt;</c>, <c>site:&lt;id&gt;</c> or <c>fleet:&lt;id&gt;</c>.</summary>
         public string Target;
         public string TargetTag;
-        /// <summary>The least squadron DPS the faction believed would have flown, read from its own intel.</summary>
+        /// <summary>The least squadron DPS the faction believed would have flown, read from its own intel: the
+        /// acceptable-loss bar, what a raid must reach to be sent at all.</summary>
         public double NeedDps;
+        /// <summary>The least squadron DPS, of the raid template's make, that its own intel expects to come home
+        /// with every hull (<see cref="CombatStrength.LeastLossDps"/>); what the raid roster is sized to.
+        /// <see cref="double.PositiveInfinity"/> when no size up to the search's bound does; 0 on a record written
+        /// before it was kept.</summary>
+        public double LeastLossDps;
         /// <summary>What it could assemble when it was refused.</summary>
         public double HaveDps;
         public DateTime Utc;
@@ -57,22 +63,36 @@ namespace Factions.Core
         public static bool Record(FactionState st, string target, string targetTag, double needDps, double haveDps,
                                   DateTime nowUtc, FactionTuning tuning)
         {
+            return Record(st, target, targetTag, needDps, needDps, haveDps, nowUtc, tuning);
+        }
+
+        /// <summary><see cref="Record(FactionState,string,string,double,double,DateTime,FactionTuning)"/> with the
+        /// least-loss strength the raid roster is sized to (<see cref="RosterNeedDps"/>): recorded when that is above
+        /// <paramref name="haveDps"/>, so a raid that flew at the acceptable bar but short of its least-loss size is a
+        /// shortfall too. A least-loss strength below the bar is read as the bar.</summary>
+        public static bool Record(FactionState st, string target, string targetTag, double needDps, double leastLossDps,
+                                  double haveDps, DateTime nowUtc, FactionTuning tuning)
+        {
             if (!Tracks(st, tuning) || string.IsNullOrEmpty(target)) return false;
-            if (double.IsNaN(needDps) || double.IsInfinity(needDps) || needDps <= 0 || needDps <= haveDps) return false;
+            if (double.IsNaN(needDps) || double.IsInfinity(needDps) || needDps <= 0) return false;
+            if (double.IsNaN(leastLossDps) || leastLossDps < needDps) leastLossDps = needDps;
+            var probe = new RaidShortfallRecord { NeedDps = needDps, LeastLossDps = leastLossDps };
+            if (RosterNeedDps(probe) <= haveDps) return false;
             Prune(st, nowUtc, tuning);
             List<RaidShortfallRecord> list = st.RaidShortfalls;
             for (int i = list.Count - 1; i >= 0; i--)
                 if (string.Equals(list[i].Target, target, StringComparison.Ordinal)) list.RemoveAt(i);
             list.Add(new RaidShortfallRecord
             {
-                Target = target, TargetTag = targetTag, NeedDps = needDps, HaveDps = Math.Max(0, haveDps), Utc = nowUtc,
+                Target = target, TargetTag = targetTag, NeedDps = needDps, LeastLossDps = leastLossDps,
+                HaveDps = Math.Max(0, haveDps), Utc = nowUtc,
             });
             int cap = tuning.FightHistoryCap > 0 ? tuning.FightHistoryCap : 1;
             while (list.Count > cap)
             {
                 int worst = 0;
                 for (int i = 1; i < list.Count; i++)
-                    if (list[i].NeedDps > list[worst].NeedDps) worst = i;
+                    if (RosterNeedDps(list[i]) > RosterNeedDps(list[worst])) worst = i;
                 list.RemoveAt(worst);
             }
             return true;
@@ -101,17 +121,44 @@ namespace Factions.Core
                 if (!Live(st.RaidShortfalls[i], nowUtc, tuning)) st.RaidShortfalls.RemoveAt(i);
         }
 
-        /// <summary>The least demanding shortfall still inside the window, ties to the newest; null when none.</summary>
-        public static RaidShortfallRecord Least(FactionState st, DateTime nowUtc, FactionTuning tuning)
+        /// <summary>The DPS a record asks of the raid roster: its least-loss strength, or its acceptable-loss bar when
+        /// no size in reach commits (<see cref="RaidShortfallRecord.LeastLossDps"/> infinite) or the record predates
+        /// it.</summary>
+        public static double RosterNeedDps(RaidShortfallRecord r)
+        {
+            if (r == null) return 0;
+            double nl = r.LeastLossDps;
+            return nl > 0 && !double.IsInfinity(nl) && !double.IsNaN(nl) && nl >= r.NeedDps ? nl : r.NeedDps;
+        }
+
+        /// <summary>The least demanding shortfall still inside the window that <paramref name="fits"/> (every one
+        /// when null), by <see cref="RosterNeedDps"/>, ties to the newest; null when none.</summary>
+        public static RaidShortfallRecord Least(FactionState st, DateTime nowUtc, FactionTuning tuning,
+                                                Func<RaidShortfallRecord, bool> fits = null)
         {
             if (st == null || tuning == null) return null;
             RaidShortfallRecord best = null;
+            double bestNeed = 0;
             foreach (RaidShortfallRecord r in st.RaidShortfalls)
             {
                 if (r == null || !Live(r, nowUtc, tuning)) continue;
-                if (best == null || r.NeedDps < best.NeedDps || (r.NeedDps == best.NeedDps && r.Utc > best.Utc)) best = r;
+                if (fits != null && !fits(r)) continue;
+                double need = RosterNeedDps(r);
+                if (best == null || need < bestNeed || (need == bestNeed && r.Utc > best.Utc)) { best = r; bestNeed = need; }
             }
             return best;
+        }
+
+        /// <summary>The time of the newest record still inside the window that <paramref name="fits"/> (every one
+        /// when null); <c>default</c> when none.</summary>
+        public static DateTime NewestUtc(FactionState st, DateTime nowUtc, FactionTuning tuning,
+                                         Func<RaidShortfallRecord, bool> fits = null)
+        {
+            DateTime newest = default(DateTime);
+            if (st == null || tuning == null) return newest;
+            foreach (RaidShortfallRecord r in st.RaidShortfalls)
+                if (r != null && Live(r, nowUtc, tuning) && r.Utc > newest && (fits == null || fits(r))) newest = r.Utc;
+            return newest;
         }
 
         /// <summary>The records still inside the window.</summary>
@@ -140,6 +187,13 @@ namespace Factions.Core
         /// would have made up the need; <c>beyond</c>: no squadron of this make reaches it.</summary>
         public static string Tokens(FactionState st, double needDps, double haveDps)
         {
+            return Tokens(st, needDps, needDps, haveDps);
+        }
+
+        /// <summary><see cref="Tokens(FactionState,double,double)"/> with the least-loss strength:
+        /// <c> needDps= leastLossDps=&amp;lt;n|inf&amp;gt; awayDps= short=</c>.</summary>
+        public static string Tokens(FactionState st, double needDps, double leastLossDps, double haveDps)
+        {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             double away = AwayDps(st);
             bool beyond = double.IsInfinity(needDps) || double.IsNaN(needDps);
@@ -149,7 +203,9 @@ namespace Factions.Core
                 if (why == "busy") st.RaidRefusedBusy++;
                 else if (why == "weak") st.RaidRefusedWeak++;
             }
+            bool leastLossInf = double.IsInfinity(leastLossDps) || double.IsNaN(leastLossDps);
             return " needDps=" + (beyond ? "inf" : needDps.ToString("0", inv))
+                   + " leastLossDps=" + (leastLossInf ? "inf" : leastLossDps.ToString("0", inv))
                    + " awayDps=" + away.ToString("0", inv)
                    + " short=" + why;
         }

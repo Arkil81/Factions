@@ -66,6 +66,7 @@ namespace Factions
                                               | WireFeatures.FleetDoctrine
                                               | WireFeatures.Rosters
                                               | WireFeatures.RosterFit
+                                              | WireFeatures.RosterSwap
                                               | WireFeatures.Tactics
                                               | WireFeatures.PlayerShelf
                                               | AgentLocal;

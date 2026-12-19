@@ -48,6 +48,101 @@ namespace Factions.Wire
         /// the home station holds.</summary>
         public long ArmNeeded;
         public long ArmHeld;
+        /// <summary>The designs being replaced in this roster, one per swapping slot; empty when none is or
+        /// the server predates it. The slot still names the old design. Appended at the roster record's
+        /// end.</summary>
+        public WireRosterSwap[] Swaps;
+    }
+
+    /// <summary>One design being replaced in a roster (docs/roster-design-swap.md). The counts
+    /// <see cref="Converted"/>, <see cref="WaitingParts"/>, <see cref="Working"/>, <see cref="InTransit"/>,
+    /// <see cref="Waiting"/>, <see cref="Busy"/> and <see cref="Vacant"/> add up to <see cref="Wanted"/>.</summary>
+    public struct WireRosterSwap
+    {
+        public string From;
+        public string To;
+        /// <summary>How many ships may be out of service for it at once; 0 is paused.</summary>
+        public int Cap;
+        public int Wanted;
+        /// <summary>Ships of the new design standing in this slot's place.</summary>
+        public int Converted;
+        /// <summary>In the yard, short of parts.</summary>
+        public int WaitingParts;
+        /// <summary>In the yard with their parts in.</summary>
+        public int Working;
+        /// <summary>Being flown to a yard.</summary>
+        public int InTransit;
+        /// <summary>Parked, waiting their turn; <see cref="WaitingAtYard"/> of them at a yard that can do
+        /// the work.</summary>
+        public int Waiting;
+        public int WaitingAtYard;
+        /// <summary>Flying, or in repair.</summary>
+        public int Busy;
+        /// <summary>Places with no ship, to be filled with the new design.</summary>
+        public int Vacant;
+        /// <summary>Why no further ship goes in, as a code and as the player reads it; empty when ships are
+        /// going in or the cap is full.</summary>
+        public string HoldCode;
+        public string HoldText;
+        /// <summary>The component the ships in the yard lack most of: units still to collect, and units the
+        /// faction holds that no build has reserved. Empty when nothing is lacking.</summary>
+        public string ShortKey;
+        public long ShortNeeded;
+        public long ShortHeld;
+        /// <summary>Whole minutes until the next ship is done, rounded up; -1 when none is being worked.</summary>
+        public int NextDoneMinutes;
+    }
+
+    /// <summary>One component of a <see cref="WireRosterSwapQuote"/>.</summary>
+    public struct WireRosterSwapLine
+    {
+        public string Key;
+        public long PerShip;
+        /// <summary><see cref="PerShip"/> times the quote's ships.</summary>
+        public long Total;
+        /// <summary>Units the faction holds across its stations that no build has reserved.</summary>
+        public long Held;
+    }
+
+    /// <summary>What replacing <see cref="From"/> with <see cref="To"/> in a roster takes.</summary>
+    public struct WireRosterSwapQuote
+    {
+        /// <summary>The question, echoed as it was asked.</summary>
+        public string RosterId;
+        public string From;
+        public string To;
+        public bool Ok;
+        /// <summary>Why the swap would be refused; empty when <see cref="Ok"/>. Nothing below is set then.</summary>
+        public string Refusal;
+        /// <summary>The version of <see cref="To"/> that will be fitted.</summary>
+        public string ToLatest;
+        /// <summary>The swap already running on this slot; empty and 0 when none.</summary>
+        public string CurrentTo;
+        public int CurrentCap;
+        /// <summary>Ships still of the old design, those in the yard included.</summary>
+        public int Ships;
+        /// <summary>Of those, parked (or in the yard for the swap that runs now), and of these the ones at a
+        /// yard that can do the work.</summary>
+        public int Parked;
+        public int AtYard;
+        /// <summary>Of those, flying or in repair.</summary>
+        public int Busy;
+        /// <summary>Empty places, to be built as the new design.</summary>
+        public int Vacant;
+        /// <summary>Yard time per ship once its parts are in.</summary>
+        public double HoursPerShip;
+        public WireRosterSwapLine[] Needed;
+        public WireRosterSwapLine[] Returned;
+        /// <summary>False when the old design has no recipe: the full bill is charged and nothing credited.</summary>
+        public bool OldHasRecipe;
+        /// <summary>What keeps the first ship from going in; empty when nothing does.</summary>
+        public string HoldCode;
+        public string HoldText;
+        /// <summary>The yard the first ship goes to; empty when none.</summary>
+        public string YardNodeId;
+        public string YardLabel;
+        /// <summary>Ships are flown to that yard and back, because the roster's station cannot do the work.</summary>
+        public bool Ferried;
     }
 
     /// <summary>One named hull.</summary>
@@ -92,6 +187,10 @@ namespace Factions.Wire
         /// <c>BuildPrefabOption</c>. <see cref="WireBuildPrefab.Bill"/> is not sent;
         /// <see cref="WireBuildPrefab.CanFlyFromHere"/> means at least one of the faction's yards.</summary>
         public WireBuildPrefab Stats;
+        /// <summary>True for a design a roster names, or is changing to, that the faction's yards cannot build
+        /// now: it is sent for its label and stats only and belongs in no list to pick from. Not on the
+        /// wire as a field: the reader sets it from the list the record came in.</summary>
+        public bool ReferenceOnly;
     }
 
     /// <summary>The faction's rosters and hulls, and the designs a roster may name.</summary>
@@ -106,7 +205,10 @@ namespace Factions.Wire
         public int RosterCap;
         /// <summary>The faction's own stations, by name. Appended at the message end.</summary>
         public WireRosterStation[] Stations;
-        /// <summary>Label and origin of each entry in <see cref="Designs"/>. Appended at the message end.</summary>
+        /// <summary>Label and origin of each entry in <see cref="Designs"/>, then of the designs the rosters
+        /// name or are changing to that are not in it (<see cref="WireRosterDesign.ReferenceOnly"/>).
+        /// The second part travels as a list of its own, so a client that predates it never offers them.
+        /// Appended at the message end.</summary>
         public WireRosterDesign[] DesignInfo;
     }
 
@@ -230,6 +332,10 @@ namespace Factions.Wire
                         w.Write(x.ArmNeeded);
                         w.Write(x.ArmHeld);
                     }
+                    // Appended: the running swaps, after the loadout, so an older reader stops before them.
+                    int swaps = x.Swaps == null ? 0 : Math.Min(x.Swaps.Length, MaxWireRosterSlots);
+                    w.Write(swaps);
+                    for (int j = 0; j < swaps; j++) WriteRosterSwap(w, x.Swaps[j]);
                     WireFrame.End(w, row);
                 }
 
@@ -266,22 +372,239 @@ namespace Factions.Wire
                     WireFrame.End(w, row);
                 }
 
-                int infos = s.DesignInfo == null ? 0 : Math.Min(s.DesignInfo.Length, MaxWireRosterPicks);
-                w.Write(infos);
-                for (int i = 0; i < infos; i++)
-                {
-                    int row = WireFrame.Begin(w);
-                    WireRosterDesign d = s.DesignInfo[i];
-                    w.Write(RosterCap(d.PrefabId));
-                    w.Write(RosterCap(d.Label));
-                    w.Write(d.Own);
-                    // Appended: the hull's stats, so an older reader stops before them.
-                    w.Write(d.HasStats);
-                    if (d.HasStats) WriteDesignStats(w, d.Stats);
-                    WireFrame.End(w, row);
-                }
+                WriteDesignInfo(w, s.DesignInfo, false);
+                // Appended: what the rosters name and the yards cannot build, so an older reader stops before it.
+                WriteDesignInfo(w, s.DesignInfo, true);
                 return ms.ToArray();
             }
+        }
+
+        private static void WriteDesignInfo(BinaryWriter w, WireRosterDesign[] designs, bool referenceOnly)
+        {
+            var infos = new List<WireRosterDesign>();
+            if (designs != null)
+                foreach (WireRosterDesign d in designs)
+                    if (d.ReferenceOnly == referenceOnly && infos.Count < MaxWireRosterPicks) infos.Add(d);
+            w.Write(infos.Count);
+            foreach (WireRosterDesign d in infos)
+            {
+                int row = WireFrame.Begin(w);
+                w.Write(RosterCap(d.PrefabId));
+                w.Write(RosterCap(d.Label));
+                w.Write(d.Own);
+                // Appended: the hull's stats, so an older reader stops before them.
+                w.Write(d.HasStats);
+                if (d.HasStats) WriteDesignStats(w, d.Stats);
+                WireFrame.End(w, row);
+            }
+        }
+
+        private static bool TryReadDesignInfo(WireReader r, List<WireRosterDesign> into, bool referenceOnly)
+        {
+            int infos = r.ReadInt32();
+            if (infos < 0 || infos > MaxWireRosterPicks) return false;
+            for (int i = 0; i < infos; i++)
+            {
+                r.Enter();
+                var d = new WireRosterDesign
+                {
+                    PrefabId = r.ReadString(), Label = r.ReadString(), Own = r.ReadBoolean(), ReferenceOnly = referenceOnly,
+                };
+                // A record from a server that predates the stats ends here, and reads false.
+                d.HasStats = r.ReadBoolean();
+                if (d.HasStats && !TryReadDesignStats(r, d.PrefabId, d.Label, out d.Stats)) return false;
+                into.Add(d);
+                r.Leave();
+            }
+            return true;
+        }
+
+        private static void WriteRosterSwap(BinaryWriter w, WireRosterSwap x)
+        {
+            int row = WireFrame.Begin(w);
+            w.Write(RosterCap(x.From));
+            w.Write(RosterCap(x.To));
+            w.Write(x.Cap);
+            w.Write(x.Wanted);
+            w.Write(x.Converted);
+            w.Write(x.WaitingParts);
+            w.Write(x.Working);
+            w.Write(x.InTransit);
+            w.Write(x.Waiting);
+            w.Write(x.WaitingAtYard);
+            w.Write(x.Busy);
+            w.Write(x.Vacant);
+            w.Write(RosterCap(x.HoldCode));
+            w.Write(RosterCap(x.HoldText));
+            w.Write(RosterCap(x.ShortKey));
+            w.Write(x.ShortNeeded);
+            w.Write(x.ShortHeld);
+            w.Write(x.NextDoneMinutes);
+            WireFrame.End(w, row);
+        }
+
+        private static WireRosterSwap ReadRosterSwap(WireReader r)
+        {
+            r.Enter();
+            var x = new WireRosterSwap();
+            x.From = r.ReadString();
+            x.To = r.ReadString();
+            x.Cap = r.ReadInt32();
+            x.Wanted = r.ReadInt32();
+            x.Converted = r.ReadInt32();
+            x.WaitingParts = r.ReadInt32();
+            x.Working = r.ReadInt32();
+            x.InTransit = r.ReadInt32();
+            x.Waiting = r.ReadInt32();
+            x.WaitingAtYard = r.ReadInt32();
+            x.Busy = r.ReadInt32();
+            x.Vacant = r.ReadInt32();
+            x.HoldCode = r.ReadString();
+            x.HoldText = r.ReadString();
+            x.ShortKey = r.ReadString();
+            x.ShortNeeded = r.ReadInt64();
+            x.ShortHeld = r.ReadInt64();
+            x.NextDoneMinutes = r.ReadInt32();
+            r.Leave();
+            return x;
+        }
+
+        public static byte[] WriteRosterSwapQuoteRequest(string rosterId, string from, string to)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.RosterSwapQuoteRequest);
+                w.Write(RosterCap(rosterId));
+                w.Write(RosterCap(from));
+                w.Write(RosterCap(to));
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadRosterSwapQuoteRequest(byte[] data, out string rosterId, out string from, out string to)
+        {
+            rosterId = from = to = null;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.RosterSwapQuoteRequest) return false;
+                    string id = r.ReadString(), a = r.ReadString(), b = r.ReadString();
+                    rosterId = id; from = a; to = b;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static byte[] WriteRosterSwapQuote(WireRosterSwapQuote q)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.RosterSwapQuoteResult);
+                w.Write(RosterCap(q.RosterId));
+                w.Write(RosterCap(q.From));
+                w.Write(RosterCap(q.To));
+                w.Write(q.Ok);
+                w.Write(RosterCap(q.Refusal));
+                w.Write(RosterCap(q.ToLatest));
+                w.Write(RosterCap(q.CurrentTo));
+                w.Write(q.CurrentCap);
+                w.Write(q.Ships);
+                w.Write(q.Parked);
+                w.Write(q.AtYard);
+                w.Write(q.Busy);
+                w.Write(q.Vacant);
+                w.Write(q.HoursPerShip);
+                WriteSwapLines(w, q.Needed);
+                WriteSwapLines(w, q.Returned);
+                w.Write(q.OldHasRecipe);
+                w.Write(RosterCap(q.HoldCode));
+                w.Write(RosterCap(q.HoldText));
+                w.Write(RosterCap(q.YardNodeId));
+                w.Write(RosterCap(q.YardLabel));
+                w.Write(q.Ferried);
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadRosterSwapQuote(byte[] data, out WireRosterSwapQuote q)
+        {
+            q = new WireRosterSwapQuote();
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.RosterSwapQuoteResult) return false;
+                    var x = new WireRosterSwapQuote();
+                    x.RosterId = r.ReadString();
+                    x.From = r.ReadString();
+                    x.To = r.ReadString();
+                    x.Ok = r.ReadBoolean();
+                    x.Refusal = r.ReadString();
+                    x.ToLatest = r.ReadString();
+                    x.CurrentTo = r.ReadString();
+                    x.CurrentCap = r.ReadInt32();
+                    x.Ships = r.ReadInt32();
+                    x.Parked = r.ReadInt32();
+                    x.AtYard = r.ReadInt32();
+                    x.Busy = r.ReadInt32();
+                    x.Vacant = r.ReadInt32();
+                    x.HoursPerShip = r.ReadDouble();
+                    x.Needed = ReadSwapLines(r);
+                    x.Returned = ReadSwapLines(r);
+                    x.OldHasRecipe = r.ReadBoolean();
+                    x.HoldCode = r.ReadString();
+                    x.HoldText = r.ReadString();
+                    x.YardNodeId = r.ReadString();
+                    x.YardLabel = r.ReadString();
+                    x.Ferried = r.ReadBoolean();
+                    q = x;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Bound on one quote's component lines, per side.</summary>
+        public const int MaxRosterSwapLines = 256;
+
+        private static void WriteSwapLines(BinaryWriter w, WireRosterSwapLine[] lines)
+        {
+            int n = lines == null ? 0 : Math.Min(lines.Length, MaxRosterSwapLines);
+            w.Write(n);
+            for (int i = 0; i < n; i++)
+            {
+                int row = WireFrame.Begin(w);
+                w.Write(RosterCap(lines[i].Key));
+                w.Write(lines[i].PerShip);
+                w.Write(lines[i].Total);
+                w.Write(lines[i].Held);
+                WireFrame.End(w, row);
+            }
+        }
+
+        private static WireRosterSwapLine[] ReadSwapLines(WireReader r)
+        {
+            int n = r.ReadInt32();
+            if (n < 0 || n > MaxRosterSwapLines) throw new InvalidDataException("swap lines");
+            var lines = new WireRosterSwapLine[n];
+            for (int i = 0; i < n; i++)
+            {
+                r.Enter();
+                lines[i] = new WireRosterSwapLine
+                {
+                    Key = r.ReadString(), PerShip = r.ReadInt64(), Total = r.ReadInt64(), Held = r.ReadInt64(),
+                };
+                r.Leave();
+            }
+            return lines;
         }
 
         private static void WriteDesignStats(BinaryWriter w, WireBuildPrefab p)
@@ -388,6 +711,11 @@ namespace Factions.Wire
                                 e.ArmHeld = r.ReadInt64();
                             }
                         }
+                        // Zero from a server that predates the swaps.
+                        int swaps = r.ReadInt32();
+                        if (swaps < 0 || swaps > MaxWireRosterSlots) return false;
+                        e.Swaps = new WireRosterSwap[swaps];
+                        for (int j = 0; j < swaps; j++) e.Swaps[j] = ReadRosterSwap(r);
                         r.Leave();
                         x.Rosters[i] = e;
                     }
@@ -427,19 +755,11 @@ namespace Factions.Wire
                         r.Leave();
                     }
 
-                    int infos = r.ReadInt32();
-                    if (infos < 0 || infos > MaxWireRosterPicks) return false;
-                    x.DesignInfo = new WireRosterDesign[infos];
-                    for (int i = 0; i < infos; i++)
-                    {
-                        r.Enter();
-                        var d = new WireRosterDesign { PrefabId = r.ReadString(), Label = r.ReadString(), Own = r.ReadBoolean() };
-                        // A record from a server that predates the stats ends here, and reads false.
-                        d.HasStats = r.ReadBoolean();
-                        if (d.HasStats && !TryReadDesignStats(r, d.PrefabId, d.Label, out d.Stats)) return false;
-                        x.DesignInfo[i] = d;
-                        r.Leave();
-                    }
+                    var infos = new List<WireRosterDesign>();
+                    if (!TryReadDesignInfo(r, infos, false)) return false;
+                    // Empty from a server that predates it.
+                    if (!TryReadDesignInfo(r, infos, true)) return false;
+                    x.DesignInfo = infos.ToArray();
                     s = x;
                     return true;
                 }

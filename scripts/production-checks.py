@@ -537,16 +537,18 @@ RAID_MEMORY = timedelta(hours=24)   # DefenceMemoryWindow's default
 
 
 def strength_refusal(e, P):
-    """(target, needDps) for a refusal on strength that carries the need (v0.759.0 and later); None otherwise."""
+    """(target, need) for a refusal on strength that carries the need (v0.759.0 and later); None otherwise. The need
+    is the strength the roster is sized to: leastLossDps when finite (v0.761.0 and later), else needDps."""
     if e.actor in P or e.f("needDps") in (None, "inf"):
         return None
+    need = e.num("leastLossDps") if e.f("leastLossDps") not in (None, "inf") else e.num("needDps")
     if e.verb == "RAID_REFUSED" and "why" not in e.kv:
         target = e.f("target") or ("node:" + e.f("targetNode") if e.f("targetNode") else None)
     elif e.verb == "HUNT_REFUSED" and e.f("reason") == "outgunned":
         target = e.f("prey")
     else:
         return None
-    return (target, e.num("needDps")) if target else None
+    return (target, need) if target else None
 
 
 def raid_roster_growth(evs, P):
@@ -577,6 +579,9 @@ def raid_roster_growth(evs, P):
         cap = floor * s.num("raid_sq_dps")
         if wanted != floor or cap <= 0:
             continue
+        # Every refusal remembered was one the attack reserve would refuse even at its size: nothing to grow for.
+        if (s.num("raid_reserve_bound") or 0) > 0 and (s.num("raid_need_dps") or 0) == 0:
+            continue
         before = [r for r in refusals if r[0].actor == s.actor and s.t - RAID_MEMORY <= r[0].t < s.t and r[2] > cap
                   and not any(r[0].t < t <= s.t for t in flown[(s.actor, r[1])])]
         after = [r for r in refusals if r[0].actor == s.actor and r[0].t > s.t and r[2] > cap]
@@ -589,8 +594,19 @@ def raid_roster_growth(evs, P):
     parts = ["%s wanted=%s floor=%s hulls=%s need=%s" % (tag, e.f("raid_wanted"), e.f("raid_floor"), e.f("raid_hulls"),
                                                           e.f("raid_need_dps")) for tag, e in sorted(last.items(), key=lambda kv: kv[0] or "")]
     summary = "%s resized=%d strength_refusals=%d weak=%d busy=%d" % ("; ".join(parts), len(resized), len(refusals), weak, busy)
-    if bad:
-        return FAIL, summary + " refused_while_at_template=%d" % (len(bad) // 2), bad
+    # A committed NPC raid expects to keep at least the share the boldest stance stays in a fight to
+    # (TacticChoice.BreakOffLowFraction, 0.2): expLost above 80 per cent of its hulls is a raid the gate let through.
+    costly = []
+    for e in evs:
+        if e.verb != "FLEET_DISPATCH" or e.actor in P or e.f("kind") != "Raid" or not e.f("expLost"):
+            continue
+        lost, _, of = e.f("expLost").partition("/")
+        if lost.isdigit() and of.isdigit() and int(of) > 0 and int(lost) > 0.8 * int(of):
+            costly.append(e)
+    summary += " raids_priced=%d over_accepted_loss=%d" % (
+        sum(1 for e in evs if e.verb == "FLEET_DISPATCH" and e.f("expLost")), len(costly))
+    if bad or costly:
+        return FAIL, summary + " refused_while_at_template=%d" % (len(bad) // 2), bad + costly
     return PASS, summary, []
 
 

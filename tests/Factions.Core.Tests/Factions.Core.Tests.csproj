@@ -90,6 +90,12 @@
     <!-- The client's ledger of paint the server has not answered for (FAC-607). SE-free; a ledger
          that drops the wrong request shows in game as a block left in a colour the server refused. -->
     <Compile Include="..\..\src\FactionsUI\Build\PendingPaints.cs" LinkBase="FactionsUI\Build" />
+    <!-- What the Fleet window counts and says about a roster (FAC-704). SE-free; a count that takes a
+         ship for sale, or a ship of another roster, reads in game as a roster fuller than it is. -->
+    <Compile Include="..\..\src\FactionsUI\Fleet\RosterTasks.cs" LinkBase="FactionsUI\Fleet" />
+    <Compile Include="..\..\src\FactionsUI\Fleet\RosterFigures.cs" LinkBase="FactionsUI\Fleet" />
+    <Compile Include="..\..\src\FactionsUI\Fleet\RosterText.cs" LinkBase="FactionsUI\Fleet" />
+    <Compile Include="..\..\src\FactionsUI\Fleet\SwapText.cs" LinkBase="FactionsUI\Fleet" />
     <!-- The store Ships window's details text. SE-free; the half whose failure - a scanned design
          shown as "origin unknown", or a seller with no name - is what a buyer decides on. -->
     <Compile Include="..\..\src\FactionsUI\Ships\StoreShipText.cs" LinkBase="FactionsUI" />

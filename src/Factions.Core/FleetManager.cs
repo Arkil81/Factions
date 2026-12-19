@@ -799,6 +799,13 @@ namespace Factions.Core
                             DuelMatchup refusedMatchup = null;
                             PendingFleetAction offensiveFleet = default(PendingFleetAction);
                             bool offensiveSent = false;
+                            // An NPC raid that passes the gate is drawn once more to the size past which its own intel
+                            // expects more hulls to save none (CombatStrength.LeastLossDps), as far as hulls are free: the
+                            // gate is the least it flies at, the least-loss size the most it takes.
+                            bool resizeToLeastLoss = false, resizedToLeastLoss = false;
+                            double leastLossWanted = 0;
+                            int refusedHulls = 0;
+                            string committedLossTokens = "";
                             // Sized to the defence; then, if the duel the gate asks under the learned
                             // matchup needs more than that, once more to what survives it (FAC-684):
                             // the size and the gate price one fight.
@@ -812,7 +819,8 @@ namespace Factions.Core
                                     itemVolumes: null, itemMasses: null,
                                     blockedReports: _offensiveBlockedReports,
                                     log: line => log.Add(estimate != null && line.StartsWith("FLEET_DISPATCH ", StringComparison.Ordinal)
-                                        ? line + intelTokens(committedHaveDps) + (probe ? (scouting ? " response=stale" : " response=unknown") : "") : line),
+                                        ? line + intelTokens(committedHaveDps) + (probe ? (scouting ? " response=stale" : " response=unknown") : "")
+                                          + committedLossTokens : line),
                                     eventWriter: null,
                                     fleet: out offensiveFleet, objectiveId: focus.Id,
                                     targetDps: offensiveTarget,
@@ -863,12 +871,32 @@ namespace Factions.Core
                                         {
                                             // A raid this size is committed only on a fresh look: probe first.
                                             if (staleLook && !probe && haveDps > freshShareDps) { scoutFirst = true; return false; }
+                                            if (!st.IsPlayerFaction && !probe)
+                                            {
+                                                int hulls = Math.Max(1, candidate.HullCount);
+                                                double hullDps = haveDps / hulls;
+                                                double leastLoss = CombatStrength.LeastLossDps(bandsAt, target, tuning, haveDps, hullDps,
+                                                    tuning.RaidSurvivalMargin, raidMatchup, estimate != null);
+                                                // More when the draw stopped at the target rather than at what is free;
+                                                // less when it took past the size that saves a hull. Once; a redraw the
+                                                // gate refuses gets the commit-bar retry below.
+                                                if (!resizedToLeastLoss && !double.IsInfinity(leastLoss)
+                                                    && Math.Abs(leastLoss - haveDps) > hullDps
+                                                    && (leastLoss < haveDps || offensiveTarget < leastLoss))
+                                                {
+                                                    resizeToLeastLoss = true;
+                                                    leastLossWanted = leastLoss;
+                                                    return false;
+                                                }
+                                                committedLossTokens = LossTokens(gateBands, target, tuning, haveDps, hulls, leastLoss, raidMatchup);
+                                            }
                                             return true;
                                         }
                                         refusedMatchup = raidMatchup;
                                         refusedBands = gateBands;
                                         refusedByCommit = true;
                                         refusedHaveDps = haveDps;
+                                        refusedHulls = Math.Max(1, candidate.HullCount);
                                         refusedOrigin = candidate.OriginNodeId;
                                         // Taken here, where the squadron's own bands are still in
                                         // hand: the refusal path never builds a fleet, so this is
@@ -879,6 +907,15 @@ namespace Factions.Core
                                         return false;
                                     });
                             if (scoutFirst) { scoutFirst = false; scout(); sizing = -1; continue; }
+                            if (resizeToLeastLoss)
+                            {
+                                resizeToLeastLoss = false;
+                                resizedToLeastLoss = true;
+                                offensiveTarget = leastLossWanted;
+                                targetIsRoom = false;
+                                sizing = -1;
+                                continue;
+                            }
                             if (offensiveSent || !refusedByCommit || refusedByWarSize || sizing > 0 || offensiveTarget <= 0) break;
                             double survivalDps = st.IsPlayerFaction
                                 ? CombatStrength.SurvivalDps(refusedBands, target, tuning,
@@ -927,12 +964,20 @@ namespace Factions.Core
                                     string shortTokens = "";
                                     if (RaidShortfall.Tracks(st, tuning))
                                     {
+                                        // Priced at the raid template's make, the force the roster would grow.
+                                        double templateHullDps;
+                                        DuelMatchup templateMatchup = TemplateMatchup(st, world, tuning, refusedMatchup,
+                                            refusedHaveDps / Math.Max(1, refusedHulls), out templateHullDps);
+                                        bool outShoot = estimate != null && !probe;
                                         double needDps = RaidNeedDps(bandsAt, target, tuning, refusedHaveDps,
                                             censusDps + ShipPool.TotalDps(refusedBands) - ShipPool.TotalDps(censusBands),
-                                            refusedMatchup, estimate != null && !probe);
-                                        shortTokens = RaidShortfall.Tokens(st, needDps, refusedHaveDps);
+                                            templateMatchup, outShoot);
+                                        double leastLossDps = double.IsInfinity(needDps) ? double.PositiveInfinity
+                                            : CombatStrength.LeastLossDps(bandsAt, target, tuning, needDps, templateHullDps,
+                                                                       tuning.RaidSurvivalMargin, templateMatchup, outShoot);
+                                        shortTokens = RaidShortfall.Tokens(st, needDps, leastLossDps, refusedHaveDps);
                                         RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
-                                                             needDps, refusedHaveDps, world.UtcNow, tuning);
+                                                             needDps, leastLossDps, refusedHaveDps, world.UtcNow, tuning);
                                     }
                                     log.Add(st.Tag + " RAID_REFUSED kind=" + kind
                                             + " origin=" + (refusedOrigin ?? "unknown")
@@ -963,7 +1008,12 @@ namespace Factions.Core
                             if (!scouting && !probe && RaidShortfall.Tracks(st, tuning))
                             {
                                 double gotDps = ShipPool.TotalDps(offensiveFleet.WeaponBands);
-                                if (!targetIsRoom && offensiveTarget > gotDps)
+                                // Drawn toward its least-loss size and short of it: it flew past the acceptable bar, and
+                                // the roster is still too small to fly it at the least loss.
+                                if (resizedToLeastLoss && offensiveTarget > gotDps)
+                                    RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
+                                                         gotDps, offensiveTarget, gotDps, world.UtcNow, tuning);
+                                else if (!targetIsRoom && offensiveTarget > gotDps)
                                     RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
                                                          offensiveTarget, gotDps, world.UtcNow, tuning);
                                 else RaidShortfall.Clear(st, RaidShortfall.NodePrefix + target.Id);
@@ -2512,7 +2562,7 @@ namespace Factions.Core
             if (!CombatStrength.Survives(defenceBands, target, tuning, haveDps, tuning.RaidSurvivalMargin, matchup))
                 return "destroyed_on_bad_roll";
             ShipDuel.Result? r = CombatStrength.ExpectedDuel(defenceBands, target, tuning, haveDps, matchup);
-            return r.HasValue ? CombatStrength.ExpectedOutcome(r.Value, defenceBands, target, tuning) : "unknown";
+            return r.HasValue ? CombatStrength.ExpectedOutcome(r.Value, defenceBands, target, tuning, matchup) : "unknown";
         }
 
 

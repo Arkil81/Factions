@@ -186,8 +186,9 @@ namespace Factions.Core.Tests
         }
 
         /// <summary>An owner seen answering at least in kind meets a squadron sized to beat what was met with more than
-        /// it sends, whenever it has more than it showed: the squadron is the largest the reserve allows, less two hulls so
-        /// the draw does not overshoot it, not the three fighters that would beat the two met.</summary>
+        /// it sends, whenever it has more than it showed: the squadron is drawn at the largest the reserve allows (23),
+        /// then trimmed to the least that expects no more loss than any size would (FAC-702), not the three fighters
+        /// that would beat the two met.</summary>
         [Fact]
         public void AnOwnerThatAnswersInProportion_IsRaidedWithTheMostTheReserveAllows()
         {
@@ -198,7 +199,9 @@ namespace Factions.Core.Tests
             PartnerGuardMemory.Note(st, "F1", "B", "B", Fighters(2), 2000, T0.AddHours(-1), world.Tuning, against: 1000);
             var log = new List<string>();
             new FleetManager().Tick(new List<FactionState> { st, owner }, world, world.Tuning, log);
-            Assert.Contains(log, l => l.StartsWith("FLEET_DISPATCH A") && l.Contains(" convoySize=23 "));
+            // The reserve allows 23; past 6 the duel expects the same one hull lost, so 6 fly.
+            Assert.Contains(log, l => l.StartsWith("FLEET_DISPATCH A") && l.Contains(" convoySize=6 ")
+                                      && l.Contains(" expLost=1/6 lossFloor=1 "));
         }
 
         /// <summary>An owner that answered a raid with less than came, and did not stop it, could not face that much:
@@ -276,7 +279,7 @@ namespace Factions.Core.Tests
                 Assert.Equal(1, raid.ConvoySize);
             }
             else
-                Assert.Contains(log, l => l.StartsWith("FLEET_DISPATCH A") && l.Contains(" convoySize=23 ")
+                Assert.Contains(log, l => l.StartsWith("FLEET_DISPATCH A") && l.Contains(" convoySize=6 ")
                                           && !l.Contains("response="));
         }
 

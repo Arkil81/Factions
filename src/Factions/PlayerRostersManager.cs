@@ -39,6 +39,7 @@ namespace Factions
             _uplink.RegisterHandler(WireMessageKind.RostersRequest, OnRostersRequest);
             _uplink.RegisterHandler(WireMessageKind.RosterCommandRequest, OnCommandRequest);
             _uplink.RegisterHandler(WireMessageKind.RosterFitRequest, OnFitRequest);
+            _uplink.RegisterHandler(WireMessageKind.RosterSwapQuoteRequest, OnSwapQuoteRequest);
         }
 
         public int SubscriberCount { get { return _streaming.Count; } }
@@ -111,8 +112,7 @@ namespace Factions
                 var slots = new WireRosterSlot[r.Slots.Count];
                 for (int j = 0; j < r.Slots.Count; j++)
                 {
-                    int n = 0;
-                    if (m != null) m.TryGetValue(r.Slots[j].PrefabId, out n);
+                    int n = RosterSwap.Have(owner, r, r.Slots[j], m);
                     RosterSlotFit fit = fits.Find(f => string.Equals(f.PrefabId, r.Slots[j].PrefabId, StringComparison.Ordinal));
                     slots[j] = new WireRosterSlot
                     {
@@ -129,6 +129,7 @@ namespace Factions
                     Slots = slots,
                     HasArmament = arm.Applies, ArmShips = arm.Ships, Armable = arm.Armable,
                     ArmShortKey = arm.ShortKey ?? "", ArmNeeded = arm.Needed, ArmHeld = arm.Held,
+                    Swaps = Swaps(owner, r),
                 };
             }
 
@@ -145,26 +146,13 @@ namespace Factions
 
             var designs = new List<string>();
             var infos = new List<WireRosterDesign>();
-            CustomPrefabStore captured = _runtime.CapturedPrefabs;
             foreach (BuildPrefabOption option in _runtime.DoctrineHullOptions(owner))
             {
                 designs.Add(option.PrefabId);
-                long identityId;
-                string factionTag;
-                DateTime capturedUtc;
-                bool own = captured != null
-                    && captured.TryGetProvenance(option.PrefabId, out identityId, out factionTag, out capturedUtc)
-                    && string.Equals(factionTag, owner.Tag, StringComparison.OrdinalIgnoreCase);
-                infos.Add(new WireRosterDesign
-                {
-                    PrefabId = option.PrefabId ?? "",
-                    Label = string.IsNullOrEmpty(option.Label) ? option.PrefabId ?? "" : option.Label,
-                    Own = own,
-                    HasStats = true,
-                    Stats = DesignStats(option),
-                });
+                infos.Add(Design(owner, option.PrefabId, option));
             }
             s.Designs = designs.ToArray();
+            AddReferencedDesigns(owner, designs, infos);
             s.DesignInfo = infos.ToArray();
 
             var stations = new List<WireRosterStation>();
@@ -183,6 +171,122 @@ namespace Factions
             return s;
         }
 
+        private WireRosterDesign Design(FactionState owner, string prefabId, BuildPrefabOption option)
+        {
+            CustomPrefabStore captured = _runtime.CapturedPrefabs;
+            long identityId;
+            string factionTag;
+            DateTime capturedUtc;
+            var d = new WireRosterDesign
+            {
+                PrefabId = prefabId ?? "",
+                Label = option == null || string.IsNullOrEmpty(option.Label) ? prefabId ?? "" : option.Label,
+                Own = captured != null
+                    && captured.TryGetProvenance(prefabId, out identityId, out factionTag, out capturedUtc)
+                    && string.Equals(factionTag, owner.Tag, StringComparison.OrdinalIgnoreCase),
+                HasStats = option != null,
+            };
+            if (option != null) d.Stats = DesignStats(option);
+            return d;
+        }
+
+        /// <summary>The designs <paramref name="owner"/>'s rosters name or are changing to that
+        /// <paramref name="offered"/> lacks, marked as reference only.</summary>
+        private void AddReferencedDesigns(FactionState owner, List<string> offered, List<WireRosterDesign> infos)
+        {
+            var seen = new HashSet<string>(offered, StringComparer.Ordinal);
+            List<SpatialNode> yards = null;
+            foreach (FleetRoster r in owner.Rosters)
+                foreach (FleetRosterSlot slot in r.Slots)
+                    foreach (string prefabId in new[] { slot.PrefabId, slot.SwapTo })
+                    {
+                        if (string.IsNullOrEmpty(prefabId) || !seen.Add(prefabId)) continue;
+                        if (yards == null) yards = new List<SpatialNode>(_runtime.World.Graph.OwnedBy(owner.Tag));
+                        WireRosterDesign d = Design(owner, prefabId,
+                            BuildOptionsCatalogue.DescribeDesign(_runtime.World, _runtime.Tuning, yards, prefabId));
+                        d.ReferenceOnly = true;
+                        infos.Add(d);
+                    }
+        }
+
+        private WireRosterSwap[] Swaps(FactionState owner, FleetRoster r)
+        {
+            List<RosterSwapReading> readings = RosterSwap.Evaluate(owner, _runtime.World, _runtime.Tuning, r);
+            var rows = new WireRosterSwap[readings.Count];
+            for (int i = 0; i < rows.Length; i++)
+            {
+                RosterSwapReading x = readings[i];
+                rows[i] = new WireRosterSwap
+                {
+                    From = x.From ?? "", To = x.To ?? "", Cap = x.Cap, Wanted = x.Wanted, Converted = x.Converted,
+                    WaitingParts = x.WaitingParts, Working = x.Working, InTransit = x.InTransit, Waiting = x.Waiting,
+                    WaitingAtYard = x.WaitingAtYard, Busy = x.Busy, Vacant = x.Vacant,
+                    HoldCode = x.HoldCode, HoldText = x.HoldText,
+                    ShortKey = x.ShortKey, ShortNeeded = x.ShortNeeded, ShortHeld = x.ShortHeld,
+                    NextDoneMinutes = x.NextDoneMinutes,
+                };
+            }
+            return rows;
+        }
+
+        /// <summary>What replacing one design in a roster with another would take. Read-only: no spend check, only
+        /// that the roster is the viewer's faction's.</summary>
+        private void OnSwapQuoteRequest(ulong steamId, byte[] data)
+        {
+            string rosterId, from, to;
+            if (!FactionsWire.TryReadRosterSwapQuoteRequest(data, out rosterId, out from, out to))
+            {
+                FactionsPlugin.Log.Warn("Roster swap quote request from " + steamId + " was unreadable.");
+                return;
+            }
+            if (_runtime == null || _runtime.World == null) return;
+            FactionState owner = ViewerFaction(LinkedViewers.IdentityFor(steamId));
+            var answer = new WireRosterSwapQuote { RosterId = rosterId, From = from, To = to };
+            if (owner == null) answer.Refusal = "Your faction is not registered with Factions yet.";
+            else
+            {
+                RosterSwapQuote q = RosterSwap.Quote(owner, _runtime.World, _runtime.Tuning,
+                    RosterCommands.FindRoster(owner, rosterId), from, to);
+                answer.Ok = q.Ok;
+                answer.Refusal = q.Refusal != null ? UiText.GuiReply(q.Refusal) : "";
+                if (q.Ok)
+                {
+                    answer.ToLatest = q.To;
+                    answer.CurrentTo = q.CurrentTo ?? "";
+                    answer.CurrentCap = q.CurrentCap;
+                    answer.Ships = q.Ships;
+                    answer.Parked = q.Parked;
+                    answer.AtYard = q.AtYard;
+                    answer.Busy = q.Busy;
+                    answer.Vacant = q.Vacant;
+                    answer.HoursPerShip = q.HoursPerShip;
+                    answer.Needed = SwapLines(q.Needed);
+                    answer.Returned = SwapLines(q.Returned);
+                    answer.OldHasRecipe = q.OldHasRecipe;
+                    answer.HoldCode = q.HoldCode;
+                    answer.HoldText = q.HoldText;
+                    if (q.Yard != null)
+                    {
+                        answer.YardNodeId = q.Yard.Id;
+                        answer.YardLabel = NodeName(q.Yard.Id);
+                    }
+                    answer.Ferried = q.Ferried;
+                }
+            }
+            _uplink.Send(steamId, FactionsWire.WriteRosterSwapQuote(answer));
+        }
+
+        private static WireRosterSwapLine[] SwapLines(List<RosterSwapLine> lines)
+        {
+            var rows = new WireRosterSwapLine[lines.Count];
+            for (int i = 0; i < rows.Length; i++)
+                rows[i] = new WireRosterSwapLine
+                {
+                    Key = lines[i].Key, PerShip = lines[i].PerShip, Total = lines[i].Total, Held = lines[i].Held,
+                };
+            return rows;
+        }
+
         /// <summary><see cref="RosterMineFit.Evaluate"/> for <paramref name="r"/>, cached; empty for a
         /// roster that is not a Mine roster.</summary>
         private List<RosterSlotFit> MineFit(FactionState owner, FleetRoster r)
@@ -190,7 +294,7 @@ namespace Factions
             if (!string.Equals(r.Duty, RosterDuty.Mine, StringComparison.OrdinalIgnoreCase)) return new List<RosterSlotFit>();
             var key = new System.Text.StringBuilder();
             key.Append(owner.Tag).Append('|').Append(r.Id).Append('|').Append(r.HomeNodeId);
-            foreach (FleetRosterSlot slot in r.Slots) key.Append('|').Append(slot.PrefabId);
+            foreach (FleetRosterSlot slot in r.Slots) key.Append('|').Append(slot.PrefabId).Append('>').Append(slot.SwapTo);
             string k = key.ToString();
             DateTime now = DateTime.UtcNow;
             KeyValuePair<DateTime, List<RosterSlotFit>> cached;
@@ -270,7 +374,7 @@ namespace Factions
             if (_runtime == null || _runtime.World == null) refusal = "Factions runtime not ready.";
             else if (identityId == 0L) refusal = "Could not identify you on this server.";
             else if (owner == null) refusal = "Your faction is not registered with Factions yet.";
-            else if (tokens.Length > 0 && RosterCommands.IsMutation(tokens[0]))
+            else if (RosterCommands.IsMutation(tokens, 0))
                 refusal = PlayerAuthority.SpendRefusal(identityId, owner.Tag);
 
             if (refusal != null)

@@ -90,6 +90,16 @@ namespace Factions.Core
         /// one in progress at each placeable yard for a player
         /// (<see cref="DoctrineLine.ConcurrencyPerYard"/>).</summary>
         public int Concurrent;
+        /// <summary>The design this slot's ships are being refitted to (<see cref="RosterSwap"/>), or null. A
+        /// player's roster only, saved on <see cref="RosterSlotDoc"/> and never in tuning.</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public string SwapTo;
+        /// <summary>How many of the slot's ships may be out of service for the swap at once; 0 pauses it.</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        public int SwapCap;
+        /// <summary>The hold reason last logged, so one line is written per change. Not saved.</summary>
+        [Newtonsoft.Json.JsonIgnore]
+        internal string SwapHoldLogged;
     }
 
     /// <summary>Turns an NPC's squadron rosters into hull lines for the doctrine evaluator
@@ -302,8 +312,25 @@ namespace Factions.Core
             FleetRoster t = rosters[at];
             double squadronDps = SquadronDps(t, world.PrefabCatalogue);
             RaidShortfall.Prune(st, world.UtcNow, tuning);
-            RaidShortfallRecord least = RaidShortfall.Least(st, world.UtcNow, tuning);
-            int squadrons = RaidSquadrons(t.Squadrons, least != null ? least.NeedDps : 0, squadronDps);
+            // A target the attack reserve would refuse even with the roster at that target's size sets nothing:
+            // building toward a raid that can never fly buys nothing.
+            int reserveBound = 0;
+            Func<RaidShortfallRecord, bool> fits = ReserveFit(st, t, squadronDps, world, tuning);
+            RaidShortfallRecord least = RaidShortfall.Least(st, world.UtcNow, tuning, r =>
+            {
+                if (fits(r)) return true;
+                reserveBound++;
+                return false;
+            });
+            int derived = RaidSquadrons(t.Squadrons, least != null ? RaidShortfall.RosterNeedDps(least) : 0, squadronDps);
+            // Only a refusal newer than the one the size last took in may raise it; a record ageing out or being
+            // cleared, even a cheaper one whose leaving would let a dearer one set the size, may only lower it.
+            DateTime newest = RaidShortfall.NewestUtc(st, world.UtcNow, tuning, fits);
+            bool fresh = st.RaidSizedSquadrons < 0 || newest > st.RaidSizedUtc;
+            int squadrons = fresh ? derived : Math.Max(t.Squadrons, Math.Min(st.RaidSizedSquadrons, derived));
+            bool held = !fresh && squadrons < derived;
+            st.RaidSizedSquadrons = squadrons;
+            if (fresh) st.RaidSizedUtc = newest;
             st.RaidSizing = new RaidRosterSizing
             {
                 FloorSquadrons = t.Squadrons,
@@ -311,6 +338,8 @@ namespace Factions.Core
                 SquadronDps = squadronDps,
                 Least = least,
                 Shortfalls = RaidShortfall.LiveCount(st, world.UtcNow, tuning),
+                Held = held,
+                ReserveBound = reserveBound,
             };
             if (squadrons == t.Squadrons) return false;
             rosters[at] = new FleetRoster
@@ -320,6 +349,54 @@ namespace Factions.Core
                 Squadrons = squadrons, Slots = t.Slots,
             };
             return true;
+        }
+
+        /// <summary>Whether the attack reserve lets a raid of a shortfall's acceptable-loss bar fly once the raid
+        /// roster is at that shortfall's size: <c>NpcAttackStrengthShare</c> of the whole combat strength
+        /// (<see cref="AttackReserve.Read"/>), counted with the roster's own hulls replaced by the size, must cover
+        /// the bar. Every record fits a faction the reserve does not hold.</summary>
+        private static Func<RaidShortfallRecord, bool> ReserveFit(FactionState st, FleetRoster template, double squadronDps,
+                                                                 WorldModel world, FactionTuning tuning)
+        {
+            if (!AttackReserve.Applies(st, ActionKind.Raid, tuning) || world.Graph == null) return r => true;
+            AttackReserve.Reading reserve = AttackReserve.Read(st, world, world.PrefabCatalogue, tuning);
+            double rosterHulls = 0;
+            if (world.PrefabCatalogue != null)
+                foreach (Hull h in st.Hulls)
+                    if (h != null && string.Equals(h.RosterId, template.Id, StringComparison.Ordinal) && h.PrefabId != null)
+                        rosterHulls += ShipPool.TotalDps(world.PrefabCatalogue.WeaponBands(h.PrefabId));
+            double without = Math.Max(0, reserve.WholeDps - rosterHulls);
+            return r =>
+            {
+                double sized = RaidSquadrons(template.Squadrons, RaidShortfall.RosterNeedDps(r), squadronDps) * squadronDps;
+                return r.NeedDps <= tuning.NpcAttackStrengthShare * (without + Math.Max(rosterHulls, sized));
+            };
+        }
+
+        /// <summary>The weapon bands of one squadron of <paramref name="r"/>: every slot's prefab, its count of
+        /// times. Empty without a catalogue.</summary>
+        public static List<WeaponBand> SquadronBands(FleetRoster r, IPrefabCatalogue catalogue)
+        {
+            var bands = new List<WeaponBand>();
+            if (r == null || r.Slots == null || catalogue == null) return bands;
+            foreach (FleetRosterSlot slot in r.Slots)
+            {
+                if (slot == null || string.IsNullOrEmpty(slot.PrefabId) || slot.Count <= 0) continue;
+                IReadOnlyList<WeaponBand> b = catalogue.WeaponBands(slot.PrefabId);
+                if (b == null) continue;
+                for (int i = 0; i < slot.Count; i++) bands.AddRange(b);
+            }
+            return bands;
+        }
+
+        /// <summary>The hulls in one squadron of <paramref name="r"/>.</summary>
+        public static int SquadronHulls(FleetRoster r)
+        {
+            int n = 0;
+            if (r == null || r.Slots == null) return 0;
+            foreach (FleetRosterSlot slot in r.Slots)
+                if (slot != null && !string.IsNullOrEmpty(slot.PrefabId) && slot.Count > 0) n += slot.Count;
+            return n;
         }
 
         /// <summary>While <paramref name="st"/> knows of a player force stronger than its plan
@@ -595,8 +672,11 @@ namespace Factions.Core
                     + " squadron_dps=" + Math.Round(s.SquadronDps).ToString("0", inv)
                     + " target=" + (s.Least != null ? s.Least.Target : "none")
                     + " target_tag=" + (s.Least != null && !string.IsNullOrEmpty(s.Least.TargetTag) ? s.Least.TargetTag : "none")
-                    + " need_dps=" + (s.Least != null ? Math.Round(s.Least.NeedDps).ToString("0", inv) : "0")
-                    + " shortfalls=" + s.Shortfalls.ToString(inv));
+                    + " need_dps=" + (s.Least != null ? Math.Round(RaidShortfall.RosterNeedDps(s.Least)).ToString("0", inv) : "0")
+                    + " accept_dps=" + (s.Least != null ? Math.Round(s.Least.NeedDps).ToString("0", inv) : "0")
+                    + " shortfalls=" + s.Shortfalls.ToString(inv)
+                    + " held=" + (s.Held ? "1" : "0")
+                    + " reserve_bound=" + s.ReserveBound.ToString(inv));
         }
 
         /// <summary>The <c>ROSTER_SPLIT</c> body. Nest names have their spaces replaced by underscores so
@@ -674,9 +754,11 @@ namespace Factions.Core
                   .Append(" raid_floor=").Append(rs.FloorSquadrons.ToString(inv))
                   .Append(" raid_sq_dps=").Append(Math.Round(rs.SquadronDps).ToString("0", inv))
                   .Append(" raid_hulls=").Append(raid.ToString(inv)).Append('/').Append(raidWanted.ToString(inv))
-                  .Append(" raid_need_dps=").Append(rs.Least != null ? Math.Round(rs.Least.NeedDps).ToString("0", inv) : "0")
+                  .Append(" raid_need_dps=").Append(rs.Least != null ? Math.Round(RaidShortfall.RosterNeedDps(rs.Least)).ToString("0", inv) : "0")
                   .Append(" refused_weak=").Append(st.RaidRefusedWeak.ToString(inv))
-                  .Append(" refused_busy=").Append(st.RaidRefusedBusy.ToString(inv));
+                  .Append(" refused_busy=").Append(st.RaidRefusedBusy.ToString(inv))
+                  .Append(" raid_held=").Append(rs.Held ? "1" : "0")
+                  .Append(" raid_reserve_bound=").Append(rs.ReserveBound.ToString(inv));
             sb.Append(" nests=");
             var keys = new List<string>(st.NestGuards.Keys);
             keys.Sort(StringComparer.Ordinal);
@@ -699,13 +781,14 @@ namespace Factions.Core
 
         /// <summary>Rebuilds <see cref="FactionState.PlannedDoctrine"/> from the faction's rosters and
         /// writes <c>FLEET_PLAN</c> when the plan changes. A player's rosters are the player's whole fleet
-        /// plan.</summary>
-        public static void Refresh(FactionState st, FactionTuning tuning, List<string> log)
+        /// plan. <paramref name="catalogue"/> tells a swap between versions of one design from one between two
+        /// designs (<see cref="RosterSwap.Effective"/>).</summary>
+        public static void Refresh(FactionState st, FactionTuning tuning, List<string> log, IPrefabCatalogue catalogue = null)
         {
             if (st == null) return;
             List<FleetRoster> rosters = ActiveRosters(st, tuning);
             if (rosters != null && st.IsPlayerFaction) rosters = ByPriority(rosters);
-            List<DoctrineLine> planned = Plan(rosters, st.PlannedDoctrine, st.IsPlayerFaction);
+            List<DoctrineLine> planned = Plan(RosterSwap.Effective(st, rosters, catalogue), st.PlannedDoctrine, st.IsPlayerFaction);
 
             st.PlannedDoctrine.Clear();
             st.PlannedDoctrine.AddRange(planned);
@@ -830,6 +913,11 @@ namespace Factions.Core
         public RaidShortfallRecord Least;
         /// <summary>Shortfalls inside the memory window.</summary>
         public int Shortfalls;
+        /// <summary>The size is kept below what the least demanding record asks, because no refusal since the size
+        /// was set is newer than the one it took in: only a fresh refusal raises it.</summary>
+        public bool Held;
+        /// <summary>Records the attack reserve would refuse even at their own size, which set nothing.</summary>
+        public int ReserveBound;
     }
 
     /// <summary>How a nest's Guard instance was sized this pass (<see cref="FactionState.NestGuardSizes"/>).

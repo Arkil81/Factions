@@ -16,27 +16,54 @@ internal static class HullStatCells
 {
     internal const int Count = 7;
 
+    /// <summary>The columns by position, for a table that shows only some of them
+    /// (<see cref="AddOne"/>).</summary>
+    internal const int Roles = 0, Size = 1, Propulsion = 2, Cargo = 3, Damage = 4, Drill = 5, Bill = 6;
+
     internal static readonly string[] Titles = { "Roles", "Size", "Thrust", "Cargo (L)", "Damage/s", "Drill", "Bill (units)" };
 
     /// <summary>Appends the seven stat cells for <paramref name="p"/>. <paramref name="roles"/> is
     /// what the Roles column lists; null lists every role the hull fits.</summary>
     internal static void Add(MyGuiControlTable.Row row, WireBuildPrefab p, IList<string> roles)
     {
-        var shown = new List<string>();
-        foreach (string r in roles ?? (IList<string>)p.Roles ?? new string[0])
-            if (!string.IsNullOrEmpty(r)) shown.Add(UiText.Role(r));
-        string roleWords = string.Join(", ", shown.ToArray());
-        row.AddCell(Text(roleWords, roleWords));
-        row.AddCell(Text(SizeLetter(p.GridSize), p.GridSize ?? ""));
-        string thrust = Thrust(p);
-        row.AddCell(Text(thrust, thrust));
-        row.AddCell(CountCell(p.CargoLiters, " L"));
-        row.AddCell(CountCell((long)Math.Round(p.Dps), " dps"));
-        row.AddCell(Number(p.DrillYieldScore,
-            p.DrillYieldScore > 0 ? p.DrillYieldScore.ToString("N1", CultureInfo.InvariantCulture) : "-", null));
-        string billSummary = CostText.BillSummary(p.Bill);
-        row.AddCell(Number(p.BomUnits, Quantities.Count(p.BomUnits),
-            Quantities.Exact(p.BomUnits) + " units" + (billSummary.Length > 0 ? " - " + billSummary : "")));
+        for (int i = 0; i < Count; i++) AddOne(row, p, i, roles);
+    }
+
+    /// <summary>Appends the one stat cell at <paramref name="column"/>.</summary>
+    internal static void AddOne(MyGuiControlTable.Row row, WireBuildPrefab p, int column, IList<string> roles = null)
+    {
+        switch (column)
+        {
+            case Roles:
+                var shown = new List<string>();
+                foreach (string r in roles ?? (IList<string>)p.Roles ?? new string[0])
+                    if (!string.IsNullOrEmpty(r)) shown.Add(UiText.Role(r));
+                string roleWords = string.Join(", ", shown.ToArray());
+                row.AddCell(Text(roleWords, roleWords));
+                break;
+            case Size:
+                row.AddCell(Text(SizeLetter(p.GridSize), p.GridSize ?? ""));
+                break;
+            case Propulsion:
+                string thrust = Thrust(p);
+                row.AddCell(Text(thrust, thrust));
+                break;
+            case Cargo:
+                row.AddCell(CountCell(p.CargoLiters, " L"));
+                break;
+            case Damage:
+                row.AddCell(CountCell((long)Math.Round(p.Dps), " dps"));
+                break;
+            case Drill:
+                row.AddCell(Number(p.DrillYieldScore,
+                    p.DrillYieldScore > 0 ? p.DrillYieldScore.ToString("N1", CultureInfo.InvariantCulture) : "-", null));
+                break;
+            default:
+                string billSummary = CostText.BillSummary(p.Bill);
+                row.AddCell(Number(p.BomUnits, Quantities.Count(p.BomUnits),
+                    Quantities.Exact(p.BomUnits) + " units" + (billSummary.Length > 0 ? " - " + billSummary : "")));
+                break;
+        }
     }
 
     /// <summary>Seven blank cells, for a design the server sent no numbers for.</summary>

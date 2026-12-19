@@ -284,12 +284,13 @@ namespace Factions.Core.Tests
             Assert.Equal(7670, r.HaveDps, 0);
             Assert.True(r.NeedDps > 1041220 && r.NeedDps < 7670 * 1024, "need " + r.NeedDps);
             Assert.Contains(" needDps=" + r.NeedDps.ToString("0", System.Globalization.CultureInfo.InvariantCulture)
-                            + " awayDps=0 short=weak", line);
+                            + " leastLossDps=", line);
+            Assert.Contains(" awayDps=0 short=weak", line);
 
             w.UtcNow = w.UtcNow.AddMinutes(1);
             FleetPlanner.DeriveRosters(exp, w, w.Tuning);
             FleetRoster raid = FleetPlanner.ActiveRosters(exp, w.Tuning).Single(x => x.Id == "raid");
-            Assert.Equal((int)Math.Ceiling(r.NeedDps / (4 * 7669.84131)), raid.Squadrons);
+            Assert.Equal((int)Math.Ceiling(RaidShortfall.RosterNeedDps(r) / (4 * 7669.84131)), raid.Squadrons);
         }
 
         // ---- (b) one pool, (d) each hull goes home ----------------------------------------------

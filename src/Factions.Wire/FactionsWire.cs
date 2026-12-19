@@ -743,6 +743,16 @@ namespace Factions.Wire
         /// <see cref="WireNewsItem"/> each. Full state, never a delta, and the same bytes for every
         /// subscriber: a broadcast is not worded per viewer.</summary>
         NewsSnapshot = 285,
+
+        // ---- Replacing a roster's design. Only meaningful once WireFeatures.RosterSwap is granted. ----
+
+        /// <summary>Client -> server. What replacing one design in a roster with another would take:
+        /// roster id, old design, new design.</summary>
+        RosterSwapQuoteRequest = 286,
+
+        /// <summary>Server -> client. One <see cref="WireRosterSwapQuote"/>, the answer to a
+        /// <see cref="RosterSwapQuoteRequest"/>.</summary>
+        RosterSwapQuoteResult = 287,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1285,6 +1295,9 @@ namespace Factions.Wire
         /// shown to every player, faction or not. Read-only; relayed to an agent's players like
         /// <see cref="Events"/>.</summary>
         News = 1L << 37,
+        /// <summary>Replacing a design in a roster: the roster verb <c>swap</c> and its quote. Relayable for
+        /// the reason Rosters is.</summary>
+        RosterSwap = 1L << 38,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:

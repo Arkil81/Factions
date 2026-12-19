@@ -123,13 +123,26 @@ namespace Factions.Core
             return rows;
         }
 
+        /// <summary>One design's row whether or not it may be built now, for a list that shows a design a faction
+        /// has or wants rather than offers it: without a recipe the bill reads 0. Null when the catalogue knows
+        /// nothing of it.</summary>
+        public static BuildPrefabOption DescribeDesign(WorldModel world, FactionTuning tuning, IList<SpatialNode> yards,
+            string prefabId)
+        {
+            if (world == null || world.PrefabCatalogue == null || string.IsNullOrEmpty(prefabId)) return null;
+            IPrefabCatalogue cat = world.PrefabCatalogue;
+            BuildPrefabOption row = Describe(world, tuning, yards, cat, prefabId, null, null, false);
+            row.Roles.AddRange(ShipyardManager.RolesFitting(cat, prefabId));
+            return row.Roles.Count > 0 || row.CargoLiters > 0 || row.Dps > 0 || cat.DryMassKg(prefabId) > 0 ? row : null;
+        }
+
         private static BuildPrefabOption Describe(WorldModel world, FactionTuning tuning,
             IList<SpatialNode> yards, IPrefabCatalogue cat, string prefabId, string factionTag,
-            Dictionary<string, long> haveCache)
+            Dictionary<string, long> haveCache, bool needsRecipe = true)
         {
             bool hasRecipe;
             Dictionary<string, long> bom = ProductionManager.GetPrefabBom(world.Recipes, prefabId, out hasRecipe);
-            if (!hasRecipe) return null;
+            if (!hasRecipe && needsRecipe) return null;
             long units = 0;
             if (bom != null)
                 foreach (KeyValuePair<string, long> kv in bom) units += kv.Value;

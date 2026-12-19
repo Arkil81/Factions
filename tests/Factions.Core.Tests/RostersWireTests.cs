@@ -97,6 +97,121 @@ namespace Factions.Core.Tests
             Assert.Equal("R-002", back.Rosters[1].Id);
         }
 
+        private static WireRosters WithSwap()
+        {
+            return new WireRosters
+            {
+                Ok = true, Reason = "", RosterCap = 512,
+                Rosters = new[]
+                {
+                    new WireRoster
+                    {
+                        Id = "R-005", Duty = "Guard", Slots = new[] { new WireRosterSlot { PrefabId = "Old", Count = 200, Have = 188 } },
+                        Swaps = new[]
+                        {
+                            new WireRosterSwap
+                            {
+                                From = "Old", To = "New", Cap = 5, Wanted = 200, Converted = 12, WaitingParts = 2, Working = 3, InTransit = 1,
+                                Waiting = 170, WaitingAtYard = 40, Busy = 11, Vacant = 1, HoldCode = "shipyard_paused",
+                                HoldText = "The shipyard at Kestrel is paused.", ShortKey = "Comp:SteelPlate", ShortNeeded = 900, ShortHeld = 100,
+                                NextDoneMinutes = 14,
+                            },
+                        },
+                    },
+                    new WireRoster { Id = "R-006", Duty = "Raid", Slots = new WireRosterSlot[0] },
+                },
+                DesignInfo = new[]
+                {
+                    new WireRosterDesign { PrefabId = "New", Label = "New" },
+                    new WireRosterDesign { PrefabId = "Old", Label = "Old", ReferenceOnly = true, HasStats = true, Stats = new WireBuildPrefab { Dps = 5100 } },
+                },
+            };
+        }
+
+        [Fact]
+        public void ARunningSwap_RoundTrips_AndTheNextRosterStillReads()
+        {
+            WireRosters back;
+            Assert.True(FactionsWire.TryReadRosters(FactionsWire.WriteRosters(WithSwap()), out back));
+
+            WireRosterSwap x = Assert.Single(back.Rosters[0].Swaps);
+            Assert.Equal("Old|New|5|200|12|2|3|1|170|40|11|1|14", x.From + "|" + x.To + "|" + x.Cap + "|" + x.Wanted + "|" + x.Converted + "|"
+                + x.WaitingParts + "|" + x.Working + "|" + x.InTransit + "|" + x.Waiting + "|" + x.WaitingAtYard + "|" + x.Busy + "|" + x.Vacant + "|" + x.NextDoneMinutes);
+            Assert.Equal("shipyard_paused|The shipyard at Kestrel is paused.|Comp:SteelPlate|900|100",
+                x.HoldCode + "|" + x.HoldText + "|" + x.ShortKey + "|" + x.ShortNeeded + "|" + x.ShortHeld);
+            Assert.Equal("R-006", back.Rosters[1].Id);
+            Assert.Empty(back.Rosters[1].Swaps);
+            Assert.Equal(2, back.DesignInfo.Length);
+            Assert.False(back.DesignInfo[0].ReferenceOnly);
+            Assert.True(back.DesignInfo[1].ReferenceOnly);
+            Assert.Equal(5100, back.DesignInfo[1].Stats.Dps);
+        }
+
+        [Fact]
+        public void ASnapshotFromAServerWithoutSwaps_ReadsNone()
+        {
+            var s = new WireRosters
+            {
+                Ok = true, Reason = "", RosterCap = 512,
+                Rosters = new[] { new WireRoster { Id = "R-001", Duty = "Raid", Slots = new[] { new WireRosterSlot { PrefabId = "Old", Count = 2 } } } },
+                DesignInfo = new[] { new WireRosterDesign { PrefabId = "Old", Label = "Old" } },
+            };
+            var bytes = new System.Collections.Generic.List<byte>(FactionsWire.WriteRosters(s));
+            // Header, Ok, the empty reason, the cap and the roster count; then the record's own length.
+            int length = FactionsWire.WriteRostersRequest(true).Length - 1 + 1 + 1 + 4 + 4;
+            Assert.True(bytes[length] < 0x80);
+            int end = length + 1 + bytes[length];
+            bytes.RemoveRange(bytes.Count - 4, 4);   // the reference-only designs, at the message end
+            bytes.RemoveRange(end - 4, 4);           // the swap count, at the record's end
+            bytes[length] -= 4;
+
+            WireRosters back;
+            Assert.True(FactionsWire.TryReadRosters(bytes.ToArray(), out back));
+            WireRoster r = Assert.Single(back.Rosters);
+            Assert.Equal("R-001", r.Id);
+            Assert.Equal(2, Assert.Single(r.Slots).Count);
+            Assert.Empty(r.Swaps);
+            Assert.Equal("Old", Assert.Single(back.DesignInfo).PrefabId);
+        }
+
+        [Fact]
+        public void ASwapQuote_AndItsRequest_RoundTrip()
+        {
+            string roster, from, to;
+            Assert.True(FactionsWire.TryReadRosterSwapQuoteRequest(
+                FactionsWire.WriteRosterSwapQuoteRequest("R-005", "Old", "New"), out roster, out from, out to));
+            Assert.Equal("R-005|Old|New", roster + "|" + from + "|" + to);
+
+            var q = new WireRosterSwapQuote
+            {
+                RosterId = "R-005", From = "Old", To = "New", Ok = true, ToLatest = "New@2", CurrentTo = "Other", CurrentCap = 4,
+                Ships = 200, Parked = 190, AtYard = 40, Busy = 10, Vacant = 3, HoursPerShip = 1.5,
+                Needed = new[] { new WireRosterSwapLine { Key = "Comp:SteelPlate", PerShip = 30, Total = 6000, Held = 70 } },
+                Returned = new[] { new WireRosterSwapLine { Key = "Comp:Motor", PerShip = 2, Total = 400 } },
+                OldHasRecipe = true, HoldCode = "no_shipyard", HoldText = "None of your stations has a shipyard.",
+                YardNodeId = "N7", YardLabel = "Kestrel", Ferried = true,
+            };
+            WireRosterSwapQuote back;
+            Assert.True(FactionsWire.TryReadRosterSwapQuote(FactionsWire.WriteRosterSwapQuote(q), out back));
+            Assert.Equal("R-005|Old|New|True||New@2|Other|4", back.RosterId + "|" + back.From + "|" + back.To + "|" + back.Ok + "|" + back.Refusal
+                + "|" + back.ToLatest + "|" + back.CurrentTo + "|" + back.CurrentCap);
+            Assert.Equal("200|190|40|10|3", back.Ships + "|" + back.Parked + "|" + back.AtYard + "|" + back.Busy + "|" + back.Vacant);
+            Assert.Equal(1.5, back.HoursPerShip);
+            WireRosterSwapLine line = Assert.Single(back.Needed);
+            Assert.Equal("Comp:SteelPlate|30|6000|70", line.Key + "|" + line.PerShip + "|" + line.Total + "|" + line.Held);
+            Assert.Equal("Comp:Motor", Assert.Single(back.Returned).Key);
+            Assert.True(back.OldHasRecipe && back.Ferried);
+            Assert.Equal("no_shipyard|None of your stations has a shipyard.|N7|Kestrel",
+                back.HoldCode + "|" + back.HoldText + "|" + back.YardNodeId + "|" + back.YardLabel);
+
+            // A refusal carries nothing but the question and the reason.
+            Assert.True(FactionsWire.TryReadRosterSwapQuote(
+                FactionsWire.WriteRosterSwapQuote(new WireRosterSwapQuote { RosterId = "R-005", From = "Old", To = "New", Refusal = "No." }), out back));
+            Assert.False(back.Ok);
+            Assert.Equal("No.", back.Refusal);
+            Assert.Empty(back.Needed);
+        }
+
         [Fact]
         public void AFitRequest_AndItsResult_RoundTrip()
         {
@@ -206,7 +321,9 @@ namespace Factions.Core.Tests
                 DesignInfo = new[] { new WireRosterDesign { PrefabId = "Drill", Label = "Rock Biter", Own = true, HasStats = false } },
             };
             byte[] full = FactionsWire.WriteRosters(s);
-            // The design record is the payload's last: "Drill" (6) + "Rock Biter" (11) + Own (1) + HasStats (1).
+            // That server does not send the reference-only designs either: their count is the last 4 bytes.
+            System.Array.Resize(ref full, full.Length - 4);
+            // The design record is then the payload's last: "Drill" (6) + "Rock Biter" (11) + Own (1) + HasStats (1).
             const int body = 19;
             int lengthAt = full.Length - body - 1;
             Assert.Equal(body, full[lengthAt]);

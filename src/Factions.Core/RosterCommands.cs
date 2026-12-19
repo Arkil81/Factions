@@ -14,7 +14,9 @@ namespace Factions.Core
         public const string Usage =
             "roster list | hulls [roster=<id>|free] [design=<text>] | add <duty> <design>:<n>[,<design>:<n>...] [opts]"
             + " | set <rosterId> [opts] | remove <rosterId> | assign <rosterId> <hullId>[,...] | unassign <hullId>[,...]"
-            + " | auto <hullId>[,...] | name <hullId> <label>."
+            + " | auto <hullId>[,...] | name <hullId> <label>"
+            + " | swap <rosterId> [<old design> <new design> [cap=<n> confirm]] | swap <rosterId> <old design> cap=<n>|cancel"
+            + " (replaces a design by refitting the roster's ships, cap= at a time; without confirm it shows the price)."
             + " Duties: Raid, Defend, Patrol, Standby, Guard, Mine, Keep. opts: squadrons=<n> home=<nodeId> target=<nodeId> name=<label>"
             + " priority=<n> slots=<design>:<n>[,...] concurrent=<n>|<design>:<n>[,...] (home=- or target=- clears;"
             + " concurrent= is how many of a design build at once, 0 for one at each of your shipyards).";
@@ -31,6 +33,8 @@ namespace Factions.Core
             public string Text;
             /// <summary>The roster a verb created or edited, or null.</summary>
             public string RosterId;
+            /// <summary>Lines for the server log, oldest first; null when there are none.</summary>
+            public List<string> Log;
 
             internal static Result Fail(string text) { return new Result { Ok = false, Text = text }; }
         }
@@ -42,15 +46,23 @@ namespace Factions.Core
             if (string.IsNullOrEmpty(verb)) return false;
             switch (verb.ToLowerInvariant())
             {
-                case "add": case "set": case "remove": case "assign": case "unassign": case "auto": case "name":
+                case "add": case "set": case "remove": case "assign": case "unassign": case "auto": case "name": case "swap":
                     return true;
                 default:
                     return false;
             }
         }
 
-        /// <summary>Runs the verb at <paramref name="tokens"/>[<paramref name="start"/>] for
-        /// <paramref name="owner"/>.</summary>
+        /// <summary>True when the verb at <paramref name="tokens"/>[<paramref name="start"/>] changes state. As
+        /// <see cref="IsMutation(string)"/>, except that <c>swap</c> changes nothing when it only shows a price or
+        /// where a swap stands.</summary>
+        public static bool IsMutation(IList<string> tokens, int start)
+        {
+            if (tokens == null || tokens.Count <= start) return false;
+            if (!string.Equals(tokens[start], "swap", StringComparison.OrdinalIgnoreCase)) return IsMutation(tokens[start]);
+            return SwapArgs.Parse(tokens, start + 1).Changes;
+        }
+
         /// <summary>Runs one roster verb. <paramref name="roster"/>, every faction's state, lets an
         /// added or edited Mine roster be checked against foreign deposits too
         /// (<see cref="RosterMineFit"/>); without it only the owner's own ground is.</summary>
@@ -79,10 +91,11 @@ namespace Factions.Core
                 case "hulls": return new Result { Ok = true, Text = Hulls(owner, tokens, start + 1) };
                 case "add": return Add(owner, world, tuning, tokens, start + 1);
                 case "set": return Set(owner, world, tokens, start + 1);
-                case "remove": return Remove(owner, tokens, start + 1);
-                case "assign": return Assign(owner, tokens, start + 1);
-                case "unassign": return Release(owner, tokens, start + 1, true);
-                case "auto": return Release(owner, tokens, start + 1, false);
+                case "remove": return Remove(owner, world, tokens, start + 1);
+                case "assign": return Assign(owner, world, tokens, start + 1);
+                case "unassign": return Release(owner, world, tokens, start + 1, true);
+                case "auto": return Release(owner, world, tokens, start + 1, false);
+                case "swap": return Swap(owner, world, tuning ?? world.Tuning, tokens, start + 1);
                 case "name": return Name(owner, tokens, start + 1);
                 default: return Result.Fail("Unknown roster verb '" + verb + "'. " + Usage);
             }
@@ -98,7 +111,7 @@ namespace Factions.Core
             {
                 RosterArmamentReading armament = RosterArmament.Evaluate(owner, r, world, world.Tuning);
                 anyArmament |= armament.Applies;
-                sb.AppendLine(Describe(owner, r) + RosterArmament.Describe(armament));
+                sb.AppendLine(Describe(owner, r, world) + RosterArmament.Describe(armament));
             }
             int free = 0;
             foreach (Hull h in owner.Hulls) if (h.RosterId == null && h.State != HullState.Listed) free++;
@@ -112,8 +125,9 @@ namespace Factions.Core
         }
 
         /// <summary>One roster on one line: id, name, duty, squadrons, composition with filled counts,
-        /// home, target, priority.</summary>
-        public static string Describe(FactionState owner, FleetRoster r)
+        /// home, target, priority. With <paramref name="world"/>, a design being replaced also says how many ships
+        /// are in the yard for it.</summary>
+        public static string Describe(FactionState owner, FleetRoster r, WorldModel world = null)
         {
             Dictionary<string, int> have = HaveByDesign(owner, r);
             var sb = new StringBuilder();
@@ -123,10 +137,19 @@ namespace Factions.Core
             if (r.Slots != null)
                 foreach (FleetRosterSlot s in r.Slots)
                 {
-                    int n; have.TryGetValue(s.PrefabId, out n);
+                    int n = RosterSwap.Have(owner, r, s, have);
                     long want = (long)s.Count * Math.Max(0, r.Squadrons);
                     sb.Append(' ').Append(s.PrefabId).Append(' ').Append(n.ToString(CultureInfo.InvariantCulture))
                       .Append('/').Append(want.ToString(CultureInfo.InvariantCulture));
+                    if (RosterSwap.IsSwapping(s))
+                    {
+                        sb.Append(" -> ").Append(s.SwapTo).Append(' ')
+                          .Append(RosterSwap.Converted(owner, r, s).ToString(CultureInfo.InvariantCulture)).Append(" (")
+                          .Append(s.SwapCap > 0 ? s.SwapCap.ToString(CultureInfo.InvariantCulture) + " at a time" : "paused");
+                        if (world != null)
+                            sb.Append(", ").Append(RosterSwap.InYard(owner, world, r, s).ToString(CultureInfo.InvariantCulture)).Append(" in the yard");
+                        sb.Append(')');
+                    }
                     if (s.Concurrent > 0)
                         sb.Append(" (").Append(s.Concurrent.ToString(CultureInfo.InvariantCulture)).Append(" at once)");
                 }
@@ -205,7 +228,7 @@ namespace Factions.Core
             owner.RosterSeq++;
             r.Id = "R-" + owner.RosterSeq.ToString("000", CultureInfo.InvariantCulture);
             owner.Rosters.Add(r);
-            return new Result { Ok = true, Changed = true, RosterId = r.Id, Text = "Roster added: " + Describe(owner, r) };
+            return new Result { Ok = true, Changed = true, RosterId = r.Id, Text = "Roster added: " + Describe(owner, r, world) };
         }
 
         private static Result Set(FactionState owner, WorldModel world, IList<string> tokens, int from)
@@ -213,35 +236,160 @@ namespace Factions.Core
             if (tokens == null || tokens.Count < from + 2) return Result.Fail("Usage: roster set <rosterId> <opts>. " + Usage);
             FleetRoster r = FindRoster(owner, tokens[from]);
             if (r == null) return Result.Fail("No roster '" + tokens[from] + "'.");
-            var copy = new FleetRoster
+            FleetRoster copy = Copy(r);
+            string error;
+            if (!TryApplyOptions(owner, world, copy, tokens, from + 1, out error)) return Result.Fail(error);
+
+            var log = new List<string>();
+            var ended = new StringBuilder();
+            if (RosterSwap.AnySwap(r))
+            {
+                // A roster about to let go of its ships ends its swaps first, while the converted ones are still
+                // its own to give a slot.
+                bool emptied = copy.Squadrons <= 0 || RosterDuty.HoldsNoHulls(copy.Duty);
+                foreach (FleetRosterSlot slot in new List<FleetRosterSlot>(r.Slots))
+                {
+                    if (!RosterSwap.IsSwapping(slot) || (!emptied && RosterSwap.FindSlot(copy, slot.PrefabId) != null)) continue;
+                    string to = slot.SwapTo;
+                    RosterSwap.End(owner, world, r, slot, emptied, log);
+                    ended.Append("\nThe change from ").Append(slot.PrefabId).Append(" to ").Append(to).Append(" is ended.");
+                }
+                if (emptied)
+                {
+                    copy = Copy(r);
+                    if (!TryApplyOptions(owner, world, copy, tokens, from + 1, out error)) return Result.Fail(error);
+                }
+            }
+            r.Name = copy.Name; r.Duty = copy.Duty; r.Squadrons = copy.Squadrons; r.HomeNodeId = copy.HomeNodeId;
+            r.TargetNodeId = copy.TargetNodeId; r.Priority = copy.Priority; r.Slots = copy.Slots;
+            return new Result
+            {
+                Ok = true, Changed = true, RosterId = r.Id, Log = log,
+                Text = "Roster updated: " + Describe(owner, r, world) + ended,
+            };
+        }
+
+        private static FleetRoster Copy(FleetRoster r)
+        {
+            return new FleetRoster
             {
                 Id = r.Id, Name = r.Name, Duty = r.Duty, Squadrons = r.Squadrons, HomeNodeId = r.HomeNodeId,
                 TargetNodeId = r.TargetNodeId, Priority = r.Priority, Slots = CopySlots(r.Slots),
             };
-            string error;
-            if (!TryApplyOptions(owner, world, copy, tokens, from + 1, out error)) return Result.Fail(error);
-            r.Name = copy.Name; r.Duty = copy.Duty; r.Squadrons = copy.Squadrons; r.HomeNodeId = copy.HomeNodeId;
-            r.TargetNodeId = copy.TargetNodeId; r.Priority = copy.Priority; r.Slots = copy.Slots;
-            return new Result { Ok = true, Changed = true, RosterId = r.Id, Text = "Roster updated: " + Describe(owner, r) };
         }
 
-        private static Result Remove(FactionState owner, IList<string> tokens, int from)
+        /// <summary>What follows <c>swap</c>: the roster, up to two designs, and what to do.</summary>
+        private sealed class SwapArgs
+        {
+            public string RosterId, From, To, Cap, Error;
+            public bool Confirm, Cancel;
+
+            /// <summary>Whether the command changes a swap rather than showing one or its price.</summary>
+            public bool Changes { get { return Error == null && (Cancel || (To != null ? Confirm : From != null && Cap != null)); } }
+
+            public static SwapArgs Parse(IList<string> tokens, int from)
+            {
+                var a = new SwapArgs();
+                for (int i = from; tokens != null && i < tokens.Count; i++)
+                {
+                    string t = tokens[i], key, value;
+                    if (string.IsNullOrEmpty(t)) continue;
+                    if (a.RosterId == null) a.RosterId = t;
+                    else if (SplitOption(t, out key, out value) && key == "cap") a.Cap = value;
+                    else if (string.Equals(t, "confirm", StringComparison.OrdinalIgnoreCase)) a.Confirm = true;
+                    else if (string.Equals(t, "cancel", StringComparison.OrdinalIgnoreCase)) a.Cancel = true;
+                    else if (a.From == null) a.From = t;
+                    else if (a.To == null) a.To = t;
+                    else a.Error = "'" + t + "' is one word too many. " + SwapUsage;
+                }
+                if (a.Error == null && a.Cancel && (a.To != null || a.Cap != null || a.Confirm)) a.Error = "cancel stands alone. " + SwapUsage;
+                return a;
+            }
+        }
+
+        private const string SwapUsage =
+            "Usage: roster swap <rosterId> | swap <rosterId> <old design> <new design> [cap=<n> confirm]"
+            + " | swap <rosterId> <old design> cap=<n> | swap <rosterId> <old design> cancel";
+
+        /// <summary>Replaces a design in a roster (<see cref="RosterSwap"/>): shows where its swaps stand, the price of
+        /// one, starts one, changes its cap or target, or ends it.</summary>
+        private static Result Swap(FactionState owner, WorldModel world, FactionTuning tuning, IList<string> tokens, int from)
+        {
+            SwapArgs a = SwapArgs.Parse(tokens, from);
+            if (a.RosterId == null) return Result.Fail(SwapUsage);
+            if (a.Error != null) return Result.Fail(a.Error);
+            FleetRoster r = FindRoster(owner, a.RosterId);
+            if (r == null) return Result.Fail("No roster '" + a.RosterId + "'.");
+            int cap = -1;
+            if (a.Cap != null && (!int.TryParse(a.Cap, NumberStyles.Integer, CultureInfo.InvariantCulture, out cap) || cap < 0))
+                return Result.Fail("cap= takes a whole number, 0 or more: how many ships to refit at once.");
+
+            var log = new List<string>();
+            if (a.To != null)
+            {
+                if (!a.Confirm)
+                {
+                    RosterSwapQuote quote = RosterSwap.Quote(owner, world, tuning, r, a.From, a.To);
+                    return new Result { Ok = quote.Ok, RosterId = r.Id, Text = RosterSwap.Describe(r, quote) };
+                }
+                if (a.Cap == null) return Result.Fail("Say how many ships to refit at once with cap=<n>.");
+                bool ok;
+                string text = RosterSwap.Start(owner, world, tuning, r, a.From, a.To, cap, log, out ok);
+                return new Result { Ok = ok, Changed = ok, RosterId = r.Id, Text = text, Log = log };
+            }
+
+            if (a.From == null)
+            {
+                var sb = new StringBuilder();
+                foreach (RosterSwapReading x in RosterSwap.Evaluate(owner, world, tuning, r)) sb.AppendLine(RosterSwap.Describe(x));
+                return new Result
+                {
+                    Ok = true, RosterId = r.Id,
+                    Text = sb.Length > 0 ? sb.ToString().TrimEnd() : "Roster " + r.Id + " is not changing any design. " + SwapUsage,
+                };
+            }
+
+            FleetRosterSlot slot = RosterSwap.FindSlot(r, a.From);
+            if (slot == null) return Result.Fail("Roster " + r.Id + " has no slot for '" + a.From + "'.");
+            if (!RosterSwap.IsSwapping(slot)) return Result.Fail(slot.PrefabId + " is not being replaced in roster " + r.Id + ".");
+            if (a.Cancel)
+            {
+                string old = slot.PrefabId, to = slot.SwapTo;
+                string left = RosterSwap.DescribeEnd(RosterSwap.End(owner, world, r, slot, true, log), old, to);
+                return new Result
+                {
+                    Ok = true, Changed = true, RosterId = r.Id, Log = log,
+                    Text = "The change from " + old + " to " + to + " is ended: " + left + "\n" + Describe(owner, r, world),
+                };
+            }
+            if (a.Cap != null)
+                return new Result { Ok = true, Changed = true, RosterId = r.Id, Text = RosterSwap.SetCap(owner, r, slot, cap, log), Log = log };
+            foreach (RosterSwapReading x in RosterSwap.Evaluate(owner, world, tuning, r))
+                if (string.Equals(x.From, slot.PrefabId, StringComparison.Ordinal))
+                    return new Result { Ok = true, RosterId = r.Id, Text = RosterSwap.Describe(x) };
+            return Result.Fail(SwapUsage);
+        }
+
+        private static Result Remove(FactionState owner, WorldModel world, IList<string> tokens, int from)
         {
             if (tokens == null || tokens.Count <= from) return Result.Fail("Usage: roster remove <rosterId>");
             FleetRoster r = FindRoster(owner, tokens[from]);
             if (r == null) return Result.Fail("No roster '" + tokens[from] + "'.");
+            var log = new List<string>();
+            foreach (FleetRosterSlot slot in new List<FleetRosterSlot>(r.Slots))
+                if (RosterSwap.IsSwapping(slot)) RosterSwap.End(owner, world, r, slot, false, log);
             owner.Rosters.Remove(r);
             int freed = 0;
             foreach (Hull h in owner.Hulls)
                 if (string.Equals(h.RosterId, r.Id, StringComparison.Ordinal)) { h.RosterId = null; h.Manual = false; freed++; }
             return new Result
             {
-                Ok = true, Changed = true, RosterId = r.Id,
+                Ok = true, Changed = true, RosterId = r.Id, Log = log,
                 Text = "Roster " + r.Id + " removed; " + freed + " ship(s) back in the free pool.",
             };
         }
 
-        private static Result Assign(FactionState owner, IList<string> tokens, int from)
+        private static Result Assign(FactionState owner, WorldModel world, IList<string> tokens, int from)
         {
             if (tokens == null || tokens.Count < from + 2) return Result.Fail("Usage: roster assign <rosterId> <hullId>[,<hullId>...]");
             FleetRoster r = FindRoster(owner, tokens[from]);
@@ -254,21 +402,25 @@ namespace Factions.Core
             foreach (Hull h in hulls)
             {
                 bool fits = false;
-                foreach (FleetRosterSlot s in r.Slots) if (string.Equals(s.PrefabId, h.PrefabId, StringComparison.Ordinal)) fits = true;
+                foreach (FleetRosterSlot s in r.Slots)
+                    if (string.Equals(s.PrefabId, h.PrefabId, StringComparison.Ordinal)
+                        || string.Equals(s.SwapTo, h.PrefabId, StringComparison.Ordinal)) fits = true;
                 if (!fits) return Result.Fail(h.Id + " is a " + h.PrefabId + ", which roster " + r.Id + " has no slot for.");
                 if (h.State == HullState.Listed) return Result.Fail(h.Id + " is for sale in the Store.");
             }
             foreach (Hull h in hulls) { h.RosterId = r.Id; h.Manual = true; }
+            var log = new List<string>();
+            RosterSwap.ReturnOrphans(owner, world, log);
             return new Result
             {
-                Ok = true, Changed = true, RosterId = r.Id,
-                Text = hulls.Count + " ship(s) placed in " + r.Id + ": " + Describe(owner, r),
+                Ok = true, Changed = true, RosterId = r.Id, Log = log,
+                Text = hulls.Count + " ship(s) placed in " + r.Id + ": " + Describe(owner, r, world),
             };
         }
 
         /// <summary><paramref name="toFree"/> true takes the hulls out of their rosters and keeps them out
         /// (<c>unassign</c>); false hands them back to auto-fill (<c>auto</c>).</summary>
-        private static Result Release(FactionState owner, IList<string> tokens, int from, bool toFree)
+        private static Result Release(FactionState owner, WorldModel world, IList<string> tokens, int from, bool toFree)
         {
             List<Hull> hulls;
             string error;
@@ -278,9 +430,11 @@ namespace Factions.Core
                 if (toFree) { h.RosterId = null; h.Manual = true; }
                 else h.Manual = false;
             }
+            var log = new List<string>();
+            RosterSwap.ReturnOrphans(owner, world, log);
             return new Result
             {
-                Ok = true, Changed = true,
+                Ok = true, Changed = true, Log = log,
                 Text = toFree
                     ? hulls.Count + " ship(s) kept in the free pool; auto-fill leaves them there."
                     : hulls.Count + " ship(s) handed back to auto-fill.",
@@ -380,7 +534,12 @@ namespace Factions.Core
             var copy = new List<FleetRosterSlot>();
             if (slots == null) return copy;
             foreach (FleetRosterSlot s in slots)
-                if (s != null) copy.Add(new FleetRosterSlot { PrefabId = s.PrefabId, Count = s.Count, Concurrent = s.Concurrent });
+                if (s != null)
+                    copy.Add(new FleetRosterSlot
+                    {
+                        PrefabId = s.PrefabId, Count = s.Count, Concurrent = s.Concurrent,
+                        SwapTo = s.SwapTo, SwapCap = s.SwapCap, SwapHoldLogged = s.SwapHoldLogged,
+                    });
             return copy;
         }
 
@@ -459,11 +618,17 @@ namespace Factions.Core
                     case "slots":
                         List<FleetRosterSlot> slots;
                         if (!TryParseSlots(world, value, out slots, out error)) return false;
-                        // A design that stays keeps its concurrency: the Rosters window resends the whole
-                        // composition on every edit and has no concurrency field to resend it with.
+                        // A design that stays keeps its concurrency and the design it is being changed to: the
+                        // Rosters window resends the whole composition on every edit, without either.
                         foreach (FleetRosterSlot s in slots)
                             foreach (FleetRosterSlot old in r.Slots)
-                                if (string.Equals(old.PrefabId, s.PrefabId, StringComparison.Ordinal)) s.Concurrent = old.Concurrent;
+                                if (string.Equals(old.PrefabId, s.PrefabId, StringComparison.Ordinal))
+                                {
+                                    s.Concurrent = old.Concurrent;
+                                    s.SwapTo = old.SwapTo;
+                                    s.SwapCap = old.SwapCap;
+                                    s.SwapHoldLogged = old.SwapHoldLogged;
+                                }
                         r.Slots = slots;
                         break;
                     case "concurrent":

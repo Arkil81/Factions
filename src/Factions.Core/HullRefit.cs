@@ -17,12 +17,16 @@ namespace Factions.Core
     /// later version is published.</para>
     ///
     /// <para><b>What a refit replaces is credited back</b> to the yard's inventory when it finishes:
-    /// per component, what the old design holds beyond the new one. Versions only move forward, so
-    /// the credit cannot be cycled into a component pump the way a two-way station refit
-    /// could.</para>
+    /// per component, what the old design holds beyond the new one. A ship's own components plus the
+    /// inventory are the same before and after, so the credit creates nothing however often or between
+    /// whichever designs a ship is refitted.</para>
     ///
     /// <para><b>Only hulls parked at a yard are taken.</b> A hull parked elsewhere is refit once it
     /// is back at one.</para>
+    ///
+    /// <para><b>A refit that serves a roster's design swap</b> (<see cref="DamagedHull.RosterId"/>,
+    /// <see cref="RosterSwap"/>) uses the bill, share and credit here and has its own intake and cap; it
+    /// counts in none of this class's per-design numbers.</para>
     /// </summary>
     public static class HullRefit
     {
@@ -43,6 +47,25 @@ namespace Factions.Core
             Dictionary<string, long> from = ProductionManager.GetPrefabBom(recipes, fromPrefabId, out fromHas);
             Dictionary<string, long> to = ProductionManager.GetPrefabBom(recipes, toPrefabId, out toHas);
             return ShipyardManager.NetRefitBom(to, from);
+        }
+
+        /// <summary>What a finished refit credits: per key, what the ship held as the old design and what it
+        /// collected, less the new design. With the recipes it went in under that is <see cref="Surplus"/>;
+        /// worked out from the parts collected, a recipe changed meanwhile returns nothing twice. Nothing when
+        /// the new design no longer has a recipe.</summary>
+        public static Dictionary<string, long> FinishCredit(IRecipeRegistry recipes, DamagedHull hull)
+        {
+            bool fromHas, toHas;
+            Dictionary<string, long> to = ProductionManager.GetPrefabBom(recipes, hull.RefitTo, out toHas);
+            if (!toHas) return new Dictionary<string, long>();
+            var held = new Dictionary<string, long>(ProductionManager.GetPrefabBom(recipes, hull.PrefabId, out fromHas));
+            foreach (KeyValuePair<string, long> kv in hull.Collected)
+            {
+                long have;
+                held.TryGetValue(kv.Key, out have);
+                held[kv.Key] = have + kv.Value;
+            }
+            return ShipyardManager.NetRefitBom(to, held);
         }
 
         /// <summary>What a station standing as <paramref name="fromPrefabId"/> hands back when it
@@ -76,7 +99,7 @@ namespace Factions.Core
         }
 
         /// <summary>Hulls of <paramref name="family"/> in refit on <paramref name="factionTag"/>'s
-        /// estate.</summary>
+        /// estate, those of a roster's design swap excepted.</summary>
         public static int InRefit(WorldModel world, string factionTag, string family)
         {
             int n = 0;
@@ -84,7 +107,7 @@ namespace Factions.Core
                 for (int i = 0; i < node.DamagedHulls.Count; i++)
                 {
                     DamagedHull h = node.DamagedHulls[i];
-                    if (h != null && h.IsRefit && PrefabVersions.SameFamily(world.PrefabCatalogue, h.RefitTo, family)) n++;
+                    if (h != null && h.IsRefit && h.RosterId == null && PrefabVersions.SameFamily(world.PrefabCatalogue, h.RefitTo, family)) n++;
                 }
             return n;
         }
@@ -142,7 +165,7 @@ namespace Factions.Core
                     if (kv.Value > 0 && PrefabVersions.IsSupersededFor(cat, kv.Key, st.Tag))
                         families.Add(PrefabVersions.FamilyOf(cat, kv.Key));
                 for (int i = 0; i < node.DamagedHulls.Count; i++)
-                    if (node.DamagedHulls[i] != null && node.DamagedHulls[i].IsRefit)
+                    if (node.DamagedHulls[i] != null && node.DamagedHulls[i].IsRefit && node.DamagedHulls[i].RosterId == null)
                         families.Add(PrefabVersions.FamilyOf(cat, node.DamagedHulls[i].RefitTo));
             }
 

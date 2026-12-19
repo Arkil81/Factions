@@ -257,8 +257,13 @@ namespace Factions.Core
         ///
         /// <para>Logs <c>REPAIR_PARTS_COMPLETE</c> with the hull's served position when its parts
         /// are in, <c>REPAIR_DONE</c> per hull returned to stock, and one <c>REPAIR_REASSIGNED</c>
-        /// per pass that moved parts between hulls. Answers how many finished.</para></summary>
-        public static int ServiceRepairs(WorldModel world, SpatialNode node, string factionTag, IList<string> log)
+        /// per pass that moved parts between hulls. Answers how many finished.</para>
+        ///
+        /// <para><paramref name="owner"/> is the faction whose hull registry names the ships of a roster's
+        /// design swap, so one that finishes keeps its id, name and roster (<see cref="RosterSwap"/>). Without
+        /// it the next registry pass enters such a ship as a new one.</para></summary>
+        public static int ServiceRepairs(WorldModel world, SpatialNode node, string factionTag, IList<string> log,
+                                         FactionState owner = null)
         {
             if (node == null || node.DamagedHulls.Count == 0 || node.ShipyardPaused) return 0;
             int yard;
@@ -364,6 +369,7 @@ namespace Factions.Core
                 if (hull.IsRefit)
                 {
                     FinishRefit(world, node, hull, factionTag, now, log);
+                    RosterSwap.Finished(owner, node, hull);
                     continue;
                 }
                 ShipPool.Return(node, hull.PrefabId, 1);
@@ -379,12 +385,12 @@ namespace Factions.Core
         }
 
         /// <summary>A finished refit rejoins stock as its target, and what the old design held
-        /// beyond the new one goes into the yard's inventory (<see cref="HullRefit.Surplus"/>).</summary>
+        /// beyond the new one goes into the yard's inventory (<see cref="HullRefit.FinishCredit"/>).</summary>
         private static void FinishRefit(WorldModel world, SpatialNode node, DamagedHull hull, string factionTag,
                                         DateTime now, IList<string> log)
         {
             ShipPool.Return(node, hull.RefitTo, 1);
-            Dictionary<string, long> surplus = HullRefit.Surplus(world.Recipes, hull.PrefabId, hull.RefitTo);
+            Dictionary<string, long> surplus = HullRefit.FinishCredit(world.Recipes, hull);
             foreach (KeyValuePair<string, long> kv in surplus)
             {
                 if (kv.Value <= 0) continue;
@@ -399,7 +405,9 @@ namespace Factions.Core
                         + " consumed=" + DescribeBill(hull.Collected)
                         + " credited=" + DescribeBill(surplus)
                         + " hours=" + (now - hull.QueuedUtc).TotalHours.ToString("0.0", CultureInfo.InvariantCulture)
-                        + " stock=" + stock);
+                        + " stock=" + stock
+                        + (string.IsNullOrEmpty(hull.RosterId) ? ""
+                           : " roster=" + hull.RosterId + " hull=H" + hull.HullSerial.ToString(CultureInfo.InvariantCulture)));
         }
 
         /// <summary>Where one damaged hull stands, as a reader shows it.</summary>

@@ -336,7 +336,7 @@ namespace Factions.Core
             // The roster plan first: whether this faction builds its combat hulls from planned lines
             // decides what the proactive pass below may post.
             HullRegistry.Refresh(st, world, tuning, log);
-            FleetPlanner.Refresh(st, tuning, log);
+            FleetPlanner.Refresh(st, tuning, log, world.PrefabCatalogue);
             FleetPlanner.LogRaidRoster(st, log);
             FleetPlanner.LogRosterSplit(st, world.PrefabCatalogue, world.UtcNow, log);
 
@@ -823,9 +823,10 @@ namespace Factions.Core
             RepairTransfer.Dispatch(st, world, tuning, log);
             // Hull refits ride the same queue, behind the repairs (HullDamage.ServedOrder).
             HullRefit.Intake(st, world, log);
+            RosterSwap.Advance(st, world, tuning, log);
             foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
             {
-                HullDamage.ServiceRepairs(world, node, st.Tag, log);
+                HullDamage.ServiceRepairs(world, node, st.Tag, log, st);
                 RepairSupply.PostDemands(world, node, st.Tag, DemandTtlFor(world.Tuning), log);
             }
         }
@@ -2162,7 +2163,9 @@ namespace Factions.Core
             {
                 if (r == null || r.Squadrons <= 0 || r.Slots == null || !RosterDuty.Answers(r.Duty, role)) continue;
                 foreach (FleetRosterSlot slot in r.Slots)
-                    if (slot != null && slot.Count > 0 && string.Equals(slot.PrefabId, prefabId, StringComparison.Ordinal))
+                    if (slot != null && slot.Count > 0
+                        && (string.Equals(slot.PrefabId, prefabId, StringComparison.Ordinal)
+                            || string.Equals(slot.SwapTo, prefabId, StringComparison.Ordinal)))
                         return true;
             }
             return false;

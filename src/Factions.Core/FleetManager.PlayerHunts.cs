@@ -148,12 +148,13 @@ namespace Factions.Core
         {
             if (reason == PlayerHuntGuard.Absent || log == null) return;
             // Outgunned with everything it could field: a cargo raid the raid roster is too small for.
-            double needDps = 0;
+            double needDps = 0, leastLossDps = 0;
             bool shortfall = reason == "outgunned" && RaidShortfall.Tracks(st, tuning);
             if (shortfall)
             {
                 needDps = HuntPolicy.CommitDps(force, atParity, tuning);
-                RaidShortfall.Record(st, PlayerHunts.PreyId(c.Pilot), c.OwnerKey, needDps, ceilingDps, now, tuning);
+                leastLossDps = HuntPolicy.LeastLossDps(force, tuning);
+                RaidShortfall.Record(st, PlayerHunts.PreyId(c.Pilot), c.OwnerKey, needDps, leastLossDps, ceilingDps, now, tuning);
             }
             string key = RefusalKey(st, c);
             string last;
@@ -169,7 +170,7 @@ namespace Factions.Core
                     + " haveDps=" + ceilingDps.ToString("0", inv)
                     + " preyDps=" + force.ToString("0", inv)
                     + (focusId != null ? " campaign=" + focusId : "")
-                    + (shortfall ? RaidShortfall.Tokens(st, needDps, ceilingDps) : ""));
+                    + (shortfall ? RaidShortfall.Tokens(st, needDps, leastLossDps, ceilingDps) : ""));
         }
 
         /// <summary>Sends a player hunt: a squadron sized to the owner's force near the ship, committed
@@ -187,7 +188,10 @@ namespace Factions.Core
             string preyId = PlayerHunts.PreyId(pilot);
             long cost = tuning.RaidCost;
             double force = choice.ForceDps;
+            // Sized to take the ship without a fight when the hulls are free; what flies must still commit.
+            double leastLossDps = HuntPolicy.LeastLossDps(force, tuning);
             double wanted = Math.Max(1.0, force * Math.Max(1.0, tuning.RaidOverwhelmMargin));
+            if (!double.IsInfinity(leastLossDps) && leastLossDps > wanted) wanted = leastLossDps;
 
             var intent = new FactionIntent
             {
@@ -225,8 +229,8 @@ namespace Factions.Core
                 if (RaidShortfall.Tracks(st, tuning))
                 {
                     double needDps = HuntPolicy.CommitDps(force, atParity, tuning);
-                    shortTokens = RaidShortfall.Tokens(st, needDps, refusedHave);
-                    RaidShortfall.Record(st, preyId, choice.OwnerTag, needDps, refusedHave, now, tuning);
+                    shortTokens = RaidShortfall.Tokens(st, needDps, leastLossDps, refusedHave);
+                    RaidShortfall.Record(st, preyId, choice.OwnerTag, needDps, leastLossDps, refusedHave, now, tuning);
                 }
                 log.Add("HUNT_REFUSED " + st.Tag + " reason=" + refused
                         + " prey=" + preyId
@@ -238,7 +242,8 @@ namespace Factions.Core
                         + shortTokens);
                 return false;
             }
-            NoteHuntFlown(st, preyId, choice.OwnerTag, wanted, ShipPool.TotalDps(fleet.WeaponBands), now, tuning);
+            NoteHuntFlown(st, preyId, choice.OwnerTag, HuntPolicy.CommitDps(force, atParity, tuning), wanted,
+                          ShipPool.TotalDps(fleet.WeaponBands), now, tuning);
 
             DateTime arrival = now;
             for (int i = st.PendingFleets.Count - 1; i >= 0; i--)
