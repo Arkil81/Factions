@@ -51,8 +51,9 @@ namespace Factions.Core
 
     public sealed partial class ShockEngine
     {
-        /// <summary>Tension earned per week at or above the trigger index, in shocks' worth.</summary>
-        public const double FullTensionPerWeek = 3.0;
+        /// <summary>Tension earned per week at or above the trigger index, in shocks' worth. With
+        /// <see cref="FactionTuning.ShockBackgroundPerWeek"/> it gives about one shock every two days.</summary>
+        public const double FullTensionPerWeek = 1.5;
         /// <summary>Tension one shock costs, and the most the world can hold.</summary>
         public const double TensionPerShock = 1.0;
         /// <summary>Scales every kind's base rate into a per-beat chance at full tension.</summary>

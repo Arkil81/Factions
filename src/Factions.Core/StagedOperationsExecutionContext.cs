@@ -6,9 +6,10 @@ namespace Factions.Core
     /// <summary>
     /// <see cref="IOperationsExecutionContext"/> backed by an <see cref="OperationsStagedWorldEffects"/>
     /// journal for one faction's cycle. Inventory/ship-stock/demand/investment/fleet/log effects are
-    /// private until the journal's guarded commit publishes them; read-only node metadata (owned-node
-    /// listing, capabilities, position) comes straight from the live <see cref="WorldModel"/> since
-    /// Operations never mutates it and <see cref="OperationsCycleCommitGuard"/> already covers it.
+    /// private until the journal's commit publishes them; read-only node metadata (owned-node
+    /// listing, capabilities, position) comes straight from the live <see cref="WorldModel"/>:
+    /// Operations never mutates it, and a change to it refuses the commit
+    /// (<see cref="OperationsCycleCommitGuard.IsStillValid"/>).
     /// </summary>
     public sealed class StagedOperationsExecutionContext : IOperationsExecutionContext
     {
@@ -23,6 +24,7 @@ namespace Factions.Core
         }
 
         public DateTime UtcNow { get; private set; }
+        public ManagerCadence Cadence { get { return _world.Cadence; } }
 
         public IEnumerable<SpatialNode> OwnedNodes(string factionTag) { return _world.Graph.OwnedBy(factionTag); }
 
@@ -66,8 +68,8 @@ namespace Factions.Core
         public double InfluenceControl(Vec3 position, string factionTag) { return _world.Influence.Control(position, factionTag); }
 
         // LastHaulArrivedUtc is never written by Operations (only FleetResolution's Haul arrival
-        // handling sets it), so it is always read straight off the live node — same read-only
-        // treatment as capabilities/position, and already covered by the guard's node snapshot.
+        // handling sets it), so it is read straight off the live node on every call; an arrival
+        // while the cycle runs is seen by the steps after it. The guard does not hold it.
         public DateTime GetLastHaulArrivedUtc(string nodeId)
         {
             SpatialNode node;
@@ -76,8 +78,8 @@ namespace Factions.Core
 
         // Staged for an owned node -- the bootstrap Mine mint stamps a cooldown mid-cycle and a
         // second destination's source scan in the same cycle has to see it -- and read straight off
-        // the live node for anything the cycle never captured, which is the previous behaviour and
-        // is covered by the same guard node snapshot.
+        // the live node, on every call, for anything the cycle never captured. The guard holds
+        // neither; the commit moves an owned node's cooldown only forward.
         public DateTime GetMineCooldownUntilUtc(string nodeId)
         {
             DateTime staged;
@@ -122,6 +124,9 @@ namespace Factions.Core
         public bool PostInvestment(InvestmentRequest investment) { return _effects.PostInvestment(investment); }
 
         public void AddLog(string message) { _effects.AddLog(message); }
+        public void AddDemandPostLog(string message) { _effects.AddDemandPostLog(message); }
+        public void SetNextScanUtc(StandingOrder order, DateTime value) { _effects.SetNextScanUtc(order, value); }
+        public void SetScanLogSignature(StandingOrder order, string signature) { _effects.SetScanLogSignature(order, signature); }
 
         /// <summary>The journal, so a leg priced in this cycle reaches the world's ledger only if
         /// the cycle commits.</summary>

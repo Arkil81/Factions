@@ -305,7 +305,7 @@ namespace Factions.Core.Tests
             // raid 10, Alpha's guard 2 x 10, Beta's 10; 15 free. 500 DPS a drone.
             Assert.Contains(Tag + " ROSTER_SPLIT armed=55 guard=30 raid=10 free=15 other=0 drawable=25"
                 + " guard_dps=15000 drawable_dps=12500 raid_wanted=1 raid_floor=1 raid_sq_dps=5000 raid_hulls=10/10"
-                + " raid_need_dps=0 refused_weak=0 refused_busy=0 raid_held=0 raid_reserve_bound=0 nests=Alpha:60:2:2:10000,Beta:3:1:1:5000", log);
+                + " raid_need_dps=0 refused_weak=0 refused_busy=0 raid_held=0 raid_reserve_bound=0 raid_held_dps=5000 refused_placement=0 nests=Alpha:60:2:2:10000,Beta:3:1:1:5000", log);
 
             log.Clear();
             w.UtcNow = w.UtcNow.AddMinutes(59);

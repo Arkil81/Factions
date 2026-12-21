@@ -55,6 +55,9 @@ namespace Factions.Core
         /// <summary>Number of times a faction's staged cycle was discarded and restarted after a
         /// guard invalidation.</summary>
         public int Restarts { get; internal set; }
+        /// <summary>Effect groups (one cycle step's writes each) a commit dropped because they no
+        /// longer fit the live world; that work is planned again next sweep.</summary>
+        public int DroppedEffectGroups { get; internal set; }
         /// <summary>Number of full roster sweeps completed by this manager instance.</summary>
         public int SweepsCompleted { get; internal set; }
 

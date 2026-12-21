@@ -378,7 +378,7 @@ namespace Factions
                     nowUtc, horizon, birthrightRangeKm, out belief))
                 return false;
 
-            if (!ViewerKnowledge.IsDetected(_viewerSources, node.Id, nowUtc)) return true;
+            if (!ViewerKnowledge.IsDetected(viewerFactionTag, _viewerSources, node, nowUtc)) return true;
 
             // A sensor has it now, so the world itself is the honest answer and the memory it
             // renewed a moment ago would only lag it.
@@ -565,9 +565,10 @@ namespace Factions
         }
 
         /// <summary>Everything this viewer sees through: the grid they are flying (the shipped
-        /// scanner, which is this model's degenerate case at signature 1.0) and, if they are in a
-        /// registered faction, that faction's estate including any installed
-        /// <see cref="NodeCapabilityKind.SensorArray"/>.
+        /// scanner, which is this model's degenerate case at signature 1.0) and their faction's
+        /// estate, including any installed <see cref="NodeCapabilityKind.SensorArray"/>, plus its
+        /// convoys in flight when it is a registered faction. Fleet positions are read on the
+        /// wall clock, as <see cref="FactionRuntime.GetMapFleets"/> places the fleets they look at.
         ///
         /// <para>A player on foot with no faction has no sensors and sees no fleets. That is the
         /// intended floor, not a gap -- the fog is only meaningful if it can be total.</para></summary>
@@ -578,8 +579,9 @@ namespace Factions
             if (_scanner != null && _scanner.TryGetGridSensor(viewerIdentityId, out grid))
                 _viewerSensors.Add(grid);
             if (string.IsNullOrEmpty(viewerFactionTag)) return;
-            FleetSensing.CollectNodeSensors(
-                _runtime.World.Graph, viewerFactionTag, _runtime.World.Tuning, _viewerSensors);
+            PlayerSensing.CollectViewerFactionSensors(
+                _runtime.World.Graph, viewerFactionTag, _runtime.FindStateForMap(viewerFactionTag),
+                _runtime.World.Tuning, DateTime.UtcNow, _viewerSensors);
         }
 
         /// <summary>Mirrors the API snapshot's notion of a station that is more than a bare marker:

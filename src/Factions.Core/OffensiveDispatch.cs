@@ -17,8 +17,13 @@ namespace Factions.Core
     public static class OffensiveDispatch
     {
         /// <summary>Lifetime of a <c>Ship:{role}</c> demand posted when squadron assembly finds a
-        /// preferred slot empty.</summary>
-        public static readonly TimeSpan ShipDemandTtl = TimeSpan.FromSeconds(30);
+        /// preferred slot empty: it is read by the next shipyard sweep, so it outlives twice the
+        /// slower of the fleet and shipyard cadences as they actually run, and never less than 30 s.</summary>
+        public static TimeSpan ShipDemandTtl(WorldModel world)
+        {
+            return ManagerCadence.LifetimeFor(world.Cadence, world.Tuning,
+                CadenceActor.Fleet | ManagerCadence.ShipReaders, 30.0);
+        }
 
         /// <summary>How long one blocked-dispatch identity stays suppressed in
         /// <see cref="BlockedFleetReports"/>.</summary>
@@ -232,7 +237,7 @@ namespace Factions.Core
             string budget = null;
             if (st != null && tuning != null && IsCombatFleetAction(kind))
                 minDps = ShipyardManager.CombatPowerFloor(st, world, tuning, out budget);
-            world.Demand.Post(DemandEntry.ForShip(factionTag, role, nodeId, world.UtcNow.Add(ShipDemandTtl),
+            world.Demand.Post(DemandEntry.ForShip(factionTag, role, nodeId, world.UtcNow.Add(ShipDemandTtl(world)),
                 postedUtc: world.UtcNow, minDps: minDps));
             if (log != null)
                 log("SHIP_DEMAND " + factionTag + " role=" + role + " node=" + nodeId

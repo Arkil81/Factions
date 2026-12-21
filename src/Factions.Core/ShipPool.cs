@@ -1154,10 +1154,11 @@ namespace Factions.Core
 
         // Managers re-post each tick while still blocked, so this only needs to outlive the gap
         // between two consecutive ticks -- but Operations, Trade, Shipyard and Fleet can all post it,
-        // on different cadences, so it takes the widest of them (FactionTuning.SharedPostingTtl).
-        private static TimeSpan LocalShipyardInvestmentTtlFor(FactionTuning t)
+        // on different cadences, and production and the shipyard read it, so it takes the widest of
+        // them as they actually run (ManagerCadence.SharedInvestmentParties).
+        private static TimeSpan LocalShipyardInvestmentTtlFor(FactionTuning t, ManagerCadence cadence)
         {
-            return t == null ? TimeSpan.FromSeconds(120.0) : t.SharedPostingTtl(120.0);
+            return ManagerCadence.LifetimeFor(cadence, t, ManagerCadence.SharedInvestmentParties, 120.0);
         }
 
         /// <summary>A same-region dispatch leg (both ends share a body's <see cref="SpatialNode.PlanetId"/>,
@@ -1211,7 +1212,7 @@ namespace Factions.Core
                 FactionTag     = state.Tag,
                 Cap            = NodeCapabilityKind.Shipyard,
                 Urgency        = 0.8,
-                ExpiresUtc     = world.UtcNow.Add(LocalShipyardInvestmentTtlFor(world.Tuning)),
+                ExpiresUtc     = world.UtcNow.Add(LocalShipyardInvestmentTtlFor(world.Tuning, world.Cadence)),
             }));
             if (isNew) log.Add(RequestLine(state.Tag, sourceNode, destNode, region, yards, working, context, null));
         }
@@ -1245,7 +1246,7 @@ namespace Factions.Core
                 FactionTag     = state.Tag,
                 Cap            = NodeCapabilityKind.Shipyard,
                 Urgency        = 0.8,
-                ExpiresUtc     = ctx.UtcNow.Add(LocalShipyardInvestmentTtlFor(tuning)),
+                ExpiresUtc     = ctx.UtcNow.Add(LocalShipyardInvestmentTtlFor(tuning, ctx.Cadence)),
             }));
             if (isNew) ctx.AddLog(RequestLine(state.Tag, sourceNode, destNode, region, yards, working, context, null));
         }

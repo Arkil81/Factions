@@ -684,6 +684,10 @@ export interface ShockProjectionDto {
   /** The nodes an act hands over, and to whom. */
   actNodes?: string[] | null
   actTo?: string | null
+  /** The combat hulls, their firepower and the magazines they fire that change sides with a mutiny. */
+  actHulls?: number
+  actDps?: number
+  actMagazines?: number
   /** The value a succession's trait settles at when acts are armed. */
   settleValue?: number | null
   breaker: string | null

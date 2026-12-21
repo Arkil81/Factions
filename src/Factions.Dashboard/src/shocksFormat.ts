@@ -95,6 +95,9 @@ interface ProjectionLike {
   holdLossPerDay?: number
   actNodes?: string[] | null
   actTo?: string | null
+  actHulls?: number
+  actDps?: number
+  actMagazines?: number
   settleValue?: number | null
   breaker: string | null
 }
@@ -131,6 +134,10 @@ export function projectionParts(p: ProjectionLike | null | undefined): string[] 
   if (p.holdLossPerDay) out.push(`-${p.holdLossPerDay.toFixed(2)} hold/day`)
   if (p.seceding) out.push(`${p.seceding} seceding`)
   if (p.actNodes && p.actNodes.length) out.push(`${p.actNodes.join(', ')} to ${p.actTo ?? '-'}`)
+  if (p.actHulls) {
+    const n = (v: number | undefined) => Math.round(v ?? 0).toLocaleString('en-US')
+    out.push(`taking ${p.actHulls} warship${p.actHulls === 1 ? '' : 's'} (${n(p.actDps)} DPS, ${n(p.actMagazines)} magazines)`)
+  }
   if (p.settleValue !== null && p.settleValue !== undefined) out.push(`settles at ${p.settleValue.toFixed(2)}`)
   if (p.resolved) out.push(`resolved ${p.resolved}`)
   if (p.breaker) out.push(`breaker ${p.breaker}`)

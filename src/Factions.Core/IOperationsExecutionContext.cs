@@ -21,6 +21,9 @@ namespace Factions.Core
     {
         /// <summary>The cycle's single frozen instant.</summary>
         DateTime UtcNow { get; }
+        /// <summary>The world's observed manager cadence (<see cref="WorldModel.Cadence"/>), which
+        /// sizes the lifetime of every row this cycle posts.</summary>
+        ManagerCadence Cadence { get; }
 
         /// <summary>The faction's owned nodes — read-only identity/position/capability metadata,
         /// always live (never staged).</summary>
@@ -96,7 +99,7 @@ namespace Factions.Core
         /// <summary>Consumes exactly the credit set a prior <see cref="SnapshotPendingDemandHistory"/>
         /// call returned for this node — live consumes immediately (matching the old destructive
         /// drain, just split into snapshot+consume so both contexts share one shape); staged defers
-        /// the actual <see cref="WorldModel.TryConsumePendingDemandHistory"/> call to commit time.</summary>
+        /// the consumption to commit time (<see cref="WorldModel.ConsumePendingDemandHistoryUpTo"/>).</summary>
         void ConsumeDemandHistoryCredit(string nodeId, Dictionary<string, double> expected);
 
         void AppendPendingFleet(PendingFleetAction fleet);
@@ -113,6 +116,18 @@ namespace Factions.Core
         bool PostInvestment(InvestmentRequest investment);
 
         void AddLog(string message);
+
+        /// <summary>A line reporting the demand the most recent <see cref="PostDemand"/> call posted.
+        /// Live, the same as <see cref="AddLog"/>; staged, published only if that row is.</summary>
+        void AddDemandPostLog(string message);
+
+        /// <summary>Sets a standing order's next scan time. Live, at once; staged, at commit, and only
+        /// if the step that set it is published.</summary>
+        void SetNextScanUtc(StandingOrder order, DateTime value);
+
+        /// <summary>Sets the signature of a standing order's last <c>MINE_AUTO_SCAN</c> line, on the
+        /// same terms as <see cref="SetNextScanUtc"/>.</summary>
+        void SetScanLogSignature(StandingOrder order, string signature);
 
         /// <summary>Where a leg priced during this cycle is filed. Null on the live context, which
         /// means straight to <see cref="WorldModel.FuelLedger"/>; the staged context returns its

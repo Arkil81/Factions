@@ -8,8 +8,8 @@ namespace Factions.Core
     public sealed class ShockActRecord
     {
         public long ShockId;
-        /// <summary><see cref="ShockEngine.SecedeAct"/>, <see cref="ShockEngine.DefectAct"/> or
-        /// <see cref="ShockEngine.SettleAct"/>.</summary>
+        /// <summary><see cref="ShockEngine.SecedeAct"/>, <see cref="ShockEngine.DefectAct"/>,
+        /// <see cref="ShockEngine.MutinyAct"/> or <see cref="ShockEngine.SettleAct"/>.</summary>
         public string Act;
         /// <summary>The node handed over; null for a settled trait.</summary>
         public string NodeId;
@@ -23,7 +23,8 @@ namespace Factions.Core
     /// <see cref="WorldModel.Withdraw(FactionState, string)"/>, the abandonment path, so the node lands in
     /// <see cref="WorldModel.RecentAbandonments"/> and <see cref="Resurgence"/> may turn it pirate. A
     /// defector moves one node through <see cref="WorldModel.CaptureNode"/>, the hulls parked at it with
-    /// it. A succession whose interregnum reaches its decay settles its trait shift as a permanent offset
+    /// it. A mass mutiny turns a share of a large faction's stations over to the resurgent faction through
+    /// <see cref="WorldModel.TurnNodeOverWithGarrison"/>. A succession whose interregnum reaches its decay settles its trait shift as a permanent offset
     /// (<see cref="WorldModifiers.Settled"/>), which <see cref="EffectivePersonality"/> applies from then on.
     ///
     /// <para><b>Only when armed, exactly once.</b> An act is performed only by a live shock while acts are
@@ -33,7 +34,8 @@ namespace Factions.Core
     ///
     /// <para><b>Bounds.</b> Never a player faction, on either side. Never a capital. Never below
     /// <see cref="FactionTuning.ShockMinNodes"/> nodes. At most <see cref="ShockDefinitions.SecessionMaxNodes"/>
-    /// nodes per secession and one per defector.</para>
+    /// nodes per secession, one per defector, and <see cref="ShockDefinitions.MutinyMaxShare"/> of the
+    /// faction's stations per mutiny.</para>
     /// </summary>
     public sealed partial class ShockEngine
     {
@@ -41,6 +43,8 @@ namespace Factions.Core
         public const string SecedeAct = "secede";
         /// <summary>The act a defector records: <c>defect:&lt;node&gt;</c>.</summary>
         public const string DefectAct = "defect";
+        /// <summary>The act a mass mutiny records, per node: <c>mutiny:&lt;node&gt;</c>.</summary>
+        public const string MutinyAct = "mutiny";
         /// <summary>The act a succession records when its trait settles: <c>settle:&lt;trait&gt;</c>.</summary>
         public const string SettleAct = "settle";
 
@@ -52,7 +56,10 @@ namespace Factions.Core
         /// <summary>The settled offset on <paramref name="trait"/> of <paramref name="tag"/>; 0 when none.</summary>
         public double SettledOffset(string tag, PersonalityTrait trait) { return _modifiers.Settled(tag, trait); }
 
-        private static string ActOf(ShockDefinition d) { return d.Kind == ShockKind.Defector ? DefectAct : SecedeAct; }
+        private static string ActOf(ShockDefinition d)
+        {
+            return d.Kind == ShockKind.Defector ? DefectAct : d.Kind == ShockKind.MassMutiny ? MutinyAct : SecedeAct;
+        }
 
         /// <summary>True when <paramref name="a"/> holds a recorded act of <paramref name="act"/>.</summary>
         private static bool HasAct(ShockActiveDoc a, string act)
@@ -86,8 +93,8 @@ namespace Factions.Core
         // ---- projection ----
 
         /// <summary>
-        /// An act's first-order projection, read off state at onset: the nodes a secession or a defector would
-        /// hand over and to whom, and, for a succession, the value its trait would settle at.
+        /// An act's first-order projection, read off state at onset: the nodes a secession, a defector or a
+        /// mutiny would hand over and to whom, the garrison a mutiny takes along, and, for a succession, the value its trait would settle at.
         /// </summary>
         private void ProjectActs(ShockActiveDoc a, ShockDefinition d, ShockFacts f)
         {
@@ -95,6 +102,9 @@ namespace Factions.Core
             p.ActNodes = null;
             p.ActTo = null;
             p.SettleValue = null;
+            p.ActHulls = 0;
+            p.ActDps = 0;
+            p.ActMagazines = 0;
             string target = Target(a);
             if (target == null) return;
             if (d.Kind == ShockKind.Secession)
@@ -120,6 +130,13 @@ namespace Factions.Core
                     p.Nodes = 1;
                 }
             }
+            else if (d.Kind == ShockKind.MassMutiny)
+            {
+                int k = ShockDefinitions.MutinyCount(f, target, a.Magnitude);
+                List<SpatialNode> nodes = f.MutinyNodes(target);
+                p.ActTo = a.Subjects.Length > 1 ? a.Subjects[1] : null;
+                SetMutiny(p, f, k < nodes.Count ? nodes.GetRange(0, k) : nodes);
+            }
             else if (d.Kind == ShockKind.Succession && p.Trait != null)
             {
                 PersonalityTrait trait;
@@ -133,7 +150,30 @@ namespace Factions.Core
             }
         }
 
+        /// <summary>The stations a mutiny takes and what stands on them, read before they turn.</summary>
+        private static void SetMutiny(ShockProjectionDoc p, ShockFacts f, List<SpatialNode> nodes)
+        {
+            var ids = new List<string>();
+            foreach (SpatialNode n in nodes) ids.Add(n.Id);
+            ShockGarrison g = f.Garrison(nodes);
+            p.ActNodes = ids.Count > 0 ? ids : null;
+            p.Nodes = ids.Count;
+            p.ActHulls = g.Hulls;
+            p.ActDps = Math.Round(g.Dps);
+            p.ActMagazines = g.Magazines;
+        }
+
         // ---- the node acts ----
+
+        /// <summary>Why <paramref name="to"/> may not receive <paramref name="d"/>'s nodes from
+        /// <paramref name="from"/>, or null. A secession always may: its nodes go to UNKN.</summary>
+        private static string TakerRefusal(ShockDefinition d, ShockFacts f, string from, string to)
+        {
+            if (d.Kind == ShockKind.Defector) return RecipientRefusal(f, from, to);
+            if (d.Kind != ShockKind.MassMutiny) return null;
+            if (to != null && f.IsPlayer(to)) return "player";
+            return to != null && to == f.MutinyClaimant() ? null : "no_recipient";
+        }
 
         /// <summary>Why <paramref name="to"/> may not take a defection from <paramref name="from"/>, or null:
         /// it must be an awake NPC partner (never a player), border <paramref name="from"/>, and be weaker.</summary>
@@ -157,11 +197,8 @@ namespace Factions.Core
             lines = null;
             ShockProjectionDoc p = a.Projection;
             if (p.ActNodes == null || p.ActNodes.Count == 0) return "no_node";
-            if (d.Kind == ShockKind.Defector)
-            {
-                string r = RecipientRefusal(f, Target(a), p.ActTo);
-                if (r != null) return r;
-            }
+            string taker = TakerRefusal(d, f, Target(a), p.ActTo);
+            if (taker != null) return taker;
             if (!ActOwed(a, d)) return null;
             lines = new List<string>();
             return PerformActs(a, d, f, lines);
@@ -180,7 +217,8 @@ namespace Factions.Core
         /// <summary>
         /// Performs <paramref name="a"/>'s node act against state now: re-checks the target's exclusions (a
         /// player faction is refused), the recipient, and for each projected node that its owner still holds
-        /// it, that it is still backwater and not a capital, and that the owner keeps more than
+        /// it, that it still qualifies (backwater, or for a mutiny <see cref="ShockFacts.MutinyNodes"/>; never a
+        /// capital), and that the owner keeps more than
         /// <see cref="FactionTuning.ShockMinNodes"/>. Records each act id, then hands the node over. Returns the
         /// refusal when nothing was handed over, or null.
         /// </summary>
@@ -193,19 +231,19 @@ namespace Factions.Core
             if (ex != null) return ex;
             if (f.IsPlayer(target)) return "player";
             string act = ActOf(d);
-            string to = d.Kind == ShockKind.Defector ? p.ActTo : NeutralFaction.Tag;
-            if (d.Kind == ShockKind.Defector)
-            {
-                string r = RecipientRefusal(f, target, to);
-                if (r != null) return r;
-            }
+            string to = d.Kind == ShockKind.Secession ? NeutralFaction.Tag : p.ActTo;
+            string taker = TakerRefusal(d, f, target, to);
+            if (taker != null) return taker;
             if (p.ActNodes == null || p.ActNodes.Count == 0) return "no_node";
 
             var eligible = new HashSet<string>(StringComparer.Ordinal);
-            foreach (SpatialNode n in f.ActNodes(target)) eligible.Add(n.Id);
-            int room = Math.Min(f.NodesAboveFloor(target), d.Kind == ShockKind.Defector ? 1 : ShockDefinitions.SecessionMaxNodes);
+            bool mutiny = d.Kind == ShockKind.MassMutiny;
+            foreach (SpatialNode n in mutiny ? f.MutinyNodes(target) : f.ActNodes(target)) eligible.Add(n.Id);
+            int room = Math.Min(f.NodesAboveFloor(target),
+                d.Kind == ShockKind.Defector ? 1 : mutiny ? p.ActNodes.Count : ShockDefinitions.SecessionMaxNodes);
             FactionState from = f.State(target);
             var done = new List<string>();
+            var turned = new List<SpatialNode>();
             foreach (string id in p.ActNodes)
             {
                 if (done.Count >= room) break;
@@ -214,9 +252,11 @@ namespace Factions.Core
                 if (!string.Equals(n.OwnerFactionTag, target, StringComparison.Ordinal)) continue;
                 RecordAct(a, act + ":" + id);
                 if (d.Kind == ShockKind.Defector) f.World.CaptureNode(to, id, false);   // a defection, not a capture
+                else if (mutiny) f.World.TurnNodeOverWithGarrison(to, id);
                 else f.World.Withdraw(from, id);
                 if (string.Equals(n.OwnerFactionTag, target, StringComparison.Ordinal)) continue;
                 done.Add(id);
+                turned.Add(n);
                 lines.Add(ShockReport.ActLine(a, act, id, target, n.OwnerFactionTag));
                 _lastActs.Add(new ShockActRecord { ShockId = a.Id, Act = act, NodeId = id, From = target, To = n.OwnerFactionTag });
             }
@@ -224,6 +264,7 @@ namespace Factions.Core
             p.ActNodes = done;
             if (d.Kind == ShockKind.Secession) p.Seceding = done.Count;
             p.Nodes = done.Count;
+            if (mutiny) SetMutiny(p, f, turned);
             _revision++;
             return null;
         }

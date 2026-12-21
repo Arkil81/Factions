@@ -49,20 +49,13 @@ namespace Factions
             if (state != null) into.Add(state.Knowledge);
         }
 
-        /// <summary>True when some store the viewer draws on has this node under a sensor now.
-        /// Detected is the strictly narrower claim: an entry renewed within this cadence means a
-        /// sensor has it right now, rather than merely having had it at some point.</summary>
-        internal static bool IsDetected(IList<FactionKnowledge> sources, string nodeId, DateTime nowUtc)
+        /// <summary>True when the viewer's faction owns this node, or some store they draw on has it
+        /// under a sensor now: an entry renewed within <see cref="DetectedFreshness"/>, rather than
+        /// merely seen at some point.</summary>
+        internal static bool IsDetected(string viewerFactionTag, IList<FactionKnowledge> sources,
+                                        SpatialNode node, DateTime nowUtc)
         {
-            if (sources == null) return false;
-            for (int i = 0; i < sources.Count; i++)
-            {
-                DateTime lastSeen;
-                if (sources[i] != null && sources[i].TryGetLastSeen(nodeId, out lastSeen)
-                    && nowUtc - lastSeen <= DetectedFreshness)
-                    return true;
-            }
-            return false;
+            return KnowledgeView.IsDetectedBy(viewerFactionTag, sources, node, nowUtc, DetectedFreshness);
         }
     }
 }

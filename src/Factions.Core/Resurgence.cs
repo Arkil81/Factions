@@ -210,6 +210,20 @@ namespace Factions.Core
                                              WorldModel world, FactionTuning t, DateTime now,
                                              MutinyWatch watch = null)
         {
+            if (!MayTurn(n, resurgentTag, roster, world, t, now)) return false;
+            if (HasCombatHull(n, world.PrefabCatalogue)) return false;
+            MutinyWatch w = watch ?? MutinyWatch.Build(roster, world, t, now, resurgentTag);
+            if (w.Guarded.Contains(n.Id)) return false;
+            return !w.PatrolledNear(n.Position);
+        }
+
+        /// <summary>Whether <paramref name="n"/> may turn to <paramref name="resurgentTag"/> at all, its
+        /// defences aside: the owner, scan-backing, domain, <c>MutinyQuietHours</c> and
+        /// <c>MutinyMinPlayerKm</c> rules of <see cref="IsMutinyCandidate"/>. What a mass mutiny
+        /// (docs/world-shocks.md, Acts) asks of a garrisoned station.</summary>
+        public static bool MayTurn(SpatialNode n, string resurgentTag, IList<FactionState> roster,
+                                   WorldModel world, FactionTuning t, DateTime now)
+        {
             string owner = n.OwnerFactionTag;
             if (owner == null || owner == NeutralFaction.Tag) return false;
             if (string.Equals(owner, resurgentTag, StringComparison.OrdinalIgnoreCase)) return false;
@@ -219,11 +233,6 @@ namespace Factions.Core
             if (SourceMapping.IsScanBacked(n.Id)) return false;
             if (InForeignDomain(world, n, resurgentTag)) return false;
             if (n.OwnedSinceUtc > now.AddHours(-Math.Max(0.0, t.MutinyQuietHours))) return false;
-
-            if (HasCombatHull(n, world.PrefabCatalogue)) return false;
-            MutinyWatch w = watch ?? MutinyWatch.Build(roster, world, t, now, resurgentTag);
-            if (w.Guarded.Contains(n.Id)) return false;
-            if (w.PatrolledNear(n.Position)) return false;
 
             if (t.MutinyMinPlayerKm > 0)
             {

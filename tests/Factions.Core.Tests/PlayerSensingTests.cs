@@ -120,6 +120,44 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void CollectViewerFactionSensors_ARegisteredFactionSeesThroughItsConvoysInFlight()
+        {
+            var tuning = TestSupport.Tuning();
+            tuning.SensorNodePassiveRangeKm = 25;
+            tuning.SensorFleetRangeKm = 15;
+            var graph = new SpatialGraph();
+            graph.Nodes["N1"] = new SpatialNode { Id = "N1", OwnerFactionTag = "PLY", Position = new Vec3(0, 0, 0) };
+
+            DateTime now = new DateTime(2026, 12, 20, 12, 0, 0, DateTimeKind.Utc);
+            var state = new FactionState { Tag = "PLY" };
+            state.PendingFleets.Add(new PendingFleetAction
+            {
+                Kind = ActionKind.Trade, ActorTag = "PLY",
+                OriginPosKm = new Vec3(900, 0, 0), TargetPosKm = new Vec3(900, 0, 0),
+                DepartedUtc = now, EstimatedArrivalUtc = now.AddHours(1)
+            });
+
+            var sensors = new List<SensorSource>();
+            PlayerSensing.CollectViewerFactionSensors(graph, "PLY", state, tuning, now, sensors);
+            Assert.Equal(2, sensors.Count);
+            Assert.Contains(sensors, s => s.StrengthKm == 15 && s.PositionKm.X == 900);
+
+            // A rival convoy 10 km from ours is seen; with only the node it is 900 km out of reach.
+            Assert.True(FleetSensing.IsDetectedBy(sensors, new Vec3(910, 0, 0), 1.0));
+
+            // No registered state: the estate the tag owns, and no convoys.
+            var bare = new List<SensorSource>();
+            PlayerSensing.CollectViewerFactionSensors(graph, "PLY", null, tuning, now, bare);
+            Assert.Single(bare);
+            Assert.False(FleetSensing.IsDetectedBy(bare, new Vec3(910, 0, 0), 1.0));
+
+            // Another faction's state is never borrowed.
+            var other = new List<SensorSource>();
+            PlayerSensing.CollectViewerFactionSensors(graph, "XYZ", state, tuning, now, other);
+            Assert.Empty(other);
+        }
+
+        [Fact]
         public void CollectFactionSensors_SkipsResolvedAndInterceptedFleets()
         {
             var tuning = TestSupport.Tuning();

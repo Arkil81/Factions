@@ -6,19 +6,22 @@ using Factions.Core;
 
 namespace Factions
 {
-    /// <summary>Writes a small, API-safe catalogue of live planets from the SE game thread.</summary>
+    /// <summary>Writes a small, API-safe catalogue of live planets: built on the SE game thread, written
+    /// by <see cref="OffThreadFileIo"/> (FAC-716).</summary>
     internal sealed class PlanetSnapshotWriter
     {
         private const double RefreshSeconds = 30.0;
         private readonly string _path;
         private readonly IPlanetCatalogue _planets;
+        private readonly OffThreadFileIo _io;
         private DateTime _nextWriteUtc = DateTime.MinValue;
 
         // Reads the host's own catalogue rather than scanning for planets itself: two live scans of
         // the same bodies is exactly the divergence docs/planet-navigation asked us not to create,
         // and the scan this used to do was a walk of every entity in the world (FAC-265).
-        public PlanetSnapshotWriter(string storageDir, IPlanetCatalogue planets)
+        public PlanetSnapshotWriter(string storageDir, IPlanetCatalogue planets, OffThreadFileIo io)
         {
+            _io = io;
             _path = Path.Combine(storageDir, "planets.json");
             _planets = planets ?? NullPlanetCatalogue.Instance;
         }
@@ -46,12 +49,9 @@ namespace Factions
                         HasAtmosphere = planet.HasAtmosphere,
                     });
                 }
-                string temp = _path + ".tmp";
-                File.WriteAllText(temp, JsonConvert.SerializeObject(snapshot, Formatting.None));
-                // Replace atomically in the same directory: an API reader always sees either
+                // Replaced atomically in the same directory: an API reader always sees either
                 // the previous complete catalogue or the new one, never a missing/truncated file.
-                if (File.Exists(_path)) File.Replace(temp, _path, null);
-                else File.Move(temp, _path);
+                if (_io != null) _io.ReplaceAtomically(_path, JsonConvert.SerializeObject(snapshot, Formatting.None));
             }
             catch (Exception ex)
             {

@@ -884,6 +884,7 @@ namespace Factions
             // registry and price catalogue are wired above: with no prices a surveyed deposit reads
             // as its ceiling, and this pass writes what it reads.
             ReclassifyNodes(true);
+            SeedShocksFromWorld();
             _simTick = 0;
             _lastRealUtc = DateTime.UtcNow;
             ReconcileAndResolveOnLoad();   // resolve overdue fleets (server was offline during transit)
@@ -11720,6 +11721,7 @@ namespace Factions
                     flushSnapshot   = PW(_perfFlushSnapshot,   freq),
                     productionTelemetry = PT(_perfProductionTelemetry, freq),
                     operationsTelemetry = OT(_perfOperationsTelemetry, freq),
+                    operationsProgress = OP(_opsManager),
                     tradeTelemetry = TT(_perfTradeTelemetry, freq),
                     scheduler = new
                     {
@@ -12015,7 +12017,29 @@ namespace Factions
                 alternateRevalidateMs = Math.Round(w.AlternateRevalidateTicks / frequency * 1000.0, 3),
                 shipyardFallbackMs = Math.Round(w.ShipyardFallbackTicks / frequency * 1000.0, 3),
                 fallbackPublicationMs = Math.Round(w.FallbackPublicationTicks / frequency * 1000.0, 3),
-                yields = w.Yields, restarts = w.Restarts, sweepsCompleted = w.SweepsCompleted,
+                yields = w.Yields, restarts = w.Restarts, droppedEffectGroups = w.DroppedEffectGroups,
+                sweepsCompleted = w.SweepsCompleted,
+            };
+        }
+
+        /// <summary>The Operations sweep as it stands at this snapshot, sweep complete or not:
+        /// <see cref="OT"/> is recorded only when a sweep completes, so it reads zero through a sweep
+        /// that never does.</summary>
+        private static object OP(OperationsManager ops)
+        {
+            if (ops == null) return null;
+            OperationsManager.OperationsProgress p = ops.Progress;
+            return new
+            {
+                sweepInProgress = p.SweepInProgress,
+                sweepIndex = p.SweepIndex,
+                sweepFactions = p.SweepFactions,
+                cycleFaction = p.CycleFaction,
+                cycleSteps = p.CycleSteps,
+                cycleFactionRestarts = p.CycleFactionRestarts,
+                restartsTotal = p.RestartsTotal,
+                droppedEffectGroupsTotal = p.DroppedEffectGroupsTotal,
+                commitsTotal = p.CommitsTotal,
             };
         }
 

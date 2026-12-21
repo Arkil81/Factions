@@ -88,7 +88,8 @@ namespace Factions
             + " | 'factions bench gc' (blocking full collection; heap before/after with entity and voxel counts)"
             + " | 'factions bench freeze <1..45 seconds> [spin]' (holds the game thread asleep or busy; a known stall for the stall watchdog)"
             + " | 'factions bench roots [depth=N] [all=1]' (static-field paths that still reach closed voxel maps and grids; seconds on the game thread)"
-            + " | 'factions bench dump [path]' (full collection, then a full memory dump from a process snapshot, written in the background)";
+            + " | 'factions bench dump [path]' (full collection, then a full memory dump from a process snapshot, written in the background)"
+            + " | 'factions bench radar [status|on|off]' | 'factions bench radar ping <xKm> <yKm> <zKm> [altitudeM]' (Resource Radar's scans and routing)";
 
         internal static string Handle(string[] t)
         {
@@ -111,6 +112,7 @@ namespace Factions
                 case "rock": return BenchRocks.Handle(t);
                 case "gc": return BenchGc.Run();
                 case "freeze": return BenchFreeze.Run(t);
+                case "radar": return ResourceRadarPatch.Bench(t);
                 case "roots": return BenchRoots.Run(t);
                 case "dump": return BenchDump.Run(t);
                 case "motion": return Motion(t);

@@ -94,6 +94,7 @@ namespace Factions.Core
                 // The faction losing the ground, the one gaining it.
                 { ShockKind.Defector, new Spec(2, M, false, false) },
                 { ShockKind.AllianceInTheLap, new Spec(2, G, true, false) },
+                { ShockKind.MassMutiny, new Spec(1, H, true, false) },
 
                 { ShockKind.SolarStorm, new Spec(0, W, true, false) },
                 { ShockKind.Blight, new Spec(0, W, true, false) },

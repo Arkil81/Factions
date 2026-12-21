@@ -45,5 +45,15 @@ namespace Factions.Core
         {
             return TransferWhole(factionTag, nodeId, priorOwner);
         }
+
+        /// <summary>Hands <paramref name="nodeId"/> to <paramref name="factionTag"/> with its garrison: as
+        /// <see cref="TurnNodeOver"/>, but the hulls parked on it, whole and damaged, stay and change
+        /// sides with it. Returns who held it, or null when nothing changed.</summary>
+        public string TurnNodeOverWithGarrison(string factionTag, string nodeId)
+        {
+            string prior = TransferWhole(factionTag, nodeId, null, true);
+            if (prior != null) Graph.Nodes[nodeId].AbandonedByTag = null;
+            return prior;
+        }
     }
 }

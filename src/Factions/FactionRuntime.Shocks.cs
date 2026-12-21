@@ -42,7 +42,7 @@ namespace Factions
                 ShocksDoc doc = null;
                 try { doc = _store.LoadShocks(); }
                 catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "shocks.json could not be read; the shock engine starts dry and empty."); }
-                _shockEngine.Load(doc, _tuning, ShockSeedForWorld());
+                _shockEngine.Load(doc, _tuning, ShockEngine.UnseededSeed);
                 _shocksSavedRevision = _shockEngine.Revision;
                 FactionsPlugin.Log.Info(ShockReport.LoadedLine(_shockEngine, doc != null));
             }
@@ -56,17 +56,26 @@ namespace Factions
             return _productionManager != null ? _productionManager.SnapshotProductionHistory(tag) : null;
         }
 
-        /// <summary>The seed a new <c>shocks.json</c> takes: a stable hash of the world's node ids, so one
-        /// world seeds one schedule. Kept in the file from then on.</summary>
+        /// <summary>Seeds an engine that has no seed of its own yet. Called once the brains are loaded: they
+        /// carry the nodes <see cref="ShockSeedForWorld"/> hashes, and the graph is empty before them.</summary>
+        private void SeedShocksFromWorld()
+        {
+            if (_shockEngine != null && _shockEngine.SeedFromWorld(ShockSeedForWorld()))
+                FactionsPlugin.Log.Info("Shock engine seeded: seed=" + _shockEngine.Seed.ToString(CultureInfo.InvariantCulture)
+                    + " nodes=" + _world.Graph.Nodes.Count.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>A stable hash of the world's node ids, so one world seeds one schedule; kept in
+        /// <c>shocks.json</c> from then on. <see cref="ShockEngine.UnseededSeed"/> for an empty world.</summary>
         private int ShockSeedForWorld()
         {
-            if (_world == null || _world.Graph == null || _world.Graph.Nodes.Count == 0) return 1;
+            if (_world == null || _world.Graph == null || _world.Graph.Nodes.Count == 0) return ShockEngine.UnseededSeed;
             var ids = new List<string>(_world.Graph.Nodes.Keys);
             ids.Sort(StringComparer.Ordinal);
             var sb = new StringBuilder("shocks");
             foreach (string id in ids) sb.Append('/').Append(id);
             int seed = WorldRecipe.StableHash(sb.ToString());
-            return seed != 0 ? seed : 1;
+            return seed;
         }
 
         /// <summary>Reports one brain decision to the engine. Called wherever the host calls
@@ -120,6 +129,7 @@ namespace Factions
                     evacuated = true;
                 }
                 else if (act.Act == ShockEngine.DefectAct) RenameStationForNewOwner(act.NodeId, owner, "STATION_DEFECTED");
+                else if (act.Act == ShockEngine.MutinyAct) RenameStationForNewOwner(act.NodeId, owner, "STATION_MUTINIED");
             }
             if (evacuated) LogShipEvacuations();
         }

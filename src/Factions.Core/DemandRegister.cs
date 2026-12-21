@@ -438,6 +438,43 @@ namespace Factions.Core
         /// <see cref="NeedKind"/>.</summary>
         public static string ItemKind(string inventoryKey) { return ItemPrefix + inventoryKey; }
 
+        /// <summary>Advances on every <see cref="Consume"/> and <see cref="ConsumeAll"/> call, whether
+        /// or not it found a row: each says the need was met. Read at capture by a staged Operations cycle and handed back to
+        /// <see cref="ConsumedSince"/> at commit.</summary>
+        public long ConsumeSequence { get { return _consumeSequence; } }
+
+        /// <summary>True when a row of this faction, kind and node (for either destination, and
+        /// either grid size) was consumed after <paramref name="sequence"/>: the need it stood for was
+        /// met. A staged Operations cycle asks this before publishing a row it posted, so it does not
+        /// revive one the consumer retired while the cycle ran.</summary>
+        public bool ConsumedSince(string factionTag, string kind, string nodeId, bool destinedForSale, long sequence)
+        {
+            if (_consumedAt.Count == 0) return false;
+            long at;
+            return _consumedAt.TryGetValue((factionTag, kind, nodeId, destinedForSale), out at) && at > sequence;
+        }
+
+        /// <summary>Forgets consumptions at or before <paramref name="sequence"/>. Operations calls it
+        /// as each staged cycle begins, when no earlier cycle can still ask about them. A host that
+        /// never stages keeps at most one mark per (faction, kind, node, purpose) it ever consumed.</summary>
+        public void ForgetConsumedThrough(long sequence)
+        {
+            if (_consumedAt.Count == 0) return;
+            List<(string, string, string, bool)> stale = null;
+            foreach (var kv in _consumedAt)
+                if (kv.Value <= sequence) (stale ?? (stale = new List<(string, string, string, bool)>())).Add(kv.Key);
+            if (stale != null) foreach (var k in stale) _consumedAt.Remove(k);
+        }
+
+        private long _consumeSequence;
+        private readonly Dictionary<(string FactionTag, string Kind, string NodeId, bool DestinedForSale), long> _consumedAt
+            = new Dictionary<(string FactionTag, string Kind, string NodeId, bool DestinedForSale), long>();
+
+        private void MarkConsumed(string factionTag, string kind, string nodeId, bool destinedForSale)
+        {
+            _consumedAt[(factionTag, kind, nodeId, destinedForSale)] = ++_consumeSequence;
+        }
+
         /// <summary>Post a demand. If a matching entry (same faction + kind + nodeId) already exists
         /// its expiry and quantity are refreshed. Returns true if this was a new entry, false if
         /// it was a refresh — callers can use this to suppress redundant log lines.
@@ -552,6 +589,9 @@ namespace Factions.Core
         {
             DemandKey key = new DemandKey(factionTag, kind, nodeId, destNodeId, destinedForSale,
                 requiredGridSize);
+            // Marked whether or not a row was there: the call says the need was met, and a staged
+            // cycle may be holding the row it would otherwise re-post.
+            MarkConsumed(factionTag, kind, nodeId, destinedForSale);
             int index;
             if (!_indexes.TryGetValue(key, out index)) return;
             if (_clock != null) RecordEnded(_demands[index], _clock(), true);
@@ -581,6 +621,8 @@ namespace Factions.Core
                 removed++;
             }
             if (removed > 0) RebuildIndex();
+            // Marked whether or not a row was there -- see Consume.
+            MarkConsumed(factionTag, kind, nodeId, destinedForSale);
             return removed;
         }
 

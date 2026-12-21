@@ -131,6 +131,10 @@ namespace Factions
         private string _bridgeOutboxPath;
         private RestartController _restart;
 
+        /// <summary>The bridge inbox, the outbox and the periodic snapshot files go through this so the
+        /// game thread never waits on the disk (FAC-716). Lives from Init to Dispose, across sessions.</summary>
+        private OffThreadFileIo _fileIo;
+
         private FactionRuntime _runtime;
         private DecisionLog _decisionLog;
 
@@ -258,6 +262,10 @@ namespace Factions
             Directory.CreateDirectory(bridgeDir);
             _bridgeInboxPath = Path.Combine(bridgeDir, "inbox.txt");
             _bridgeOutboxPath = Path.Combine(bridgeDir, "outbox.txt");
+            _fileIo = new OffThreadFileIo((ex, message) =>
+            {
+                if (ex != null) Log.Warn(ex, message); else Log.Warn(message);
+            }, "Factions file I/O");
             _restart = new RestartController(torch, AppendOutbox);
 
             // Before the session manager on purpose: a framework that publishes its API once, from a
@@ -357,6 +365,10 @@ namespace Factions
             if (!CrewNavigationArea.Bound)
                 Log.Warn("Crew navigation on hulls NOT bound (" + CrewNavigationArea.InactiveReason + "); crew on a grounded hull plan on the terrain.");
 
+            NavmeshUnloadGuard.TryPatch(_harmony);
+            if (NavmeshUnloadGuard.Bound) Log.Info("Navmesh unload guard: bound.");
+            else Log.Warn("Navmesh unload guard NOT bound (" + NavmeshUnloadGuard.InactiveReason + "); an idle navmesh unload waits for its tile on the game thread.");
+
             IntruderAlarmEvent.TryApply(_harmony);
             if (!IntruderAlarmEvent.Active)
                 Log.Warn("Intruder Alarm event NOT attached to Event Controllers (" + IntruderAlarmEvent.InactiveReason + ").");
@@ -411,6 +423,8 @@ namespace Factions
                 // later on either path; the sink reads the field at write time.
                 DeathBlame.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
                 DeathBlame.Attach();
+                // Every shard generates its own stations' contract boards, so planet Salvage logs on each.
+                FactionContractStrategy.PlanetSalvageSink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
 
                 // After tuning, before the prefab scan: the scan prices shrapnel through this, and the
                 // framework's content mods have all published by the time the session reports loaded.
@@ -434,6 +448,19 @@ namespace Factions
                 }
                 else Log.Warn("SVS cockpit ray NOT capped (" + SvsRayRangeCap.InactiveReason
                               + "); it reaches 1,000 km in server physics.");
+
+                // Resource Radar compiles with the world as SVS does. Its scans run on this process's
+                // voxels and its packets leave from this process, so every shard that loads it patches it.
+                ResourceRadarPatch.Sink = line => { if (_decisionLog != null) _decisionLog.Write(line); };
+                ResourceRadarRouting.Sink = ResourceRadarPatch.Sink;
+                string radarLine = ResourceRadarPatch.TryPatch(_harmony);
+                if (radarLine != null)
+                {
+                    if (ResourceRadarRouting.TryPatch(_harmony)) ResourceRadarRouting.Register();
+                    else radarLine += " Its packets still go to every player (" + ResourceRadarRouting.InactiveReason + ").";
+                    if (ResourceRadarPatch.InactiveReason != null || ResourceRadarRouting.InactiveReason != null) Log.Warn(radarLine);
+                    else Log.Info(radarLine + " Its packets go only to the players they are for.");
+                }
 
                 // Before the Nexus gate on purpose: a grid speed limit is a property of the world
                 // whose physics this process runs, not of whether it owns the economy, so a deferred
@@ -774,9 +801,9 @@ namespace Factions
                 StoreShipSaleMarks.Store = customPrefabStore;
                 StoreCapturePurchase.Captures = () => _runtime != null ? _runtime.CapturedPrefabs : null;
                 _runtime.SetPrefabCatalogueStorageDir(StorageDir);
-                _planetSnapshotWriter = new PlanetSnapshotWriter(StorageDir, planetCatalogue);
+                _planetSnapshotWriter = new PlanetSnapshotWriter(StorageDir, planetCatalogue, _fileIo);
                 _planetSnapshotWriter.Tick(DateTime.UtcNow);
-                _playerIndexWriter = new PlayerIndexWriter(StorageDir);
+                _playerIndexWriter = new PlayerIndexWriter(StorageDir, _fileIo);
                 _playerIndexWriter.RemotePlayers = RemotePlayersNow;
                 _playerIndexWriter.RemoteName = steam =>
                 {
@@ -934,7 +961,7 @@ namespace Factions
                 _newsChatManager.ShowsNews = newsWire.ShowsNews;
                 _runtime.NewsPublished = _newsChatManager.Deliver;
                 LoadNewsVoices();
-                PlayerMoney.Open(InstanceDir);
+                PlayerMoney.Open(InstanceDir, _fileIo);
                 _playerMoneyManager = new PlayerMoneyManager(_runtime, _uplinkManager);
                 _playerStandingOrdersManager = new PlayerStandingOrdersManager(_runtime, _uplinkManager);
                 _playerFleetDoctrineManager = new PlayerFleetDoctrineManager(_runtime, _uplinkManager);
@@ -1209,6 +1236,7 @@ namespace Factions
                 LinkedViewers.RemotePosition = null;
                 _chatCommands?.Detach();
                 _chatCommands = null;
+                ResourceRadarRouting.Close();
                 _noticeOutbox = new NexusNoticeOutbox();
                 _stockMoves = new NexusStockMoveOutbox();
                 _agentHands?.Close();
@@ -4006,6 +4034,7 @@ namespace Factions
             _gridReaper = null;
             try { CrewPresence.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Crew trial shutdown failed."); }
+            NavmeshUnloadGuard.Reset();
             _storeManager    = null;
             _playerMarketManager?.Flush();
             _playerMarketManager = null;
@@ -4022,6 +4051,8 @@ namespace Factions
             _runtime = null;
             try { if (_decisionLog != null) _decisionLog.Dispose(); } catch { }
             _decisionLog = null;
+            // The session's last snapshot writes (the money book above) land before the world goes.
+            if (_fileIo != null && !_fileIo.Flush(5000)) Log.Warn("File writes were still pending when the session stopped.");
             _kits = null;
             _gpsHashes.Clear();
         }
@@ -6331,7 +6362,7 @@ namespace Factions
                 try
                 {
                     StallWatchdog.Enter("bridge");
-                    if (++_tick % BridgePollTicks == 0) ProcessBridgeInbox();
+                    if (++_tick % BridgePollTicks == 0 || BridgeInboxTaken) ProcessBridgeInbox();
                     if (_nexusRole == NexusRole.Agent)
                     {
                         try { TickAgent(); }
@@ -6476,7 +6507,7 @@ namespace Factions
                     catch (Exception ex) { Log.Warn(ex, "Sim tick failed."); }
                 }
 
-                if (++_tick % BridgePollTicks == 0)
+                if (++_tick % BridgePollTicks == 0 || BridgeInboxTaken)
                 {
                     StallWatchdog.Enter("bridge");
                     actorStart = Stopwatch.GetTimestamp(); AllocProbe.SectionStart();
@@ -6933,41 +6964,33 @@ namespace Factions
             catch (Exception ex) { Log.Warn(ex, "BroadcastFleetGps failed."); }
         }
 
+        /// <summary>A command file has been read and waits to run: the poll runs on this frame rather
+        /// than waiting out the interval.</summary>
+        private bool BridgeInboxTaken { get { OffThreadFileIo io = _fileIo; return io != null && io.HasTaken; } }
+
         /// <summary>
         /// Run any queued bridge commands. Called from <see cref="Update"/> (the game thread), so it is
         /// safe to touch the session/command manager directly. Each non-empty, non-<c>#</c> line is run
         /// with server authority via <see cref="CommandManager.HandleCommandFromServer"/>; the inbox is
-        /// consumed (deleted) on read so a command never repeats. Fully guarded — a bad command file
+        /// consumed (deleted) on read, off the game thread, so a command never repeats. Fully guarded — a bad command file
         /// must never stutter or crash the simulation tick.
         /// </summary>
         private void ProcessBridgeInbox()
         {
             try
             {
-                if (_bridgeInboxPath == null || !File.Exists(_bridgeInboxPath)) return;
+                OffThreadFileIo io = _fileIo;
+                if (_bridgeInboxPath == null || io == null) return;
 
+                // The existence check, the read and the delete run on the file I/O thread: a disk
+                // that blocks for 20 s delays the next command by that long instead of freezing the
+                // frame (FAC-716). A file whose writer still holds it is left there and read on a
+                // later poll -- deleting it loses the command, which is how a 'factions debug uplink'
+                // went missing on 2026-08-22.
                 string raw;
-                try { raw = File.ReadAllText(_bridgeInboxPath); }
-                catch (IOException ex)
-                {
-                    // Almost always the writer still holding the handle: whoever wrote the file is
-                    // mid-write when this poll lands. Leave it in place and re-read next poll.
-                    // Deleting here loses the command outright -- the operator sees only a WARN and
-                    // nothing in the outbox, which is how a 'factions debug uplink' went missing on
-                    // 2026-08-22 and left traffic logging on.
-                    Log.Warn(ex, "Bridge inbox locked; will retry next poll.");
-                    return;
-                }
-                catch (Exception ex)
-                {
-                    // Anything else is unlikely to fix itself, so clear the file rather than
-                    // re-reading it forever.
-                    Log.Warn(ex, "Bridge inbox read failed; discarding.");
-                    try { File.Delete(_bridgeInboxPath); } catch { }
-                    return;
-                }
-                try { File.Delete(_bridgeInboxPath); } catch { }
-                if (string.IsNullOrEmpty(raw)) return;
+                bool taken = io.TryTake(_bridgeInboxPath, out raw);
+                io.RequestTake(_bridgeInboxPath);
+                if (!taken || string.IsNullOrEmpty(raw)) return;
 
                 foreach (string line in raw.Split('\n'))
                 {
@@ -7039,8 +7062,8 @@ namespace Factions
 
         internal void AppendOutbox(string line)
         {
-            try { File.AppendAllText(_bridgeOutboxPath, DateTime.UtcNow.ToString("u") + "  " + line + Environment.NewLine); }
-            catch { }
+            OffThreadFileIo io = _fileIo;
+            if (io != null) io.Append(_bridgeOutboxPath, DateTime.UtcNow.ToString("u") + "  " + line + Environment.NewLine);
         }
 
         /// <summary>
@@ -7698,11 +7721,12 @@ namespace Factions
                             : "serverperf top: server perf is not running (" + ServerPerfConfig.FileName + ").";
                         return true;
                     }
-                    result = _serverPerf != null
+                    result = (_serverPerf != null
                         ? _serverPerf.Describe()
                         : "Server perf: not running. Set Enabled true in " + ServerPerfConfig.FileName
                           + " (instance dir, per Torch root) and restart. Physics step hook "
-                          + (PhysicsStepPatches.Bound ? "is bound." : "is NOT bound.");
+                          + (PhysicsStepPatches.Bound ? "is bound." : "is NOT bound."))
+                        + "\n" + NavmeshUnloadGuard.Describe();
                     return true;
                 }
                 case "rockcost":
@@ -10244,6 +10268,7 @@ namespace Factions
         {
             StallWatchdog.Stop();
             StopRuntime();
+            if (_fileIo != null) { _fileIo.Dispose(5000); _fileIo = null; }
             // Before UnpatchAll: the physics postfix accumulates into static state this reads, and
             // the publisher owns a background thread that must be asked to drain.
             if (_serverPerf != null) { _serverPerf.Dispose(); _serverPerf = null; }

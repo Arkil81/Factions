@@ -40,6 +40,16 @@ namespace Factions.Core
             return order == CrewOrder.Mount || order == CrewOrder.Dismount;
         }
 
+        /// <summary>Whether a crew outlives the exit grace while a player who may command its hull is
+        /// near. An order holds any hull's crew; a player's own ship keeps its crew under every order.
+        /// Each new crewman joins the hull's faction, and SE posts every join to the faction's founder
+        /// and leaders in chat, so a crew that lapsed each time its owner stepped out to mine was
+        /// announced again on every boarding (FAC-715).</summary>
+        public static bool KeepsCrew(CrewOrder order, bool playerShip)
+        {
+            return playerShip || HoldsCrew(order);
+        }
+
         /// <summary>A crewman still on his way to a seat after this long is put in it. Covers a
         /// walk on the ground, the crossing at the door and the walk aboard.</summary>
         public const double SeatSnapSeconds = 60;

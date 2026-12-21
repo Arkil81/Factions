@@ -340,7 +340,9 @@ namespace Factions.Core
                 Shortfalls = RaidShortfall.LiveCount(st, world.UtcNow, tuning),
                 Held = held,
                 ReserveBound = reserveBound,
+                RosterId = t.Id,
             };
+            CountRaidHeld(st, world.PrefabCatalogue);
             if (squadrons == t.Squadrons) return false;
             rosters[at] = new FleetRoster
             {
@@ -360,17 +362,37 @@ namespace Factions.Core
         {
             if (!AttackReserve.Applies(st, ActionKind.Raid, tuning) || world.Graph == null) return r => true;
             AttackReserve.Reading reserve = AttackReserve.Read(st, world, world.PrefabCatalogue, tuning);
-            double rosterHulls = 0;
-            if (world.PrefabCatalogue != null)
-                foreach (Hull h in st.Hulls)
-                    if (h != null && string.Equals(h.RosterId, template.Id, StringComparison.Ordinal) && h.PrefabId != null)
-                        rosterHulls += ShipPool.TotalDps(world.PrefabCatalogue.WeaponBands(h.PrefabId));
+            double rosterHulls = RosterHullDps(st, template, world.PrefabCatalogue);
             double without = Math.Max(0, reserve.WholeDps - rosterHulls);
             return r =>
             {
                 double sized = RaidSquadrons(template.Squadrons, RaidShortfall.RosterNeedDps(r), squadronDps) * squadronDps;
                 return r.NeedDps <= tuning.NpcAttackStrengthShare * (without + Math.Max(rosterHulls, sized));
             };
+        }
+
+        /// <summary>The catalogue DPS of every hull of <paramref name="st"/> that roster <paramref name="r"/> holds.</summary>
+        private static double RosterHullDps(FactionState st, FleetRoster r, IPrefabCatalogue catalogue)
+        {
+            return r == null ? 0 : RosterHullDps(st, r.Id, catalogue);
+        }
+
+        private static double RosterHullDps(FactionState st, string rosterId, IPrefabCatalogue catalogue)
+        {
+            double dps = 0;
+            if (st == null || rosterId == null || catalogue == null) return 0;
+            foreach (Hull h in st.Hulls)
+                if (h != null && string.Equals(h.RosterId, rosterId, StringComparison.Ordinal) && h.PrefabId != null)
+                    dps += ShipPool.TotalDps(catalogue.WeaponBands(h.PrefabId));
+            return dps;
+        }
+
+        /// <summary>Sets <see cref="RaidRosterSizing.HeldDps"/> from the hulls the sized Raid roster holds now.
+        /// Run once the registry has shared hulls out (<see cref="HullRegistry.Refresh"/>).</summary>
+        public static void CountRaidHeld(FactionState st, IPrefabCatalogue catalogue)
+        {
+            if (st == null || st.RaidSizing == null) return;
+            st.RaidSizing.HeldDps = RosterHullDps(st, st.RaidSizing.RosterId, catalogue);
         }
 
         /// <summary>The weapon bands of one squadron of <paramref name="r"/>: every slot's prefab, its count of
@@ -652,6 +674,7 @@ namespace Factions.Core
             log.Add(st.Tag + " ROSTER_SPLIT " + DescribeSplit(st, catalogue));
             st.RaidRefusedWeak = 0;
             st.RaidRefusedBusy = 0;
+            st.RaidRefusedPlacement = 0;
         }
 
         /// <summary><c>&lt;TAG&gt; RAID_ROSTER_RESIZED squadrons= was= floor= squadron_dps= target= target_tag= need_dps= shortfalls=</c>
@@ -758,7 +781,9 @@ namespace Factions.Core
                   .Append(" refused_weak=").Append(st.RaidRefusedWeak.ToString(inv))
                   .Append(" refused_busy=").Append(st.RaidRefusedBusy.ToString(inv))
                   .Append(" raid_held=").Append(rs.Held ? "1" : "0")
-                  .Append(" raid_reserve_bound=").Append(rs.ReserveBound.ToString(inv));
+                  .Append(" raid_reserve_bound=").Append(rs.ReserveBound.ToString(inv))
+                  .Append(" raid_held_dps=").Append(Math.Round(rs.HeldDps).ToString("0", inv))
+                  .Append(" refused_placement=").Append(st.RaidRefusedPlacement.ToString(inv));
             sb.Append(" nests=");
             var keys = new List<string>(st.NestGuards.Keys);
             keys.Sort(StringComparer.Ordinal);
@@ -918,6 +943,12 @@ namespace Factions.Core
         public bool Held;
         /// <summary>Records the attack reserve would refuse even at their own size, which set nothing.</summary>
         public int ReserveBound;
+        /// <summary>The catalogue DPS of every hull the raid roster holds, wherever it is: what the roster fields at
+        /// its present strength (<see cref="RaidShortfall.Placement"/>). Counted again once hulls are shared out
+        /// (<see cref="FleetPlanner.CountRaidHeld"/>).</summary>
+        public double HeldDps;
+        /// <summary>The sized Raid roster's id.</summary>
+        public string RosterId;
     }
 
     /// <summary>How a nest's Guard instance was sized this pass (<see cref="FactionState.NestGuardSizes"/>).

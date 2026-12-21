@@ -407,6 +407,186 @@ namespace Factions.Core.Tests
             Assert.DoesNotContain("Rock", scan);
         }
 
+        // ---- a refused trip is not asked again for nothing ---------------------------------------
+
+        /// <summary>Every seam in reach is cooling and a drill idles: each round of the walk visits
+        /// all three again, since none holds a trip. Nothing the walk does between two visits can
+        /// lift a cooldown, so each seam's trip is asked once and the later rounds take that answer.
+        /// The scan line still names the seam in every round, as it did when every round asked.</summary>
+        [Fact]
+        public void ACoolingSeam_IsAskedOncePerWalk_NotOncePerRound()
+        {
+            FactionState st;
+            WorldModel world = StarvedIceHub(out st);
+            world.Tuning.MineMaxMinersPerDeposit = 5;
+            foreach (string id in new[] { "Ice1", "Ice2", "Ice3" })
+                world.Graph.Nodes[id].MineCooldownUntilUtc = world.UtcNow.AddHours(1);
+            DebugTraces.Extraction = true;
+            OperationsManager mgr = Manager();
+
+            List<string> log = Tick(mgr, world, st);
+
+            Assert.Empty(MineFleets(st));
+            Assert.Equal(3, mgr.LastTelemetry.ExtractionMineAttempts);
+            string scan = Assert.Single(log, l => l.StartsWith("N MINE_ORDER_SCAN order=Depot:Ore:Ice ", StringComparison.Ordinal));
+            foreach (string id in new[] { "Ice1", "Ice2", "Ice3" })
+                Assert.Equal(5, CountOf(scan, id + ":cooldown_until="));
+        }
+
+        /// <summary>A trip the walk flies can change any other seam's answer -- it takes a hull, a
+        /// slot, a share of the gap -- so a refusal is only reused while no trip has flown since.
+        /// Ice1 and Ice3 are cooling, Ice2 is free, two drills idle and two trips fit each seam:
+        /// round one asks all three and flies the WHI to Ice2; round two asks all three again,
+        /// because a trip flew after each refusal, and flies the Spadi to Ice2. Six asks; a walk
+        /// that kept the refusals across the dispatch would ask four. Asking every visit is also six:
+        /// this one guards the re-ask, <see cref="ARefusal_IsTakenBackUntilATripFlies_AndAskedAgainAfterIt"/>
+        /// both halves.</summary>
+        [Fact]
+        public void ARefusal_IsAskedAgain_OnceTheWalkHasFlownATripSince()
+        {
+            FactionState st;
+            WorldModel world = StarvedIceHub(out st);
+            world.Tuning.MineMaxMinersPerDeposit = 2;
+            world.Graph.Nodes["Ice1"].MineCooldownUntilUtc = world.UtcNow.AddHours(1);
+            world.Graph.Nodes["Ice3"].MineCooldownUntilUtc = world.UtcNow.AddHours(1);
+            OperationsManager mgr = Manager();
+
+            Tick(mgr, world, st);
+
+            Assert.Equal(new[] { "Ice2", "Ice2" }, MineFleets(st).Select(DwellSite).ToArray());
+            Assert.Equal(6, mgr.LastTelemetry.ExtractionMineAttempts);
+        }
+
+        /// <summary>Ice1 and Ice3 are cooling; Ice2 already holds two of its three trips, so the
+        /// walk reaches it only in the last round. Rounds one and two refuse both cooling seams and
+        /// fly nothing, so round two takes round one's answers; the last round takes Ice1's again,
+        /// flies the WHI to Ice2, and then asks Ice3 again, because a trip has flown since Ice3 was
+        /// refused. Four asks. Asking every visit is seven; keeping refusals across the dispatch is
+        /// three. The scan line still names every visit.</summary>
+        [Fact]
+        public void ARefusal_IsTakenBackUntilATripFlies_AndAskedAgainAfterIt()
+        {
+            FactionState st;
+            WorldModel world = IceTwoNearlyFull(out st);
+            DebugTraces.Extraction = true;
+            OperationsManager mgr = Manager();
+
+            List<string> log = Tick(mgr, world, st);
+
+            PendingFleetAction flown = Assert.Single(MineFleets(st), f => f.ShipPrefabId == "WHI" && f.DepartedUtc == world.UtcNow);
+            Assert.Equal("Ice2", DwellSite(flown));
+            Assert.Equal(4, mgr.LastTelemetry.ExtractionMineAttempts);
+            string scan = Assert.Single(log, l => l.StartsWith("N MINE_ORDER_SCAN order=Depot:Ore:Ice ", StringComparison.Ordinal));
+            Assert.Equal(3, CountOf(scan, "Ice1:cooldown_until="));
+            Assert.Equal(3, CountOf(scan, "Ice3:cooldown_until="));
+            Assert.Equal(1, CountOf(scan, "Ice2:dispatched"));
+        }
+
+        /// <summary>The same walk under the staged cycle at one trip per step: a kept refusal costs no
+        /// step's budget and survives the step that yields, so the staged walk asks the same four
+        /// trips, never more than one in a step, and writes the synchronous tick's scan line and
+        /// trips.</summary>
+        [Fact]
+        public void AKeptRefusal_SurvivesAStagedStepYield_AndCostsNoBudget()
+        {
+            FactionState syncSt;
+            WorldModel syncWorld = IceTwoNearlyFull(out syncSt);
+            DebugTraces.Extraction = true;
+            OperationsManager syncMgr = Manager();
+            List<string> syncLog = Tick(syncMgr, syncWorld, syncSt);
+
+            FactionState st;
+            WorldModel world = IceTwoNearlyFull(out st);
+            world.Tuning.ExtractionMineAttemptsPerStep = 1;
+            OperationsManager mgr = Manager();
+            var states = new List<FactionState> { st };
+            var log = new List<string>();
+            var perStep = new List<int>();
+            Invoke(mgr, "BeginSweepForTesting", states);
+            for (int steps = 0; ; steps++)
+            {
+                Assert.True(steps < 1000, "Operations sweep did not complete");
+                int before = mgr.LastTelemetry.ExtractionMineAttempts;
+                bool done = (bool)Invoke(mgr, "StepSweepOnceForTesting", states, world, world.Tuning, log);
+                perStep.Add(mgr.LastTelemetry.ExtractionMineAttempts - before);
+                if (done) break;
+            }
+
+            Assert.Equal(4, perStep.Sum());
+            Assert.All(perStep, n => Assert.InRange(n, 0, 1));
+            Func<List<string>, List<string>> scanAndTrips = l => l
+                .Where(x => x.Contains("MINE_ORDER_SCAN") || x.Contains("MINE_DISPATCHED"))
+                .Select(x => System.Text.RegularExpressions.Regex.Replace(x, @"^\[[0-9A-F]+\] ", ""))
+                .ToList();
+            Assert.Equal(scanAndTrips(syncLog), scanAndTrips(log));
+        }
+
+        /// <summary>A player order's walk spends one of its slots on every trip that is an Ok, a seam
+        /// closed by a fight included, and a kept refusal spends it the same way. Every walk the
+        /// game builds has exactly as many slots as visits, so this one is built with fewer: two
+        /// closed seams, three rounds, three slots. Asked on every visit it ends at the fourth,
+        /// out of slots; a kept refusal that did not spend its slot would walk all six.</summary>
+        [Fact]
+        public void AKeptRefusal_SpendsTheSlotItsTripWouldHaveSpent()
+        {
+            FactionState st;
+            WorldModel world = StarvedIceHub(out st);
+            world.Tuning.MineMaxMinersPerDeposit = 3;
+            world.ClosedForCombat.Add("Ice1");
+            world.ClosedForCombat.Add("Ice2");
+            OperationsManager mgr = Manager();
+            const BindingFlags Any = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+            Type walkType = typeof(OperationsManager).GetNestedType("MineCatchmentWalk", BindingFlags.NonPublic);
+            object walk = Activator.CreateInstance(walkType, nonPublic: true);
+            walkType.GetField("OrderId", Any).SetValue(walk, "test");
+            walkType.GetField("HubNodeId", Any).SetValue(walk, "Depot");
+            walkType.GetField("Weights", Any).SetValue(walk, new Dictionary<string, double> { { Ice, 1.0 } });
+            walkType.GetField("OpenSlots", Any).SetValue(walk, 3);
+            object pass = Activator.CreateInstance(
+                typeof(OperationsManager).GetNestedType("StandingMineScanPass", BindingFlags.NonPublic), nonPublic: true);
+            object context = Activator.CreateInstance(
+                typeof(OperationsManager).GetNestedType("FactionTickContext", BindingFlags.NonPublic), nonPublic: true);
+            List<SpatialNode> owned = world.Graph.Nodes.Values.Where(n => n.OwnerFactionTag == "N").ToList();
+            var catchment = new List<SpatialNode> { world.Graph.Nodes["Ice1"], world.Graph.Nodes["Ice2"] };
+            var ctx = new LiveOperationsExecutionContext(world, st, new List<string>());
+
+            Invoke(mgr, "WalkMineCatchment", st, catchment, walk, pass, owned, ctx, world, world.Tuning, context, 0);
+
+            Assert.Equal("Ice1:closed_for_combat Ice2:closed_for_combat Ice1:closed_for_combat remaining=no_open_slots",
+                walkType.GetField("Tokens", Any).GetValue(walk).ToString());
+            Assert.Equal(2, (int)walkType.GetField("Attempts", Any).GetValue(walk));
+        }
+
+        /// <summary><see cref="StarvedIceHub"/> with three trips to a seam, Ice1 and Ice3 cooling, and
+        /// two of the faction's own drills already working Ice2 (out, so not idle).</summary>
+        private static WorldModel IceTwoNearlyFull(out FactionState st)
+        {
+            WorldModel world = StarvedIceHub(out st);
+            world.Tuning.MineMaxMinersPerDeposit = 3;
+            world.Graph.Nodes["Ice1"].MineCooldownUntilUtc = world.UtcNow.AddHours(1);
+            world.Graph.Nodes["Ice3"].MineCooldownUntilUtc = world.UtcNow.AddHours(1);
+            for (int i = 0; i < 2; i++)
+                st.PendingFleets.Add(new PendingFleetAction
+                {
+                    Kind = ActionKind.Mine, ActorTag = "N", ShipPrefabId = "WHI", ConvoySize = 1,
+                    OriginNodeId = "Ice2", TargetNodeId = "Ice2", CurrentStopKind = FleetStopKind.Mine,
+                    DepartedUtc = world.UtcNow.AddMinutes(-5), EstimatedArrivalUtc = world.UtcNow.AddMinutes(10),
+                    MineWeights = new Dictionary<string, double> { { Ice, 1.0 } }, MineTargetLiters = 1_000,
+                    RemainingStops = new List<FleetStop> { new FleetStop { NodeId = "Depot", Kind = FleetStopKind.Service } },
+                });
+            return world;
+        }
+
+        private static int CountOf(string haystack, string needle)
+        {
+            int count = 0;
+            for (int i = haystack.IndexOf(needle, StringComparison.Ordinal); i >= 0;
+                 i = haystack.IndexOf(needle, i + needle.Length, StringComparison.Ordinal))
+                count++;
+            return count;
+        }
+
         // ---- staged/sync equivalence --------------------------------------------------------------
 
         /// <summary>Two orders on two hubs (ice on the burn, iron on a refinery's draw), three passes

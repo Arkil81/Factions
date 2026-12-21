@@ -363,7 +363,8 @@ namespace Factions.Core.Tests
             // Nothing is published mid-cycle: the set only appears at commit.
             Assert.Empty(state.UnservedDemands);
 
-            world.Graph.Nodes["Source"].ShipStock["Hauler"] = 2; // invalidates the captured read set
+            // The faction takes a node mid-cycle: its footprint changed, so the plan is refused.
+            world.Graph.Add(new Vec3(50, 0, 0), 1.0, "Taken").OwnerFactionTag = "F";
 
             int steps = 0;
             while (!(bool)Invoke(manager, "StepSweepOnceForTesting", states, world, world.Tuning, new List<string>()))

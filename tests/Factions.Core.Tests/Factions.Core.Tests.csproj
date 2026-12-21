@@ -39,6 +39,7 @@
          routes SE's deposit settings through it. SE-free; the half whose failure - a regenerated rock
          falling back to the world's deposit settings - reads in game as ore turning to stone. -->
     <Compile Include="..\..\src\Factions.Shared\RockPlanScope.cs" LinkBase="Factions.Shared" />
+    <Compile Include="..\..\src\Factions.Shared\RadarClientPings.cs" LinkBase="Factions.Shared" />
   </ItemGroup>
 
   <ItemGroup>
@@ -118,6 +119,13 @@
          up first, and the one place the "closed nothing is not a failure" contract on Despawn's
          count can be asserted without an SE session. -->
     <Compile Include="..\..\src\Factions.Sim\SimTransitSpawner.cs" LinkBase="Factions.Sim" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The ops-replay scenario's read-set capture and window survival, by source include: they
+         decide which field a replayed Operations commit is reported as refused on (FAC-714). -->
+    <Compile Include="..\..\src\Factions.Sim\OpsReadSet.cs" LinkBase="Factions.Sim" />
+    <Compile Include="..\..\src\Factions.Sim\WriteWindowSurvival.cs" LinkBase="Factions.Sim" />
   </ItemGroup>
 
   <ItemGroup>

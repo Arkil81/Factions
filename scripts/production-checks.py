@@ -541,6 +541,9 @@ def strength_refusal(e, P):
     is the strength the roster is sized to: leastLossDps when finite (v0.761.0 and later), else needDps."""
     if e.actor in P or e.f("needDps") in (None, "inf"):
         return None
+    # The raid roster already holds the need; it is not remembered and sizes nothing (v0.763.0 and later).
+    if e.f("short") == "placement":
+        return None
     need = e.num("leastLossDps") if e.f("leastLossDps") not in (None, "inf") else e.num("needDps")
     if e.verb == "RAID_REFUSED" and "why" not in e.kv:
         target = e.f("target") or ("node:" + e.f("targetNode") if e.f("targetNode") else None)
@@ -571,6 +574,8 @@ def raid_roster_growth(evs, P):
     resized = [e for e in evs if e.verb == "RAID_ROSTER_RESIZED"]
     busy = sum(1 for r in refusals if r[0].f("short") == "busy")
     weak = sum(1 for r in refusals if r[0].f("short") == "weak")
+    placement = sum(1 for e in evs if e.verb in ("RAID_REFUSED", "HUNT_REFUSED") and e.actor not in P
+                    and e.f("short") == "placement")
     if not splits:
         return NONE, "no ROSTER_SPLIT with raid_wanted", []
     bad = []
@@ -593,7 +598,8 @@ def raid_roster_growth(evs, P):
         last[s.actor] = s
     parts = ["%s wanted=%s floor=%s hulls=%s need=%s" % (tag, e.f("raid_wanted"), e.f("raid_floor"), e.f("raid_hulls"),
                                                           e.f("raid_need_dps")) for tag, e in sorted(last.items(), key=lambda kv: kv[0] or "")]
-    summary = "%s resized=%d strength_refusals=%d weak=%d busy=%d" % ("; ".join(parts), len(resized), len(refusals), weak, busy)
+    summary = "%s resized=%d strength_refusals=%d weak=%d busy=%d placement=%d" % (
+        "; ".join(parts), len(resized), len(refusals), weak, busy, placement)
     # A committed NPC raid expects to keep at least the share the boldest stance stays in a fight to
     # (TacticChoice.BreakOffLowFraction, 0.2): expLost above 80 per cent of its hulls is a raid the gate let through.
     costly = []

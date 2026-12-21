@@ -117,46 +117,49 @@ namespace Factions.Core.Tests
                         || !CombatStrength.RaidCommits(defence, node, t, least * 0.8, t.RaidSurvivalMargin, m));
         }
 
-        /// <summary>With a pool far deeper than the bar, the raid on the N353 defence is drawn past the commit bar
-        /// to the least-loss size, and its dispatch line says it expects to lose no more than the floor.</summary>
+        /// <summary>With a pool far deeper than the least-loss size and the attack reserve holding half at home, the raid
+        /// on the N353 defence takes everything the reserve lets go (operator, 2026-12-19: "take everything free"), not
+        /// the least-loss size: what the gate sees is not all that answers.</summary>
         [Fact]
-        public void WithHullsFree_TheRaidFliesAtTheLeastLossSize()
+        public void WithHullsFree_TheRaidTakesEverythingTheReserveLetsGo()
         {
             FactionState st, owner; SpatialNode origin, target;
             WorldModel world = RaidExpectedOutcomeTests.Raid(out st, out owner, out origin, out target, alsvidr: 4, nagamaki: 16);
+            world.Tuning.NpcAttackStrengthShare = 0.5;
             RaidExpectedOutcomeTests.Squadron(origin, corvettes: 16, drones: 2000, scouts: 4);
+            double room = AttackReserve.Read(st, world, world.PrefabCatalogue, world.Tuning).RoomDps;
             var log = new List<string>();
             new FleetManager().Tick(new List<FactionState> { st, owner }, world, world.Tuning, log);
 
             PendingFleetAction raid = Assert.Single(st.PendingFleets);
             string line = Assert.Single(log, l => l.StartsWith("FLEET_DISPATCH A"));
-            int lost = int.Parse(Token(line, "expLost").Split('/')[0]);
-            int floor = int.Parse(Token(line, "lossFloor"));
-            Assert.Equal(floor, lost);
-            Assert.True(raid.ConvoySize < 2000, "convoy " + raid.ConvoySize);
+            double have = ShipPool.TotalDps(raid.WeaponBands);
+            double leastLoss = double.Parse(Token(line, "leastLossDps"), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(have > leastLoss * 1.5, "have " + have + " leastLoss " + leastLoss);
+            Assert.True(have <= room, "have " + have + " room " + room);
+            Assert.True(have > room * 0.9, "have " + have + " room " + room);
         }
 
-        /// <summary>With fewer free hulls than the least-loss size but enough for the bar, the raid flies, and the
-        /// roster is told it is too small to bring it home with the least loss.</summary>
+        /// <summary>Flown past the bar but short of the least-loss size, the raid still flies, and the raid roster is
+        /// told it is too small: a shortfall at that target asking the least-loss strength.</summary>
         [Fact]
         public void BelowTheLeastLossSize_TheRaidStillFlies_AndTheRosterIsToldItIsShort()
         {
             FactionState st, owner; SpatialNode origin, target;
             WorldModel world = RaidExpectedOutcomeTests.Raid(out st, out owner, out origin, out target, alsvidr: 4, nagamaki: 16);
-            RaidExpectedOutcomeTests.Squadron(origin, corvettes: 16, drones: 2000, scouts: 4);
-            var probe = new List<string>();
-            FactionState st2, owner2; SpatialNode origin2, target2;
-            WorldModel deep = RaidExpectedOutcomeTests.Raid(out st2, out owner2, out origin2, out target2, alsvidr: 4, nagamaki: 16);
-            RaidExpectedOutcomeTests.Squadron(origin2, corvettes: 16, drones: 2000, scouts: 4);
-            new FleetManager().Tick(new List<FactionState> { st2, owner2 }, deep, deep.Tuning, probe);
-            int leastHulls = Assert.Single(st2.PendingFleets).ConvoySize;
-
-            // The deep raid's size less a tenth: still past the bar on this defence.
-            RaidExpectedOutcomeTests.Squadron(origin, corvettes: 16, drones: Math.Max(0, leastHulls - 20 - leastHulls / 10), scouts: 4);
+            RaidExpectedOutcomeTests.Squadron(origin, corvettes: 16, drones: 600, scouts: 4);
             var log = new List<string>();
             new FleetManager().Tick(new List<FactionState> { st, owner }, world, world.Tuning, log);
-            Assert.Contains(log, l => l.StartsWith("FLEET_DISPATCH A"));
-            Assert.True(Assert.Single(st.PendingFleets).ConvoySize < leastHulls);
+
+            PendingFleetAction raid = Assert.Single(st.PendingFleets);
+            string line = Assert.Single(log, l => l.StartsWith("FLEET_DISPATCH A"));
+            double have = ShipPool.TotalDps(raid.WeaponBands);
+            double leastLoss = double.Parse(Token(line, "leastLossDps"), System.Globalization.CultureInfo.InvariantCulture);
+            Assert.True(leastLoss > have, "have " + have + " leastLoss " + leastLoss);
+            Assert.True(RaidShortfall.Tracks(st, world.Tuning));
+            RaidShortfallRecord r = Assert.Single(st.RaidShortfalls);
+            Assert.Equal("node:MARK", r.Target);
+            Assert.Equal(leastLoss, r.LeastLossDps, 0);
         }
 
         private static string Token(string line, string key)

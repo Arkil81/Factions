@@ -127,6 +127,20 @@ namespace Factions.Core
             }
         }
 
+        /// <summary>What a player sees through their faction: its estate and its convoys in flight
+        /// when it is a registered faction (<paramref name="state"/>), otherwise only the nodes its
+        /// tag owns. Appends, so the player's own grid can sit first in the list.</summary>
+        public static void CollectViewerFactionSensors(
+            SpatialGraph graph, string viewerFactionTag, FactionState state, FactionTuning tuning,
+            DateTime nowUtc, List<SensorSource> into)
+        {
+            if (string.IsNullOrEmpty(viewerFactionTag)) return;
+            if (state != null && string.Equals(state.Tag, viewerFactionTag, StringComparison.OrdinalIgnoreCase))
+                CollectFactionSensors(graph, state, tuning, nowUtc, into);
+            else
+                FleetSensing.CollectNodeSensors(graph, viewerFactionTag, tuning, into);
+        }
+
         /// <summary>Replaces <paramref name="into"/> with the contacts these sensors detect, and
         /// returns how many. Cleared first, so a faction that has lost every sensor reports nobody
         /// rather than keeping its last answer.</summary>

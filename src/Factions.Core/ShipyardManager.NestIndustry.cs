@@ -62,7 +62,7 @@ namespace Factions.Core
                         FactionTag   = st.Tag,
                         Cap          = need.Cap,
                         Urgency      = NestIndustryUrgency,
-                        ExpiresUtc   = world.UtcNow.Add(tuning.SharedPostingTtl(120.0)),
+                        ExpiresUtc   = world.UtcNow.Add(world.Cadence.Lifetime(tuning, ManagerCadence.SharedInvestmentParties, 120.0)),
                         TargetNodeId = need.AtYard ? yard.Id : null,
                     };
                     bool isNew = world.Investments.Post(NodeRegion.Feature(featureKey).Scope(req));

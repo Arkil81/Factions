@@ -117,7 +117,7 @@ namespace Factions.Core
                 {
                     SpatialNode yard = free[i];
                     world.Demand.Post(DemandEntry.ForShip(st.Tag, MineRole, yard.Id,
-                        world.UtcNow.Add(DemandTtlFor(world.Tuning)), destNodeId: hub.Id, minCargoLiters: 1,
+                        world.UtcNow.Add(DemandTtlFor(world)), destNodeId: hub.Id, minCargoLiters: 1,
                         viaNodeId: via != null ? via.Id : null, postedUtc: world.UtcNow));
                     busyYards.Add(yard.Id);
                     if (posted.Length > 0) posted.Append(',');
@@ -257,7 +257,7 @@ namespace Factions.Core
                 // a slow drill parked at the yard, or one the relocation tier could fetch, must not
                 // answer the demand as met.
                 world.Demand.Post(DemandEntry.ForShip(st.Tag, MineRole, yard.Id,
-                    world.UtcNow.Add(DemandTtlFor(world.Tuning)), destNodeId: hub.Id, minCargoLiters: 1,
+                    world.UtcNow.Add(DemandTtlFor(world)), destNodeId: hub.Id, minCargoLiters: 1,
                     viaNodeId: via != null ? via.Id : null, postedUtc: world.UtcNow,
                     minDrillYield: bar / perScore));
                 busyYards.Add(yard.Id);

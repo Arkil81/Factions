@@ -18,6 +18,9 @@ namespace Factions.Core
     {
         /// <summary>The cycle's single frozen instant. Never re-reads a live clock.</summary>
         System.DateTime UtcNow { get; }
+        /// <summary>The world's observed manager cadence (<see cref="WorldModel.Cadence"/>), which
+        /// sizes the lifetime of every row this cycle posts.</summary>
+        ManagerCadence Cadence { get; }
 
         /// <summary>Registry used to classify inventory keys into <see cref="ItemKind"/> buckets.</summary>
         IItemRegistry Registry { get; }

@@ -144,6 +144,10 @@ namespace Factions.Sim
                 return ActiveWarScenario.Run(args[1], ParseOr(args, 2, 1), ParseOr(args, 3, 4), args.Length > 4 ? args[4] : null);
             if (args.Length > 1 && args[0] == "fctm-guards")
                 return GuardRosterScenario.Run(args);
+            if (args.Length > 1 && args[0] == "econ-week")
+                return EconWeekScenario.Run(args);
+            if (args.Length > 1 && args[0] == "ops-replay")
+                return OpsReplayScenario.Run(args);
             if (args.Length > 2 && args[0] == "replay-refusals")
                 return RefusalReplayScenario.Run(args[1], args[2], args.Length > 3 && args[3] == "old");
             if (args.Length > 2 && args[0] == "sighting-reach")

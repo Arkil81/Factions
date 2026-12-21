@@ -123,6 +123,63 @@ namespace Factions.Core.Tests
             Assert.Equal("node:N1", st.RaidSizing.Least.Target);
         }
 
+        /// <summary>A refusal the raid roster's own hulls already cover, wherever they are, is about where they are,
+        /// not how many: growing the roster cannot fix it, so it is not remembered and reads <c>short=placement</c>.
+        /// Production 2026-12-19: a 26k Trade hunt with 3k in reach held a 228k roster at its floor (FAC-702).</summary>
+        [Fact]
+        public void ARefusalTheRosterAlreadyHolds_IsPlacement_AndSizesNothing()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            w.Graph.Nodes["H01"].ShipStock["Drone"] = 20;
+            w.Graph.Nodes["H01"].ShipStock["Gunship"] = 2;
+            Refresh(st, w, t);
+            Assert.Equal(14000, st.RaidSizing.HeldDps, 0);
+
+            // A refusal at or under what the roster holds.
+            Assert.Contains(" short=placement", RaidShortfall.Tokens(st, 13000, 3000));
+            Assert.Equal(1, st.RaidRefusedPlacement);
+            Assert.False(RaidShortfall.Record(st, "node:N1", "MEMN", 13000, 3000, T0, t));
+            // A raid flown past its bar but short of a least-loss size the roster holds.
+            Assert.False(RaidShortfall.Record(st, "node:N2", "MEMN", 5000, 12000, 6000, T0, t));
+            Assert.Empty(st.RaidShortfalls);
+            w.UtcNow = T0.AddMinutes(1);
+            Refresh(st, w, t);
+            Assert.Equal(2, Raid(st, t).Squadrons);
+
+            // Past what it holds, growing it is the fix.
+            Assert.Contains(" short=weak", RaidShortfall.Tokens(st, 23000, 3000));
+            Assert.True(RaidShortfall.Record(st, "node:N3", "IGSL", 23000, 3000, T0, t));
+            Assert.True(RaidShortfall.Record(st, "node:N4", "IGSL", 5000, 20000, 6000, T0, t));
+            w.UtcNow = T0.AddMinutes(2);
+            Refresh(st, w, t);
+            Assert.Equal(3, Raid(st, t).Squadrons);   // ceil(20,000 / 7,000), the least demanding
+        }
+
+        /// <summary>A roster grown on paper whose hulls are not built yet holds less than its paper size, so the
+        /// refusal that grew it is still a size shortfall and keeps it grown until the hulls exist.</summary>
+        [Fact]
+        public void ARosterNotYetBuilt_StillRecordsTheRefusalThatGrewIt()
+        {
+            FactionTuning t = Tuning();
+            FactionState st;
+            WorldModel w = World(t, out st);
+            Assert.True(RaidShortfall.Record(st, "node:N1", "SPRT", 23000, 3000, T0, t));
+            Refresh(st, w, t);
+            Assert.Equal(4, Raid(st, t).Squadrons);
+            Assert.Equal(0, st.RaidSizing.HeldDps, 0);
+            // Half of it built: 14,000 held of 28,000 on paper.
+            w.Graph.Nodes["H01"].ShipStock["Drone"] = 20;
+            w.Graph.Nodes["H01"].ShipStock["Gunship"] = 2;
+            w.UtcNow = T0.AddMinutes(1);
+            Refresh(st, w, t);
+            Assert.Equal(14000, st.RaidSizing.HeldDps, 0);
+            Assert.Contains(" short=weak", RaidShortfall.Tokens(st, 23000, 3000));
+            Assert.True(RaidShortfall.Record(st, "node:N1", "SPRT", 23000, 3000, T0.AddMinutes(1), t));
+            Assert.Equal(0, st.RaidRefusedPlacement);
+        }
+
         [Fact]
         public void ARefusalTheTemplateCouldField_LeavesTheFloor()
         {

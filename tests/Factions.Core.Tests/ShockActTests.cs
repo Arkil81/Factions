@@ -192,6 +192,159 @@ namespace Factions.Core.Tests
             Assert.Empty(world.RecentAbandonments);
         }
 
+        // ---- the mass mutiny ----
+
+        /// <summary><see cref="World"/> with ALFA at 20 nodes and SPRT (pirate, 2 nodes) bordering nobody.
+        /// ALFA's nodes 5, 6 and 7 hold two armed hulls, a damaged one and magazines each.</summary>
+        private static WorldModel MutinyWorld(out List<FactionState> states, FactionTuning t)
+        {
+            WorldModel world = World(out states, t, alfaNodes: 20);
+            var cat = new ReinforceMissionSupport.ArmedCatalogue();
+            cat.Armed.Add("Hull");
+            world.PrefabCatalogue = cat;
+            for (int i = 0; i < 2; i++)
+            {
+                SpatialNode n = world.Graph.Add(new Vec3(5000.0 + i * 10.0, 0, 0), 0.5, "N-SPRT-" + i);
+                n.OwnerFactionTag = "SPRT";
+                n.HoldStrength = 0.5;
+            }
+            states.Add(new FactionState { Tag = "SPRT", PersonalityId = "raider", RngSeed = 9 });
+            foreach (int i in new[] { 5, 6, 7 })
+            {
+                SpatialNode n = world.Graph.Nodes["N-ALFA-" + i];
+                n.ShipStock["Hull"] = 2;
+                n.ListedForSale["Hull"] = 1;
+                n.DamagedHulls.Add(new DamagedHull { PrefabId = "Hull" });
+                n.Inventory["NATO_25x184mm"] = 40;
+            }
+            return world;
+        }
+
+        [Fact]
+        public void MassMutiny_TurnsAShareOfTheStationsWithTheirGarrisonsAndStores()
+        {
+            FactionTuning t = Tuning();
+            List<FactionState> states;
+            WorldModel world = MutinyWorld(out states, t);
+            ShockEngine e = Engine(t, true);
+            ShockActiveDoc a = Force(e, ShockKind.MassMutiny, "ALFA", states, world, t, 1.0);
+
+            Assert.False(a.Dry);
+            Assert.Equal(new[] { "ALFA", "SPRT" }, a.Subjects);
+            // A quarter of 20: the garrisoned ones first, then the lowest hold.
+            var gone = new[] { "N-ALFA-5", "N-ALFA-6", "N-ALFA-7", "N-ALFA-0", "N-ALFA-1" };
+            Assert.Equal(gone, e.LastActs.Select(x => x.NodeId).ToArray());
+            Assert.All(e.LastActs, x => Assert.Equal(ShockEngine.MutinyAct, x.Act));
+            Assert.Equal(15, Owned(world, "ALFA"));
+            Assert.Equal(7, Owned(world, "SPRT"));
+            SpatialNode n = world.Graph.Nodes["N-ALFA-5"];
+            Assert.Equal("SPRT", n.OwnerFactionTag);
+            Assert.Equal(2, n.ShipStock["Hull"]);
+            Assert.Single(n.DamagedHulls);
+            Assert.Equal(40, n.Inventory["NATO_25x184mm"]);
+            Assert.Empty(n.ListedForSale);
+            Assert.Equal(1.0, n.HoldStrength);
+            Assert.Empty(states[0].PendingFleets);      // nothing flew home
+            Assert.Empty(world.RecentAbandonments);
+            Assert.Equal(6, a.Projection.ActHulls);
+            Assert.True(a.Projection.ActDps > 0);
+            Assert.Contains("SHOCK_ACT id=" + a.Id + " act=mutiny node=N-ALFA-5 from=ALFA to=SPRT", e.LastLines);
+        }
+
+        [Fact]
+        public void MassMutiny_TheShareFollowsTheMagnitude()
+        {
+            FactionTuning t = Tuning();
+            foreach (var c in new[] { new { Mag = 0.0, Want = 2 }, new { Mag = 1.0, Want = 5 } })
+            {
+                List<FactionState> states;
+                WorldModel world = MutinyWorld(out states, t);
+                ShockEngine e = Engine(t, false);
+                Assert.Equal(c.Want, Force(e, ShockKind.MassMutiny, "ALFA", states, world, t, c.Mag).Projection.ActNodes.Count);
+            }
+        }
+
+        [Fact]
+        public void MassMutiny_LeavesOutTheGroundThatMayNotTurn()
+        {
+            FactionTuning t = Tuning();
+            t.NodeHubScore = 1;
+            List<FactionState> states;
+            WorldModel world = MutinyWorld(out states, t);
+            for (int i = 0; i < 20; i++) world.Graph.Nodes["N-ALFA-" + i].Position = new Vec3(i * 1000.0, 0, 0);
+            SpatialNode capital = world.Graph.Nodes["N-ALFA-5"];
+            capital.StableStationId = 77;
+            capital.Capabilities[NodeCapabilityKind.Refinery] = 3;
+            states[0].PendingFleets.Add(new PendingFleetAction { Kind = ActionKind.Guard, ActorTag = "ALFA", TargetNodeId = "N-ALFA-6" });
+            world.PlayersPresent.Add(new PlayerPresence { PositionKm = world.Graph.Nodes["N-ALFA-7"].Position });
+            world.Graph.Nodes["N-ALFA-0"].OwnedSinceUtc = T0.AddHours(-1);
+            ShockEngine e = Engine(t, true);
+            ShockActiveDoc a = Force(e, ShockKind.MassMutiny, "ALFA", states, world, t, 1.0);
+            Assert.Equal(new[] { "N-ALFA-1", "N-ALFA-2", "N-ALFA-3", "N-ALFA-4", "N-ALFA-8" }, a.Projection.ActNodes.ToArray());
+        }
+
+        [Fact]
+        public void MassMutiny_HitsOnlyALargeNpcFactionAndNeedsPiratesToTurnTo()
+        {
+            FactionTuning t = Tuning();
+            List<FactionState> states;
+            WorldModel world = MutinyWorld(out states, t);
+            ShockEngine e = Engine(t, false);
+            Assert.Null(e.TargetRefusal(ShockKind.MassMutiny, "ALFA", states, world, t));
+            Assert.StartsWith("precondition", e.TargetRefusal(ShockKind.MassMutiny, "BRAV", states, world, t));   // no larger than the median
+            ShockActiveDoc none;
+
+            t.MutinyExemptTags = new[] { "ALFA" };
+            Assert.StartsWith("precondition", e.TargetRefusal(ShockKind.MassMutiny, "ALFA", states, world, t));
+            t.MutinyExemptTags = new string[0];
+            states[0].IsPlayerFaction = true;
+            Assert.Equal("ALFA is excluded: player", e.Force(ShockKind.MassMutiny, "ALFA", 1.0, null, states, world, t, out none));
+            states[0].IsPlayerFaction = false;
+            states[3].DormantUntilUtc = T0.AddDays(2);
+            Assert.StartsWith("no plan for ALFA", e.Force(ShockKind.MassMutiny, "ALFA", 1.0, null, states, world, t, out none));
+            states[3].DormantUntilUtc = DateTime.MinValue;
+            t.ResurgenceFullStrengthNodes = 2;
+            Assert.StartsWith("no plan for ALFA", e.Force(ShockKind.MassMutiny, "ALFA", 1.0, null, states, world, t, out none));
+            Assert.Equal(20, Owned(world, "ALFA"));
+        }
+
+        [Fact]
+        public void MassMutiny_DryChangesNothingAndProjectsWhatWouldChangeSides()
+        {
+            FactionTuning t = Tuning();
+            List<FactionState> states;
+            WorldModel world = MutinyWorld(out states, t);
+            ShockEngine e = Engine(t, false);
+            ShockActiveDoc a = Force(e, ShockKind.MassMutiny, "ALFA", states, world, t, 1.0);
+            Assert.True(a.Dry);
+            Assert.Null(a.Acts);
+            Assert.Empty(e.LastActs);
+            Assert.Equal(20, Owned(world, "ALFA"));
+            Assert.Equal(2, Owned(world, "SPRT"));
+            Assert.Contains(e.LastLines, l => l.StartsWith("SHOCK_PROJECTED id=" + a.Id, StringComparison.Ordinal)
+                && l.Contains(" act_nodes=N-ALFA-5,N-ALFA-6,N-ALFA-7,N-ALFA-0,N-ALFA-1 act_to=SPRT act_hulls=6 act_dps="));
+        }
+
+        [Fact]
+        public void MassMutiny_IsPerformedExactlyOnceAcrossARestart()
+        {
+            FactionTuning t = Tuning();
+            List<FactionState> states;
+            WorldModel world = MutinyWorld(out states, t);
+            ShockEngine e = Engine(t, true);
+            ShockActiveDoc a = Force(e, ShockKind.MassMutiny, "ALFA", states, world, t, 0.0);
+            Assert.Equal(new[] { "mutiny:N-ALFA-5", "mutiny:N-ALFA-6" }, a.Acts.ToArray());
+
+            ShocksDoc doc = RoundTrip(e);
+            world.RestoreNode("ALFA", "N-ALFA-5", states[3]);
+            var back = new ShockEngine();
+            back.Load(doc, t, 1);
+            back.Attach(world);
+            List<string> lines = Drive(back, world, states, t, 30);
+            Assert.Equal("ALFA", Owner(world, "N-ALFA-5"));
+            Assert.DoesNotContain(lines, l => l.StartsWith("SHOCK_ACT", StringComparison.Ordinal));
+        }
+
         // ---- never a player faction ----
 
         [Fact]

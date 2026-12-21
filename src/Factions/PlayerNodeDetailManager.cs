@@ -1179,7 +1179,7 @@ namespace Factions
             if (!KnowledgeGate.TryBelief(_runtime.World.Graph, viewerTag, _viewerSources, node, nowUtc,
                                          t.DiscoveryHorizon, t.BirthrightRangeKm, out belief))
                 return false;
-            bool detected = ViewerKnowledge.IsDetected(_viewerSources, node.Id, nowUtc);
+            bool detected = ViewerKnowledge.IsDetected(viewerTag, _viewerSources, node, nowUtc);
             if (detected)
             {
                 // A sensor has it now, so the world is the honest answer (the map's rule).

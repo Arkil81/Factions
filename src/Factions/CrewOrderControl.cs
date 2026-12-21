@@ -155,13 +155,14 @@ namespace Factions
             }
         }
 
-        /// <summary>A hull under a mount or dismount order keeps its crew in the world after the exit
-        /// grace while a player who may command it is within <see cref="BotRangeM"/> of a crewman.
-        /// When the last one leaves that range, each commanding player is warned once.</summary>
-        internal static bool Held(MyCubeGrid hull, List<MyAgentBot> bots)
+        /// <summary>A hull under a mount or dismount order, or a player's own ship under any order, keeps
+        /// its crew in the world after the exit grace while a player who may command it is within
+        /// <see cref="BotRangeM"/> of a crewman (<see cref="Core.CrewOrders.KeepsCrew"/>). When the last one
+        /// leaves that range of a hull under an order, each commanding player is warned once.</summary>
+        internal static bool Held(MyCubeGrid hull, List<MyAgentBot> bots, bool playerShip)
         {
             CrewOrder order = OrderOf(hull.EntityId);
-            bool held = Core.CrewOrders.HoldsCrew(order) && MySession.Static.Players != null && CommanderInRange(hull, bots);
+            bool held = Core.CrewOrders.KeepsCrew(order, playerShip) && MySession.Static.Players != null && CommanderInRange(hull, bots);
             bool before;
             HeldBefore.TryGetValue(hull.EntityId, out before);
             HeldBefore[hull.EntityId] = held;

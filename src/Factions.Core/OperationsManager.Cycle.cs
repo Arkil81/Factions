@@ -17,6 +17,51 @@ namespace Factions.Core
             internal List<string> FactionTagOrder;
             internal int NextIndex;
             internal OperationsCycleState CurrentCycle;
+            /// <summary>Restarts of the faction now in <see cref="CurrentCycle"/>; zeroed when the sweep
+            /// moves to the next faction.</summary>
+            internal int CurrentFactionRestarts;
+        }
+
+        /// <summary>
+        /// What the Operations sweep is doing now, readable between frames: the faction whose cycle is
+        /// open, how many steps that cycle has taken, how many times this faction's cycle has been
+        /// refused and restarted, and lifetime totals of restarts and dropped effect groups. The
+        /// per-sweep <see cref="LastTelemetry"/> is recorded by the host only when a sweep completes,
+        /// so it cannot show a sweep that never does.
+        /// </summary>
+        public struct OperationsProgress
+        {
+            public bool SweepInProgress;
+            public int SweepIndex, SweepFactions;
+            public string CycleFaction;
+            public int CycleSteps, CycleFactionRestarts;
+            public long RestartsTotal, DroppedEffectGroupsTotal, CommitsTotal;
+        }
+
+        private long _restartsTotal, _droppedEffectGroupsTotal, _commitsTotal;
+
+        public OperationsProgress Progress
+        {
+            get
+            {
+                var p = new OperationsProgress
+                {
+                    RestartsTotal = _restartsTotal,
+                    DroppedEffectGroupsTotal = _droppedEffectGroupsTotal,
+                    CommitsTotal = _commitsTotal,
+                };
+                if (_sweep == null) return p;
+                p.SweepInProgress = true;
+                p.SweepIndex = _sweep.NextIndex;
+                p.SweepFactions = _sweep.FactionTagOrder.Count;
+                p.CycleFactionRestarts = _sweep.CurrentFactionRestarts;
+                if (_sweep.CurrentCycle != null)
+                {
+                    p.CycleFaction = _sweep.CurrentCycle.State.Tag;
+                    p.CycleSteps = _sweep.CurrentCycle.Steps;
+                }
+                return p;
+            }
         }
 
         // Unlike ProductionManager.Cycle.cs's phase split (chosen to preserve RunPostPasses's exact
@@ -51,6 +96,10 @@ namespace Factions.Core
             internal FactionTickContext Context;
 
             internal OperationsCyclePhase Phase;
+            /// <summary>The cycle ran PublishingFallbacks, so it has outcome counts to publish.</summary>
+            internal bool ReachedPublish;
+            /// <summary>Steps this cycle has taken; each is one effect group.</summary>
+            internal int Steps;
 
             internal List<DemandEntry> AllDemands;
             internal List<SpatialNode> OwnedNodes;
@@ -138,7 +187,12 @@ namespace Factions.Core
         // No restart-budget escape hatch here, unlike Production's RestartBudgetLimit +
         // RunFactionSynchronously fallback: HANDOVER 2026-08-14's Slice 3 architecture requires
         // Operations to discard and restart on every guard invalidation, with telemetry, and never
-        // fall back to a whole-faction synchronous run on the Torch update thread.
+        // fall back to a whole-faction synchronous run on the Torch update thread. What keeps
+        // restarts rare is the commit, not a budget: it refuses only on the guard's structural
+        // inputs (dormancy, owned-node identity, standing orders), and otherwise always commits,
+        // dropping the steps whose effects no longer fit the live world and publishing the rest as
+        // deltas, so other actors' writes while the cycle runs neither restart it nor are lost
+        // (FAC-714).
         private OperationsSweepCursor _sweep;
 
         /// <summary>
@@ -157,6 +211,7 @@ namespace Factions.Core
             if (_sweep == null)
             {
                 _sweep = new OperationsSweepCursor { FactionTagOrder = new List<string>(), NextIndex = 0 };
+                if (world != null) world.Cadence.MarkSweepStart(CadenceActor.Operations, world.UtcNow);
                 foreach (FactionState st in states) _sweep.FactionTagOrder.Add(st.Tag);
                 _lastTelemetry = new OperationsTickTelemetry();
             }
@@ -210,6 +265,9 @@ namespace Factions.Core
 
             OperationsCycleState cycle = _sweep.CurrentCycle;
             long stepStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            // Each step's writes are one effect group: published or dropped whole at commit.
+            cycle.Effects.BeginGroup();
+            cycle.Steps++;
             bool phaseComplete = AdvanceCyclePhaseStep(cycle, world, tuning);
             cycle.TotalElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - stepStart;
             if (!phaseComplete)
@@ -219,6 +277,11 @@ namespace Factions.Core
             bool committed = current != null && CommitOperationsCycle(cycle, current, world, log);
             if (committed)
             {
+                _commitsTotal++;
+                _lastTelemetry.DroppedEffectGroups += cycle.Effects.DroppedGroups;
+                _droppedEffectGroupsTotal += cycle.Effects.DroppedGroups;
+                PublishCommittedCycleTelemetry(cycle, log);
+                _sweep.CurrentFactionRestarts = 0;
                 CommitExtractionPlan(current, cycle.ExtractionPlan, world.UtcNow, tuning, log != null ? (Action<string>)log.Add : null);
                 _sweep.CurrentCycle = null;
                 _sweep.NextIndex++;
@@ -230,11 +293,14 @@ namespace Factions.Core
                 // The faction disappeared from the roster entirely mid-cycle (forgotten). Nothing
                 // to retry or fall back to; just move on.
                 _sweep.CurrentCycle = null;
+                _sweep.CurrentFactionRestarts = 0;
                 _sweep.NextIndex++;
                 return AdvanceOrFinishSweep();
             }
 
             _lastTelemetry.Restarts++;
+            _restartsTotal++;
+            _sweep.CurrentFactionRestarts++;
             // Re-check dormancy before restarting: the guard invalidation that brought us here can
             // itself be *caused* by the faction going dormant mid-cycle (OperationsCycleCommitGuard
             // compares DormantUntilUtc), and unlike the initial faction-selection branch above, a
@@ -244,6 +310,7 @@ namespace Factions.Core
             {
                 PublishUnservedDemands(current, null);
                 _sweep.CurrentCycle = null;
+                _sweep.CurrentFactionRestarts = 0;
                 _sweep.NextIndex++;
                 return AdvanceOrFinishSweep();
             }
@@ -273,6 +340,8 @@ namespace Factions.Core
 
         private OperationsCycleState BeginOperationsCycle(FactionState st, WorldModel world)
         {
+            // Only one staged cycle is ever open, so no consumption before this one can still matter.
+            world.Demand.ForgetConsumedThrough(world.Demand.ConsumeSequence);
             OperationsCycleCommitGuard guard = OperationsCycleCommitGuard.Capture(st, world);
             OperationsStagedWorldEffects effects = OperationsStagedWorldEffects.Capture(st, world);
             var ctx = new StagedOperationsExecutionContext(world, effects, world.UtcNow);
@@ -367,12 +436,16 @@ namespace Factions.Core
                     cycle.AllowMineBootstrap = MineBootstrapAllowed(cycle.State, cycle.OwnedNodes, cycle.Ctx, world, tuning);
 
                     // Same frozen-once-per-cycle in-flight index as TickOneFaction's own claims
-                    // block — read straight off the live FactionState (Operations never mutates
-                    // PendingFleets/ExternalHaulClaims until commit, so this is correct for both the
-                    // captured-guard instant and everything read through it during this cycle).
+                    // block, read straight off the live FactionState. Other actors can add fleets
+                    // and claims after this; the commit drops any step whose fleet lands on a pair
+                    // claimed since capture (OperationsCycleCommitGuard.CollectAddedClaimPairs).
                     long claimsStart = System.Diagnostics.Stopwatch.GetTimestamp();
                     cycle.InFlightHaulPairs = new HashSet<(string NodeId, string ItemKey)>();
                     IndexInFlightHaulPairs(cycle.State, cycle.InFlightHaulPairs);
+                    // The guard's added-claims baseline is this same index, taken at the same instant,
+                    // so a claim that changes between capture and here is judged against what the
+                    // cycle actually matched on.
+                    cycle.Guard.SetClaimBaseline(cycle.InFlightHaulPairs);
                     IndexInFlightMine(cycle.State, cycle.Context, world, tuning);
                     cycle.InFlightHaulQuantities = null;
                     _lastTelemetry.ClaimIndexTicks += System.Diagnostics.Stopwatch.GetTimestamp() - claimsStart;
@@ -496,6 +569,7 @@ namespace Factions.Core
                         long routeBefore = _lastTelemetry.RoutePlanningTicks;
                         long alternateBefore = _lastTelemetry.AlternatePickupTicks;
                         long shipyardBefore = _lastTelemetry.ShipyardFallbackTicks;
+                        int pickupsBefore = _lastTelemetry.PickupDispatches;
                         HaulOutcome outcome = DispatchHaul(cycle.State, cycle.VectorIndex, cycle.VectorPool,
                             cycle.Ctx, world, tuning, cycle.Context);
                         long nested = (_lastTelemetry.RoutePlanningTicks - routeBefore)
@@ -522,8 +596,18 @@ namespace Factions.Core
                             case HaulOutcome.DestNotOwned:
                             case HaulOutcome.SourceNotOwned:  cycle.NotOwnedCount++;        break;
                         }
+                        // Counted against this step too, so a step the commit drops comes back out.
+                        cycle.Effects.CountDispatch(
+                            outcome == HaulOutcome.Dispatched || outcome == HaulOutcome.DispatchedViaPickup ? 1 : 0,
+                            outcome == HaulOutcome.Dispatched ? 1 : 0,
+                            _lastTelemetry.PickupDispatches - pickupsBefore, 0);
                     }
-                    else { RealizeBootstrapInstant(v, cycle.Ctx); cycle.TeleportedCount++; }
+                    else
+                    {
+                        RealizeBootstrapInstant(v, cycle.Ctx);
+                        cycle.TeleportedCount++;
+                        cycle.Effects.CountDispatch(0, 0, 0, 1);
+                    }
                     cycle.DispatchElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - dispatchStart;
 
                     cycle.VectorIndex++;
@@ -563,25 +647,39 @@ namespace Factions.Core
                     PublishFallbacks(tuning, cycle.Context, cycle.Ctx);
                     cycle.Effects.StageUnservedDemands(cycle.UnservedDemands);
                     cycle.TotalElapsedTicks += System.Diagnostics.Stopwatch.GetTimestamp() - publishStart;
-                    _lastTelemetry.DirectDispatches += cycle.DirectDispatchCount;
-                    _lastTelemetry.NoShipOutcomes += cycle.NoShipCount;
-                    _lastTelemetry.NotOwnedOutcomes += cycle.NotOwnedCount;
-                    _lastTelemetry.RouteInfeasibleOutcomes += cycle.RouteInfeasibleCount;
-                    _lastTelemetry.LoadCargoFailures += cycle.LoadFailCount;
-
-                    MaybeLogOpsTickPerf(cycle.Ctx, cycle.State.Tag, cycle.Baseline, cycle.DemandsByItem.Count,
-                        cycle.AllDemands.Count, cycle.OwnedNodes.Count, cycle.PendingVectors.Count,
-                        cycle.InFlightHaulPairs.Count, cycle.DispatchedCount, cycle.NoShipCount,
-                        cycle.RouteInfeasibleCount, cycle.LoadFailCount, cycle.LoadGatedCount,
-                        cycle.NotOwnedCount, cycle.TeleportedCount,
-                        cycle.TotalElapsedTicks, cycle.MatchElapsedTicks, cycle.DispatchElapsedTicks);
-
+                    // The outcome counts and OPS_TICK_PERF are published after the commit, from what
+                    // it published (PublishCommittedCycleTelemetry).
+                    cycle.ReachedPublish = true;
                     cycle.Phase = OperationsCyclePhase.Complete;
                     return true;
                 }
                 default:
                     return true;
             }
+        }
+
+        /// <summary>A committed cycle's Haul outcome counts and its <c>OPS_TICK_PERF</c> line, less what
+        /// the commit dropped or held back: dispatches in dropped steps, and demand posts it did not
+        /// publish. The line also carries <c>dropped=</c>, the number of steps dropped.</summary>
+        private void PublishCommittedCycleTelemetry(OperationsCycleState cycle, List<string> log)
+        {
+            if (!cycle.ReachedPublish) return;
+            OperationsStagedWorldEffects fx = cycle.Effects;
+            _lastTelemetry.PickupDispatches -= fx.DroppedPickup;
+            _lastTelemetry.DemandPosts -= fx.UnpublishedNewDemands;
+            _lastTelemetry.DemandRefreshes -= fx.UnpublishedDemandRefreshes;
+            _lastTelemetry.DirectDispatches += cycle.DirectDispatchCount - fx.DroppedDirect;
+            _lastTelemetry.NoShipOutcomes += cycle.NoShipCount;
+            _lastTelemetry.NotOwnedOutcomes += cycle.NotOwnedCount;
+            _lastTelemetry.RouteInfeasibleOutcomes += cycle.RouteInfeasibleCount;
+            _lastTelemetry.LoadCargoFailures += cycle.LoadFailCount;
+
+            MaybeLogOpsTickPerf(log != null ? (Action<string>)log.Add : null, cycle.State.Tag, cycle.Baseline,
+                cycle.DemandsByItem.Count, cycle.AllDemands.Count, cycle.OwnedNodes.Count, cycle.PendingVectors.Count,
+                cycle.InFlightHaulPairs.Count, cycle.DispatchedCount - fx.DroppedDispatched, cycle.NoShipCount,
+                cycle.RouteInfeasibleCount, cycle.LoadFailCount, cycle.LoadGatedCount,
+                cycle.NotOwnedCount, cycle.TeleportedCount - fx.DroppedTeleported,
+                cycle.TotalElapsedTicks, cycle.MatchElapsedTicks, cycle.DispatchElapsedTicks, fx.DroppedGroups);
         }
 
         /// <summary>

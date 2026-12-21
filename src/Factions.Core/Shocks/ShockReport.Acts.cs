@@ -5,8 +5,8 @@ namespace Factions.Core
 {
     public static partial class ShockReport
     {
-        /// <summary><c>SHOCK_ACT id= act= node= from= to=</c>: a node handed over by a secession or a
-        /// defector.</summary>
+        /// <summary><c>SHOCK_ACT id= act= node= from= to=</c>: a node handed over by a secession, a
+        /// defector or a mutiny.</summary>
         public static string ActLine(ShockActiveDoc a, string act, string node, string from, string to)
         {
             return "SHOCK_ACT id=" + a.Id.ToString(Inv) + " act=" + act + " node=" + (node ?? "-")
@@ -22,13 +22,17 @@ namespace Factions.Core
                    + " offset=" + offset.ToString("0.000", Inv) + " value=" + value.ToString("0.000", Inv);
         }
 
-        /// <summary><c> act_nodes= act_to=</c> for a secession or a defector, <c> settle_value=</c> for a
-        /// succession; empty otherwise.</summary>
+        /// <summary><c> act_nodes= act_to=</c> for a secession, a defector or a mutiny, then
+        /// <c> act_hulls= act_dps= act_magazines=</c> for a mutiny that takes hulls along;
+        /// <c> settle_value=</c> for a succession; empty otherwise.</summary>
         private static string ActText(ShockProjectionDoc p)
         {
             string s = "";
             if (p.ActNodes != null && p.ActNodes.Count > 0) s += " act_nodes=" + string.Join(",", p.ActNodes);
             if (p.ActTo != null) s += " act_to=" + p.ActTo;
+            if (p.ActHulls > 0)
+                s += " act_hulls=" + p.ActHulls.ToString(Inv) + " act_dps=" + p.ActDps.ToString("0", Inv)
+                     + " act_magazines=" + p.ActMagazines.ToString(Inv);
             if (p.SettleValue.HasValue) s += " settle_value=" + p.SettleValue.Value.ToString("0.000", Inv);
             return s;
         }

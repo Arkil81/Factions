@@ -36,6 +36,7 @@ namespace Factions.Core
             }
             Reconcile(st, world, log);
             AutoFill(st, RosterSwap.Effective(st, rosters));
+            FleetPlanner.CountRaidHeld(st, world.PrefabCatalogue);
             DeriveHeld(st, world, rosters);
         }
 

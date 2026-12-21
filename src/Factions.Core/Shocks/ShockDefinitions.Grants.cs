@@ -40,7 +40,8 @@ namespace Factions.Core
             });
         }
 
-        /// <summary>A recipient with a node to land at, below the roster's median fleet.</summary>
+        /// <summary>A recipient with a node to land at, below the roster's median fleet. Never a resurgent
+        /// faction: a mass mutiny is what empowers one, with the ammunition its hulls need.</summary>
         private static bool FleetCause(ShockContext ctx, string target, out string cause)
         {
             ShockFacts f = ctx.Facts;
@@ -48,7 +49,7 @@ namespace Factions.Core
             double median;
             int room = f.FleetGrantCeiling(target, out have, out median);
             cause = Cause("hulls=" + have.ToString(Inv), "median=" + median.ToString("0.#", Inv), "room=" + room.ToString(Inv));
-            return f.Nodes(target) > 0 && room > 0;
+            return f.Nodes(target) > 0 && room > 0 && !Resurgence.IsResurgent(target, f.Tuning);
         }
 
         /// <summary>A recipient below the roster's median treasury, with room for a grant under the

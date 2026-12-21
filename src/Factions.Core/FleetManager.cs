@@ -38,9 +38,10 @@ namespace Factions.Core
         // Derived from the posting cadence, not fixed: a ship demand has to outlive the gap to the
         // next sweep or the register is empty when the consumer looks. The x2 floor means one missed
         // sweep does not drop it.
-        private static TimeSpan ShipDemandTtlFor(FactionTuning t)
+        private static TimeSpan ShipDemandTtlFor(FactionTuning t, ManagerCadence cadence)
         {
-            return TimeSpan.FromSeconds(Math.Max(30.0, FleetIntervalOf(t) * 2.0));
+            return TimeSpan.FromSeconds(Math.Max(30.0, Math.Max(FleetIntervalOf(t),
+                cadence == null ? 0.0 : cadence.WidestSeconds(t, CadenceActor.Fleet | ManagerCadence.ShipReaders)) * 2.0));
         }
 
         private static double FleetIntervalOf(FactionTuning t)
@@ -68,6 +69,7 @@ namespace Factions.Core
 
         public void Tick(IList<FactionState> states, WorldModel world, FactionTuning tuning, List<string> log)
         {
+            world.Cadence.MarkSweepStart(CadenceActor.Fleet, world.UtcNow);
             // Built once for the whole tick, not once per faction: the defend block below asks
             // "is a raid inbound at this node" for every owned node of every faction, and asking it
             // per node is O(nodes x fleets) on the update tick.
@@ -717,7 +719,12 @@ namespace Factions.Core
                             // match comes through. So the squadron is the largest the attacker may send -- its
                             // reserve's room, inside an active war's limit -- and the gate commits it only if that
                             // beats what the owner is expected to field (FAC-696).
-                            if (estimate != null && !probe && estimate.Ratio >= 1.0)
+                            // An NPC raid on an NPC's node takes everything free: the reserve's room, inside an active
+                            // war's limit (FAC-702; operator, 2026-12-19, "take everything free"). What it sees is not
+                            // all that answers -- allies' Guards it has never met come too -- so the gate's bar is the
+                            // least it flies at, not the most. A faction the reserve does not hold keeps the draw sized
+                            // to the defence; a player's node keeps the draw sized to what stands there (FAC-562).
+                            if (!st.IsPlayerFaction && !probe && !sizeToDefence)
                             {
                                 double most = AttackReserve.Applies(st, kind, tuning)
                                     ? AttackReserve.Read(st, world, world.PrefabCatalogue, tuning).RoomDps
@@ -799,11 +806,9 @@ namespace Factions.Core
                             DuelMatchup refusedMatchup = null;
                             PendingFleetAction offensiveFleet = default(PendingFleetAction);
                             bool offensiveSent = false;
-                            // An NPC raid that passes the gate is drawn once more to the size past which its own intel
-                            // expects more hulls to save none (CombatStrength.LeastLossDps), as far as hulls are free: the
-                            // gate is the least it flies at, the least-loss size the most it takes.
-                            bool resizeToLeastLoss = false, resizedToLeastLoss = false;
-                            double leastLossWanted = 0;
+                            // The least-loss size of a committed NPC raid (CombatStrength.LeastLossDps): flown short of
+                            // it, the raid roster is still too small to fly it at the least loss.
+                            double committedLeastLoss = double.PositiveInfinity;
                             int refusedHulls = 0;
                             string committedLossTokens = "";
                             // Sized to the defence; then, if the duel the gate asks under the learned
@@ -875,20 +880,9 @@ namespace Factions.Core
                                             {
                                                 int hulls = Math.Max(1, candidate.HullCount);
                                                 double hullDps = haveDps / hulls;
-                                                double leastLoss = CombatStrength.LeastLossDps(bandsAt, target, tuning, haveDps, hullDps,
+                                                committedLeastLoss = CombatStrength.LeastLossDps(bandsAt, target, tuning, haveDps, hullDps,
                                                     tuning.RaidSurvivalMargin, raidMatchup, estimate != null);
-                                                // More when the draw stopped at the target rather than at what is free;
-                                                // less when it took past the size that saves a hull. Once; a redraw the
-                                                // gate refuses gets the commit-bar retry below.
-                                                if (!resizedToLeastLoss && !double.IsInfinity(leastLoss)
-                                                    && Math.Abs(leastLoss - haveDps) > hullDps
-                                                    && (leastLoss < haveDps || offensiveTarget < leastLoss))
-                                                {
-                                                    resizeToLeastLoss = true;
-                                                    leastLossWanted = leastLoss;
-                                                    return false;
-                                                }
-                                                committedLossTokens = LossTokens(gateBands, target, tuning, haveDps, hulls, leastLoss, raidMatchup);
+                                                committedLossTokens = LossTokens(gateBands, target, tuning, haveDps, hulls, committedLeastLoss, raidMatchup);
                                             }
                                             return true;
                                         }
@@ -907,15 +901,6 @@ namespace Factions.Core
                                         return false;
                                     });
                             if (scoutFirst) { scoutFirst = false; scout(); sizing = -1; continue; }
-                            if (resizeToLeastLoss)
-                            {
-                                resizeToLeastLoss = false;
-                                resizedToLeastLoss = true;
-                                offensiveTarget = leastLossWanted;
-                                targetIsRoom = false;
-                                sizing = -1;
-                                continue;
-                            }
                             if (offensiveSent || !refusedByCommit || refusedByWarSize || sizing > 0 || offensiveTarget <= 0) break;
                             double survivalDps = st.IsPlayerFaction
                                 ? CombatStrength.SurvivalDps(refusedBands, target, tuning,
@@ -1008,11 +993,11 @@ namespace Factions.Core
                             if (!scouting && !probe && RaidShortfall.Tracks(st, tuning))
                             {
                                 double gotDps = ShipPool.TotalDps(offensiveFleet.WeaponBands);
-                                // Drawn toward its least-loss size and short of it: it flew past the acceptable bar, and
-                                // the roster is still too small to fly it at the least loss.
-                                if (resizedToLeastLoss && offensiveTarget > gotDps)
+                                // Short of its least-loss size: it flew past the acceptable bar, and the roster is still
+                                // too small to fly it at the least loss.
+                                if (!double.IsInfinity(committedLeastLoss) && committedLeastLoss > gotDps)
                                     RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
-                                                         gotDps, offensiveTarget, gotDps, world.UtcNow, tuning);
+                                                         gotDps, committedLeastLoss, gotDps, world.UtcNow, tuning);
                                 else if (!targetIsRoom && offensiveTarget > gotDps)
                                     RaidShortfall.Record(st, RaidShortfall.NodePrefix + target.Id, target.OwnerFactionTag,
                                                          offensiveTarget, gotDps, world.UtcNow, tuning);
@@ -3179,7 +3164,7 @@ namespace Factions.Core
         private static void PostShipDemand(FactionTuning tuning, string factionTag, string role, string nodeId, string destNodeId,
             WorldModel world, List<string> log, double minDps = 0, string budget = null)
         {
-            bool isNew = world.Demand.Post(DemandEntry.ForShip(factionTag, role, nodeId, world.UtcNow.Add(ShipDemandTtlFor(tuning)),
+            bool isNew = world.Demand.Post(DemandEntry.ForShip(factionTag, role, nodeId, world.UtcNow.Add(ShipDemandTtlFor(tuning, world.Cadence)),
                 destNodeId: destNodeId, postedUtc: world.UtcNow, minDps: minDps));
             if (isNew)
                 log.Add(factionTag + " SHIP_DEMAND role=" + role + " node=" + nodeId + " dest=" + destNodeId

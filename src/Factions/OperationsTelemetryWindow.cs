@@ -13,14 +13,14 @@ namespace Factions
         // sweep, same as Calls), these accumulate the *whole sweep's* Yields/Restarts/SweepsCompleted
         // from OperationsTickTelemetry as of the single completion-time Record call — see
         // FactionRuntime.DrainManagerPhase's case 1 for why Record is only ever called on completion.
-        public long Yields, Restarts, SweepsCompleted;
+        public long Yields, Restarts, DroppedEffectGroups, SweepsCompleted;
         public void Record(OperationsTickTelemetry v)
         {
             Calls++; Factions += v.Factions; OwnedNodes += v.OwnedNodes; Demands += v.Demands; ItemGroups += v.ItemGroups; Targets += v.Targets; CandidateSources += v.CandidateSources; DistanceOrderBuilds += v.DistanceOrderBuilds; Vectors += v.Vectors;
             RouteCacheHits += v.RouteCacheHits; RouteCacheMisses += v.RouteCacheMisses; DirectDispatches += v.DirectDispatches; PickupDispatches += v.PickupDispatches; NoShipOutcomes += v.NoShipOutcomes; RouteInfeasibleOutcomes += v.RouteInfeasibleOutcomes; LoadCargoFailures += v.LoadCargoFailures;
             AlternateSourceScans += v.AlternateSourceScans; ShipyardScans += v.ShipyardScans; ShipSuitabilityChecks += v.ShipSuitabilityChecks; FallbackCandidates += v.FallbackCandidates; UniqueFallbackKeys += v.UniqueFallbackKeys; DemandPosts += v.DemandPosts; DemandRefreshes += v.DemandRefreshes;
             PreparationTicks += v.PreparationTicks; DemandHistoryTicks += v.DemandHistoryTicks; ClaimIndexTicks += v.ClaimIndexTicks; TargetMatchingTicks += v.TargetMatchingTicks; RoutePlanningTicks += v.RoutePlanningTicks; DirectDispatchTicks += v.DirectDispatchTicks; AlternatePickupTicks += v.AlternatePickupTicks; AlternateScanTicks += v.AlternateScanTicks; AlternateRevalidateTicks += v.AlternateRevalidateTicks; ShipyardFallbackTicks += v.ShipyardFallbackTicks; FallbackPublicationTicks += v.FallbackPublicationTicks;
-            Yields += v.Yields; Restarts += v.Restarts; SweepsCompleted += v.SweepsCompleted;
+            Yields += v.Yields; Restarts += v.Restarts; DroppedEffectGroups += v.DroppedEffectGroups; SweepsCompleted += v.SweepsCompleted;
         }
         public void Reset()
         {
@@ -28,7 +28,7 @@ namespace Factions
             RouteCacheHits = RouteCacheMisses = DirectDispatches = PickupDispatches = NoShipOutcomes = RouteInfeasibleOutcomes = LoadCargoFailures = 0;
             AlternateSourceScans = ShipyardScans = ShipSuitabilityChecks = FallbackCandidates = UniqueFallbackKeys = DemandPosts = DemandRefreshes = 0;
             PreparationTicks = DemandHistoryTicks = ClaimIndexTicks = TargetMatchingTicks = RoutePlanningTicks = DirectDispatchTicks = AlternatePickupTicks = AlternateScanTicks = AlternateRevalidateTicks = ShipyardFallbackTicks = FallbackPublicationTicks = 0;
-            Yields = Restarts = SweepsCompleted = 0;
+            Yields = Restarts = DroppedEffectGroups = SweepsCompleted = 0;
         }
     }
 }

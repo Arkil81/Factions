@@ -181,9 +181,10 @@ namespace Factions.Core
         // Derived from the posting cadence, not fixed: a ship demand has to outlive the gap to the
         // next sweep or the register is empty when the consumer looks. The x2 floor means one missed
         // sweep does not drop it.
-        private static TimeSpan ShipDemandTtlFor(FactionTuning t)
+        private static TimeSpan ShipDemandTtlFor(FactionTuning t, ManagerCadence cadence)
         {
-            return TimeSpan.FromSeconds(Math.Max(30.0, OpsIntervalOf(t) * 2.0));
+            return TimeSpan.FromSeconds(Math.Max(30.0, Math.Max(OpsIntervalOf(t),
+                cadence == null ? 0.0 : cadence.WidestSeconds(t, CadenceActor.Operations | ManagerCadence.ShipReaders)) * 2.0));
         }
 
         private static double OpsIntervalOf(FactionTuning t)
@@ -695,7 +696,7 @@ namespace Factions.Core
                 PublishUnservedDemands(st, unservedDemands);
                 _lastTelemetry.FallbackPublicationTicks += System.Diagnostics.Stopwatch.GetTimestamp() - phaseStart;
 
-                MaybeLogOpsTickPerf(ctx, st.Tag, before, demandsByItem.Count, allDemands.Count,
+                MaybeLogOpsTickPerf(ctx.AddLog, st.Tag, before, demandsByItem.Count, allDemands.Count,
                     ownedNodes.Count, dispatchCount, inFlightHaulPairs.Count, dispatchedCount,
                     noShipCount, routeInfeasibleCount, loadFailCount, loadGatedCount, notOwnedCount, teleportedCount,
                     factionStopwatch.ElapsedTicks, matchElapsedTicks, dispatchElapsedTicks);
@@ -737,12 +738,14 @@ namespace Factions.Core
         /// <summary>Shared OPS_TICK_PERF line builder for both the live whole-Tick body
         /// (<see cref="TickOneFaction"/>) and the staged resumable cycle (<c>OperationsManager.Cycle.cs</c>,
         /// the only path the live host actually calls as of Slice 3 — see HANDOVER.md) — the same
-        /// diagnostic line either way, logged via <paramref name="ctx"/> so a discarded/restarted
-        /// staged cycle never emits one for work that didn't commit.</summary>
-        private void MaybeLogOpsTickPerf(IOperationsExecutionContext ctx, string factionTag, OpsPerfBaseline before,
+        /// diagnostic line either way. The staged cycle emits it only after its commit, with the
+        /// counts of what the commit published and <paramref name="droppedGroups"/> steps it dropped,
+        /// so a discarded or restarted cycle never reports work that did not commit.</summary>
+        private void MaybeLogOpsTickPerf(Action<string> emit, string factionTag, OpsPerfBaseline before,
             int itemGroups, int demandsCount, int ownedNodesCount, int dispatchCount, int inFlightCount,
             int dispatchedCount, int noShipCount, int routeInfeasibleCount, int loadFailCount, int loadGatedCount,
-            int notOwnedCount, int teleportedCount, long totalElapsedTicks, long matchElapsedTicks, long dispatchElapsedTicks)
+            int notOwnedCount, int teleportedCount, long totalElapsedTicks, long matchElapsedTicks, long dispatchElapsedTicks,
+            int droppedGroups = 0)
         {
             double totalMs = TicksToMs(totalElapsedTicks);
             // A teleporting tick is the CHEAP one — it skips route planning, suitability checks and
@@ -753,10 +756,12 @@ namespace Factions.Core
             if (totalMs <= PerfLogThresholdMs && teleportedCount == 0) return;
 
             OperationsTickTelemetry t = _lastTelemetry;
-            ctx.AddLog("OPS_TICK_PERF " + factionTag + " items=" + itemGroups
+            if (emit == null) return;
+            emit("OPS_TICK_PERF " + factionTag + " items=" + itemGroups
                     + " demands=" + demandsCount + " nodes=" + ownedNodesCount
                     + " vectors=" + dispatchCount + " inFlight=" + inFlightCount
                     + " dispatched=" + dispatchedCount + " teleported=" + teleportedCount
+                    + " dropped=" + droppedGroups
                     + " noShip=" + noShipCount
                     + " routeInfeasible=" + routeInfeasibleCount + " loadFail=" + loadFailCount
                     + " loadGated=" + loadGatedCount
@@ -945,7 +950,7 @@ namespace Factions.Core
         /// claims that destination. Reading <see cref="PendingFleetAction.TargetNodeId"/> instead
         /// would claim a pickup node it is merely passing through — and claim nothing at all for a
         /// convoy currently flying a coordinate-only clearance leg, whose TargetNodeId is null.</para></summary>
-        private static void IndexInFlightHaulPairs(FactionState st, HashSet<(string NodeId, string ItemKey)> pairs)
+        internal static void IndexInFlightHaulPairs(FactionState st, HashSet<(string NodeId, string ItemKey)> pairs)
         {
             IndexInFlightPairs(st, pairs, false);
         }
@@ -1037,28 +1042,35 @@ namespace Factions.Core
                 if (st != null) IndexInFlightPairs(st, pairs, true, false);
         }
 
+        /// <summary>The (delivery node, item) pairs one unresolved fleet claims -- what its cargo and its
+        /// pickups will deliver where. One fleet's share of <see cref="IndexInFlightPairs"/>, shared with
+        /// the commit guard's check for fleets added while a staged cycle ran.</summary>
+        internal static void AddHaulClaimPairs(PendingFleetAction f, HashSet<(string NodeId, string ItemKey)> pairs,
+            bool includeTrade, bool includeHaul)
+        {
+            if (f.Resolved || f.Intercepted) return;
+            bool indexed = (includeHaul && f.Kind == ActionKind.Haul) || (includeTrade && f.Kind == ActionKind.Trade);
+            if (!indexed) return;
+
+            string deliveryNodeId = DeliveryNodeOf(f);
+            if (deliveryNodeId == null) return;
+
+            if (f.Cargo != null)
+                foreach (string itemKey in f.Cargo.Keys)
+                    pairs.Add((deliveryNodeId, itemKey));
+            if (f.CurrentStopKind == FleetStopKind.Pickup && !string.IsNullOrEmpty(f.PickupItemKey))
+                pairs.Add((deliveryNodeId, f.PickupItemKey));
+            if (f.RemainingStops != null)
+                foreach (FleetStop stop in f.RemainingStops)
+                    if (stop.Kind == FleetStopKind.Pickup && !string.IsNullOrEmpty(stop.PickupItemKey))
+                        pairs.Add((deliveryNodeId, stop.PickupItemKey));
+        }
+
         private static void IndexInFlightPairs(FactionState st, HashSet<(string NodeId, string ItemKey)> pairs,
             bool includeTrade, bool includeHaul = true)
         {
             foreach (PendingFleetAction f in st.PendingFleets)
-            {
-                if (f.Resolved || f.Intercepted) continue;
-                bool indexed = (includeHaul && f.Kind == ActionKind.Haul) || (includeTrade && f.Kind == ActionKind.Trade);
-                if (!indexed) continue;
-
-                string deliveryNodeId = DeliveryNodeOf(f);
-                if (deliveryNodeId == null) continue;
-
-                if (f.Cargo != null)
-                    foreach (string itemKey in f.Cargo.Keys)
-                        pairs.Add((deliveryNodeId, itemKey));
-                if (f.CurrentStopKind == FleetStopKind.Pickup && !string.IsNullOrEmpty(f.PickupItemKey))
-                    pairs.Add((deliveryNodeId, f.PickupItemKey));
-                if (f.RemainingStops != null)
-                    foreach (FleetStop stop in f.RemainingStops)
-                        if (stop.Kind == FleetStopKind.Pickup && !string.IsNullOrEmpty(stop.PickupItemKey))
-                            pairs.Add((deliveryNodeId, stop.PickupItemKey));
-            }
+                AddHaulClaimPairs(f, pairs, includeTrade, includeHaul);
 
             // An accepted player Acquisition/Haul contract claims its (node, item) pair the same
             // way — see docs/material-vectors.md's Slice C.
@@ -3561,13 +3573,13 @@ namespace Factions.Core
             if (ctx.TryGetShipDemand(factionTag, kind, nodeId, destNodeId, out existing)
                 && existing.MinCargoLiters > minCargoLiters)
                 minCargoLiters = existing.MinCargoLiters;
-            bool isNew = ctx.PostDemand(DemandEntry.ForShip(factionTag, role, nodeId, ctx.UtcNow.Add(ShipDemandTtlFor(tuning)),
+            bool isNew = ctx.PostDemand(DemandEntry.ForShip(factionTag, role, nodeId, ctx.UtcNow.Add(ShipDemandTtlFor(tuning, ctx.Cadence)),
                 destNodeId: destNodeId, minCargoLiters: minCargoLiters, viaNodeId: viaNodeId,
                 postedUtc: ctx.UtcNow));
             if (isNew)
             {
                 _lastTelemetry.DemandPosts++;
-                ctx.AddLog(factionTag + " SHIP_DEMAND role=" + role + " node=" + nodeId
+                ctx.AddDemandPostLog(factionTag + " SHIP_DEMAND role=" + role + " node=" + nodeId
                         + " dest=" + destNodeId
                         + (viaNodeId != null ? " via=" + viaNodeId : "")
                         + " minCargoLiters=" + minCargoLiters.ToString("0"));
@@ -5194,13 +5206,10 @@ namespace Factions.Core
         /// the same faction pass; it is rebuilt per pass and never persisted. In the resumable cycle
         /// it lives on the cycle rather than a local, since one order is scanned per
         /// <c>TryAdvance</c>.</para>
-        /// <para><see cref="StandingOrder.NextScanUtc"/> is a manager-owned cursor written directly
-        /// here, not staged through <see cref="OperationsStagedWorldEffects"/> -- accepted gap, same
-        /// shape as the guard's own documented tuning/catalogue/investment exclusions: on a
-        /// guard-invalidated restart the write from the discarded attempt is not rolled back, so the
-        /// worst case is a slightly delayed next scan for that one order, never a duplicate or lost
-        /// dispatch (those are governed by the staged/guarded <see cref="DispatchMine"/> call itself,
-        /// which is unaffected).</para></summary>
+        /// <para><see cref="StandingOrder.NextScanUtc"/> and <see cref="StandingOrder.LastScanLogSignature"/>
+        /// go through the context like the scan's dispatches, so a staged scan whose step the commit
+        /// drops, or whose cycle restarts, leaves both as they were and the order scans again on the
+        /// next pass.</para></summary>
         private void ScanStandingMineOrder(FactionState st, StandingOrder order, StandingMineScanPass pass,
             List<SpatialNode> ownedNodes, IOperationsExecutionContext ctx, WorldModel world, FactionTuning tuning,
             FactionTickContext context)
@@ -5211,7 +5220,7 @@ namespace Factions.Core
                 || !world.Graph.Nodes.TryGetValue(hubNodeId, out hub)
                 || !string.Equals(hub.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase))
             {
-                order.NextScanUtc = world.UtcNow.AddSeconds(order.PeriodSeconds > 0 ? order.PeriodSeconds : 60.0);
+                ctx.SetNextScanUtc(order, world.UtcNow.AddSeconds(order.PeriodSeconds > 0 ? order.PeriodSeconds : 60.0));
                 LogStandingMineScan(st, order, ctx, "hub=" + (hubNodeId ?? "(none)") + " hub_unavailable", 0);
                 return;
             }
@@ -5252,7 +5261,7 @@ namespace Factions.Core
                 + (tokens.Length > 0 ? " [" + tokens + "]" : "");
             LogStandingMineScan(st, order, ctx, signature, dispatched);
 
-            order.NextScanUtc = ComputeNextScanUtc(catchment, world.UtcNow, order.PeriodSeconds, ctx);
+            ctx.SetNextScanUtc(order, ComputeNextScanUtc(catchment, world.UtcNow, order.PeriodSeconds, ctx));
         }
 
         /// <summary>Trips a player order may still start across <paramref name="catchment"/>: each
@@ -5314,6 +5323,11 @@ namespace Factions.Core
             public int Dispatched;
             /// <summary><see cref="TryFireMine"/> calls so far, whatever their outcome.</summary>
             public int Attempts;
+            /// <summary>Per candidate, the last trip this walk tried there that flew nothing and did not
+            /// end the walk (<see cref="RefusedTrip"/>). Read back by every later round that visits the
+            /// candidate again while <see cref="Dispatched"/> still stands where it did: see
+            /// <see cref="WalkMineCatchment"/>. Null until the first such trip.</summary>
+            public Dictionary<string, RefusedTrip> Refused;
             /// <summary>Index into the catchment of the next candidate: where a walk that yielded to
             /// its attempt budget resumes.</summary>
             public int Next;
@@ -5324,6 +5338,27 @@ namespace Factions.Core
                 if (Tokens.Length > 0) Tokens.Append(' ');
                 Tokens.Append(token);
             }
+        }
+
+        /// <summary>A trip <see cref="TryFireMine"/> refused or could not fly, as
+        /// <see cref="MineCatchmentWalk.Refused"/> keeps it: its result and outcome, and the walk's
+        /// <see cref="MineCatchmentWalk.Dispatched"/> when it was tried.</summary>
+        private struct RefusedTrip
+        {
+            public PlayerMineResult Result;
+            public MineDispatchOutcome Outcome;
+            public int DispatchedAt;
+        }
+
+        /// <summary>Whether a trip with this result and outcome spends its order's own slot
+        /// (<see cref="MineCatchmentWalk.OpenSlots"/>). An Ok spends it whether or not anything flew --
+        /// a staged Ship:Mine demand is this order's attempt on that deposit, and retrying it in the
+        /// same pass would achieve nothing. An unprofitable foreign trip flew nothing and staged
+        /// nothing: the slot stays open for the next candidate.</summary>
+        private static bool SpendsOpenSlot(PlayerMineResult result, MineDispatchOutcome outcome)
+        {
+            return result == PlayerMineResult.Ok && outcome != MineDispatchOutcome.ForeignUnprofitable
+                && outcome != MineDispatchOutcome.ForeignFeeBudget;
         }
 
         /// <summary>Walks <paramref name="catchment"/> in rounds, firing Mine trips
@@ -5341,6 +5376,32 @@ namespace Factions.Core
         /// <para>Per candidate, in this order: the rate cap (extraction orders); a full deposit; the
         /// order's own slot count; then the trip itself. The first round names every candidate on the scan
         /// line; later rounds name only the trips they attempted.</para>
+        ///
+        /// <para><b>A refused trip is not tried again for nothing.</b> A candidate whose trip flew
+        /// nothing and let the walk go on -- a foreign deposit not worth its fee, drills that cannot fly
+        /// the leg, a cooldown, a closed node -- is visited again by every later round, since it still
+        /// holds fewer trips than the round. What the walk itself changes between two visits it changes
+        /// only by flying a trip: a hull, a deposit slot, the fee its foreign trips owe, the gap. So
+        /// while <see cref="MineCatchmentWalk.Dispatched"/> stands where it stood at the refusal, a
+        /// later round takes the refusal it already has (<see cref="MineCatchmentWalk.Refused"/>)
+        /// instead of calling <see cref="TryFireMine"/>: the same slot accounting and the same scan
+        /// token, no route search, no hull search, no fallback re-staged with the values it already
+        /// holds. Not a trip: it costs none of <paramref name="attemptBudget"/>. A no-idle-drill outcome
+        /// is never kept: it ends the walk, or for a player order the rounds.</para>
+        ///
+        /// <para>The synchronous tick walks an order in one call, so nothing else moves between its
+        /// visits. The staged cycle spreads a walk over steps; its ship stock is the cycle's captured
+        /// overlay and its clock is frozen, but a few reads are live and can move between steps:
+        /// <see cref="WorldModel.ClosedForCombat"/>, the treasury (<see cref="PlayerMineResult.SourceUnaffordable"/>),
+        /// relations (<see cref="ForeignMining.IsOpenTo"/>, <see cref="ForeignTripPolicy.Refusal"/>) and the
+        /// foreign-fee budget (<see cref="ForeignFeeBudget.Remaining"/>). A refusal kept across such a
+        /// change waits for the next cycle's walk; none of them can make a kept refusal fly a trip the
+        /// walk should not have.</para>
+        ///
+        /// <para>A kept refusal is never the over-cap kind of the same deposit: an over-cap trip is
+        /// asked only in the last round, at a deposit holding the cap, and a deposit asked in an earlier
+        /// round held fewer trips than that round and gains one only by a trip this walk flies there,
+        /// which retires the refusal.</para>
         ///
         /// <para><b>Resumable.</b> With <paramref name="attemptBudget"/> above zero the walk stops
         /// before its next <see cref="TryFireMine"/> once it has made that many in this call and
@@ -5397,6 +5458,14 @@ namespace Factions.Core
                     walk.Token("remaining=no_open_slots");
                     break;
                 }
+                RefusedTrip refused;
+                if (walk.Refused != null && walk.Refused.TryGetValue(candidate.Id, out refused)
+                    && refused.DispatchedAt == walk.Dispatched)
+                {
+                    if (SpendsOpenSlot(refused.Result, refused.Outcome)) walk.OpenSlots--;
+                    walk.Token(candidate.Id + ":" + ScanCandidateToken(refused.Result, refused.Outcome, candidate.Id, ctx));
+                    continue;
+                }
                 // Checked here, after the free skips and before the trip, so a resumed call re-reads
                 // the caps above for this same candidate; nothing between the two calls moves them.
                 if (attemptBudget > 0 && attemptsThisCall >= attemptBudget) return false;
@@ -5412,14 +5481,15 @@ namespace Factions.Core
                 PlayerMineResult result = TryFireMine(st, candidate.Id, walk.HubNodeId, weights, ownedNodes,
                     ctx, world, tuning, context, out outcome, walk.AllowBootstrap, walk.OrderTag, hullNodes,
                     overCap, walk.GapBudget);
-                // An Ok spends this order's own slot whether or not anything flew -- a staged
-                // Ship:Mine demand is this order's attempt on that deposit, and retrying it in the
-                // same pass would achieve nothing.
-                // An unprofitable foreign trip flew nothing and staged nothing: the slot stays open for
-                // the next candidate.
-                if (result == PlayerMineResult.Ok && outcome != MineDispatchOutcome.ForeignUnprofitable
-                    && outcome != MineDispatchOutcome.ForeignFeeBudget) walk.OpenSlots--;
+                if (SpendsOpenSlot(result, outcome)) walk.OpenSlots--;
                 bool dispatched = result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.Dispatched;
+                bool noShip = result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.NoShipAvailable;
+                if (!dispatched && !noShip)
+                    (walk.Refused ?? (walk.Refused = new Dictionary<string, RefusedTrip>(StringComparer.Ordinal)))
+                        [candidate.Id] = new RefusedTrip
+                        {
+                            Result = result, Outcome = outcome, DispatchedAt = walk.Dispatched,
+                        };
                 if (dispatched) pass.RecordDispatch(walk.HubNodeId);
                 if (dispatched && overCap)
                 {
@@ -5430,7 +5500,7 @@ namespace Factions.Core
                 walk.Token(candidate.Id + ":" + (dispatched && overCap ? "preempting"
                     : ScanCandidateToken(result, outcome, candidate.Id, ctx)));
                 if (dispatched) walk.Dispatched++;
-                if (result == PlayerMineResult.Ok && outcome == MineDispatchOutcome.NoShipAvailable)
+                if (noShip)
                 {
                     walk.SawNoShip = true;
                     if (walk.StopOnNoShip)
@@ -5499,7 +5569,7 @@ namespace Factions.Core
         {
             if (dispatched == 0 && string.Equals(signature, order.LastScanLogSignature, StringComparison.Ordinal))
                 return;
-            order.LastScanLogSignature = signature;
+            ctx.SetScanLogSignature(order, signature);
             ctx.AddLog(st.Tag + " MINE_AUTO_SCAN " + signature);
         }
     }

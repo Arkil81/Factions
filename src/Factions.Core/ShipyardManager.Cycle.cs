@@ -55,6 +55,7 @@ namespace Factions.Core
         {
             if (_sweep == null)
             {
+                world.Cadence.MarkSweepStart(CadenceActor.Shipyard, world.UtcNow);
                 PruneRegisters(world, log);
                 _sweep = NewCursor(states);
             }

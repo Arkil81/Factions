@@ -199,6 +199,11 @@ namespace Factions.Core
         public InvestmentRegister Investments { get { return _investments; } }
         InvestmentRegister IWorldView.InvestmentRegister { get { return _investments; } }
 
+        private readonly ManagerCadence _cadence = new ManagerCadence();
+        /// <summary>How often each manager's sweep actually starts; demand and investment lifetimes
+        /// are sized from it. In memory only.</summary>
+        public ManagerCadence Cadence { get { return _cadence; } }
+
         public double ExpandStep = 35;   // km a new outpost lands from its parent
 
         /// <summary>Whether each faction picks its duel tactic from its <see cref="TacticMemory"/>
@@ -791,6 +796,26 @@ namespace Factions.Core
             }
             _pendingDemandHistoryCredit.Remove(nodeId);
             return true;
+        }
+
+        /// <summary>Subtracts a prior detached snapshot (<see cref="SnapshotPendingDemandHistory"/>) from
+        /// this node's pending DemandHistory credits: what a staged Operations cycle folded leaves the
+        /// pending set at its commit, and whatever was credited while the cycle ran stays pending for
+        /// the next one. An item whose credit reaches zero leaves the set.</summary>
+        public void ConsumePendingDemandHistoryUpTo(string nodeId, IReadOnlyDictionary<string, double> folded)
+        {
+            if (nodeId == null || folded == null) return;
+            Dictionary<string, double> current;
+            if (!_pendingDemandHistoryCredit.TryGetValue(nodeId, out current)) return;
+            foreach (KeyValuePair<string, double> pair in folded)
+            {
+                double value;
+                if (!current.TryGetValue(pair.Key, out value)) continue;
+                double rest = value - pair.Value;
+                if (rest > 1e-9) current[pair.Key] = rest;
+                else current.Remove(pair.Key);
+            }
+            if (current.Count == 0) _pendingDemandHistoryCredit.Remove(nodeId);
         }
 
         /// <summary>Removes and returns this pass's pending DemandHistory credit for a node (null if
@@ -4242,6 +4267,11 @@ namespace Factions.Core
 
         private string TransferWhole(string factionTag, string nodeId, FactionState priorOwner)
         {
+            return TransferWhole(factionTag, nodeId, priorOwner, false);
+        }
+
+        private string TransferWhole(string factionTag, string nodeId, FactionState priorOwner, bool keepHulls)
+        {
             SpatialNode n;
             if (factionTag == null || nodeId == null
                 || !Graph.Nodes.TryGetValue(nodeId, out n)
@@ -4252,7 +4282,8 @@ namespace Factions.Core
             n.OwnerFactionTag = factionTag;
             n.OwnedSinceUtc = UtcNow;
             n.RetakeBy = null;
-            if (prior != NeutralFaction.Tag)
+            if (keepHulls) n.ListedForSale.Clear();   // a listing is the previous owner's reservation
+            else if (prior != NeutralFaction.Tag)
                 HullRelocation.Evacuate(this, priorOwner, prior, n, _shipEvacuations);
             n.HoldStrength = 1.0;
             n.Threat = 0;

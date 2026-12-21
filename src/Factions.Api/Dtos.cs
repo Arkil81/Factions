@@ -1000,6 +1000,10 @@ namespace Factions.Api
         /// <summary>The nodes an act hands over, and the faction they go to; null when not an act.</summary>
         public List<string>? ActNodes { get; set; }
         public string? ActTo { get; set; }
+        /// <summary>The combat hulls, their firepower and the magazines they fire that change sides with a mutiny's stations.</summary>
+        public int ActHulls { get; set; }
+        public double ActDps { get; set; }
+        public long ActMagazines { get; set; }
         /// <summary>The value a succession's trait settles at when acts are armed; null when not a succession.</summary>
         public double? SettleValue { get; set; }
         /// <summary>The breaker that would have cut it short; null when none would have.</summary>

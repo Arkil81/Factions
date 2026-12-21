@@ -249,7 +249,7 @@ namespace Factions.Core
             sb.Append("\nshocks: ").Append(rows.Count.ToString(Inv)).Append(" (").Append(dry.ToString(Inv)).Append(" dry)");
             if (weeks > 0)
                 sb.Append(", ").Append((rows.Count / weeks).ToString("0.00", Inv)).Append("/week over ").Append((weeks * 7).ToString("0.0", Inv))
-                  .Append(" d; intended: 2-4/week while the index is above the trigger, under 1/week otherwise");
+                  .Append(" d; intended: about one every two days");
             foreach (IGrouping<ShockKind, ReviewRow> g in rows.GroupBy(r => r.Kind).OrderBy(g => (byte)g.Key))
                 sb.Append("\n  ").Append(g.Key).Append(": ").Append(g.Count().ToString(Inv))
                   .Append(weeks > 0 ? " (" + (g.Count() / weeks).ToString("0.00", Inv) + "/week)" : "");

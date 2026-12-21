@@ -166,7 +166,7 @@ namespace Factions.Core
             HashSet<string> dormant = DormantSet(states, now);
             if (diff)
             {
-                row.Changes = CountChanges(_prevOwners, owners);
+                row.Changes = CountTakeovers(_prevOwners, owners);
                 int crossings;
                 double? moved = StandingMovement(_prevRelations, relations, t.HostileRelationThreshold, out crossings);
                 row.Moved = moved.HasValue ? (double?)Math.Round(moved.Value, 6) : null;
@@ -459,15 +459,17 @@ namespace Factions.Core
             return map;
         }
 
-        private static int CountChanges(Dictionary<string, string> before, Dictionary<string, string> after)
+        /// <summary>Nodes that passed from one faction to another between two snapshots. Claiming empty or
+        /// derelict ground, founding a node and abandoning one are not takeovers and do not count.</summary>
+        private static int CountTakeovers(Dictionary<string, string> before, Dictionary<string, string> after)
         {
             int changes = 0;
             foreach (KeyValuePair<string, string> kv in after)
             {
                 string prev;
-                if (!before.TryGetValue(kv.Key, out prev) || !string.Equals(prev, kv.Value, StringComparison.Ordinal)) changes++;
+                if (kv.Value == NeutralFaction.Tag || !before.TryGetValue(kv.Key, out prev) || prev == NeutralFaction.Tag) continue;
+                if (!string.Equals(prev, kv.Value, StringComparison.Ordinal)) changes++;
             }
-            foreach (string id in before.Keys) if (!after.ContainsKey(id)) changes++;
             return changes;
         }
 

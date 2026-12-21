@@ -37,7 +37,11 @@ namespace Factions.Core
         private string _mode = ShockMode.Dry;
         private bool _grantsArmed;
         private bool _actsArmed;
-        private int _seed = 1;
+        /// <summary>The seed of an engine loaded before any world was known;
+        /// <see cref="SeedFromWorld"/> replaces it.</summary>
+        public const int UnseededSeed = 1;
+
+        private int _seed = UnseededSeed;
         private long _seq;
         private double _tension;
         private DateTime _armedUtc = DateTime.MinValue;
@@ -217,7 +221,7 @@ namespace Factions.Core
             _mode = ShockMode.Dry;
             _grantsArmed = false;
             _actsArmed = false;
-            _seed = seedIfNew != 0 ? seedIfNew : 1;
+            _seed = seedIfNew != 0 ? seedIfNew : UnseededSeed;
             _seq = 0;
             _tension = 0;
             _armedUtc = DateTime.MinValue;
@@ -257,6 +261,16 @@ namespace Factions.Core
             }
             _modifiers.SetArmed(IsArmed);
             _modifiersStale = _active.Count > 0;
+        }
+
+        /// <summary>Gives an engine still on <see cref="UnseededSeed"/> the seed <paramref name="seed"/>;
+        /// an engine with a seed of its own keeps it. Returns true when the seed changed.</summary>
+        public bool SeedFromWorld(int seed)
+        {
+            if (_seed != UnseededSeed || seed == 0 || seed == UnseededSeed) return false;
+            _seed = seed;
+            _revision++;
+            return true;
         }
 
         private void TrimHistory(FactionTuning tuning)

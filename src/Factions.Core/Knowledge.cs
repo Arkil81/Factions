@@ -644,6 +644,26 @@ namespace Factions.Core
             return IsBirthright(graph, ownerTag, nodeId, birthrightRangeKm);
         }
 
+        /// <summary>True when the viewer has this node now rather than remembering it: their faction
+        /// owns it, or a store they draw on renewed it within <paramref name="freshness"/>. Ownership
+        /// answers first because the sweeps never write a faction's own nodes into its store.</summary>
+        public static bool IsDetectedBy(
+            string ownerTag, IList<FactionKnowledge> sources, SpatialNode node, DateTime nowUtc,
+            TimeSpan freshness)
+        {
+            if (node == null) return false;
+            if (!string.IsNullOrEmpty(ownerTag) && node.OwnerFactionTag == ownerTag) return true;
+            if (sources == null) return false;
+            for (int i = 0; i < sources.Count; i++)
+            {
+                DateTime lastSeen;
+                if (sources[i] != null && sources[i].TryGetLastSeen(node.Id, out lastSeen)
+                    && nowUtc - lastSeen <= freshness)
+                    return true;
+            }
+            return false;
+        }
+
         /// <summary>
         /// What a viewer has learned about a node they know: the best tier across their stores,
         /// ties to the freshest reading (docs/fog-of-war.md → Remembered grades, union at read).

@@ -61,15 +61,19 @@ namespace Factions.Core
     /// </summary>
     public sealed partial class ShipyardManager : IFactionManager
     {
-        // Derived from this manager's own cadence -- see FactionTuning.PostingTtlFor.
-        private static TimeSpan DemandTtlFor(FactionTuning t)
+        // Derived from the cadence this manager and the readers of its rows actually run at -- see
+        // ManagerCadence. Ship: rows are read by the next yard sweep, Item:/Need: rows by production
+        // and Operations.
+        private static TimeSpan DemandTtlFor(WorldModel world)
         {
-            return FactionTuning.PostingTtlFor(t == null ? 0.0 : t.ShipyardIntervalSeconds, 60.0);
+            return ManagerCadence.LifetimeFor(world.Cadence, world.Tuning,
+                CadenceActor.Shipyard | ManagerCadence.ShipReaders | ManagerCadence.ItemReaders, 60.0);
         }
 
-        private static TimeSpan InvestmentTtlFor(FactionTuning t)
+        private static TimeSpan InvestmentTtlFor(WorldModel world)
         {
-            return FactionTuning.PostingTtlFor(t == null ? 0.0 : t.ShipyardIntervalSeconds, 120.0);
+            return ManagerCadence.LifetimeFor(world.Cadence, world.Tuning,
+                CadenceActor.Shipyard | ManagerCadence.InvestmentReaders, 120.0);
         }
 
         /// <summary>Largest per-sweep increment <see cref="BuildQueueEntry.StalledSeconds"/> may take:
@@ -530,7 +534,12 @@ namespace Factions.Core
                             && EntryAnswersRole(e, role, world.PrefabCatalogue)
                             && !IsPlannedHullInCargoRole(st, world, role, e.PrefabId)) { entry = e; break; }
 
-                if (entry == null)
+                // A shelf demand is answered by a hull reserved for sale, and nothing below creates one:
+                // the already-met check counts the faction's working hulls, and a relocated hull lands in
+                // generic stock. What ends a shelf demand is the store itself, which posts only while the
+                // node's listed stock is under its target, and the sale build this demand opens or
+                // services below, whose completion retires it.
+                if (entry == null && !destinedForSale)
                 {
                     // Already met: the node this demand was posted at holds a hull that satisfies
                     // the group's own recorded constraints (each member's route/via legs, and the
@@ -827,7 +836,7 @@ namespace Factions.Core
             foreach (SpatialNode node in world.Graph.OwnedBy(st.Tag))
             {
                 HullDamage.ServiceRepairs(world, node, st.Tag, log, st);
-                RepairSupply.PostDemands(world, node, st.Tag, DemandTtlFor(world.Tuning), log);
+                RepairSupply.PostDemands(world, node, st.Tag, DemandTtlFor(world), log);
             }
         }
 
@@ -854,8 +863,10 @@ namespace Factions.Core
         {
             IPrefabCatalogue cat = world.PrefabCatalogue;
             if (cat == null) return false;
-            // A store role's stock lives behind a ListedForSale reservation a relocation never creates,
-            // and Raid/Patrol target a network-wide count this node's own stock can't speak for.
+            // A shelf demand is never met from stock: its hull lives behind a ListedForSale reservation
+            // a relocation never creates. Raid/Patrol target a network-wide count this node's own stock
+            // can't speak for.
+            if (group.Representative.DestinedForSale) return false;
             if (!IsRelocatableRole(role)) return false;
 
             var seenLegs = new HashSet<string>(StringComparer.Ordinal);
@@ -1213,7 +1224,7 @@ namespace Factions.Core
                         FactionTag = st.Tag,
                         Kind       = "Item:" + kv.Key,
                         NodeId     = logNodeId,
-                        ExpiresUtc = world.UtcNow.Add(DemandTtlFor(world.Tuning)),
+                        ExpiresUtc = world.UtcNow.Add(DemandTtlFor(world)),
                         Quantity   = shortfall,
                         // The strongest class there is: these components are already sunk into this
                         // entry's Collected and a stall refunds them, so leaving it unmet costs more
@@ -1224,7 +1235,7 @@ namespace Factions.Core
                     // component oversupplied while a build waits on it. Node-keyed: a ship BOM is
                     // owed at the shipyard, not wherever the faction happens to hold stock.
                     world.Demand.Post(DemandEntry.ForNeed(st.Tag, kv.Key, logNodeId,
-                        world.UtcNow.Add(DemandTtlFor(world.Tuning)), shortfall, DemandClass.ShipBuild));
+                        world.UtcNow.Add(DemandTtlFor(world)), shortfall, DemandClass.ShipBuild));
                     if (isNew)
                     {
                         long have; node.Inventory.TryGetValue(kv.Key, out have);
@@ -2458,7 +2469,7 @@ namespace Factions.Core
                     FactionTag = st.Tag,
                     Cap        = NodeCapabilityKind.Shipyard,
                     Urgency    = 0.8,
-                    ExpiresUtc = world.UtcNow.Add(tuning.SharedPostingTtl(120.0)),
+                    ExpiresUtc = world.UtcNow.Add(world.Cadence.Lifetime(tuning, ManagerCadence.SharedInvestmentParties, 120.0)),
                 }));
                 if (isNew)
                     log.Add(st.Tag + " INVEST_REQUEST Shipyard " + kv.Key.Describe()
@@ -2871,7 +2882,7 @@ namespace Factions.Core
             double minCargoLiters = 0, string requiredPlanetId = null, NodeZone? requiredZone = null, double minDps = 0,
             string budget = null)
         {
-            bool isNew = world.Demand.Post(DemandEntry.ForShip(factionTag, role, nodeId, world.UtcNow.Add(DemandTtlFor(world.Tuning)),
+            bool isNew = world.Demand.Post(DemandEntry.ForShip(factionTag, role, nodeId, world.UtcNow.Add(DemandTtlFor(world)),
                 minCargoLiters: minCargoLiters, requiredPlanetId: requiredPlanetId, requiredZone: requiredZone,
                 postedUtc: world.UtcNow, minDps: minDps));
             if (isNew)
@@ -2909,7 +2920,7 @@ namespace Factions.Core
                 FactionTag = st.Tag,
                 Cap        = NodeCapabilityKind.Shipyard,
                 Urgency    = 0.8,
-                ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world.Tuning)),
+                ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world)),
             });
             if (isNew)
                 log.Add(st.Tag + " INVEST_REQUEST Shipyard urgency=0.80");
@@ -2956,7 +2967,7 @@ namespace Factions.Core
                 FactionTag = st.Tag,
                 Cap        = wanted,
                 Urgency    = urgency,
-                ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world.Tuning)),
+                ExpiresUtc = world.UtcNow.Add(InvestmentTtlFor(world)),
             });
             if (isNew)
                 log.Add(st.Tag + " INVEST_REQUEST " + wanted

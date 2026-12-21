@@ -67,6 +67,9 @@ sees about 25 km. Each antenna adds range: a bigger antenna adds more, and so do
 larger broadcast radius. A large ship's antenna at full radius sees roughly 100 km. A player
 on foot who is not in a faction sees stations and sites but not fleets.
 
+The map also sees through your faction, wherever you are: every station it holds (about 25 km,
+more with a Sensor Array) and every one of its ships in flight (about 15 km).
+
 Once you have detected a node, you remember it, so it stays on your map and scanner after you fly
 away.
 

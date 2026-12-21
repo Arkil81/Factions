@@ -100,6 +100,8 @@ test('a projection names what each family would move, the acts and where they go
   }), ['at N-7', '-40 ref units', 'target +250,000 cr', '+12 mined/h', '1 convoy exposed', '-3 food/h', '-0.05 hold/day', 'resolved relief'])
   assert.deepEqual(fmt.projectionParts({ ...base, seceding: 2, actNodes: ['N-1', 'N-2'], actTo: 'UNKN' }),
     ['2 seceding', 'N-1, N-2 to UNKN'])
+  assert.deepEqual(fmt.projectionParts({ ...base, nodes: 1, actNodes: ['N-1'], actTo: 'SPRT', actHulls: 2, actDps: 12000, actMagazines: 340 }),
+    ['1 node', 'N-1 to SPRT', 'taking 2 warships (12,000 DPS, 340 magazines)'])
   assert.deepEqual(fmt.projectionParts({ ...base, trait: 'aggression', traitDelta: -0.1, settleValue: 0.35 }),
     ['aggression -0.10', 'settles at 0.35'])
   // Fields the API leaves at their defaults add nothing.

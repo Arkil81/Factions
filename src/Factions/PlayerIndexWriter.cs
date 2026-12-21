@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using Factions.Core;
 using Newtonsoft.Json;
 using Sandbox.Game.World;
 
@@ -9,7 +10,8 @@ namespace Factions
     /// <summary>
     /// Publishes the online-player roster plus a persistent SteamID→username index to
     /// <c>players.json</c> so the dashboard API can resolve an authenticated SteamID to an
-    /// in-game identity. Runs on the SE game thread; the API process only reads the file.
+    /// in-game identity. Built on the SE game thread and written by <see cref="OffThreadFileIo"/>, so a
+    /// stalled disk delays the file instead of the frame (FAC-716); the API process only reads the file.
     /// SteamIDs are serialized as strings — a SteamID64 exceeds JS number precision.
     /// </summary>
     internal sealed class PlayerIndexWriter
@@ -19,6 +21,7 @@ namespace Factions
         private const int MaxKnownPlayers = 500;
 
         private readonly string _path;
+        private readonly OffThreadFileIo _io;
         private readonly Dictionary<string, KnownPlayerEntry> _known =
             new Dictionary<string, KnownPlayerEntry>(StringComparer.Ordinal);
         private DateTime _nextWriteUtc = DateTime.MinValue;
@@ -30,9 +33,10 @@ namespace Factions
         /// <summary>A remote player's display name as their agent last reported it; null when none has.</summary>
         public Func<ulong, string> RemoteName { get; set; }
 
-        public PlayerIndexWriter(string storageDir)
+        public PlayerIndexWriter(string storageDir, OffThreadFileIo io)
         {
             _path = Path.Combine(storageDir, "players.json");
+            _io = io;
             LoadExisting(DateTime.UtcNow);
         }
 
@@ -156,12 +160,9 @@ namespace Factions
                 TrimKnown();
                 file.Known = _known;
 
-                string temp = _path + ".tmp";
-                File.WriteAllText(temp, JsonConvert.SerializeObject(file, Formatting.None));
-                // Replace atomically in the same directory: the API reader always sees either
+                // Replaced atomically in the same directory: the API reader always sees either
                 // the previous complete index or the new one, never a truncated file.
-                if (File.Exists(_path)) File.Replace(temp, _path, null);
-                else File.Move(temp, _path);
+                if (_io != null) _io.ReplaceAtomically(_path, JsonConvert.SerializeObject(file, Formatting.None));
             }
             catch (Exception ex)
             {

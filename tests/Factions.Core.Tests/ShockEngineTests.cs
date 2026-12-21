@@ -135,6 +135,7 @@ namespace Factions.Core.Tests
         public void Gates_WarmupHoldsAndNothingFiresInsideIt()
         {
             FactionTuning t = Tuning(3);
+            t.ShockBackgroundPerWeek = 2;   // full tension well inside the warm-up
             List<FactionState> states;
             WorldModel world = World(out states, t);
             ShockEngine e = NewEngine(t);
@@ -355,6 +356,18 @@ namespace Factions.Core.Tests
             Assert.Null(e.TargetRefusal(ShockKind.FleetWindfall, "BRAV", states, world, t));
             Assert.Null(e.TargetRefusal(ShockKind.FleetWindfall, "CHAR", states, world, t));
             Assert.StartsWith("precondition", e.TargetRefusal(ShockKind.FleetWindfall, "DELT", states, world, t));   // 6 hulls, median 4
+        }
+
+        [Fact]
+        public void Preconditions_AFleetWindfallNeverGoesToAResurgentFaction()
+        {
+            FactionTuning t = Tuning();
+            List<FactionState> states;
+            WorldModel world = World(out states, t);
+            ShockEngine e = NewEngine(t);
+            Assert.Null(e.TargetRefusal(ShockKind.FleetWindfall, "BRAV", states, world, t));
+            t.ResurgentTags = new[] { "BRAV" };
+            Assert.StartsWith("precondition", e.TargetRefusal(ShockKind.FleetWindfall, "BRAV", states, world, t));
         }
 
         // ---- targeting exclusions ----

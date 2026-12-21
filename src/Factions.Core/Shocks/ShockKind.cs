@@ -35,6 +35,7 @@ namespace Factions.Core
         FleetWindfall = 27,
         Defector = 28,
         AllianceInTheLap = 29,
+        MassMutiny = 30,
 
         // Natural
         SolarStorm = 40,

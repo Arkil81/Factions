@@ -67,7 +67,7 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void GuardInvalidation_DiscardsAllStagedEffects_ThenRestartsFromFreshInput()
+        public void StockAddedMidCycle_IsKept_AndTheCycleCommitsWithoutRestarting()
         {
             WorldModel expectedWorld = BuildWorld();
             expectedWorld.AddNodeInventory("Source", "Ore", 25);
@@ -86,7 +86,7 @@ namespace Factions.Core.Tests
             Assert.False(Step(manager, states, actualWorld, actualLog)); // select/capture faction
             Assert.True(IsFactionCycleInProgress(manager));
             Assert.False(Step(manager, states, actualWorld, actualLog)); // advance staged work
-            actualWorld.AddNodeInventory("Source", "Ore", 25);          // invalidate captured read set
+            actualWorld.AddNodeInventory("Source", "Ore", 25);          // another actor's write between frames
 
             int steps = 0;
             bool complete = false;
@@ -94,10 +94,12 @@ namespace Factions.Core.Tests
             {
                 complete = Step(manager, states, actualWorld, actualLog);
                 steps++;
-                Assert.True(steps < 2000, "invalidated Operations cycle did not restart and complete");
+                Assert.True(steps < 2000, "Operations cycle did not complete");
             }
 
-            Assert.True(manager.LastTelemetry.Restarts >= 1);
+            // The write does not restart the cycle and survives its commit: the cycle's own draw
+            // lands on top of it, leaving what a synchronous pass over the larger stock leaves.
+            Assert.Equal(0, manager.LastTelemetry.Restarts);
             Assert.Equal(expectedWorld.GetNodeInventory("Source", "Ore"), actualWorld.GetNodeInventory("Source", "Ore"));
             Assert.Equal(expectedWorld.GetNodeInventory("Dest", "Ore"), actualWorld.GetNodeInventory("Dest", "Ore"));
             AssertSemanticLogsEqual(expectedLog, actualLog);

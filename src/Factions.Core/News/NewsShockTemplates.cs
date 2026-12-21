@@ -194,6 +194,16 @@ namespace Factions.Core
                 new[] { "The overtures between {A} and {B} come to nothing.",
                         "No friendship between {A} and {B} after all." });
 
+            Shock(r, ShockKind.MassMutiny,
+                new[] { "Garrisons across {A} space are said to be refusing orders.",
+                        "Talk of mutiny spreads through the {A} garrisons." },
+                new[] { "Mass mutiny: {A} garrisons turn pirate and take their stations with them.",
+                        "{A} loses stations and warships as its garrisons mutiny." },
+                new[] { "The wave of mutinies in {A} space is over.",
+                        "Order returns to the garrisons {A} has left." },
+                new[] { "The {A} garrisons stay loyal after all.",
+                        "The feared mutiny in {A} space does not come." });
+
             // ---- natural ----
             Shock(r, ShockKind.SolarStorm,
                 new[] { "Observatories warn of rising solar activity.",
@@ -268,6 +278,10 @@ namespace Factions.Core
                 "{A} officials denounce the breakaway of their outposts.");
             ShockVoiced(r, ShockKind.Secession, NewsVoice.Bellicose,
                 "{A} vows to bring its breakaway outposts back.");
+            ShockVoiced(r, ShockKind.MassMutiny, NewsVoice.Official,
+                "{A} officials promise trials for the mutinous garrisons.");
+            ShockVoiced(r, ShockKind.MassMutiny, NewsVoice.Bellicose,
+                "{A} vows to hunt down every mutinous garrison.");
         }
 
         /// <summary>The wire rows of one kind: warning (event), onset (event), end (resolved) and the

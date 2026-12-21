@@ -171,6 +171,7 @@ namespace Factions.Core
             if (_sweep == null)
             {
                 _sweep = new ProductionSweepCursor { FactionTagOrder = new List<string>(), NextIndex = 0 };
+                if (world != null) world.Cadence.MarkSweepStart(CadenceActor.Production, world.UtcNow);
                 foreach (FactionState st in states) _sweep.FactionTagOrder.Add(st.Tag);
                 // Fresh baseline per sweep, matching Tick()'s pre-cursor "one call, one telemetry
                 // snapshot" contract. Not staged per-cycle-attempt: a restart-budget retry can

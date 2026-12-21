@@ -25,6 +25,7 @@ namespace Factions.Core
         }
 
         public DateTime UtcNow { get; private set; }
+        public ManagerCadence Cadence { get { return _world.Cadence; } }
 
         public IEnumerable<SpatialNode> OwnedNodes(string factionTag) { return _world.Graph.OwnedBy(factionTag); }
 
@@ -193,6 +194,9 @@ namespace Factions.Core
         public bool PostInvestment(InvestmentRequest investment) { return _world.Investments.Post(investment); }
 
         public void AddLog(string message) { if (message != null) _log.Add(message); }
+        public void AddDemandPostLog(string message) { AddLog(message); }
+        public void SetNextScanUtc(StandingOrder order, DateTime value) { if (order != null) order.NextScanUtc = value; }
+        public void SetScanLogSignature(StandingOrder order, string signature) { if (order != null) order.LastScanLogSignature = signature; }
 
         /// <summary>Null: every write on this context lands immediately, so a priced leg goes
         /// straight to the world's ledger.</summary>

@@ -23,6 +23,7 @@ namespace Factions.Core
         }
 
         public DateTime UtcNow { get; private set; }
+        public ManagerCadence Cadence { get { return _world.Cadence; } }
         public IItemRegistry Registry { get { return _world.Registry; } }
         public IPlanetCatalogue Planets { get { return _world.Planets; } }
         public WorldModifiers Modifiers { get { return _world.Modifiers; } }

@@ -150,19 +150,29 @@ namespace Factions.Core
         // the gap to the next sweep or the register is empty when the consumer looks -- and the
         // quantity below is sized off the same span, so a fixed TTL against a longer interval also
         // under-requests inputs in proportion. The x2 floor means one missed sweep does not drop it.
+        //
+        // DemandTtlFor is the configured span the input quantities are sized over; the expiry of the
+        // rows themselves is DemandLifetimeFor and its siblings, which follow the cadence the sweeps
+        // actually run at (ManagerCadence), so a host running behind its interval does not prune a
+        // row before the pass that reads it.
         private static TimeSpan DemandTtlFor(FactionTuning t)
         {
             return TimeSpan.FromSeconds(Math.Max(90.0, ProductionIntervalOf(t) * 2.0));
         }
 
-        private static TimeSpan InvestmentTtlFor(FactionTuning t)
+        private static TimeSpan DemandLifetimeFor(FactionTuning t, ManagerCadence cadence)
         {
-            return TimeSpan.FromSeconds(Math.Max(120.0, ProductionIntervalOf(t) * 2.0));
+            return ManagerCadence.LifetimeFor(cadence, t, CadenceActor.Production | ManagerCadence.ItemReaders, 90.0);
         }
 
-        private static TimeSpan RefinementDemandTtlFor(FactionTuning t)
+        private static TimeSpan InvestmentTtlFor(FactionTuning t, ManagerCadence cadence)
         {
-            return TimeSpan.FromSeconds(Math.Max(60.0, ProductionIntervalOf(t) * 2.0));
+            return ManagerCadence.LifetimeFor(cadence, t, CadenceActor.Production | ManagerCadence.InvestmentReaders, 120.0);
+        }
+
+        private static TimeSpan RefinementDemandTtlFor(FactionTuning t, ManagerCadence cadence)
+        {
+            return ManagerCadence.LifetimeFor(cadence, t, CadenceActor.Production | ManagerCadence.ItemReaders, 60.0);
         }
 
         private static double ProductionIntervalOf(FactionTuning t)
@@ -170,9 +180,9 @@ namespace Factions.Core
             return t == null ? FactionTuning.DefaultProductionIntervalSeconds : t.ProductionIntervalSecondsOrDefault();
         }
 
-        private static TimeSpan CatalogDemandTtlFor(FactionTuning t)
+        private static TimeSpan CatalogDemandTtlFor(FactionTuning t, ManagerCadence cadence)
         {
-            return TimeSpan.FromSeconds(Math.Max(180.0, ProductionIntervalOf(t) * 2.0));
+            return ManagerCadence.LifetimeFor(cadence, t, CadenceActor.Production | ManagerCadence.ItemReaders, 180.0);
         }
 
         // Urgency posted to InvestmentRegister when ore sits unrefined at a node that lacks
@@ -1390,7 +1400,7 @@ namespace Factions.Core
                     FactionTag = factionTag,
                     Kind       = "Item:" + kv.Key,
                     NodeId     = node.Id,
-                    ExpiresUtc = now.Add(DemandTtlFor(tuning)),
+                    ExpiresUtc = now.Add(DemandLifetimeFor(tuning, ctx.Cadence)),
                     Quantity   = need,
                     Class      = demandClass,
                     ChainSized = chained,
@@ -1511,7 +1521,7 @@ namespace Factions.Core
                     FactionTag = st.Tag,
                     Cap        = cap,
                     Urgency    = ReservationKeepAliveUrgency,
-                    ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                    ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
                 });
                 if (isNew)
                     ctx.AddLog(st.Tag + " RESERVE_KEEPALIVE " + cap);
@@ -2612,7 +2622,7 @@ namespace Factions.Core
                         FactionTag = factionTag,
                         Cap        = wanted,
                         Urgency    = CapabilityGapInvestmentUrgency,
-                        ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                        ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
                         Crop       = farmCrop,
                     });
                     if (isNew)
@@ -2652,7 +2662,7 @@ namespace Factions.Core
                 FactionTag = st.Tag,
                 Kind       = "Item:" + seedKey,
                 NodeId     = farm.Id,
-                ExpiresUtc = ctx.UtcNow.Add(DemandTtlFor(tuning)),
+                ExpiresUtc = ctx.UtcNow.Add(DemandLifetimeFor(tuning, ctx.Cadence)),
                 Quantity   = 1,
                 Class      = DemandClass.RecipeInput,
             });
@@ -2720,7 +2730,7 @@ namespace Factions.Core
                     {
                         FactionTag = factionTag,
                         Kind       = "Item:" + key,
-                        ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                        ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
                         Quantity   = need - have,
                         Class      = DemandClass.Install,
                     });
@@ -2730,7 +2740,7 @@ namespace Factions.Core
                     // posters share that unkeyed slot and PostCatalogDemandsScalar overwrites this
                     // quantity later in the same cycle (see DemandEntry's "Need:" note).
                     PostDemand(ctx, DemandEntry.ForNeed(factionTag, key, null,
-                        ctx.UtcNow.Add(InvestmentTtlFor(tuning)), need - have, DemandClass.Install));
+                        ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)), need - have, DemandClass.Install));
                     if (isNew)
                         ctx.AddLog(factionTag + " INSTALL_DEMAND " + key
                                 + " need=" + (need - have) + " for=" + targetCap);
@@ -2765,7 +2775,7 @@ namespace Factions.Core
                             {
                                 FactionTag = factionTag,
                                 Kind       = "Item:" + outKey,
-                                ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                                ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
                                 Quantity   = need,
                                 Class      = DemandClass.Install,
                             });
@@ -2811,7 +2821,7 @@ namespace Factions.Core
             if (keys.Count == 0) return;
 
             DateTime now = ctx.UtcNow;
-            DateTime expires = now.Add(CatalogDemandTtlFor(tuning));
+            DateTime expires = now.Add(CatalogDemandTtlFor(tuning, ctx.Cadence));
             for (int i = 0; i < ownedNodes.Count; i++)
                 FuelReserve.PostForNode(factionTag, ownedNodes[i], keys, ctx, tuning, now, expires);
 
@@ -2864,7 +2874,7 @@ namespace Factions.Core
                 if (d.NodeId != null) itemRows[d.NodeId + "|" + d.Kind] = d;
             var perHull = new Dictionary<string, Dictionary<string, long>>(StringComparer.Ordinal);
 
-            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning));
+            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning, ctx.Cadence));
             for (int i = 0; i < ownedNodes.Count; i++)
                 FleetMunitions.PostReserveForNode(factionTag, ownedNodes[i], _prefabCatalogue, ctx, tuning,
                                                   expires, itemRows, perHull);
@@ -2880,7 +2890,7 @@ namespace Factions.Core
             if (food == null || tuning == null || ownedNodes == null) return;
 
             HashSet<string> producible = null;
-            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning));
+            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning, ctx.Cadence));
             for (int i = 0; i < ownedNodes.Count; i++)
             {
                 SpatialNode n = ownedNodes[i];
@@ -2931,7 +2941,7 @@ namespace Factions.Core
             var itemRows = new Dictionary<string, DemandEntry>(StringComparer.Ordinal);
             foreach (DemandEntry d in ctx.SnapshotItemDemands(st.Tag))
                 if (d.NodeId != null) itemRows[d.NodeId + "|" + d.Kind] = d;
-            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning));
+            DateTime expires = ctx.UtcNow.Add(CatalogDemandTtlFor(tuning, ctx.Cadence));
             StockOrders.PostDemands(st.Tag, targets, ctx, expires, itemRows);
             StockOrders.PostMetalDemands(st.Tag, metal, targets, _reserveWorld, ctx, expires, itemRows);
         }
@@ -2973,7 +2983,7 @@ namespace Factions.Core
                         {
                             FactionTag = factionTag,
                             Kind       = "Item:" + outKey,
-                            ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                            ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
                             Quantity   = pgNeed,
                             Class      = DemandClass.Install,
                         });
@@ -3045,7 +3055,7 @@ namespace Factions.Core
                             {
                                 FactionTag = factionTag,
                                 Kind       = "Item:" + outKey,
-                                ExpiresUtc = ctx.UtcNow.Add(RefinementDemandTtlFor(tuning)),
+                                ExpiresUtc = ctx.UtcNow.Add(RefinementDemandTtlFor(tuning, ctx.Cadence)),
                                 Quantity   = EstimateYield(e.Recipe, kv.Value),
                                 Class      = DemandClass.RecipeInput,
                             });
@@ -3634,7 +3644,7 @@ namespace Factions.Core
                 FactionTag = factionTag,
                 Cap        = cap,
                 Urgency    = urgency,
-                ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
             }));
             if (isNew)
                 ctx.AddLog(factionTag + " THROUGHPUT_INVEST " + cap
@@ -3697,7 +3707,7 @@ namespace Factions.Core
         private IReadOnlyList<string> PostCatalogDemandsScalar(string factionTag, IProductionExecutionContext ctx,
             FactionTuning tuning, DateTime now, Dictionary<string, bool> catalogDemandSuppressed, out DateTime expires)
         {
-            expires = now.Add(CatalogDemandTtlFor(tuning));
+            expires = now.Add(CatalogDemandTtlFor(tuning, ctx.Cadence));
             if (_factionTypeCatalogue == null) return null;
 
             string factionType;

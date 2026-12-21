@@ -34,7 +34,7 @@ namespace Factions
     /// <para>Injected into <c>MySessionComponentContractSystem.m_contractTypeStrategies</c> at
     /// session load via reflection. One wrapper instance per contract type definition.</para>
     /// </summary>
-    internal sealed class FactionContractStrategy : MyContractTypeBaseStrategy
+    internal sealed partial class FactionContractStrategy : MyContractTypeBaseStrategy
     {
         private static readonly Logger Log = LogManager.GetLogger(FactionsPlugin.PluginName);
 
@@ -231,6 +231,11 @@ namespace Factions
             MyMinimalPriceCalculator calculator, MyTimeSpan now)
         {
             contract = null;
+            // Planet Salvage lands near the station rather than anywhere on any planet within 3,500 km.
+            FactionTuning salvageTuning = _agent != null ? _agent.Tuning : (_world != null ? _world.Tuning : null);
+            if (IsNearStationPlanetSalvage(salvageTuning))
+                return GenerateNearStationPlanetSalvage(out contract, factionId, stationId, calculator, faction, salvageTuning);
+
             if (!IsBrainFamily(_vanilla))
                 return _vanilla.GenerateContract(out contract, factionId, stationId, calculator, now);
 

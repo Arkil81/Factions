@@ -196,7 +196,7 @@ namespace Factions.Core
                         FactionTag = st.Tag,
                         Cap        = NodeCapabilityKind.Refinery,
                         Urgency    = share,
-                        ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning)),
+                        ExpiresUtc = ctx.UtcNow.Add(InvestmentTtlFor(tuning, ctx.Cadence)),
                     }));
                     verdict = posted ? "posted" : "standing";
                 }

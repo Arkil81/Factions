@@ -82,6 +82,9 @@ namespace Factions
             public MySpawnGroupBotAnchor Anchor;
             public readonly Dictionary<int, Sample> Samples = new Dictionary<int, Sample>();
             public readonly CrewVisit Visit = new CrewVisit();
+            /// <summary>A player-owned hull, not a Factions or watched one: its crew stays while a player
+            /// who may command it is near (<see cref="Core.CrewOrders.KeepsCrew"/>).</summary>
+            public bool PlayerShip;
         }
         private static readonly Dictionary<long, Population> Populations = new Dictionary<long, Population>();
         private static readonly Dictionary<int, DateTime> Cancelled = new Dictionary<int, DateTime>();
@@ -91,6 +94,7 @@ namespace Factions
         private static readonly FieldInfo PendingSpawns = typeof(MyGridBotPopulator)
             .GetField("m_pendingBotSpawns", BindingFlags.Instance | BindingFlags.NonPublic);
         private static string _lastVisit = "none";
+        private static int _npcRegistered;
 
         /// <summary>A Nexus agent's source for a hull's prefab, which it has no runtime to ask; set by
         /// the plugin there, null elsewhere.</summary>
@@ -221,6 +225,8 @@ namespace Factions
             // SE 1.211 gave the populator a squad threat scan. A zero scan radius keeps it off: these crews are
             // unarmed and CrewCombat owns their fighting, so vanilla's turret/threat bookkeeping has nothing to drive.
             _populator = new MyGridBotPopulator(30000, default(MySquadThreatState.Settings));
+            // Ahead of the populator's own handler, which joins the crewman to the hull's faction.
+            MyAIComponent.Static.BotCreatedEvent += OnCreating;
             _populator.Subscribe();
             MyAIComponent.Static.BotCreatedEvent += OnCreated;
         }
@@ -336,13 +342,21 @@ namespace Factions
             {
                 Population population = Populations[id];
                 if (!MayCrew(population.Anchor.Grid)
-                    || !population.Visit.Update(Occupied.Contains(id), CrewOrderControl.Held(population.Anchor.Grid, BotsOf(population)), 2))
+                    || !population.Visit.Update(Occupied.Contains(id), CrewOrderControl.Held(population.Anchor.Grid, BotsOf(population), population.PlayerShip), 2))
                     StopPopulation(id);
             }
             foreach (int serial in new List<int>(Cancelled.Keys))
                 if (Cancelled[serial] < DateTime.UtcNow) Cancelled.Remove(serial);
             foreach (long id in new List<long>(Watched.Keys))
                 if (MyEntities.GetEntityById(id) == null) Watched.Remove(id);
+        }
+
+        /// <summary>Owned by a human player, and neither a Factions fleet hull nor a watched bench hull.</summary>
+        private static bool IsPlayerShip(MyCubeGrid grid)
+        {
+            SimGridRecord record;
+            if (Watched.ContainsKey(grid.EntityId) || SimGridMarks.TryGet(grid.EntityId, out record)) return false;
+            return grid.BigOwners != null && grid.BigOwners.Count > 0 && FactionsPlugin.IsHumanIdentity(grid.BigOwners[0]);
         }
 
         /// <summary>The side a ship's crew belongs to: a Factions or watched hull's faction, else its
@@ -399,7 +413,8 @@ namespace Factions
             EnsurePopulator();
             var population = new Population
             {
-                Anchor = NewAnchor(grid, faction, count, bots)
+                Anchor = NewAnchor(grid, faction, count, bots),
+                PlayerShip = IsPlayerShip(grid)
             };
             population.Visit.Update(true, 0);
             Populations.Add(grid.EntityId, population);
@@ -505,6 +520,7 @@ namespace Factions
         {
             var sb = new StringBuilder("crew visits: active=").Append(Populations.Count)
                 .Append(" watched=").Append(Watched.Count).Append(" entry=oriented_hull_or_seat exit_grace_s=20")
+                .Append(" npc_registered=").Append(_npcRegistered)
                 .Append(" pending_cancellation_bound=").Append(PendingSpawns != null)
                 .Append(" last=").Append(_lastVisit)
                 .Append("\n ").Append(CrewSeatYield.Status());
@@ -514,6 +530,7 @@ namespace Factions
                 sb.Append("\n grid=").Append(entry.Key).Append(" requested=").Append(population.Anchor.MaxBots)
                     .Append(" created=").Append(population.Samples.Count)
                     .Append(" occupied=").Append(Occupied.Contains(entry.Key))
+                    .Append(" player_ship=").Append(population.PlayerShip)
                     .Append(" alarm=").Append(CrewIntruders.IsArmed(entry.Key) ? "armed" : "passive")
                     .Append(" intruders=").Append(CrewIntruders.Count(entry.Key))
                     .Append(" absent_s=").Append(Number(population.Visit.AbsentSeconds))
@@ -708,6 +725,24 @@ namespace Factions
                 + "; " + Describe(layout) + ". Keep a real player within 400 m; use status to inspect movement.";
         }
 
+        /// <summary>Registers a crewman this populator spawned as an NPC identity before the populator's
+        /// own creation handler joins him to the hull's faction, so SE, Nexus and the member-reputation
+        /// sync read him as one from the join on. The populator's pending table still holds his serial
+        /// here; it drops it in that handler. SE forgets the registration with the identity.</summary>
+        private static void OnCreating(int serial, MyBotDefinition definition)
+        {
+            try
+            {
+                var pending = PendingSpawns != null && _populator != null ? PendingSpawns.GetValue(_populator) as IDictionary : null;
+                if (pending == null || !pending.Contains(serial)) return;
+                long identity = Sync.Players.TryGetIdentityId(Sync.MyId, serial);
+                if (identity == 0) return;
+                Sync.Players.MarkIdentityAsNPC(identity);
+                _npcRegistered++;
+            }
+            catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "Crew identity could not be registered as an NPC."); }
+        }
+
         private static void OnCreated(int serial, MyBotDefinition definition)
         {
             try { PrepareCreated(serial); }
@@ -803,7 +838,11 @@ namespace Factions
             Watched.Clear();
             Cancelled.Clear();
             CharacterSamples = new Dictionary<long, Sample>();
-            if (MyAIComponent.Static != null) MyAIComponent.Static.BotCreatedEvent -= OnCreated;
+            if (MyAIComponent.Static != null)
+            {
+                MyAIComponent.Static.BotCreatedEvent -= OnCreating;
+                MyAIComponent.Static.BotCreatedEvent -= OnCreated;
+            }
             if (_populator != null) _populator.Unsubscribe();
             _populator = null;
             CrewOrderControl.Close();

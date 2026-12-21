@@ -1008,6 +1008,44 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void AnOwnedNodeIsDetectedWithNoStoreEntry()
+        {
+            var now = DateTime.UtcNow;
+            TimeSpan fresh = TimeSpan.FromMinutes(10);
+            SpatialNode farHome = Node("A", 90000, "MERC");
+            var mine = new FactionKnowledge();
+            var factions = new FactionKnowledge();
+            var both = new List<FactionKnowledge> { mine, factions };
+
+            // The sweeps skip a faction's own nodes, so neither store has an entry for it.
+            DateTime unused;
+            Assert.False(mine.TryGetLastSeen("A", out unused));
+            Assert.False(factions.TryGetLastSeen("A", out unused));
+            Assert.True(KnowledgeView.IsDetectedBy("MERC", both, farHome, now, fresh));
+
+            // Somebody else's node with the same empty stores is not.
+            Assert.False(KnowledgeView.IsDetectedBy("RVN", both, farHome, now, fresh));
+            Assert.False(KnowledgeView.IsDetectedBy(null, both, farHome, now, fresh));
+        }
+
+        [Fact]
+        public void AForeignNodeIsDetectedOnlyWhileAnEntryIsFresh()
+        {
+            var now = DateTime.UtcNow;
+            TimeSpan fresh = TimeSpan.FromMinutes(10);
+            SpatialNode rival = Node("B", 9000, "RVN");
+            var mine = new FactionKnowledge();
+            var factions = new FactionKnowledge();
+            var both = new List<FactionKnowledge> { mine, factions };
+
+            factions.Touch("B", now - TimeSpan.FromMinutes(11));
+            Assert.False(KnowledgeView.IsDetectedBy("MERC", both, rival, now, fresh));
+
+            mine.Touch("B", now - TimeSpan.FromMinutes(9));
+            Assert.True(KnowledgeView.IsDetectedBy("MERC", both, rival, now, fresh));
+        }
+
+        [Fact]
         public void LeavingAFactionDropsItsMapButKeepsWhatYouSawYourself()
         {
             var now = DateTime.UtcNow;

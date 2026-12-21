@@ -52,8 +52,10 @@ namespace Factions.Core
         {
             int targetSmall = tuning.StoreShipSlotsSmallGrid;
             int targetLarge = tuning.StoreShipSlotsLargeGrid;
-            var ttl = System.TimeSpan.FromSeconds(
-                tuning.StoreStockIntervalSeconds > 0 ? tuning.StoreStockIntervalSeconds * 2 : 120.0);
+            // The rows are read by the next shipyard sweep, so they must outlive whichever of the two
+            // cadences is slower as the host actually runs them, not as configured.
+            world.Cadence.MarkSweepStart(CadenceActor.StoreStock, world.UtcNow);
+            var ttl = world.Cadence.Lifetime(tuning, CadenceActor.StoreStock | ManagerCadence.ShipReaders, 120.0);
 
             foreach (FactionState st in states)
             {

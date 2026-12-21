@@ -73,6 +73,7 @@ namespace Factions.Core
             {
                 _sweep = NewCursor(states);
                 _lastTelemetry = new TradeTickTelemetry();
+                if (world != null) world.Cadence.MarkSweepStart(CadenceActor.Trade, world.UtcNow);
             }
 
             while (!deadline.IsExpired())

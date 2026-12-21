@@ -361,7 +361,7 @@ namespace Factions.Sim
         }
 
         /// <summary>The live server's recipe cache (<c>item_recipe_cache.json</c>), read as written.</summary>
-        private sealed class CachedRecipes : IRecipeRegistry
+        internal sealed class CachedRecipes : IRecipeRegistry
         {
             private readonly List<ConversionRecipe> _all;
             private readonly Dictionary<string, List<ConversionRecipe>> _byOutput =

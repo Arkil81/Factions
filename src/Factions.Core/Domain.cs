@@ -3001,8 +3001,9 @@ namespace Factions.Core
         /// Persisted with <see cref="RaidSizedSquadrons"/>.</summary>
         public DateTime RaidSizedUtc;
         /// <summary>Strength refusals since the last <c>ROSTER_SPLIT</c>, by <see cref="RaidShortfall.Tokens"/>'
-        /// reading: too weak, or short only because hulls were out on other raids. Not persisted.</summary>
-        public int RaidRefusedWeak, RaidRefusedBusy;
+        /// reading: too weak, short only because hulls were out on other raids, or short only because the raid
+        /// roster's hulls were not in reach (<see cref="RaidShortfall.Placement"/>). Not persisted.</summary>
+        public int RaidRefusedWeak, RaidRefusedBusy, RaidRefusedPlacement;
 
         /// <summary>This faction's named hulls (<see cref="HullRegistry"/>). Persisted, omitted when empty.</summary>
         public readonly List<Hull> Hulls = new List<Hull>();
@@ -5770,6 +5771,21 @@ namespace Factions.Core
         /// session load (<see cref="SearchContractPolicy"/>). <see cref="SearchContractPolicy.NoOverride"/>
         /// (0) leaves the loaded definition alone; vanilla content says 3000.</summary>
         public double SearchContractAreaM = SearchContractPolicy.DefaultAreaM;
+
+        /// <summary>Nearest a planet Salvage contract's wreck lands, km of ground from the point
+        /// below a Factions station. See &lt;see cref="PlanetSalvagePolicy"/&gt;. A NEW field, so no
+        /// TuneVersion bump.</summary>
+        public double PlanetSalvageMinDistanceKm = PlanetSalvagePolicy.DefaultMinDistanceKm;
+
+        /// <summary>Farthest a planet Salvage contract's wreck lands, km of ground from the point
+        /// below a Factions station. 0 hands planet Salvage back to SE's own generator (any planet
+        /// within its &lt;c&gt;MaxPlanetRange&lt;/c&gt;, anywhere on it). A NEW field, so no TuneVersion bump.</summary>
+        public double PlanetSalvageMaxDistanceKm = PlanetSalvagePolicy.DefaultMaxDistanceKm;
+
+        /// <summary>Credits per metre of distance from the station to the wreck, on top of the
+        /// definition's &lt;c&gt;MinimumMoney&lt;/c&gt;, for a planet Salvage contract Factions places. Replaces the
+        /// definition's &lt;c&gt;DistanceRewardMultiplier&lt;/c&gt; (vanilla: 0.15). A NEW field, so no TuneVersion bump.</summary>
+        public double PlanetSalvageRewardPerM = PlanetSalvagePolicy.DefaultRewardPerMetre;
 
         /// <summary>The SE faction type (a <c>FactionTypes.sbc</c> subtype: Miner, Trader, Builder,
         /// Military) a player faction's Factions stations generate their contract boards as. SE

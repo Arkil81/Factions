@@ -361,14 +361,26 @@ namespace Factions.Core
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public int Seceding { get; set; }
 
-        /// <summary>The nodes an act hands over (a secession's, or a defector's one); absent otherwise.</summary>
+        /// <summary>The nodes an act hands over (a secession's, a mutiny's, or a defector's one); absent otherwise.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<string> ActNodes { get; set; }
 
         /// <summary>Who an act hands <see cref="ActNodes"/> to: UNKN for a secession, the weaker neighbour
-        /// for a defector; absent otherwise.</summary>
+        /// for a defector, the resurgent faction for a mutiny; absent otherwise.</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string ActTo { get; set; }
+
+        /// <summary>Combat hulls that change sides with a mutiny's stations.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public int ActHulls { get; set; }
+
+        /// <summary>Firepower of <see cref="ActHulls"/>.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public double ActDps { get; set; }
+
+        /// <summary>Magazines in those stations' stores that <see cref="ActHulls"/> fire.</summary>
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public long ActMagazines { get; set; }
 
         /// <summary>The value <see cref="Trait"/> would settle at when a succession's interregnum ends with
         /// acts armed: the base trait plus every settled offset, clamped; absent otherwise.</summary>

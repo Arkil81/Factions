@@ -96,6 +96,28 @@ namespace Factions.Core.Tests
             Assert.False(CrewOrders.HoldsCrew(CrewOrder.Auto));
         }
 
+        [Fact] public void APlayerShipKeepsItsCrewUnderEveryOrder()
+        {
+            // FAC-715: a lapsed crew is respawned on the next boarding, and each new crewman's join is
+            // posted to the owner's faction.
+            foreach (CrewOrder order in new[] { CrewOrder.Auto, CrewOrder.Ease, CrewOrder.Mount, CrewOrder.Dismount })
+                Assert.True(CrewOrders.KeepsCrew(order, true));
+            Assert.False(CrewOrders.KeepsCrew(CrewOrder.Auto, false));
+            Assert.False(CrewOrders.KeepsCrew(CrewOrder.Ease, false));
+            Assert.True(CrewOrders.KeepsCrew(CrewOrder.Mount, false));
+            Assert.True(CrewOrders.KeepsCrew(CrewOrder.Dismount, false));
+        }
+
+        [Fact] public void AKeptPlayerShipCrewLapsesOnlyOnceItsOwnerIsAway()
+        {
+            var visit = new CrewVisit();
+            Assert.True(visit.Update(true, false, 2));
+            bool kept = CrewOrders.KeepsCrew(CrewOrder.Auto, true);
+            for (int i = 0; i < 300; i++) Assert.True(visit.Update(false, kept, 2));
+            Assert.True(visit.Update(false, false, 18));
+            Assert.False(visit.Update(false, false, 2));
+        }
+
         [Fact] public void AHeldCrewOutlastsTheExitGraceButCannotStartAVisit()
         {
             var visit = new CrewVisit();

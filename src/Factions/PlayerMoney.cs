@@ -27,6 +27,11 @@ namespace Factions
         private static PlayerMoneyBook _book;
         private static string _path;
         private static DateTime _nextSaveUtc;
+        private static OffThreadFileIo _io;
+
+        /// <summary>Set by the file I/O thread when a save failed: the book is written again at the next
+        /// interval even if nothing changed since.</summary>
+        private static volatile bool _saveFailed;
 
         internal static PlayerMoneyBook Book { get { return _book; } }
 
@@ -34,8 +39,10 @@ namespace Factions
         /// tag), used when no book is open here. Set by the plugin on an agent, null elsewhere.</summary>
         internal static Action<long, MoneyCause, long, string, string> Remote;
 
-        public static void Open(string instanceDir)
+        public static void Open(string instanceDir, OffThreadFileIo io)
         {
+            _io = io;
+            _saveFailed = false;
             var book = new PlayerMoneyBook();
             _path = Path.Combine(instanceDir, FileName);
             try
@@ -68,7 +75,7 @@ namespace Factions
         /// <summary>Writes the book when it has changed and the save interval has passed.</summary>
         public static void Tick(DateTime nowUtc)
         {
-            if (_book == null || !_book.Dirty || nowUtc < _nextSaveUtc) return;
+            if (_book == null || (!_book.Dirty && !_saveFailed) || nowUtc < _nextSaveUtc) return;
             _nextSaveUtc = nowUtc.AddSeconds(SaveSeconds);
             Save(nowUtc);
         }
@@ -78,22 +85,25 @@ namespace Factions
             if (_book != null && _book.Dirty) Save(DateTime.UtcNow);
             _book = null;
             _path = null;
+            _io = null;
         }
 
+        /// <summary>Serialises the book here and hands the write to <see cref="OffThreadFileIo"/>, so a
+        /// stalled disk costs this save its timing, not the frame (FAC-716). The caller flushes that
+        /// writer before the session ends.</summary>
         private static void Save(DateTime nowUtc)
         {
-            if (_book == null || string.IsNullOrEmpty(_path)) return;
+            if (_book == null || string.IsNullOrEmpty(_path) || _io == null) return;
             try
             {
-                string temp = _path + ".tmp";
-                File.WriteAllText(temp, JsonConvert.SerializeObject(_book.ToDoc(nowUtc), Formatting.None));
-                if (File.Exists(_path)) File.Replace(temp, _path, null);
-                else File.Move(temp, _path);
+                string json = JsonConvert.SerializeObject(_book.ToDoc(nowUtc), Formatting.None);
                 _book.MarkSaved();
+                _saveFailed = false;
+                _io.ReplaceAtomically(_path, json, ok => { if (!ok) _saveFailed = true; });
             }
             catch (Exception ex)
             {
-                FactionsPlugin.Log.Warn(ex, FileName + " could not be written.");
+                FactionsPlugin.Log.Warn(ex, FileName + " could not be serialised.");
             }
         }
     }

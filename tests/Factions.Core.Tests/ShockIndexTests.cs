@@ -136,6 +136,31 @@ namespace Factions.Core.Tests
             Assert.True(r.T > t.ShockTurbulenceLine, "T=" + r.T);
         }
 
+        /// <summary>Border churn counts ground one faction lost to another, not ground nobody held.</summary>
+        [Fact]
+        public void Index_OnlyATakeoverIsBorderChurn()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            List<FactionState> states;
+            WorldModel world = World(out states, 1000, 1000, 1000, 1000);
+            SpatialNode empty = world.Graph.Add(new Vec3(9000, 0, 0), 0.5, "N-EMPTY");
+            SpatialNode derelict = world.Graph.Add(new Vec3(9010, 0, 0), 0.5, "N-DERELICT");
+            derelict.OwnerFactionTag = NeutralFaction.Tag;
+            ShockEngine e = NewEngine(t);
+            Drive(e, world, states, t, 1, null);
+
+            empty.OwnerFactionTag = Tags[0];                                            // claimed
+            derelict.OwnerFactionTag = Tags[1];                                         // salvaged
+            world.Graph.Add(new Vec3(9020, 0, 0), 0.5, "N-NEW").OwnerFactionTag = Tags[2];   // founded
+            world.Graph.Nodes["N-" + Tags[3] + "-0"].OwnerFactionTag = NeutralFaction.Tag;   // abandoned
+            Drive(e, world, states, t, 1, null);
+            Assert.Equal(0, e.Latest.ChangesInWindow);
+
+            world.Graph.Nodes["N-" + Tags[3] + "-1"].OwnerFactionTag = Tags[0];         // taken
+            Drive(e, world, states, t, 1, null);
+            Assert.Equal(1, e.Latest.ChangesInWindow);
+        }
+
         [Fact]
         public void Index_AMissingIndicatorRenormalisesTheWeights()
         {
@@ -405,6 +430,30 @@ namespace Factions.Core.Tests
             Assert.Null(first["Bank"]);
         }
 
+        /// <summary>A seed taken before the world was known is replaced once; one of its own is kept.</summary>
+        [Fact]
+        public void Seed_AnUnseededEngineTakesTheWorldsSeedOnceAndKeepsIt()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            ShockEngine e = NewEngine(t, ShockEngine.UnseededSeed);
+            Assert.False(e.SeedFromWorld(ShockEngine.UnseededSeed));   // an empty world has no seed to give
+            long before = e.Revision;
+            Assert.True(e.SeedFromWorld(777));
+            Assert.Equal(777, e.Seed);
+            Assert.True(e.Revision > before);
+            Assert.False(e.SeedFromWorld(888));
+
+            // A file written while unseeded is reseeded on the next load; a seeded one is not.
+            var old = new ShockEngine();
+            old.Load(new ShocksDoc { Version = ShockEngine.DocVersion, Seed = 1, Seq = 4 }, t, ShockEngine.UnseededSeed);
+            Assert.True(old.SeedFromWorld(888));
+            Assert.Equal(4, old.Seq);
+            var kept = new ShockEngine();
+            kept.Load(e.ToDoc(), t, ShockEngine.UnseededSeed);
+            Assert.False(kept.SeedFromWorld(888));
+            Assert.Equal(777, kept.Seed);
+        }
+
         [Fact]
         public void Restart_TheWindowTalliesAndSeedSurviveAndTheIndexContinues()
         {
@@ -507,12 +556,13 @@ namespace Factions.Core.Tests
         [Fact]
         public void Enums_AreAppendOnlyAndCountsMatch()
         {
-            Assert.Equal(23, Enum.GetValues(typeof(ShockKind)).Length - 1);
+            Assert.Equal(24, Enum.GetValues(typeof(ShockKind)).Length - 1);
             Assert.Equal(1, (byte)ShockKind.OreStrike);
             Assert.Equal(9, (byte)ShockKind.CashWindfall);
             Assert.Equal(20, (byte)ShockKind.DiplomaticIncident);
             Assert.Equal(27, (byte)ShockKind.FleetWindfall);
             Assert.Equal(29, (byte)ShockKind.AllianceInTheLap);
+            Assert.Equal(30, (byte)ShockKind.MassMutiny);
             Assert.Equal(43, (byte)ShockKind.Anomaly);
             Assert.Equal(ShockChannels.Count, Enum.GetValues(typeof(ShockChannel)).Length);
             Assert.Equal(StagnationIndicators.Count, Enum.GetValues(typeof(StagnationIndicator)).Length);

@@ -78,6 +78,7 @@ namespace Factions.Core
             if (double.IsNaN(leastLossDps) || leastLossDps < needDps) leastLossDps = needDps;
             var probe = new RaidShortfallRecord { NeedDps = needDps, LeastLossDps = leastLossDps };
             if (RosterNeedDps(probe) <= haveDps) return false;
+            if (Placement(st, needDps, leastLossDps, haveDps)) return false;
             Prune(st, nowUtc, tuning);
             List<RaidShortfallRecord> list = st.RaidShortfalls;
             for (int i = list.Count - 1; i >= 0; i--)
@@ -96,6 +97,24 @@ namespace Factions.Core
                 list.RemoveAt(worst);
             }
             return true;
+        }
+
+        /// <summary>Whether a shortfall is about where the raid roster's hulls are, not how many it holds: what it asks
+        /// of the roster -- the acceptable-loss bar for a refusal, the least-loss strength for a raid that flew past
+        /// the bar (<paramref name="haveDps"/> at or above <paramref name="needDps"/>) -- is no more than the DPS of the
+        /// hulls the raid roster already holds, wherever they are (<see cref="RaidRosterSizing.HeldDps"/>). Growing the
+        /// roster cannot fix it, so it is not remembered. A roster on paper whose hulls are not yet built still holds
+        /// less, so the refusal that grew it keeps it grown. False before the roster is first sized. Production
+        /// 2026-12-19: a Trade hunt with 3k in reach, need 26k, held FCTM's roster at its floor for hours against a
+        /// 228k roster while every station refusal asked 586k or more. Provenance: FAC-702.</summary>
+        public static bool Placement(FactionState st, double needDps, double leastLossDps, double haveDps)
+        {
+            if (st == null || st.RaidSizing == null || st.RaidSizing.HeldDps <= 0) return false;
+            if (double.IsNaN(needDps) || double.IsInfinity(needDps) || needDps <= 0) return false;
+            double asks = needDps;
+            if (haveDps >= needDps && !double.IsNaN(leastLossDps) && !double.IsInfinity(leastLossDps))
+                asks = Math.Max(needDps, leastLossDps);
+            return asks <= st.RaidSizing.HeldDps;
         }
 
         /// <summary>Forgets the shortfall at <paramref name="target"/>: a raid there flew at the strength it
@@ -182,9 +201,10 @@ namespace Factions.Core
             return away;
         }
 
-        /// <summary>The refusal's decision-log tokens, <c> needDps=&lt;n|inf&gt; awayDps=&lt;n&gt; short=&lt;weak|busy|beyond&gt;</c>,
+        /// <summary>The refusal's decision-log tokens, <c> needDps=&lt;n|inf&gt; awayDps=&lt;n&gt; short=&lt;weak|busy|placement|beyond&gt;</c>,
         /// and counts it on <paramref name="st"/> for <c>ROSTER_SPLIT</c>. <c>busy</c>: what is out on other raids
-        /// would have made up the need; <c>beyond</c>: no squadron of this make reaches it.</summary>
+        /// would have made up the need; <c>placement</c>: the raid roster already holds it and its hulls were not in
+        /// reach (<see cref="Placement"/>), so it is not remembered; <c>beyond</c>: no squadron of this make reaches it.</summary>
         public static string Tokens(FactionState st, double needDps, double haveDps)
         {
             return Tokens(st, needDps, needDps, haveDps);
@@ -197,11 +217,14 @@ namespace Factions.Core
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             double away = AwayDps(st);
             bool beyond = double.IsInfinity(needDps) || double.IsNaN(needDps);
-            string why = beyond ? "beyond" : haveDps + away >= needDps ? "busy" : "weak";
+            string why = beyond ? "beyond"
+                : Placement(st, needDps, leastLossDps, haveDps) ? "placement"
+                : haveDps + away >= needDps ? "busy" : "weak";
             if (st != null)
             {
                 if (why == "busy") st.RaidRefusedBusy++;
                 else if (why == "weak") st.RaidRefusedWeak++;
+                else if (why == "placement") st.RaidRefusedPlacement++;
             }
             bool leastLossInf = double.IsInfinity(leastLossDps) || double.IsNaN(leastLossDps);
             return " needDps=" + (beyond ? "inf" : needDps.ToString("0", inv))
