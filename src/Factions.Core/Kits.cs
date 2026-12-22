@@ -27,6 +27,10 @@ namespace Factions.Core
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public string RequiredRank { get; set; }
         public List<KitItem> Items { get; set; }
+        /// <summary>Gear the kit fits (<see cref="GearSpec.Id"/>), unless the player wears something else
+        /// that still works. Empty is none.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public string Gear { get; set; }
 
         [JsonIgnore]
         public TimeSpan Cooldown
@@ -90,15 +94,16 @@ namespace Factions.Core
         /// <summary>Production's kits as the old Kits plugin carried them (<c>Kits.xml</c> on Day and
         /// Dawn): <c>starter</c> every two hours for everyone, <c>sc</c> every four for Scripter and up. The starter
         /// kit has carried 1000 cobalt and 2000 each of iron, nickel and silicon ingots as well since
-        /// 2026-11-21 (operator).</summary>
+        /// 2026-11-21, and light plating since 2026-12-22 (operator).</summary>
         public static KitCatalogue Defaults()
         {
             var c = new KitCatalogue();
             c.Kits.Add(new KitDefinition
             {
                 Name = "starter",
-                Description = "A pistol and ten magazines, two medkits, a powerkit, 1000 ice, 1000 cobalt ingots, 2000 each of iron, nickel and silicon ingots, and tier-2 grinder, welder and drill.",
+                Description = "A pistol and ten magazines, two medkits, a powerkit, 1000 ice, 1000 cobalt ingots, 2000 each of iron, nickel and silicon ingots, tier-2 grinder, welder and drill, and light plating for your suit.",
                 CooldownMinutes = 120,
+                Gear = "light",
                 Items = new List<KitItem>
                 {
                     Item("PhysicalGunObject", "FullAutoPistolItem", 1),

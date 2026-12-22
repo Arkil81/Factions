@@ -24,6 +24,7 @@ namespace Factions
                                              | WireFeatures.CombatOutcome  // the authority's fights, told to this server's viewers
                                              | WireFeatures.DesignVersions // the scanned grid is this server's
                                              | WireFeatures.DockSupply     // the docked ship is this server's
+                                             | WireFeatures.SuitGear       // the terminal and the buyer's character are this server's
                                              | WireFeatures.ShipAssets     // the terminal, the hull and grid storage are this server's
                                              | WireFeatures.Restoration    // the welded ship and the terminal are this server's
                                              | WireFeatures.WingCommand    // the antenna, the target and the locks are this server's

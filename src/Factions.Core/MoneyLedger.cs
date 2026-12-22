@@ -83,6 +83,11 @@ namespace Factions.Core
         /// <summary>A world shock's cash windfall: a one-time credit to a weak faction, sized against
         /// the money supply (<see cref="ShockEngine"/>, docs/world-shocks.md, Grants).</summary>
         ShockGrant = 46,
+        /// <summary>Plating or a personal shield fitted or repaired at a station.</summary>
+        Gear = 47,
+        /// <summary>Fitness training. The money leaves circulation, so a faction cannot train its own
+        /// members for free.</summary>
+        Training = 48,
     }
 
     /// <summary>

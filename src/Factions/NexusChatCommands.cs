@@ -47,6 +47,10 @@ namespace Factions
             // The items go to the character the player has here; the cooldowns are asked of the
             // authority by KitService itself.
             "factions kit",
+            // Read from this server's own watch of the caller's character.
+            "factions fitness",
+            // Sold and fitted where the player stands; the authority keeps the record.
+            "factions gear", "factions train",
         };
 
         private static readonly Regex ArgSplit = new Regex("(\"[^\"]+\"|\\S+)");

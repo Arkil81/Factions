@@ -190,6 +190,13 @@ namespace Factions
         /// <summary>Agent only: a <see cref="RelayKind.KitAnswer"/> with the caller's steam id.</summary>
         public Action<ulong, byte[]> KitAnswerReceived;
 
+        /// <summary>Authority only: a <see cref="RelayKind.FitnessAsk"/> with the sender's Nexus id and
+        /// the player's steam id.</summary>
+        public Action<byte, ulong, byte[]> FitnessAskReceived;
+
+        /// <summary>Agent only: a <see cref="RelayKind.FitnessAnswer"/> with the player's steam id.</summary>
+        public Action<ulong, byte[]> FitnessAnswerReceived;
+
         /// <summary>True once the player's client plugin has been granted a link.</summary>
         public bool IsLinked(ulong steamId)
         {
@@ -382,6 +389,11 @@ namespace Factions
                         Action<byte, ulong, byte[]> sink = KitAskReceived;
                         if (sink != null) sink(home, steamId, payload);
                     }
+                    else if (kind == RelayKind.FitnessAsk)
+                    {
+                        Action<byte, ulong, byte[]> sink = FitnessAskReceived;
+                        if (sink != null) sink(home, steamId, payload);
+                    }
                     else if (kind == RelayKind.Unlink)
                     {
                         LinkedClient client;
@@ -438,6 +450,12 @@ namespace Factions
                         if (sink != null) sink(steamId, payload);
                         return;
                     }
+                    if (kind == RelayKind.FitnessAnswer)
+                    {
+                        Action<ulong, byte[]> sink = FitnessAnswerReceived;
+                        if (sink != null) sink(steamId, payload);
+                        return;
+                    }
                     if (kind != RelayKind.ServerMessage) return;
                     OnAuthorityMessage(steamId, payload);
                     return;
@@ -460,6 +478,7 @@ namespace Factions
                 case RelayKind.WingResult:    return "agent.relay.wingResult";
                 case RelayKind.HullAnswer:    return "agent.relay.hullAnswer";
                 case RelayKind.KitAnswer:     return "agent.relay.kitAnswer";
+                case RelayKind.FitnessAnswer: return "agent.relay.fitnessAnswer";
                 case RelayKind.ServerMessage: return "agent.relay.serverMessage";
                 default:                      return "agent.relay.other";
             }
@@ -478,6 +497,7 @@ namespace Factions
                 case RelayKind.WingCall:        return "relay.wingCall";
                 case RelayKind.HullAsk:         return "relay.hullAsk";
                 case RelayKind.KitAsk:          return "relay.kitAsk";
+                case RelayKind.FitnessAsk:      return "relay.fitnessAsk";
                 default:                        return "relay.other";
             }
         }

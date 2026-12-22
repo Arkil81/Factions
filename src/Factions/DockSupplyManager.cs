@@ -156,7 +156,7 @@ namespace Factions
                 Terminal = ctx,
                 Grid = grid,
                 Ship = ship,
-                Offers = OffersFor(ctx, multiplier, listPrices),
+                Offers = OffersFor(_store, ctx, multiplier, listPrices),
                 ListPrices = listPrices,
                 Multiplier = multiplier,
             };
@@ -181,11 +181,11 @@ namespace Factions
         /// <summary>The station's offer rows as planner offers: quantities in inventory units, prices
         /// with the caller's friendly discount. <paramref name="listPrices"/> receives each row's
         /// undiscounted price, for the receipt's saving.</summary>
-        private Dictionary<string, DockSupplyOffer> OffersFor(TerminalContext ctx, double multiplier,
+        internal static Dictionary<string, DockSupplyOffer> OffersFor(StationStoreManager store, TerminalContext ctx, double multiplier,
             Dictionary<string, long> listPrices)
         {
             var offers = new Dictionary<string, DockSupplyOffer>(StringComparer.Ordinal);
-            foreach (KeyValuePair<string, StationListing> kv in _store.OffersFor(ctx.Node))
+            foreach (KeyValuePair<string, StationListing> kv in store.OffersFor(ctx.Node))
             {
                 listPrices[kv.Key] = kv.Value.UnitPrice;
                 offers[kv.Key] = new DockSupplyOffer

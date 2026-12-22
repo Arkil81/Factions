@@ -34,6 +34,7 @@ namespace Factions.Core
             MoneyCause.Expedite,
             MoneyCause.Refuel,
             MoneyCause.Rearm,
+            MoneyCause.Gear,
             MoneyCause.ShipSale,
             MoneyCause.DesignFee,
             MoneyCause.NodeSale,

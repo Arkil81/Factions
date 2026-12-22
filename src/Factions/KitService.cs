@@ -46,6 +46,9 @@ namespace Factions
         private readonly Action<ulong, string> _whisper;
         private readonly Action<string> _record;
 
+        /// <summary>Fits a kit's gear on a player and answers what to tell them; null when it could not.</summary>
+        internal Func<ulong, string, string> FitGear;
+
         private KitCatalogue _catalogue;
         private string _cataloguePath;
         private DateTime _catalogueStamp;
@@ -244,6 +247,8 @@ namespace Factions
                 Log.Warn("Kits: kit '" + kit.Name + "' names item(s) this server does not define: " + string.Join(", ", unknown) + ".");
             string said = "Kit " + kit.Name + " claimed.";
             if (dropped > 0) said += " Your inventory was full, so " + (dropped == 1 ? "one stack is" : dropped + " stacks are") + " floating beside you.";
+            string gear = string.IsNullOrWhiteSpace(kit.Gear) || FitGear == null ? null : FitGear(steam, kit.Gear);
+            if (gear != null) said += " " + gear;
             if (kit.Cooldown > TimeSpan.Zero) said += " Next claim in " + KitDesk.FormatWait(kit.Cooldown) + ".";
             return said;
         }

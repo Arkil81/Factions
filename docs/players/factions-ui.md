@@ -89,8 +89,8 @@ at zero, the written convoy and traffic messages come back.
   faction's balance is shown only to its own members and to admins.
 - **Store blocks:** a **Ship inventory (whole docked ship)** choice to trade from your whole docked ship, and **Withdraw goods**
   and **Deposit goods** tabs at your own station.
-- **Services Terminal:** **Refuel H2**, **Refuel O2** and **Rearm** for a docked ship; **Restore** in
-  place of the repair price; and at your own station, **Send to Node** and **Pull** for stored ships.
+- **Services Terminal:** **Refuel H2**, **Refuel O2** and **Rearm** for a docked ship; **Gear** for
+  plating, shields and training for your suit; **Restore** in place of the repair price; and at your own station, **Send to Node** and **Pull** for stored ships.
 - **Respawn screen:** your faction's founded stations as respawn options.
 - **Antennas:** a **Radio squelch** slider in each antenna's terminal settings, which sets how faint
   a radio call can be before you stop hearing it.

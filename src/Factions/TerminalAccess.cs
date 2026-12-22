@@ -224,9 +224,63 @@ namespace Factions
                 return false;
             }
 
-            if (!MayUseBlock(block, identityId))
+            return TryServe(world, player, identityId, block, out ctx, out refusal);
+        }
+
+        /// <summary>How close a chat command has to be to the terminal or store it buys at.</summary>
+        internal const double CounterReachM = 1000.0;
+
+        /// <summary>The customer's gate for a chat command, which names no block: the nearest station
+        /// within <see cref="CounterReachM"/>, at its Services Terminal, or at its store when it has none.
+        /// Otherwise as <see cref="TryAuthoriseCustomer"/>. <see cref="TerminalContext.Player"/> is null.</summary>
+        public static bool TryAuthoriseNearby(TerminalWorld world, long identityId, Vector3D position,
+            out TerminalContext ctx, out string refusal)
+        {
+            ctx = null;
+            if (world == null || world.Graph == null || MySession.Static == null || MySession.Static.Factions == null)
             {
-                refusal = "This terminal's owner does not serve you.";
+                refusal = "Factions is not ready on this server.";
+                return false;
+            }
+            MyCubeBlock counter = null;
+            double best = CounterReachM;
+            foreach (KeyValuePair<long, MyFaction> f in MySession.Static.Factions)
+            {
+                foreach (IMyFactionStation station in f.Value.Stations)
+                {
+                    MyCubeGrid grid;
+                    if (station.StationEntityId == 0 || !MyEntities.TryGetEntityById<MyCubeGrid>(station.StationEntityId, out grid, false)
+                        || grid == null || grid.MarkedForClose
+                        || grid.PositionComp.WorldAABB.Distance(position) > CounterReachM) continue;
+                    MyCubeBlock store = null, terminal = null;
+                    foreach (MyCubeBlock b in grid.GetFatBlocks())
+                    {
+                        if (IsServicesTerminal(b)) { terminal = b; break; }
+                        if (store == null && b is Sandbox.Game.Entities.Blocks.MyStoreBlock) store = b;
+                    }
+                    MyCubeBlock block = terminal ?? store;
+                    if (block == null) continue;
+                    double d = Vector3D.Distance(position, block.PositionComp.GetPosition());
+                    if (d <= best) { best = d; counter = block; }
+                }
+            }
+            if (counter == null)
+            {
+                refusal = "You need to be at a station for that, within " + CounterReachM.ToString("0") + " m of its store or Services Terminal.";
+                return false;
+            }
+            return TryServe(world, null, identityId, counter, out ctx, out refusal);
+        }
+
+        /// <summary>Whether the block's owner serves this customer, and the node it sells for.</summary>
+        private static bool TryServe(TerminalWorld world, IMyPlayer player, long identityId, MyCubeBlock block,
+            out TerminalContext ctx, out string refusal)
+        {
+            ctx = null;
+            var asStore = block as Sandbox.Game.Entities.Blocks.MyStoreBlock;
+            if (!MayUseBlock(block, identityId) && (asStore == null || !asStore.AnyoneCanUse))
+            {
+                refusal = "This station's owner does not serve you.";
                 return false;
             }
 
@@ -304,7 +358,9 @@ namespace Factions
                 return false;
             }
 
-            if (!MayUseBlock(block, identityId) && !block.HasPlayerAccess(identityId))
+            // A store block's AnyoneCanUse is its own property; MayUseBlock reads the component a
+            // Services Terminal carries and a store block does not.
+            if (!block.AnyoneCanUse && !MayUseBlock(block, identityId) && !block.HasPlayerAccess(identityId))
             {
                 refusal = "This store's owner does not serve you.";
                 return false;

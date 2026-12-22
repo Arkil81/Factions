@@ -753,6 +753,17 @@ namespace Factions.Wire
         /// <summary>Server -> client. One <see cref="WireRosterSwapQuote"/>, the answer to a
         /// <see cref="RosterSwapQuoteRequest"/>.</summary>
         RosterSwapQuoteResult = 287,
+
+        // ---- Suit gear and training at a Services Terminal. Only meaningful once
+        // WireFeatures.SuitGear is granted. ----
+
+        /// <summary>Client -> server. What this terminal's station fits, or one sale from that list with
+        /// the shown price as a ceiling the server will not charge past.</summary>
+        SuitGearRequest = 288,
+
+        /// <summary>Server -> client. One <see cref="WireSuitGearReply"/>: the list, or what a sale
+        /// did.</summary>
+        SuitGearReply = 289,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1298,6 +1309,10 @@ namespace Factions.Wire
         /// <summary>Replacing a design in a roster: the roster verb <c>swap</c> and its quote. Relayable for
         /// the reason Rosters is.</summary>
         RosterSwap = 1L << 38,
+        /// <summary>Plating, a personal shield, their repair and fitness training at a Services Terminal.
+        /// Local to the server that owns the terminal, like <see cref="DockSupply"/>: the buyer's
+        /// character is in the caller's own sector.</summary>
+        SuitGear = 1L << 39,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:

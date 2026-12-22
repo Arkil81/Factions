@@ -141,6 +141,9 @@ namespace Factions
         /// <summary><c>!factions kit</c>; null on a dark server and before the session loads.</summary>
         private KitService _kits;
         internal KitService Kits { get { return _kits; } }
+        private FitnessService _fitness;
+        /// <summary>Gear and training sales; null while fitness is not running.</summary>
+        internal GearService Gear { get; private set; }
         internal PlayerFactionIntelManager FactionIntel { get { return _playerFactionIntelManager; } }
         /// <summary>Major broadcasts to chat and the per-player opt-out; null where the simulation does
         /// not run.</summary>
@@ -182,6 +185,8 @@ namespace Factions
         private PlayerNodeDetailManager _playerNodeDetailManager;
         private PlayerFactionIntelManager _playerFactionIntelManager;
         private OfflineRaidMonitor _offlineRaidMonitor;
+        /// <summary>The admin and public Discord webhooks; built at Init, live for the process.</summary>
+        private DiscordNotifier _discord;
         private PlayerNodeTransferManager _playerNodeTransferManager;
         private PlayerShipAssetsManager _playerShipAssetsManager;
         private StoreShipsManager _storeShipsManager;
@@ -256,6 +261,7 @@ namespace Factions
             // Redirected at session load once tuning.json has been read; see ApplyDataDirectory.
             StorageDir = InstanceDir;
             ConfigStore = new FactionStore(InstanceDir);
+            _discord = new DiscordNotifier(() => _agentDataDir ?? StorageDir, () => _nexusServerId);
             Store = ConfigStore;
 
             string bridgeDir = Path.Combine(InstanceDir, "bridge");
@@ -513,6 +519,7 @@ namespace Factions
                 }
 
                 CheckDataDirectoryGuards();
+                if (_discord != null) _discord.EnsurePlaceholder();
                 double storeRefreshSec = _tuning.StoreRefreshIntervalSeconds > 0
                     ? _tuning.StoreRefreshIntervalSeconds
                     : DefaultStoreRefreshIntervalSeconds;
@@ -543,6 +550,7 @@ namespace Factions
                 _kits = new KitService(true, () => StorageDir, InstanceDir, null, null,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 _kits.Catalogue();   // writes the defaults out when absent, and logs the kit count
+                StartFitness(true, () => StorageDir, null);
                 // Always logged, and it names the resolved path rather than the configured one.
                 // The decision log follows DataDirectory, so a redirect moves it and leaves the old
                 // Factions-<date>.log on disk, readable and frozen -- right name, right date,
@@ -857,6 +865,8 @@ namespace Factions
                           // Granted here and nowhere else, for the same reason: refuel and rearm
                           // write into the tanks and guns of a ship docked beside the caller.
                           | Factions.Wire.WireFeatures.DockSupply
+                          // Local for the same reason: gear is fitted on the caller's character.
+                          | Factions.Wire.WireFeatures.SuitGear
                           // Granted here and nowhere else, for the same reason: a restore welds and
                           // places blocks on a ship beside the caller's terminal.
                           | Factions.Wire.WireFeatures.Restoration
@@ -926,7 +936,10 @@ namespace Factions
                     () => _runtime != null && _runtime.World != null ? _runtime.World.Tuning : null,
                     id => _runtime != null && _runtime.IsStationGrid(id),
                     LastSeenFromPlayerIndex,
-                    line => { if (_decisionLog != null) _decisionLog.Write(line); });
+                    line => { if (_decisionLog != null) _decisionLog.Write(line); })
+                {
+                    AdminDiscord = AdminDiscordSink(),
+                };
                 _playerScannerManager = new PlayerScannerManager(_runtime, StorageDir, _uplinkManager);
                 _trespassHailer = new TrespassHailer(_runtime,
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
@@ -997,6 +1010,7 @@ namespace Factions
                     _uplinkManager.WingCallReceived = OnWingCall;
                     _uplinkManager.HullAskReceived = OnHullAsk;
                     _uplinkManager.KitAskReceived = OnKitAsk;
+                    _uplinkManager.FitnessAskReceived = OnFitnessAsk;
                     _runtime.CombatRelaySink = (o, sentence) =>
                         _combatRelay.Add(NexusCombatCall.From(o, sentence), DateTime.UtcNow);
                     _runtime.RemoteKillSink = QueueRemoteKill;
@@ -1153,6 +1167,7 @@ namespace Factions
                 // After the store manager, because it sells off the store's own offer rows and
                 // settles through it: one price and one floor for the counter and the terminal.
                 _dockSupplyManager = new DockSupplyManager(() => TerminalWorld.Of(_runtime), _uplinkManager, _storeManager, _tuning);
+                if (Gear != null) Gear.Listen(_uplinkManager);
                 // After the store manager for the same reason: a restore buys from the same offer
                 // rows and settles node purchases through it.
                 _restorationService = new RestorationService(_runtime, _uplinkManager, _storeManager);
@@ -2238,6 +2253,7 @@ namespace Factions
                 StartAgentHands();
                 StartAgentContracts();
                 StartAgentKits();
+                StartAgentFitness();
                 StartAgentOfflineRaids();
                 Log.Info("Factions agent: relaying client uplinks to Nexus server " + _tuning.NexusAuthorityServerId
                          + " (this is server " + _nexusServerId + "); serving GridSpeed locally; relay "
@@ -2263,7 +2279,10 @@ namespace Factions
                     () => _tuning,
                     id => _agentHands != null && _agentHands.NodeIdForStationGrid(id) != null,
                     presence.LastSeen,
-                    line => { if (_decisionLog != null) _decisionLog.Write(line); });
+                    line => { if (_decisionLog != null) _decisionLog.Write(line); })
+                {
+                    AdminDiscord = AdminDiscordSink(),
+                };
                 Log.Info("Factions agent: offline raid monitor on; cluster presence " + presence.Describe(DateTime.UtcNow));
             }
             catch (Exception ex)
@@ -2271,6 +2290,19 @@ namespace Factions
                 Log.Warn(ex, "Factions agent: offline raid monitor could not start; raids on this server are not detected.");
                 _offlineRaidMonitor = null;
             }
+        }
+
+        private Action<string> AdminDiscordSink()
+        {
+            DiscordNotifier discord = _discord;
+            return discord == null ? (Action<string>)null : text => discord.Post(DiscordChannel.Admin, text);
+        }
+
+        /// <summary><c>factions discord [status|test admin|test public]</c>: the Discord webhooks in the
+        /// data directory's <see cref="DiscordWebhookConfig.FileName"/>.</summary>
+        internal string HandleDiscord(string[] t, string requestedBy)
+        {
+            return _discord != null ? _discord.Handle(t, requestedBy) : "discord: not initialised.";
         }
 
         /// <summary>Simulating server: when an identity was last online, from this server's player
@@ -2321,6 +2353,102 @@ namespace Factions
             NexusKitAnswer answer = _kits.Answer(ask, DateTime.UtcNow);
             _nexusRelay.TrySend(home, Factions.Wire.NexusRelayWire.Write(Factions.Wire.RelayKind.KitAnswer,
                 (byte)_nexusServerId, steamId, answer.Encode()));
+        }
+
+        /// <summary>Survival buffs and respawn food for the players here. A failure leaves SE's own
+        /// rules running and never stops the session load.</summary>
+        private void StartFitness(bool holdsLedger, Func<string> dataDir, Func<NexusFitnessAsk, bool> ask)
+        {
+            try
+            {
+                _fitness = new FitnessService(holdsLedger, dataDir, _fileIo, () => _tuning, ask,
+                    (steam, line) =>
+                    {
+                        ChatManagerServer chat = Torch.CurrentSession != null
+                            ? Torch.CurrentSession.Managers.GetManager<ChatManagerServer>() : null;
+                        if (chat != null) chat.SendMessageAsOther("Factions", line, VRageMath.Color.CornflowerBlue, steam);
+                    },
+                    line => { if (_decisionLog != null) _decisionLog.Write(line); });
+                _fitness.Attach();
+                Gear = new GearService(() => holdsLedger ? TerminalWorld.Of(_runtime) : AgentTerminalWorld(),
+                    () => holdsLedger ? _storeManager : _agentHands != null ? _agentHands.Store : null, () => _tuning, _fitness);
+                if (_kits != null) _kits.FitGear = _fitness.FitFree;
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "Fitness did not start; SE's own survival buffs and respawn rules apply.");
+                if (_fitness != null) _fitness.Detach();
+                _fitness = null;
+                Gear = null;
+            }
+        }
+
+        /// <summary>Agent: this server's players, against the authority's fitness ledger.</summary>
+        private void StartAgentFitness()
+        {
+            StartFitness(false, () => _agentDataDir ?? InstanceDir,
+                ask => _uplinkManager != null
+                       && _uplinkManager.ForwardFrame(Factions.Wire.RelayKind.FitnessAsk, ask.Steam, ask.Encode(), "fitness"));
+            if (Gear != null) Gear.Listen(_uplinkManager);
+            _uplinkManager.FitnessAnswerReceived = (steamId, payload) =>
+            {
+                NexusFitnessAnswer answer;
+                if (!NexusFitnessAnswer.TryDecode(payload, out answer))
+                {
+                    Log.Warn("NEXUS_FITNESS_ANSWER_UNREADABLE bytes=" + (payload == null ? 0 : payload.Length));
+                    return;
+                }
+                FitnessService fitness = _fitness;
+                if (fitness != null) fitness.OnAnswer(answer);
+            };
+        }
+
+        /// <summary>Authority: an agent's fitness report, against this server's ledger.</summary>
+        private void OnFitnessAsk(byte home, ulong steamId, byte[] payload)
+        {
+            NexusFitnessAsk ask;
+            if (!NexusFitnessAsk.TryDecode(payload, out ask))
+            {
+                Log.Warn("NEXUS_FITNESS_ASK_UNREADABLE home=" + home + " bytes=" + (payload == null ? 0 : payload.Length));
+                return;
+            }
+            if (_fitness == null || _nexusRelay == null) return;
+            NexusFitnessAnswer answer = _fitness.Answer(ask);
+            _nexusRelay.TrySend(home, Factions.Wire.NexusRelayWire.Write(Factions.Wire.RelayKind.FitnessAnswer,
+                (byte)_nexusServerId, steamId, answer.Encode()));
+        }
+
+        /// <summary>Bridge: <c>factions fitness</c> lists the players here, <c>set</c> an amount of minutes,
+        /// <c>fit</c> gives a player here gear, and
+        /// <c>as</c> runs a gear or training command as a bench phantom.</summary>
+        private string HandleFitness(string[] t)
+        {
+            const string usage = "fitness: usage 'factions fitness' | 'factions fitness set <steam> <minutes>' | 'factions fitness fit <steam> <gear>' | 'factions fitness as <phantomSteam> [buy <name>|repair|train] [confirm]'";
+            if (_fitness == null) return "fitness: not running.";
+            if (t.Length < 3) return _fitness.Status();
+            ulong steam;
+            if (t.Length < 4 || !ulong.TryParse(t[3], NumberStyles.None, CultureInfo.InvariantCulture, out steam)) return usage;
+            if (t[2] == "set")
+            {
+                double minutes;
+                if (t.Length < 5 || !double.TryParse(t[4], NumberStyles.Float, CultureInfo.InvariantCulture, out minutes)) return usage;
+                return _fitness.SetMinutes(steam, minutes);
+            }
+            if (t[2] == "fit") return t.Length < 5 ? usage : _fitness.Give(steam, t[4]);
+            long identityId;
+            Sandbox.Game.Entities.Character.MyCharacter body;
+            if (t[2] != "as" || Gear == null) return usage;
+            if (!BenchPhantoms.TryFindSteam(steam, out identityId, out body)) return "fitness: no phantom " + steam + ".";
+            return Gear.Run(steam, identityId, body != null ? body.PositionComp.GetPosition() : (VRageMath.Vector3D?)null,
+                t.Length > 4 ? t[4] : null, t.Length > 5 ? t[5] : null, t.Length > 6 ? t[6] : null);
+        }
+
+        private void TickFitness()
+        {
+            if (_fitness == null) return;
+            StallWatchdog.Enter("fitness");
+            try { _fitness.Tick(DateTime.UtcNow); }
+            catch (Exception ex) { Log.Warn(ex, "Fitness tick failed."); }
         }
 
         /// <summary>Factions chat commands run on the cluster's authority for players connected
@@ -4051,6 +4179,7 @@ namespace Factions
             _runtime = null;
             try { if (_decisionLog != null) _decisionLog.Dispose(); } catch { }
             _decisionLog = null;
+            if (_fitness != null) { _fitness.Detach(); _fitness = null; Gear = null; }
             // The session's last snapshot writes (the money book above) land before the world goes.
             if (_fileIo != null && !_fileIo.Flush(5000)) Log.Warn("File writes were still pending when the session stopped.");
             _kits = null;
@@ -5660,7 +5789,8 @@ namespace Factions
                             if (e.Key != null && e.Amount > 0) NodeTransfer.CreditNode(node, e.Key, e.Amount);
                             break;
                         case NexusStoreEventKind.Supply:
-                            _storeManager.HandleDockSupplySettled(node, buyer, e.Seller ?? "supply", e.Parts, e.Credits);
+                            _storeManager.HandleDockSupplySettled(node, buyer, e.Seller ?? "supply",
+                                e.Parts ?? new Dictionary<string, long>(), e.Credits);
                             break;
                         case NexusStoreEventKind.Hull:
                             BookAgentHull(home, node, e, buyer);
@@ -6356,6 +6486,7 @@ namespace Factions
             WalletResync.EnsureHooked();
             StallWatchdog.Enter("relationTrace");
             RelationTrace.Tick(DateTime.UtcNow);
+            TickFitness();
             if (_simulationDeferred)
             {
                 long deferredStart = Stopwatch.GetTimestamp();
@@ -7126,6 +7257,21 @@ namespace Factions
             // A definition question, not a simulation one, so it runs before the deferred gate: a
             // cluster member that is not the authority resolves the same definition set, and that
             // set is the whole point of the dump.
+            // Webhooks belong to this process, so before the deferred gate: an agent posts its own
+            // shard's notices.
+            if (verb == "discord")
+            {
+                result = HandleDiscord(t, "console");
+                return true;
+            }
+
+            // The players are this process's own, on an agent as well.
+            if (verb == "fitness")
+            {
+                result = HandleFitness(t);
+                return true;
+            }
+
             if (verb == "dumpdefs")
             {
                 result = DefinitionDumpWriter.Write(StorageDir);
@@ -10272,6 +10418,7 @@ namespace Factions
             // Before UnpatchAll: the physics postfix accumulates into static state this reads, and
             // the publisher owns a background thread that must be asked to drain.
             if (_serverPerf != null) { _serverPerf.Dispose(); _serverPerf = null; }
+            if (_discord != null) { _discord.Dispose(); _discord = null; }
             _nexusRelay?.Unregister();
             AeroWingsBridge.Unregister();
             _harmony?.UnpatchAll(_harmony.Id);

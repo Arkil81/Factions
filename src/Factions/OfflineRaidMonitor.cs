@@ -115,6 +115,9 @@ namespace Factions
             _log = log;
         }
 
+        /// <summary>The admin Discord channel: raid start, combat log and raid end. Null posts nothing.</summary>
+        public Action<string> AdminDiscord { get; set; }
+
         public void Close() { _closed = true; }
 
         private FactionTuning Tuning { get { return _tuning != null ? _tuning() : null; } }
@@ -245,6 +248,30 @@ namespace Factions
             TellAdmins("Offline raid: " + (NameOf(attacker) ?? attacker.ToString(CultureInfo.InvariantCulture))
                        + " is attacking " + (gridName ?? "a grid") + " of "
                        + (grid.VictimTag ?? NameOf(grid.Owner) ?? "an offline player") + ", whose members are all offline.");
+            if (AdminDiscord != null)
+            {
+                string tag = FactionTagOf(attacker);
+                var d = new StringBuilder("Offline raid: **")
+                    .Append(Md(NameOf(attacker) ?? attacker.ToString(CultureInfo.InvariantCulture))).Append("**")
+                    .Append(tag != null ? " [" + Md(tag) + "]" : "")
+                    .Append(" is attacking **").Append(Md(gridName ?? "a grid")).Append("** of ")
+                    .Append(Md(grid.VictimTag ?? NameOf(grid.Owner) ?? "an offline player"))
+                    .Append(", whose members have been offline ")
+                    .Append(victim.LastSeenKnown
+                        ? (now - victim.OfflineSinceUtc).TotalMinutes.ToString("0", CultureInfo.InvariantCulture) + " min"
+                        : "for an unknown time")
+                    .Append(" (").Append(hit.Type ?? "?").Append(").");
+                if (g != null)
+                {
+                    VRageMath.Vector3D p = g.PositionComp.GetPosition();
+                    // A code span, so the GPS pastes into SE as it is.
+                    d.Append(" `GPS:Offline raid:")
+                     .Append(p.X.ToString("0", CultureInfo.InvariantCulture)).Append(':')
+                     .Append(p.Y.ToString("0", CultureInfo.InvariantCulture)).Append(':')
+                     .Append(p.Z.ToString("0", CultureInfo.InvariantCulture)).Append(":`");
+                }
+                PostAdmin(d.ToString());
+            }
         }
 
         private void WarnAttacker(long attacker, long gridEntityId)
@@ -271,6 +298,16 @@ namespace Factions
                       + " grids=" + s.Grids + " blocks_destroyed=" + s.BlocksDestroyed
                       + " damage=" + s.Damage.ToString("0", CultureInfo.InvariantCulture)
                       + " minutes=" + (s.LastHitUtc - s.StartedUtc).TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture));
+                if (AdminDiscord != null)
+                {
+                    string victimName = s.VictimKey != null && s.VictimKey.StartsWith("id:", StringComparison.Ordinal)
+                        ? NameOf(s.Victim) ?? s.VictimKey : s.VictimKey;
+                    PostAdmin("Offline raid ended: **" + Md(NameOf(s.Attacker) ?? s.Attacker.ToString(CultureInfo.InvariantCulture))
+                              + "** on " + Md(victimName ?? "?") + ": " + s.Grids + " grid(s), "
+                              + s.BlocksDestroyed + " block(s) destroyed, "
+                              + s.Damage.ToString("0", CultureInfo.InvariantCulture) + " damage over "
+                              + (s.LastHitUtc - s.StartedUtc).TotalMinutes.ToString("0.0", CultureInfo.InvariantCulture) + " min.");
+                }
             }
 
             _ledger.KeysUnderFire(_keys);
@@ -287,6 +324,10 @@ namespace Factions
                       + " since_hit_s=" + (now - record.LastHostileUtc).TotalSeconds.ToString("0", CultureInfo.InvariantCulture));
                 TellAdmins("Combat log: " + (NameOf(state.Presence.LastMember) ?? "a player") + " logged off while "
                            + (NameOf(record.Attacker) ?? "a player") + " was attacking their grids. Their faction is now offline.");
+                if (AdminDiscord != null)
+                    PostAdmin("Combat log: **" + Md(NameOf(state.Presence.LastMember) ?? "a player") + "** ["
+                              + Md(record.VictimKey) + "] logged off while **" + Md(NameOf(record.Attacker) ?? "a player")
+                              + "** was attacking their grids. Their faction is now offline.");
             }
 
             _staleGrids.Clear();
@@ -374,6 +415,13 @@ namespace Factions
                 catch { }
             }
         }
+
+        private void PostAdmin(string text)
+        {
+            try { AdminDiscord(text); } catch { }
+        }
+
+        private static string Md(string s) { return DiscordMessage.Escape(s); }
 
         private void Write(string line)
         {

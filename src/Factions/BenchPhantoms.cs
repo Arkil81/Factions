@@ -85,6 +85,8 @@ namespace Factions
             "bench phantom: usage 'factions bench phantom add <label> park <nodeId|here|spread> [n=N] [hull=<prefabId>] [character=0] [standoff=km] [seed=S] [faction=TAG]'"
             + " | 'factions bench phantom add <label> patrol <speedMs> [n=N] [hops=K] [near=<nodeId> [within=km]] [hull=<prefabId>] [character=0] [standoff=km] [seed=S] [faction=TAG]'"
             + " | 'factions bench phantom grind <label> <gridEntityId|nearest> [seconds=N] [rate=integrityPerSecond]'"
+            + " | 'factions bench phantom kill <label> [food=share]'"
+            + " | 'factions bench phantom hurt <label> <damageType> <amount>' | 'factions bench phantom pay <label> <credits>'"
             + " | 'factions bench phantom clear [label]' | 'factions bench phantom list'";
 
         internal static int Count { get { return Phantoms.Count; } }
@@ -123,6 +125,42 @@ namespace Factions
             return false;
         }
 
+        /// <summary>The Steam id of the phantom behind this identity; 0 for none.</summary>
+        internal static ulong SteamOf(long identityId)
+        {
+            foreach (Phantom p in Phantoms) if (p.IdentityId == identityId) return p.SteamId;
+            return 0UL;
+        }
+
+        internal static bool IsPhantomSteam(ulong steamId)
+        {
+            foreach (Phantom p in Phantoms) if (p.SteamId == steamId) return true;
+            return false;
+        }
+
+        /// <summary>The phantom behind a Steam id, for a player command run as it.</summary>
+        internal static bool TryFindSteam(ulong steamId, out long identityId, out MyCharacter character)
+        {
+            identityId = 0;
+            character = null;
+            foreach (Phantom p in Phantoms)
+            {
+                if (p.SteamId != steamId) continue;
+                identityId = p.IdentityId;
+                character = CharacterAlive(p) ? p.Character : null;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>The <paramref name="index"/>th phantom's character, null while it has none.</summary>
+        internal static MyCharacter CharacterAt(int index, out ulong steamId)
+        {
+            Phantom p = Phantoms[index];
+            steamId = p.SteamId;
+            return CharacterAlive(p) ? p.Character : null;
+        }
+
         /// <summary>The <paramref name="index"/>th phantom as the player cache wants it: where it is
         /// (its hull, else its character, else the bare presence point), how fast it moves, and who
         /// it is.</summary>
@@ -155,6 +193,9 @@ namespace Factions
             {
                 case "add": return Add(t);
                 case "grind": return Grind(t);
+                case "kill": return Kill(t);
+                case "hurt": return Hurt(t);
+                case "pay": return Pay(t);
                 case "clear": return Clear(t.Length > 4 ? t[4] : null);
                 case "list": return List();
                 default: return Usage;
@@ -380,6 +421,56 @@ namespace Factions
             p.CharacterSpawns++;
             MyCubeGrid hull = MainGrid(p);
             p.CharacterOffsetM = hull != null ? c.PositionComp.GetPosition() - hull.PositionComp.GetPosition() : Vector3D.Zero;
+        }
+
+        // ---- kill --------------------------------------------------------------------------------
+
+        /// <summary>Kills a phantom's character as SE kills anyone, after setting its food; the next
+        /// step gives it a new one, which is a respawn on foot.</summary>
+        private static string Kill(string[] t)
+        {
+            Phantom p = t.Length > 4 ? Find(t[4]) : null;
+            if (p == null || !CharacterAlive(p)) return "bench phantom: kill needs the label of a phantom with a living character.";
+            for (int i = 5; i < t.Length; i++)
+            {
+                float share;
+                if (!t[i].StartsWith("food=", StringComparison.OrdinalIgnoreCase)
+                    || !float.TryParse(t[i].Substring(5), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out share)
+                    || share < 0 || share > 1) return Usage;
+                var food = p.Character.StatComp != null ? p.Character.StatComp.Food : null;
+                if (food == null) return "bench phantom: '" + p.Label + "' has no food stat.";
+                food.Value = share * food.MaxValue;
+            }
+            bool died = p.Character.DoDamage(100000f, MyDamageType.Suicide, true);
+            return "bench phantom: kill '" + p.Label + "' " + (died ? "dealt." : "refused by SE.");
+        }
+
+        /// <summary>One hit through SE's own damage path, and the health it cost.</summary>
+        private static string Hurt(string[] t)
+        {
+            Phantom p = t.Length > 6 ? Find(t[4]) : null;
+            double amount;
+            if (p == null || !CharacterAlive(p) || !TryDouble(t[6], out amount) || amount <= 0)
+                return "bench phantom: hurt needs the label of a phantom with a living character, a damage type and an amount.";
+            var health = p.Character.StatComp != null ? p.Character.StatComp.Health : null;
+            float before = health != null ? health.Value : 0f;
+            bool dealt = p.Character.DoDamage((float)amount, VRage.Utils.MyStringHash.GetOrCompute(t[5]), true);
+            float after = health != null ? health.Value : 0f;
+            return "bench phantom: hurt '" + p.Label + "' " + t[5] + " " + t[6] + (dealt ? "" : " stopped") + " health="
+                 + before.ToString("0.##", CultureInfo.InvariantCulture) + ">" + after.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+
+        private static string Pay(string[] t)
+        {
+            Phantom p = t.Length > 5 ? Find(t[4]) : null;
+            long credits;
+            if (p == null || !long.TryParse(t[5], NumberStyles.None, CultureInfo.InvariantCulture, out credits))
+                return "bench phantom: pay needs a phantom's label and a number of credits.";
+            var bank = Sandbox.Game.GameSystems.BankingAndCurrency.MyBankingSystem.Static;
+            bank.CreateAccount(p.IdentityId);
+            bool paid = Sandbox.Game.GameSystems.BankingAndCurrency.MyBankingSystem.ChangeBalance(p.IdentityId, credits);
+            return "bench phantom: '" + p.Label + "' " + (paid ? "has " : "was not paid; has ")
+                 + ServicesTerminalHelpers.BalanceOf(p.IdentityId).ToString(CultureInfo.InvariantCulture) + " credits.";
         }
 
         // ---- clear / list ------------------------------------------------------------------------

@@ -19,11 +19,12 @@ namespace FactionsUI.Ships;
 /// <b>Send to Node</b> and <b>Scan</b>, which act on the hull selected on the Active Grids tab,
 /// <b>Scan station</b>, which acts on the terminal's own station and therefore needs no selection at
 /// all, and <b>Refuel H2</b>, <b>Refuel O2</b> and <b>Rearm</b>, which sell the station's stock
-/// into the selected hull (<see cref="DockSupplyComponent"/>). Restore lives on the Repair tab
-/// (<see cref="RepairPanel"/>).
+/// into the selected hull (<see cref="DockSupplyComponent"/>), and <b>Gear</b>, which sells plating,
+/// shields and training for the player's own suit (<see cref="SuitGearComponent"/>) and needs no
+/// selection. Restore lives on the Repair tab (<see cref="RepairPanel"/>).
 ///
-/// <para>The first three appear only at a node the player's own faction owns; the dock-supply three
-/// appear at any station, because selling fuel is not administering the station. Whichever are
+/// <para>The first three appear only at a node the player's own faction owns; the dock-supply three and
+/// Gear appear at any station, because selling fuel is not administering the station. Whichever are
 /// visible are packed from the left edge, so a customer at an NPC station does not see a gap where
 /// the owner's buttons would be.</para>
 ///
@@ -61,23 +62,24 @@ internal sealed class ShipAssetButtons
     private readonly Button _refuelH2;
     private readonly Button _refuelO2;
     private readonly Button _rearm;
+    private readonly Button _gear;
 
     /// <summary>Gap between packed buttons, in the view's own units.</summary>
     private const float ButtonGap = 8f;
 
     /// <summary>Each button's width, in row order. Sized to the label with a margin: the row has to
-    /// share one line with vanilla's 200-unit function button (FAC-387), and 740 units with gaps
-    /// leaves it about 140 clear.
+    /// share one line with vanilla's 200-unit function button (FAC-387), and 846 units with gaps
+    /// leaves it about 50 clear.
     ///
     /// <para><b>Fixed, not measured.</b> v0.325.0 scaled the row to the host grid's
     /// <c>ActualWidth</c>. That grid sizes to its content, so every refresh read back the row it had
     /// just shrunk and shrank it again, and labels were cut to "Sca" and "Refu" (operator
     /// screenshot, 2026-09-25). The view is authored in fixed units that scale uniformly with
     /// resolution. The grid is about 1,100 units wide, measured off two screenshots.</para></summary>
-    private static readonly float[] NaturalWidths = { 160f, 90f, 140f, 110f, 110f, 90f };
+    private static readonly float[] NaturalWidths = { 160f, 90f, 140f, 110f, 110f, 90f, 90f };
 
     private ShipAssetButtons(MyGridStorageViewModel storage, Button send, Button scan,
-        Button scanStation, Button refuelH2, Button refuelO2, Button rearm)
+        Button scanStation, Button refuelH2, Button refuelO2, Button rearm, Button gear)
     {
         _storage = storage;
         _send = send;
@@ -86,6 +88,7 @@ internal sealed class ShipAssetButtons
         _refuelH2 = refuelH2;
         _refuelO2 = refuelO2;
         _rearm = rearm;
+        _gear = gear;
     }
 
     /// <summary>Called from a postfix on <c>MyGuiScreenServicesTerminal.CreateView</c>, which runs
@@ -100,7 +103,7 @@ internal sealed class ShipAssetButtons
         // bit is enough to install, because each button carries its own — a server may grant the
         // station refit and withhold the hulls, or the other way round. The snapshot's mayUse
         // decides the rest, and until it arrives the buttons stay collapsed.
-        if (!TerminalShipAssetsComponent.AnyTerminalSurface && !DockSupplyComponent.Available) return;
+        if (!TerminalShipAssetsComponent.AnyTerminalSurface && !DockSupplyComponent.Available && !SuitGearComponent.Available) return;
 
         var viewModel = screen.ViewModel as MyServicesTerminalViewModel;
         if (viewModel == null) return;
@@ -125,15 +128,18 @@ internal sealed class ShipAssetButtons
         Button refuelO2 = NewButton(RefuelO2Label, NaturalWidths[4], DockTip("Fill its oxygen tanks"));
         Button rearm = NewButton(RearmLabel, NaturalWidths[5], DockTip("Load its guns"));
 
-        var buttons = new ShipAssetButtons(storage, send, scan, scanStation, refuelH2, refuelO2, rearm);
+        Button gear = NewButton(GearLabel, NaturalWidths[6], GearTip);
+
+        var buttons = new ShipAssetButtons(storage, send, scan, scanStation, refuelH2, refuelO2, rearm, gear);
         send.Command = new RelayCommand(buttons.OnSendClicked);
         scan.Command = new RelayCommand(buttons.OnScanClicked);
         scanStation.Command = new RelayCommand(buttons.OnScanStationClicked);
         refuelH2.Command = new RelayCommand(buttons.OnRefuelH2Clicked);
         refuelO2.Command = new RelayCommand(buttons.OnRefuelO2Clicked);
         rearm.Command = new RelayCommand(buttons.OnRearmClicked);
+        gear.Command = new RelayCommand(buttons.OnGearClicked);
 
-        // One horizontal panel in the cell, not six buttons in it. Buttons sharing a grid cell and
+        // One horizontal panel in the cell, not seven buttons in it. Buttons sharing a grid cell and
         // offset by their left margins each had a layout slot starting at the cell's left edge, so
         // every slot overlapped the buttons before it and hovering one lit all of those as well
         // (operator, 2026-09-25). In a panel each button owns its own slot, and a collapsed one
@@ -146,7 +152,7 @@ internal sealed class ShipAssetButtons
             // bottom of the 60-unit row.
             Margin = new Thickness(0f, 5f, 0f, 25f),
         };
-        foreach (Button button in new[] { send, scan, scanStation, refuelH2, refuelO2, rearm })
+        foreach (Button button in new[] { send, scan, scanStation, refuelH2, refuelO2, rearm, gear })
             panel.Children.Add(button);
 
         host.Children.Add(panel);
@@ -202,6 +208,8 @@ internal sealed class ShipAssetButtons
     private const string RefuelH2Label = "Refuel H2";
     private const string RefuelO2Label = "Refuel O2";
     private const string RearmLabel = "Rearm";
+    private const string GearLabel = "Gear";
+    private const string GearTip = "Plating, a personal shield, repairs and training for your own suit, paid from your own account.";
 
     private static void SetPending(Button button, string label, bool pending)
     {
@@ -444,6 +452,12 @@ internal sealed class ShipAssetButtons
                 button.IsEnabled = dockEnabled && !waiting;
             }
 
+            SuitGearComponent suit = SuitGearComponent.Instance;
+            bool asking = suit != null && suit.Waiting;
+            SetPending(_gear, GearLabel, asking);
+            _gear.Visibility = SuitGearComponent.Available ? Visibility.Visible : Visibility.Collapsed;
+            _gear.IsEnabled = !asking;
+
         }
         catch (Exception ex)
         {
@@ -540,6 +554,12 @@ internal sealed class ShipAssetButtons
         {
             Plugin.Log("refuel request failed: " + ex);
         }
+    }
+
+    private void OnGearClicked(object parameter)
+    {
+        SuitGearComponent component = SuitGearComponent.Instance;
+        if (component != null) component.RequestList();
     }
 
     /// <summary>Asks what the selected ship's guns take and what the station sells of it; the

@@ -135,6 +135,20 @@ These act on the crewed ship you are in, or the nearest one within 400 m.
 You do not need a faction for these. Each kit has its own wait between claims, and the wait applies
 across every server in the cluster. If your inventory is full, the rest of the kit floats beside you.
 
+## Fitness, plating and shields
+
+| Command | Who | What it does |
+|---|---|---|
+| `!factions fitness` | anyone | Shows your fitness level, what the next one takes, and the gear you wear. |
+| `!factions gear` | anyone | Shows your gear and, at a station, what it sells and at what price. |
+| `!factions gear buy (light, heavy or shield)` | anyone, at a station | Quotes a piece of gear. Add `confirm` to pay. |
+| `!factions gear repair` | anyone, at a station | Quotes making your worn gear as good as new. Add `confirm` to pay. |
+| `!factions train` | anyone, at a station | Quotes 45 minutes of fitness. Add `confirm` to pay. |
+
+Fitness grows while you play and sets your survival buffs. Plating reduces damage from falls, collisions and weapons, and
+wears out as it takes hits. A shield stops a limited amount of damage, then refills when you have not been hit for a
+while. You keep both through a death. The `starter` kit fits light plating for free.
+
 ## Common replies
 
 | Reply | What it means |

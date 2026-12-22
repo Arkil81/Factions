@@ -62,6 +62,19 @@ namespace Factions.Commands
             Context.Respond(FactionsPlugin.Instance.HandleRestart(t.ToArray(), source));
         }
 
+        [Command("factions discord",
+            "Discord webhook status, or post a test message: !factions discord [status|test admin|test public]")]
+        [Permission(MyPromoteLevel.Admin)]
+        public void Discord(string sub = null, string channel = null)
+        {
+            if (FactionsPlugin.Instance == null) { Context.Respond("Factions plugin not initialised."); return; }
+            var t = new List<string> { "factions", "discord" };
+            if (sub != null) t.Add(sub);
+            if (channel != null) t.Add(channel);
+            string by = Context.Player != null ? Context.Player.DisplayName : "console";
+            Context.Respond(FactionsPlugin.Instance.HandleDiscord(t.ToArray(), by));
+        }
+
         [Command("factions init", "Initialise the registry from in-game NPC factions.")]
         [Permission(MyPromoteLevel.Admin)]
         public void Init()

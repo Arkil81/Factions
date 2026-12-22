@@ -9,7 +9,7 @@ namespace Factions.Wire
     public static class MoneyText
     {
         /// <summary>One past the highest cause this build knows.</summary>
-        public const byte CauseCount = 47;
+        public const byte CauseCount = 49;
 
         public static bool IsKnown(byte cause)
         {
@@ -68,6 +68,8 @@ namespace Factions.Wire
                 case 44: return "Resurgence";
                 case 45: return "Holding cost";
                 case 46: return "Windfall";
+                case 47: return "Suit gear";
+                case 48: return "Training";
                 default: return "Unrecognised";
             }
         }
@@ -134,6 +136,8 @@ namespace Factions.Wire
                 case 44: return "The faction regrouped after being driven from all its ground.";
                 case 45: return "Cash held far above what the faction's assets back is charged a holding cost each income pass. The money leaves circulation.";
                 case 46: return "A one-time sum that came to the faction with a world event.";
+                case 47: return "Plating or a personal shield was fitted or repaired at a station.";
+                case 48: return "Fitness training at a station. The money leaves circulation.";
                 default: return "This client does not recognise this entry. The server is newer than the client.";
             }
         }

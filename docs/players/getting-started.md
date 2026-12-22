@@ -52,7 +52,10 @@ You also receive two things:
 Fly to that station first. It will sell you what you need, buy what you have, and its owners will
 not shoot at you.
 
-Respawning at a medical room, survival kit or in your suit works exactly as in the normal game.
+Respawning at a medical room, survival kit or in your suit works as in the normal game, with two differences. You come
+back with the food you had when you died, or 50% if you had less; your very first spawn starts full. And your survival
+buffs are not reset: a death costs you 10% of the progress you had made. See
+[Fitness, plating and shields](chat-commands.md#fitness-plating-and-shields).
 
 ## Install the client plugin
 

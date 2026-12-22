@@ -4749,6 +4749,18 @@ namespace Factions.Core
         /// this existed. NPC factions never wait: the brain's Develop installs at once whatever this
         /// says. Inline default: a missing JSON key must not zero it.</summary>
         public double PlayerDevelopMinutesPerLevel = 10.0;
+        // Character fitness (docs/character-fitness.md; FitnessRules, ActivityClock). Inline defaults:
+        // a missing JSON key must not zero them.
+        /// <summary>Active minutes per survival-buff level; SE's own is 45.</summary>
+        public double FitnessMinutesPerLevel = 45.0;
+        /// <summary>Share of a player's active minutes each death takes.</summary>
+        public double FitnessDeathLoss = 0.10;
+        /// <summary>Food share a respawn starts with when the player died with less.</summary>
+        public double RespawnFoodFloor = 0.5;
+        /// <summary>Minutes without input before a player stops earning fitness.</summary>
+        public double FitnessIdleMinutes = 5.0;
+        /// <summary>The same while they have a terminal page open.</summary>
+        public double FitnessTerminalIdleMinutes = 15.0;
         public long FoundCost;              // one-time cost to plant a new SE station on a brain-owned node
         /// <summary>How much a claim on a body that recruits (<see cref="PlanetRecord.Recruits"/>) adds
         /// to its Worth when the brain picks which claim to found and how strongly to want it. Worth

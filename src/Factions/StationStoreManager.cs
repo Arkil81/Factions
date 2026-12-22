@@ -798,7 +798,8 @@ namespace Factions
         /// them: the node is debited what landed, the faction earns what was paid. Not gated on
         /// <see cref="ServicesSettlementEnabled"/> — that switch diverts vanilla's flows, and this one
         /// is ours end to end: the player has already been charged by the time it is called.</summary>
-        /// <param name="service">"refuel" or "rearm", for the log line.</param>
+        /// <param name="service">"refuel", "rearm", "restore", "gear" or "training"; it names the money cause
+        /// and the log line. Training sells no goods and pays the station nothing.</param>
         /// <param name="unitsByKey">Inventory units that actually landed, per key.</param>
         /// <param name="credits">The player's real wallet loss, always positive.</param>
         /// <summary>The money cause of a supply settlement, by the service name its caller passes.</summary>
@@ -806,6 +807,8 @@ namespace Factions
         {
             if (string.Equals(service, "rearm", StringComparison.OrdinalIgnoreCase)) return MoneyCause.Rearm;
             if (string.Equals(service, "restore", StringComparison.OrdinalIgnoreCase)) return MoneyCause.Restoration;
+            if (string.Equals(service, "gear", StringComparison.OrdinalIgnoreCase)) return MoneyCause.Gear;
+            if (string.Equals(service, "training", StringComparison.OrdinalIgnoreCase)) return MoneyCause.Training;
             return MoneyCause.Refuel;
         }
 
@@ -827,9 +830,11 @@ namespace Factions
                 OnPlayerBought(node.Id, kv.Key, (int)Math.Min(kv.Value, int.MaxValue));
                 units += kv.Value;
             }
-            if (credits > 0)
+            MoneyCause cause = SupplyCause(service);
+            if (cause == MoneyCause.Training)
+                PlayerMoney.Record(buyerIdentityId, cause, -credits, node.Id, null);
+            else if (credits > 0)
             {
-                MoneyCause cause = SupplyCause(service);
                 _world.Earn(node.OwnerFactionTag, credits, cause, node.Id);
                 RecordSale(node.OwnerFactionTag, SalesChannel.Goods, credits);
                 // A restore charges its player per step, bank share included, and books that
@@ -843,7 +848,7 @@ namespace Factions
                    + " keys=" + unitsByKey.Count + " units=" + units + " credits=" + credits
                    + " ledger=" + _world.GetTreasury(node.OwnerFactionTag));
 
-            if (credits > 0) AttributeTrade(buyerIdentityId, node.OwnerFactionTag, credits, true);
+            if (credits > 0 && cause != MoneyCause.Training) AttributeTrade(buyerIdentityId, node.OwnerFactionTag, credits, true);
         }
 
         /// <summary>Nexus agent: takes what a settled service delivered off the offer rows it was sold

@@ -77,6 +77,14 @@ namespace Factions.Wire
         /// <summary>The authority's answer to a <see cref="KitAsk"/>. Steam id is the caller's; the
         /// payload is a gzipped Core <c>NexusKitAnswer</c>.</summary>
         KitAnswer = 17,
+
+        /// <summary>An agent reports a player's new character, active minutes or death to the fitness
+        /// ledger. Steam id is the player's; the payload is a gzipped Core <c>NexusFitnessAsk</c>.</summary>
+        FitnessAsk = 18,
+
+        /// <summary>The authority's answer to a <see cref="FitnessAsk"/>. Steam id is the player's; the
+        /// payload is a gzipped Core <c>NexusFitnessAnswer</c>.</summary>
+        FitnessAnswer = 19,
     }
 
     /// <summary>A chat command forwarded from an agent: the line as typed and who typed it, as the
@@ -141,7 +149,7 @@ namespace Factions.Wire
 
         /// <summary>The highest <see cref="RelayKind"/> this build reads. Raised with every kind added:
         /// a frame above it is refused on arrival.</summary>
-        public const RelayKind LastKind = RelayKind.KitAnswer;
+        public const RelayKind LastKind = RelayKind.FitnessAnswer;
 
         public static byte[] Write(RelayKind kind, byte homeServerId, ulong steamId, byte[] payload)
         {
