@@ -106,6 +106,15 @@ namespace Factions.Core
             return sb.ToString();
         }
 
+        /// <summary>A news broadcast: the outlet in bold, then the headline. An item without an outlet is
+        /// the wire's, as in the Events tab. Null when there is no headline.</summary>
+        public static string News(NewsItem item)
+        {
+            if (item == null || string.IsNullOrEmpty(item.Headline)) return null;
+            string outlet = string.IsNullOrEmpty(item.SourceName) ? "Wire" : item.SourceName;
+            return "**" + Escape(outlet) + ":** " + Escape(item.Headline);
+        }
+
         /// <summary>The POST body: content cut to <see cref="MaxContent"/>, and no mentions parsed,
         /// so a name like <c>@everyone</c> pings nobody.</summary>
         public static string Payload(string content, string username)

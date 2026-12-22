@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Sandbox.Game.Entities;
 using Sandbox.Game.World;
 using VRage.Game.Components;
 using VRage.Game.Entity;
@@ -35,6 +36,33 @@ public class GasGiantRenderRepair : MySessionComponentBase
     private bool _bound;
     private RggRenderRebuild _rebuild;
 
+    private static readonly Dictionary<string, double> DrawnRadiiM = new Dictionary<string, double>();
+
+    /// <summary>The radius of the body a player sees: Real Gas Giants' sphere for one of its planets, SE's
+    /// own average for any other. SE's figure for a gas giant is its small voxel core.</summary>
+    internal static double DrawnRadiusM(MyPlanet planet)
+    {
+        return IsGasGiant(planet, out double radiusM) ? Math.Max(radiusM, planet.AverageRadius) : planet.AverageRadius;
+    }
+
+    /// <summary>The height nothing the player sees of the body reaches above: its highest ground, or a gas
+    /// giant's sphere.</summary>
+    internal static double DrawnTopM(MyPlanet planet)
+    {
+        return IsGasGiant(planet, out double radiusM) ? Math.Max(radiusM, planet.MaximumRadius) : planet.MaximumRadius;
+    }
+
+    internal static bool IsGasGiant(MyPlanet planet, out double radiusM)
+    {
+        radiusM = 0.0;
+        return planet.StorageName != null && DrawnRadiiM.TryGetValue(planet.StorageName, out radiusM);
+    }
+
+    protected override void UnloadData()
+    {
+        DrawnRadiiM.Clear();
+    }
+
     public override void UpdateAfterSimulation()
     {
         if (++_tick < CheckIntervalTicks) return;
@@ -47,10 +75,12 @@ public class GasGiantRenderRepair : MySessionComponentBase
         try
         {
             rebuilt = _rebuild.Repair(IsClosed, Restyle);
+            _rebuild.ReadRadii(DrawnRadiiM);
         }
         catch (Exception e)
         {
             _rebuild = null;
+            DrawnRadiiM.Clear();
             Plugin.Log("gas giant render repair: rebuild threw, off for this session -- "
                        + (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message);
             return;

@@ -244,5 +244,10 @@ internal static class MapLegend
     internal const string GridWord = "ship or grid";
     internal const string HullHeading = "Marks over a fleet: ships";
     internal const string RingHeading = "Rings";
+    /// <summary>The letters at the ends of a planet's axis, and what they and the map's own
+    /// orientation mean (FAC-722).</summary>
+    internal const string NorthMark = "N";
+    internal const string SouthMark = "S";
+    internal const string PoleNote = NorthMark + " and " + SouthMark + " on a planet: its poles. North is up.";
     internal const string ScannerHeading = "HUD scanner";
 }

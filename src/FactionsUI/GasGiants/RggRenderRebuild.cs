@@ -110,6 +110,25 @@ internal sealed class RggRenderRebuild
     /// <summary>The virtual body's radius in km, which RGG scales the sphere model by (times 1000).</summary>
     internal float RadiusKmOf(object comp) => (float)_radiusKm.GetValue(_configInfo.GetValue(comp));
 
+    /// <summary>The distance from a gas giant's centre at which RGG shows it from outside. RGG fades to its
+    /// dark interior view where (distance - 3 km) / radius falls below 1.02 (UpdateInteriorEntity); the
+    /// extra hundredth keeps clear of the fade.</summary>
+    internal static double OutsideViewM(double radiusM) => radiusM * 1.03 + 3000.0;
+
+    /// <summary>Fills <paramref name="into"/> with each gas giant's drawn radius in metres, by the planet's
+    /// storage name. Empty when RGG has none.</summary>
+    internal void ReadRadii(IDictionary<string, double> into)
+    {
+        into.Clear();
+        object manager = _instance.GetValue(null);
+        if (manager == null || !(_giantComps.GetValue(manager) is IList comps)) return;
+        foreach (object comp in comps)
+        {
+            if (comp == null || !(_storageName.GetValue(comp) is string planet)) continue;
+            into[planet] = RadiusKmOf(comp) * 1000.0;
+        }
+    }
+
     /// <summary>Rebuilds every gas giant whose sphere is closed, and clears every closed interior or occluder
     /// slot so RGG remakes it. <paramref name="restyle"/> receives the component and the new model entity, to
     /// apply what RGG's constructor applies after <c>CreatePlanetEntity</c>. Nothing closed, nothing done.</summary>

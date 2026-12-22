@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using Factions.Wire;
+using FactionsUI.GasGiants;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Planet;
 using Sandbox.Game.World;
@@ -74,6 +75,15 @@ internal sealed class MapRenderer
     private const float StoreMarkMinScale = 0.6f;
 
     private const float LabelGapNormalized = 0.004f;
+
+    /// <summary>Pole lines: how far past the highest ground they reach and how far past that the
+    /// letter sits, in planet radii, and their width on screen.</summary>
+    private const double PoleLengthRadii = 0.08;
+    private const double PoleLetterGapRadii = 0.03;
+    private const double PoleWidthPixels = 3.0;
+    private const float PoleLetterScale = 0.8f;
+    /// <summary>A planet smaller than this on screen gets no pole marks.</summary>
+    private const double MinPoleRadiusPixels = 40.0;
 
     /// <summary>
     /// Black outline behind every label, as a fraction of screen HEIGHT so it stays proportional to
@@ -276,7 +286,11 @@ internal sealed class MapRenderer
 
     /// <summary>Screen positions from the last draw, so the screen can hit-test a click without
     /// re-projecting the world.</summary>
-    public readonly List<PickTarget> PickTargets = new List<PickTarget>();
+    public readonly List<MapPick.Target> PickTargets = new List<MapPick.Target>();
+
+    /// <summary>The world's planets as of the last <see cref="RefreshPlanets"/>. One list for the
+    /// renderer's life, so the camera can hold it.</summary>
+    internal List<MyPlanet> Planets { get { return _planets; } }
 
     public void Draw(MapWorld world, string selectedId, double cameraDistanceM)
     {
@@ -392,7 +406,11 @@ internal sealed class MapRenderer
 
         if (ShowExclusion(ExpandComponent.Instance)) DrawExclusionZones(world, cameraPos);
 
-        if (Config.Current.MapShowBodies) CollectBodies(cameraPos, ref view, ref projection);
+        if (Config.Current.MapShowBodies)
+        {
+            CollectBodies(cameraPos, ref view, ref projection);
+            DrawPoles(cameraPos, ref view, ref projection);
+        }
 
         DrawOwnPosition(cameraPos, ref view, ref projection);
 
@@ -462,10 +480,7 @@ internal sealed class MapRenderer
         // One outline offset for the whole frame. Derived from a PIXEL square, as the icons are, so
         // that it is the same distance in both axes on screen -- normalized space is anisotropic,
         // and an outline built from a normalized square is thicker vertically than horizontally.
-        float outlinePixels = Math.Max(
-            MyGuiManager.GetSafeFullscreenRectangle().Height * LabelOutlineFraction, 1f);
-        Vector2 outline = MyGuiManager.GetNormalizedSizeFromScreenSize(
-            new Vector2(outlinePixels, outlinePixels));
+        Vector2 outline = OutlineOffset();
         int candidates = 0;
         for (int i = 0; i < _drawables.Count; i++)
             if (_drawables[i].LabelCandidate && _drawables[i].Label != null) candidates++;
@@ -535,16 +550,19 @@ internal sealed class MapRenderer
             // centre of the screen -- which reads as "selection works only when you look straight
             // at the thing". Normalized space is also anisotropic, so a radius in it is an ellipse
             // on screen. Pixels are the one space where both problems go away.
-            PickTargets.Add(new PickTarget
+            Vector2 screenPx = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(
+                d.Normalized, useFullClientArea: true);
+            var target = new MapPick.Target
             {
                 Id = d.Id,
-                ScreenPx = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(
-                    d.Normalized, useFullClientArea: true),
+                X = screenPx.X,
+                Y = screenPx.Y,
                 // Hit radius from the FLOOR, not the shrunken icon: a distant node drawn as a dot
                 // still has to be clickable, and MinPickRadiusPixels is what guarantees that.
                 RadiusPx = Math.Max(px * 0.75f, MinPickRadiusPixels),
-                Distance = d.Distance,
-            });
+                Yields = d.Id == SelfId,
+            };
+            PickTargets.Add(target);
 
             // The "Labels" toggle is for place names. A body's label follows "Planet markers", and a
             // directive's tag is the player's own order, so neither is hidden with the names
@@ -562,7 +580,28 @@ internal sealed class MapRenderer
                 d.Normalized.X, d.Normalized.Y - iconSize.Y * 0.5f - LabelGapNormalized);
             var labelColour = new Color(d.Colour, 0.55f + 0.35f * scale);
             DrawLabel(d.Label, labelPos, labelColour, outline);
+
+            // The name is part of what a player clicks. Added only once it is drawn, so a name the
+            // toggle or the cap left out cannot take a click.
+            Vector2 labelSize = HudText.Size(d.Label, LabelScale);
+            Vector2 topLeft = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(
+                new Vector2(labelPos.X - labelSize.X * 0.5f, labelPos.Y - labelSize.Y), useFullClientArea: true);
+            Vector2 bottomRight = MyGuiManager.GetScreenCoordinateFromNormalizedCoordinate(
+                new Vector2(labelPos.X + labelSize.X * 0.5f, labelPos.Y), useFullClientArea: true);
+            target.HasLabel = true;
+            target.LabelLeft = topLeft.X;
+            target.LabelTop = topLeft.Y;
+            target.LabelRight = bottomRight.X;
+            target.LabelBottom = bottomRight.Y;
+            PickTargets[PickTargets.Count - 1] = target;
         }
+    }
+
+    private static Vector2 OutlineOffset()
+    {
+        float pixels = Math.Max(
+            MyGuiManager.GetSafeFullscreenRectangle().Height * LabelOutlineFraction, 1f);
+        return MyGuiManager.GetNormalizedSizeFromScreenSize(new Vector2(pixels, pixels));
     }
 
     /// <summary>
@@ -601,19 +640,20 @@ internal sealed class MapRenderer
     /// strength: a far label recedes as a whole that way, instead of fading to a bright-black
     /// stencil of itself while the near ones stay solid.
     /// </summary>
-    private static void DrawLabel(string text, Vector2 position, Color colour, Vector2 outline)
+    private static void DrawLabel(string text, Vector2 position, Color colour, Vector2 outline,
+                                  float scale = LabelScale)
     {
         var shadow = new Color(Color.Black, colour.A / 255f);
-        DrawText(text, new Vector2(position.X - outline.X, position.Y), shadow);
-        DrawText(text, new Vector2(position.X + outline.X, position.Y), shadow);
-        DrawText(text, new Vector2(position.X, position.Y - outline.Y), shadow);
-        DrawText(text, new Vector2(position.X, position.Y + outline.Y), shadow);
-        DrawText(text, position, colour);
+        DrawText(text, new Vector2(position.X - outline.X, position.Y), shadow, scale);
+        DrawText(text, new Vector2(position.X + outline.X, position.Y), shadow, scale);
+        DrawText(text, new Vector2(position.X, position.Y - outline.Y), shadow, scale);
+        DrawText(text, new Vector2(position.X, position.Y + outline.Y), shadow, scale);
+        DrawText(text, position, colour, scale);
     }
 
-    private static void DrawText(string text, Vector2 position, Color colour)
+    private static void DrawText(string text, Vector2 position, Color colour, float scale)
     {
-        HudText.Draw(text, position, LabelScale, colour,
+        HudText.Draw(text, position, scale, colour,
             MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM);
     }
 
@@ -991,7 +1031,7 @@ internal sealed class MapRenderer
 
     // ---- Occlusion ---------------------------------------------------------------------------
 
-    private void RefreshPlanets()
+    internal void RefreshPlanets()
     {
         _planets.Clear();
         try
@@ -1024,7 +1064,9 @@ internal sealed class MapRenderer
             if (planet.EntityId == ignoreEntityId) continue;
 
             Vector3D centre = planet.PositionComp.GetPosition();
-            double radius = planet.AverageRadius;
+            double radius = GasGiantRenderRepair.DrawnRadiusM(planet);
+            // A marker inside a gas giant's clouds is shown: only the solid core can stand in front of it.
+            if (Vector3D.DistanceSquared(to, centre) < radius * radius) radius = planet.AverageRadius;
 
             Vector3D m = from - centre;
             double c = m.LengthSquared() - radius * radius;
@@ -1064,7 +1106,7 @@ internal sealed class MapRenderer
             if (planet == null || planet.MarkedForClose) continue;
 
             Vector3D centre = planet.PositionComp.GetPosition();
-            double radius = planet.AverageRadius;
+            double radius = GasGiantRenderRepair.DrawnRadiusM(planet);
             double distance = Vector3D.Distance(centre, cameraPos);
             if (distance <= radius) continue;
 
@@ -1092,6 +1134,52 @@ internal sealed class MapRenderer
         }
     }
 
+    /// <summary>
+    /// A planet's axis, as a short line out of each pole with N or S at its end (FAC-722).
+    ///
+    /// <para>The lines are in the world, so the planet hides the pole on its far side. Below
+    /// <see cref="MinPoleRadiusPixels"/> the planet is a dot and its poles say nothing.</para>
+    /// </summary>
+    private void DrawPoles(Vector3D cameraPos, ref MatrixD view, ref MatrixD projection)
+    {
+        Vector2 outline = OutlineOffset();
+        var rgba = new Vector4(BodyColour.R / 255f, BodyColour.G / 255f, BodyColour.B / 255f, 0.9f);
+        for (int i = 0; i < _planets.Count; i++)
+        {
+            MyPlanet planet = _planets[i];
+            if (planet == null || planet.MarkedForClose) continue;
+            Vector3D centre = planet.PositionComp.GetPosition();
+            double radius = GasGiantRenderRepair.DrawnRadiusM(planet);
+            double distance = Vector3D.Distance(centre, cameraPos);
+            if (distance <= radius || radius / MetresPerPixelAt(distance) < MinPoleRadiusPixels) continue;
+
+            for (int pole = 0; pole < 2; pole++)
+            {
+                bool north = pole == 0;
+                var axis = new Vector3D(0.0, north ? MapOrbit.NorthY : -MapOrbit.NorthY, 0.0);
+                Vector3D from = centre + axis * radius;
+                // Clear of the highest ground, so a mountain at the pole does not swallow the line.
+                double length = GasGiantRenderRepair.DrawnTopM(planet) - radius + radius * PoleLengthRadii;
+                Vector3D tip = from + axis * length;
+                double nearest = Math.Min(Vector3D.Distance(from, cameraPos), Vector3D.Distance(tip, cameraPos));
+                MyTransparentGeometry.AddLineBillboard(RouteMaterial, rgba, from, (Vector3)axis,
+                    (float)length, ThicknessAt(nearest, PoleWidthPixels));
+
+                Vector3D letterAt = tip + axis * (radius * PoleLetterGapRadii);
+                Vector2 normalized;
+                bool behind;
+                if (!Projection.Project(letterAt, ref view, ref projection, out normalized, out behind)) continue;
+                if (behind || normalized.X < 0f || normalized.X > 1f
+                    || normalized.Y < 0f || normalized.Y > 1f) continue;
+                if (IsOccludedByPlanet(cameraPos, letterAt)) continue;
+                string letter = north ? MapLegend.NorthMark : MapLegend.SouthMark;
+                // DrawLabel hangs text above its anchor; half a line down centres it on the axis.
+                normalized.Y += HudText.LineHeight(PoleLetterScale) * 0.5f;
+                DrawLabel(letter, normalized, BodyColour, outline, PoleLetterScale);
+            }
+        }
+    }
+
     // ---- Planet picking -----------------------------------------------------------------------
 
     /// <summary>
@@ -1113,7 +1201,7 @@ internal sealed class MapRenderer
             if (planet == null || planet.MarkedForClose) continue;
 
             Vector3D centre = planet.PositionComp.GetPosition();
-            double radius = planet.AverageRadius;
+            double radius = GasGiantRenderRepair.DrawnRadiusM(planet);
 
             Vector3D m = from - centre;
             double c = m.LengthSquared() - radius * radius;
@@ -1144,7 +1232,7 @@ internal sealed class MapRenderer
             MyPlanet planet = _planets[i];
             if (planet == null || planet.MarkedForClose) continue;
             if (PlanetId(planet) != id) continue;
-            pick = Describe(planet, planet.PositionComp.GetPosition(), planet.AverageRadius);
+            pick = Describe(planet, planet.PositionComp.GetPosition(), GasGiantRenderRepair.DrawnRadiusM(planet));
             return true;
         }
         return false;
@@ -1448,15 +1536,5 @@ internal sealed class MapRenderer
         public string Name;
         public Vector3D CentreM;
         public double RadiusM;
-    }
-
-    /// <summary>A marker as it landed on screen this frame, for click hit-testing. Screen pixels,
-    /// deliberately -- see the note at the call site.</summary>
-    public struct PickTarget
-    {
-        public string Id;
-        public Vector2 ScreenPx;
-        public float RadiusPx;
-        public double Distance;
     }
 }

@@ -172,6 +172,7 @@ internal sealed class MapLegendPanel
             Pair(ref cursor, icon, MapLegend.RingWord(ring), at => DrawRing(ring, at, icon));
             Break(ref cursor);
         }
+        Note(ref cursor, MapLegend.PoleNote);
 
         Heading(ref cursor, MapLegend.ScannerHeading);
         for (int i = 0; i < MapLegend.ScannerKinds.Length; i++)

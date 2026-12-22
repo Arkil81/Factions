@@ -9,6 +9,10 @@ Press **M** to open the map (client plugin only). The map has this legend built 
 the map to show or hide it. Fleets have markers of their own, explained in
 [Reading a fleet marker](finding-your-way.md#reading-a-fleet-marker).
 
+**North is up**, and on a planet east is to the right, as the usual compass mods and scripts read it. Each
+planet has a line out of its poles marked **N** and **S**. Click a marker or its name to select it. Planet
+maps found online are often drawn the other way up.
+
 ## What is there: the picture in the middle
 
 The picture is the reason to fly there, so the ore comes first.

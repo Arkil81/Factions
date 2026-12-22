@@ -98,6 +98,39 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void A_swap_refused_for_access_rights_still_writes_the_file()
+        {
+            using (OffThreadFileIo io = NewIo())
+            {
+                File.WriteAllText(P("money.json"), "old");
+                bool? outcome = null;
+                io.SwapFile = (temp, path) => { throw new UnauthorizedAccessException("Access to the path is denied."); };
+                io.ReplaceAtomically(P("money.json"), "new", ok => outcome = ok);
+                Assert.True(io.Flush(5000));
+                Assert.Equal("new", File.ReadAllText(P("money.json")));
+                Assert.True(outcome);
+                Assert.Empty(_warnings);
+                Assert.False(File.Exists(P("money.json.tmp")));
+            }
+        }
+
+        [Fact]
+        public void A_swap_that_fails_for_another_reason_keeps_the_old_file()
+        {
+            using (OffThreadFileIo io = NewIo())
+            {
+                File.WriteAllText(P("money.json"), "old");
+                bool? outcome = null;
+                io.SwapFile = (temp, path) => { throw new IOException("The file is in use."); };
+                io.ReplaceAtomically(P("money.json"), "new", ok => outcome = ok);
+                Assert.True(io.Flush(5000));
+                Assert.Equal("old", File.ReadAllText(P("money.json")));
+                Assert.False(outcome);
+                Assert.NotEmpty(_warnings);
+            }
+        }
+
+        [Fact]
         public void A_failed_replace_reports_failure()
         {
             using (OffThreadFileIo io = NewIo())

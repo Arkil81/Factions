@@ -44,6 +44,10 @@ namespace Factions.Core
         /// worker the way a stalled disk would.</summary>
         public Action BeforeBatch { get; set; }
 
+        /// <summary>Swaps the temp file (first argument) over the existing target (second). A test seam:
+        /// it refuses the swap the way a folder's permissions would.</summary>
+        public Action<string, string> SwapFile { get; set; } = (temp, path) => File.Replace(temp, path, null);
+
         private sealed class Replace
         {
             public string Content;
@@ -63,8 +67,10 @@ namespace Factions.Core
         public bool HasTaken { get { return _hasTaken; } }
 
         /// <summary>Writes <paramref name="content"/> to <paramref name="path"/> through a temp file in the
-        /// same directory, so a reader sees the previous whole file or the new one. <paramref name="done"/>
-        /// gets the outcome on the worker thread; a superseded replace never calls it.</summary>
+        /// same directory, so a reader sees the previous whole file or the new one. Where access rights
+        /// refuse the swap, the old file is deleted and the temp file moved into its place, and for that
+        /// moment a reader finds no file. <paramref name="done"/> gets the outcome on the worker thread; a
+        /// superseded replace never calls it.</summary>
         public void ReplaceAtomically(string path, string content, Action<bool> done = null)
         {
             if (path == null) return;
@@ -255,7 +261,16 @@ namespace Factions.Core
             {
                 string temp = path + ".tmp";
                 File.WriteAllText(temp, replace.Content);
-                if (File.Exists(path)) File.Replace(temp, path, null);
+                if (File.Exists(path))
+                {
+                    try { SwapFile(temp, path); }
+                    catch (UnauthorizedAccessException)
+                    {
+                        // File.Replace needs more rights than a delete and a move do.
+                        File.Delete(path);
+                        File.Move(temp, path);
+                    }
+                }
                 else File.Move(temp, path);
                 ok = true;
             }

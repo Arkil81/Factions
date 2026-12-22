@@ -32,6 +32,7 @@ namespace Factions
             public DiscordChannel Channel;
             public string Text;
             public bool IsTest;
+            public bool Unlabelled;
         }
 
         private sealed class ChannelState
@@ -145,9 +146,10 @@ namespace Factions
         }
 
         /// <summary>Queues a message. Returns immediately; safe on the game thread.</summary>
-        public void Post(DiscordChannel channel, string text)
+        /// <param name="labelled">False leaves out the server's name, for a message about the whole cluster.</param>
+        public void Post(DiscordChannel channel, string text, bool labelled = true)
         {
-            Enqueue(new Pending { Channel = channel, Text = text });
+            Enqueue(new Pending { Channel = channel, Text = text, Unlabelled = !labelled });
         }
 
         private void Enqueue(Pending p)
@@ -260,7 +262,8 @@ namespace Factions
             string url = c != null ? c.UrlFor(p.Channel) : null;
             if (url == null || !DiscordWebhookConfig.IsWebhookUrl(url)) return;
 
-            string body = DiscordMessage.Payload("**[" + DiscordMessage.Escape(c.LabelFor(ServerId())) + "]** " + p.Text, Username);
+            string label = p.Unlabelled ? "" : "**[" + DiscordMessage.Escape(c.LabelFor(ServerId())) + "]** ";
+            string body = DiscordMessage.Payload(label + p.Text, Username);
             string error;
             double? retryAfter;
             if (TryPost(url, body, out error, out retryAfter)) { Record(p, true, "ok"); return; }

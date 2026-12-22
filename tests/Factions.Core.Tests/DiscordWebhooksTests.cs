@@ -76,6 +76,16 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void News_NamesTheOutletOrTheWire_AndEscapesMarkdown()
+        {
+            Assert.Equal("**UNGD Public Affairs:** UNGD praises \\*trade\\*.",
+                DiscordMessage.News(new NewsItem { SourceName = "UNGD Public Affairs", Headline = "UNGD praises *trade*." }));
+            Assert.Equal("**Wire:** The trade boom fades.", DiscordMessage.News(new NewsItem { Headline = "The trade boom fades." }));
+            Assert.Null(DiscordMessage.News(new NewsItem { SourceName = "X" }));
+            Assert.Null(DiscordMessage.News(null));
+        }
+
+        [Fact]
         public void RetryAfter_ReadsTheBody()
         {
             Assert.Equal(1.5, DiscordMessage.RetryAfterSeconds("{\"message\":\"rate limited\",\"retry_after\":1.5}"));

@@ -18,7 +18,7 @@ internal static class MapText
     /// that says how to drive it (FAC-570, MAP-2).</summary>
     internal static readonly string[] ControlsHint =
     {
-        "Left-drag: orbit   Right-drag: pan   Wheel: zoom",
+        "North is up   Left-drag: orbit   Right-drag: pan   Wheel: zoom",
         "Click: select   Double-click: go to   Enter: open node",
         "H: you   F: fit all   N: nearest station   J: next fight   L: legend   M or Esc: close",
     };

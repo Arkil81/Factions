@@ -173,6 +173,7 @@ internal sealed class MapScreen : MyGuiScreenBase
         CanHideOthers = true;
         CloseButtonEnabled = false;
         EnabledBackgroundFade = false;
+        _camera.Planets = _renderer.Planets;
         RecreateControls(constructor: true);
     }
 
@@ -185,6 +186,7 @@ internal sealed class MapScreen : MyGuiScreenBase
     {
         base.LoadContent();
         Instance = this;
+        _renderer.RefreshPlanets();
         Borrow();
         MapComponent component = MapComponent.Instance;
         if (component != null)
@@ -504,7 +506,7 @@ internal sealed class MapScreen : MyGuiScreenBase
             case 1: return "Station names. Your own orders ([RAID], [DEFEND]) and planet names stay shown.";
             case 2: return "Each fleet's remaining route.";
             case 3: return "Places with nothing built on them. They outnumber everything else.";
-            case 4: return "Ring and name each planet and moon.";
+            case 4: return "Ring and name each planet and moon, and mark its north and south poles.";
             default: return "The volume that decides your next Expand: anything inside it refuses the site.";
         }
     }
@@ -1112,30 +1114,20 @@ internal sealed class MapScreen : MyGuiScreenBase
     }
 
     /// <summary>
-    /// Nearest marker under the cursor wins, in screen pixels. A second click inside the
-    /// double-click window reframes the camera on it.
-    ///
-    /// Ties are broken by cursor proximity rather than by depth, so a near marker does not
-    /// automatically win over a far one the cursor is actually pointing at -- which is what makes
-    /// picking usable where markers are stacked.
+    /// Selects what the click means: a marker or its name (<see cref="MapPick.Marker"/>), then the
+    /// planet under the cursor unless a marker is close by. A second click inside the double-click
+    /// window reframes the camera on it.
     /// </summary>
     private void HandleClick(Vector2 cursorPx)
     {
-        string hit = null;
-        float bestDistance = float.MaxValue;
-        for (int i = 0; i < _renderer.PickTargets.Count; i++)
+        // Markers occluded by a planet are already culled before they reach PickTargets, so anything
+        // the cursor did hit is in front of the body behind it and keeps the click.
+        string hit = MapPick.Marker(_renderer.PickTargets, cursorPx.X, cursorPx.Y);
+        if (hit == null)
         {
-            MapRenderer.PickTarget target = _renderer.PickTargets[i];
-            float distance = Vector2.Distance(target.ScreenPx, cursorPx);
-            if (distance > target.RadiusPx || distance >= bestDistance) continue;
-            bestDistance = distance;
-            hit = target.Id;
+            hit = PickPlanet(cursorPx);
+            if (hit != null) hit = MapPick.NearMiss(_renderer.PickTargets, cursorPx.X, cursorPx.Y) ?? hit;
         }
-
-        // A click that found no marker is tested against the bodies themselves. Markers occluded by
-        // a planet are already culled before they reach PickTargets, so anything the cursor did hit
-        // is in front of the body behind it and keeps the click.
-        if (hit == null) hit = PickPlanet(cursorPx);
 
         double now = DateTime.UtcNow.Ticks / (double)TimeSpan.TicksPerSecond;
         bool doubleClick = hit != null && hit == _selectedId && (now - _lastClickAt) < DoubleClickSeconds;

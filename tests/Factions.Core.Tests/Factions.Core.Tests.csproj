@@ -60,6 +60,8 @@
     <Compile Include="..\..\src\FactionsUI\Nodes\StockFilter.cs" LinkBase="FactionsUI\Nodes" />
     <Compile Include="..\..\src\FactionsUI\Map\MapText.cs" LinkBase="FactionsUI\Map" />
     <Compile Include="..\..\src\FactionsUI\Map\MapLegend.cs" LinkBase="FactionsUI\Map" />
+    <Compile Include="..\..\src\FactionsUI\Map\MapOrbit.cs" LinkBase="FactionsUI\Map" />
+    <Compile Include="..\..\src\FactionsUI\Map\MapPick.cs" LinkBase="FactionsUI\Map" />
     <!-- The Events tab's "new since your last visit" mark: the read-up-to store and the boundary. -->
     <Compile Include="..\..\src\FactionsUI\Events\EventsSeen.cs" LinkBase="FactionsUI" />
     <!-- The Money view's client copy and the totals its detail panel prints (FAC-609). -->

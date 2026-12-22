@@ -119,7 +119,7 @@ public class Config : INotifyPropertyChanged
         set => SetField(ref mapShowEmptyNodes, value);
     }
 
-    [Checkbox(label: "Planet markers", description: "Ring and name each planet and moon on the map. A body is the only thing on the map drawn by the game itself rather than by us, so without a marker it has no name, no selection and nothing to double-click at system scale, where the largest planet is a few pixels wide.")]
+    [Checkbox(label: "Planet markers", description: "Ring and name each planet and moon on the map, and mark its north and south poles. A body is the only thing on the map drawn by the game itself rather than by us, so without a marker it has no name, no selection and nothing to double-click at system scale, where the largest planet is a few pixels wide.")]
     public bool MapShowBodies
     {
         get => mapShowBodies;

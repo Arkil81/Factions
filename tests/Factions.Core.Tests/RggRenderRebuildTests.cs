@@ -95,6 +95,25 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void A_giants_drawn_radius_is_read_in_metres_and_a_retired_one_is_dropped()
+        {
+            RggRenderRebuild b = Bound();
+            GasGiantManager.GasGiantComponent c = Live("Cauldron-1225884968d19000");
+            c.gasGiantConfigInfo.Radius = 180f;
+            GasGiantManager.Instance = new GasGiantManager { giantComps = { c } };
+
+            var radii = new Dictionary<string, double> { ["Gone-1d19000"] = 90000.0 };
+            b.ReadRadii(radii);
+
+            Assert.Equal(180000.0, Assert.Single(radii).Value);
+            Assert.True(radii.ContainsKey("Cauldron-1225884968d19000"));
+
+            GasGiantManager.Instance = null;
+            b.ReadRadii(radii);
+            Assert.Empty(radii);
+        }
+
+        [Fact]
         public void No_manager_yet_does_nothing()
         {
             RggRenderRebuild b = Bound();

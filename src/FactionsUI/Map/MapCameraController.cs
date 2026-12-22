@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using FactionsUI.GasGiants;
+using Sandbox.Game.Entities;
 using VRage.Game.Entity;
 using VRage.Game.ModAPI.Interfaces;
 using VRage.Game.Utils;
@@ -16,9 +19,15 @@ namespace FactionsUI.Map;
 /// </summary>
 internal sealed class MapCameraController : IMyCameraController
 {
-    /// <summary>Pitch is clamped just short of the poles: at exactly +/-90 degrees the look
-    /// direction becomes parallel to the up vector and the view matrix degenerates.</summary>
-    private const double PitchLimit = Math.PI * 0.5 - 0.01;
+    /// <summary>The way the map is up: toward the north pole (<see cref="MapOrbit.NorthY"/>).</summary>
+    private static readonly Vector3D MapUp = new Vector3D(0.0, MapOrbit.NorthY, 0.0);
+
+    /// <summary>How far above the ground the eye is kept.</summary>
+    private const double GroundClearanceM = 30.0;
+
+    /// <summary>A view of a place on a planet that ends lower than 30 degrees above its horizon is
+    /// replaced with one from straight above.</summary>
+    private const double MinCosFromVertical = 0.5;
 
     private const double MinDistanceM = 500.0;
 
@@ -44,23 +53,33 @@ internal sealed class MapCameraController : IMyCameraController
     public double Yaw;
     public double Pitch = 0.6;
 
+    /// <summary>The world's planets, which the eye is kept out of. The renderer's own list, refreshed
+    /// every frame it draws.</summary>
+    public List<MyPlanet> Planets;
+
     private bool _gliding;
     private Vector3D _glideFromFocus;
     private Vector3D _glideToFocus;
     private double _glideFromDistanceM;
     private double _glideToDistanceM;
     private double _glideElapsed;
+    /// <summary>The glide also turns the view. Dropped when the player drags, so the drag wins.</summary>
+    private bool _glideTurns;
+    private double _glideFromYaw;
+    private double _glideToYaw;
+    private double _glideFromPitch;
+    private double _glideToPitch;
+    /// <summary>Both ends are on this planet, so the focus follows its curve instead of cutting
+    /// through it.</summary>
+    private Vector3D? _glideAround;
 
     public Vector3D EyePosition
     {
         get
         {
-            double cosPitch = Math.Cos(Pitch);
-            var offset = new Vector3D(
-                Math.Cos(Yaw) * cosPitch,
-                Math.Sin(Pitch),
-                Math.Sin(Yaw) * cosPitch);
-            return Focus + offset * DistanceM;
+            double x, y, z;
+            MapOrbit.Direction(Yaw, Pitch, out x, out y, out z);
+            return Focus + new Vector3D(x, y, z) * DistanceM;
         }
     }
 
@@ -68,8 +87,9 @@ internal sealed class MapCameraController : IMyCameraController
     /// the same amount whatever the zoom.</summary>
     public void Orbit(double deltaYaw, double deltaPitch)
     {
+        _glideTurns = false;
         Yaw += deltaYaw;
-        Pitch = MathHelperD.Clamp(Pitch + deltaPitch, -PitchLimit, PitchLimit);
+        Pitch = MapOrbit.ClampPitch(Pitch + deltaPitch);
     }
 
     /// <summary>
@@ -80,7 +100,7 @@ internal sealed class MapCameraController : IMyCameraController
     public void Pan(double rightPixels, double upPixels, double pixelsPerRadian)
     {
         CancelGlide();
-        MatrixD orientation = MatrixD.CreateLookAt(EyePosition, Focus, Vector3D.Up);
+        MatrixD orientation = MatrixD.CreateLookAt(EyePosition, Focus, MapUp);
         Vector3D right = new Vector3D(orientation.M11, orientation.M21, orientation.M31);
         Vector3D up = new Vector3D(orientation.M12, orientation.M22, orientation.M32);
 
@@ -99,19 +119,24 @@ internal sealed class MapCameraController : IMyCameraController
     }
 
     /// <summary>Frame a point at a sensible standoff, in one step. Used when the map opens on the
-    /// player, where there is no previous view to travel from.</summary>
+    /// player, where there is no previous view to travel from. On a planet it looks straight down.</summary>
     public void FrameOn(Vector3D target, double distanceM)
     {
         CancelGlide();
         Focus = target;
         DistanceM = MathHelperD.Clamp(distanceM, MinDistanceM, MaxDistanceM);
+        MyPlanet planet = PlanetUnder(target);
+        if (planet == null) return;
+        Vector3D up = target - planet.PositionComp.GetPosition();
+        MapOrbit.Angles(up.X, up.Y, up.Z, out Yaw, out Pitch);
     }
 
     /// <summary>
     /// Frame a point over <see cref="GlideSeconds"/> instead of in one step, so the player keeps
     /// their bearings: a map that cuts from a system view to a station gives no clue where that
     /// station was. Yaw and pitch are left alone -- the travel is the camera closing in, not the
-    /// view spinning as well.
+    /// view spinning as well -- unless the target is on a planet and would be seen from its horizon
+    /// or from below, when the view turns to look down on it.
     /// </summary>
     public void GlideTo(Vector3D target, double distanceM)
     {
@@ -121,6 +146,79 @@ internal sealed class MapCameraController : IMyCameraController
         _glideToDistanceM = MathHelperD.Clamp(distanceM, MinDistanceM, MaxDistanceM);
         _glideElapsed = 0.0;
         _gliding = true;
+        _glideTurns = false;
+        _glideAround = null;
+
+        MyPlanet planet = PlanetUnder(target);
+        if (planet == null) return;
+        Vector3D centre = planet.PositionComp.GetPosition();
+        if (PlanetUnder(Focus) == planet) _glideAround = centre;
+
+        Vector3D up = target - centre;
+        // Far enough out, the whole planet is in view and the player's own angle is kept.
+        if (_glideToDistanceM > GasGiantRenderRepair.DrawnRadiusM(planet) * 4.0) return;
+        if (MapOrbit.CosFromVertical(up.X, up.Y, up.Z, Yaw, Pitch) >= MinCosFromVertical) return;
+        _glideTurns = true;
+        _glideFromYaw = Yaw;
+        _glideFromPitch = Pitch;
+        MapOrbit.Angles(up.X, up.Y, up.Z, out _glideToYaw, out _glideToPitch);
+        _glideToYaw = MapOrbit.NearestTurn(Yaw, _glideToYaw);
+    }
+
+    /// <summary>The planet a point is on or low over, or null in open space and near a planet's
+    /// centre, which is where the focus rests when the planet itself is framed.</summary>
+    private MyPlanet PlanetUnder(Vector3D point)
+    {
+        if (Planets == null) return null;
+        for (int i = 0; i < Planets.Count; i++)
+        {
+            MyPlanet planet = Planets[i];
+            if (planet == null || planet.MarkedForClose) continue;
+            double r = Vector3D.Distance(point, planet.PositionComp.GetPosition());
+            double radius = GasGiantRenderRepair.DrawnRadiusM(planet);
+            if (r > radius * 0.5 && r < radius * 2.0) return planet;
+        }
+        return null;
+    }
+
+    /// <summary>Keeps the eye above the ground, whatever moved it: a drag, a zoom, a pan, a glide or
+    /// the ground itself being higher here (FAC-723).</summary>
+    private void KeepAboveGround()
+    {
+        if (Planets == null) return;
+        for (int i = 0; i < Planets.Count; i++)
+        {
+            MyPlanet planet = Planets[i];
+            if (planet == null || planet.MarkedForClose) continue;
+            Vector3D centre = planet.PositionComp.GetPosition();
+            Vector3D eye = EyePosition;
+            double height = Vector3D.Distance(eye, centre);
+            double giantRadius;
+            bool giant = GasGiantRenderRepair.IsGasGiant(planet, out giantRadius);
+            double top = giant ? RggRenderRebuild.OutsideViewM(giantRadius) : planet.MaximumRadius;
+            if (height >= top + GroundClearanceM) continue;
+
+            double ground = giant ? top : GroundRadius(planet, centre, eye, height);
+            Vector3D focus = Focus - centre;
+            MapOrbit.KeepOutside(focus.X, focus.Y, focus.Z, ground + GroundClearanceM,
+                ref Yaw, ref Pitch, ref DistanceM);
+        }
+    }
+
+    /// <summary>The ground's distance from the planet's centre under a point. A failed terrain lookup
+    /// answers with the average, so a planet mid-load cannot break the camera.</summary>
+    private static double GroundRadius(MyPlanet planet, Vector3D centre, Vector3D point, double height)
+    {
+        if (height < 1.0) return planet.AverageRadius;
+        try
+        {
+            double ground = Vector3D.Distance(planet.GetClosestSurfacePointGlobal(ref point), centre);
+            return ground > 0.0 && ground <= planet.MaximumRadius ? ground : planet.AverageRadius;
+        }
+        catch (Exception)
+        {
+            return planet.AverageRadius;
+        }
     }
 
     public void CancelGlide()
@@ -146,6 +244,22 @@ internal sealed class MapCameraController : IMyCameraController
         double k = t * t * (3.0 - 2.0 * t);   // smoothstep: no jerk at either end
 
         Focus = Vector3D.Lerp(_glideFromFocus, _glideToFocus, k);
+        if (_glideAround.HasValue)
+        {
+            Vector3D centre = _glideAround.Value;
+            Vector3D outward = Focus - centre;
+            double length = outward.Length();
+            if (length > 1.0)
+            {
+                Focus = centre + outward / length * Mix(
+                    Vector3D.Distance(_glideFromFocus, centre), Vector3D.Distance(_glideToFocus, centre), k);
+            }
+        }
+        if (_glideTurns)
+        {
+            Yaw = Mix(_glideFromYaw, _glideToYaw, k);
+            Pitch = Mix(_glideFromPitch, _glideToPitch, k);
+        }
         DistanceM = _glideFromDistanceM * Math.Pow(_glideToDistanceM / _glideFromDistanceM, k);
 
         if (t < 1.0) return;
@@ -154,16 +268,24 @@ internal sealed class MapCameraController : IMyCameraController
         _gliding = false;
     }
 
+    private static double Mix(double from, double to, double k)
+    {
+        return from + (to - from) * k;
+    }
+
     // ---- IMyCameraController ------------------------------------------------------------------
 
     public void ControlCamera(MyCamera currentCamera)
     {
+        // Here rather than in each input path: this is the last thing to run before the frame is
+        // rendered, so no frame is drawn from inside a planet.
+        KeepAboveGround();
         Vector3D eye = EyePosition;
-        // Up is world-up except when looking almost straight down it, where LookAt degenerates.
-        // Pitch is clamped short of the poles precisely so this stays well-conditioned.
+        // Pitch is clamped short of the poles, where the look direction would be parallel to up and
+        // LookAt degenerates.
         // smooth:false -- SE would otherwise ease towards each new matrix, fighting the
         // orbit input every frame and leaving the camera permanently lagging the cursor.
-        currentCamera.SetViewMatrix(MatrixD.CreateLookAt(eye, Focus, Vector3D.Up), smooth: false);
+        currentCamera.SetViewMatrix(MatrixD.CreateLookAt(eye, Focus, MapUp), smooth: false);
     }
 
     // The map camera is not attached to an entity and takes no gameplay input: the screen drives it

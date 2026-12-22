@@ -972,7 +972,12 @@ namespace Factions
                     line => { if (_decisionLog != null) _decisionLog.Write(line); });
                 PlayerNewsManager newsWire = _playerNewsManager;
                 _newsChatManager.ShowsNews = newsWire.ShowsNews;
-                _runtime.NewsPublished = _newsChatManager.Deliver;
+                NewsChatManager newsChat = _newsChatManager;
+                _runtime.NewsPublished = item =>
+                {
+                    PostNews(item);
+                    newsChat.Deliver(item);
+                };
                 LoadNewsVoices();
                 PlayerMoney.Open(InstanceDir, _fileIo);
                 _playerMoneyManager = new PlayerMoneyManager(_runtime, _uplinkManager);
@@ -2296,6 +2301,14 @@ namespace Factions
         {
             DiscordNotifier discord = _discord;
             return discord == null ? (Action<string>)null : text => discord.Post(DiscordChannel.Admin, text);
+        }
+
+        /// <summary>Every broadcast to the public Discord channel. Runs only where the news desk does, so a
+        /// cluster posts each one once.</summary>
+        private void PostNews(NewsItem item)
+        {
+            DiscordNotifier discord = _discord;
+            if (discord != null) discord.Post(DiscordChannel.Public, DiscordMessage.News(item), labelled: false);
         }
 
         /// <summary><c>factions discord [status|test admin|test public]</c>: the Discord webhooks in the
