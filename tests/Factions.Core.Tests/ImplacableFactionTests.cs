@@ -88,7 +88,7 @@ namespace Factions.Core.Tests
             {
                 s.Relations["B"] = Diplomacy.ImplacableRelation;
                 Diplomacy.LiftRelation(s, "B", t);      // a trade this faction chose
-                Diplomacy.GiftRelation(s, "B", t);      // a gift convoy that arrived from B
+                Diplomacy.GiftRelation(s, "B", t, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));      // a gift convoy that arrived from B
             }
 
             Assert.Equal(Diplomacy.ImplacableRelation, subject.RelationTo("B"), 6);

@@ -56,6 +56,11 @@ namespace Factions.Core
         /// <summary>When a major last borrowed a token ahead; one borrow an hour.</summary>
         [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
         public DateTime LastBorrowUtc { get; set; }
+
+        /// <summary>The digest's window: when it opened and what it has collected. Absent in a file written
+        /// before digests; the first step then opens a window.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public NewsDigestDoc Digest { get; set; }
     }
 
     /// <summary>

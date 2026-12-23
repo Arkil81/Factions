@@ -178,6 +178,7 @@ namespace Factions
                 case WireDiplomacyAct.NonAggression: mapped = LeaderAct.NonAggression; return true;
                 case WireDiplomacyAct.Alliance:      mapped = LeaderAct.Alliance; return true;
                 case WireDiplomacyAct.Withdraw:      mapped = LeaderAct.Withdraw; return true;
+                case WireDiplomacyAct.LeaveAlliance: mapped = LeaderAct.LeaveAlliance; return true;
                 default:                             mapped = LeaderAct.Status; return false;
             }
         }

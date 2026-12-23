@@ -991,7 +991,11 @@ namespace Factions.Core
                 // A player raiding us or a pact partner is struck back at whatever we think of them (FAC-685).
                 bool warAnswer = WarLedger.MayAnswer(s, owner, world.UtcNow);
                 bool hostileOwner = rel < t.HostileRelationThreshold || warAnswer;
-                if (!hostileOwner && predation <= 0.0) continue;                        // no appetite: only hatred makes a target
+                // A grievance short of war: resentment (0 at neutral, 1 at the war line) taken as far
+                // as this faction's aggression goes. It is how a faction below the predation floor
+                // starts a quarrel over a border, a hoard or a shock without being raided first.
+                double appetite = hostileOwner ? 1.0 : Math.Max(predation, Grievance(rel, p, t));
+                if (!hostileOwner && appetite <= 0.0) continue;                         // no appetite: only hatred makes a target
                 if (Diplomacy.InPactWith(s, owner)) continue;                           // never raid an ally
                 if (s.Proposals.ContainsKey(owner) && !warAnswer) continue;             // we're suing them for peace, not raiding
                 NodeRegion region = NodeRegion.Of(n);
@@ -1004,7 +1008,7 @@ namespace Factions.Core
                 {
                     // A predatory raid, not a grudge: appetite scales it, and warmth damps it. Applied
                     // only off the hostile path so a hostile target's score is bit-for-bit the old one.
-                    score *= predation;
+                    score *= appetite;
                     if (rel > 0.0 && t.AllyRelationThreshold > 0.0)
                     {
                         double warmth = MathUtil.Clamp01(rel / t.AllyRelationThreshold);
@@ -1264,13 +1268,31 @@ namespace Factions.Core
             });
         }
 
-        /// <summary>Olive-branch action: send a valuable gift convoy to the neighbour we most need to
-        /// appease — the one we view most negatively while still in the cold-war band (not yet open war).
-        /// On arrival, the RECIPIENT's standing toward the sender lifts by <see cref="FactionTuning.GiftRelationBoost"/>.
+        /// <summary>How far a standing short of war moves this faction to raid: resentment, 0 at neutral
+        /// and 1 at <see cref="FactionTuning.HostileRelationThreshold"/>, times its aggression. 0 for a
+        /// standing at or above neutral.</summary>
+        public static double Grievance(double rel, Personality p, FactionTuning t)
+        {
+            if (!(rel < 0.0) || !(t.HostileRelationThreshold < 0.0)) return 0.0;
+            return MathUtil.Clamp01(rel / t.HostileRelationThreshold) * MathUtil.Clamp01(p.Traits.Aggression);
+        }
+
+        /// <summary>Olive-branch action: send a valuable gift convoy to the neighbour that most needs
+        /// appeasing: the one that views US most negatively while still in the cold-war band (not yet open
+        /// war), read from <see cref="IWorldView.Standings"/>. On arrival the RECIPIENT's standing toward
+        /// the sender lifts by <see cref="FactionTuning.GiftRelationBoost"/>, so it is the recipient's view
+        /// that says whether a gift is owed and whether one can move anything.
+        ///
+        /// <para>None goes to a faction we are at war with, to one at war with us (the convoy would be a
+        /// trespasser), to one we exchanged blows with inside
+        /// <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/> (<see cref="Diplomacy.GiftRelation"/>
+        /// lifts nothing there), or to one whose view has not been posted yet.</para>
         /// Only generated under Security/Caution drives; trait-biased heavily against aggressors.</summary>
         private static void AddGiftOffers(List<Candidate> list, FactionState s, IWorldView world, FactionTuning t)
         {
             if (world.Influence == null) return;
+            StandingBoard board = world.Standings;
+            if (board == null) return;
             string bestTarget = null;
             double bestBadBlood = 0;
             foreach (NodeBelief belief in KnowledgeGate.Beliefs(world.Graph, s.Tag, s.Knowledge, world.UtcNow, t))
@@ -1279,10 +1301,13 @@ namespace Factions.Core
                 if (owner == null || owner == s.Tag || owner == NeutralFaction.Tag) continue;
                 if (Diplomacy.UnderTruce(s, owner, world.UtcNow)) continue;         // already at peace
                 if (s.Grudges.ContainsKey(owner)) continue;                          // P9: no olive branch for known treaty-breakers
-                double rel = s.RelationTo(owner);
-                if (rel >= -0.05) continue;                                          // relations fine — no gesture needed
-                if (rel < t.HostileRelationThreshold) continue;                      // open war — Negotiate/Raid instead
-                double badBlood = -rel;                                              // 0.05..0.3
+                if (s.RelationTo(owner) < t.HostileRelationThreshold) continue;      // open war — Negotiate/Raid instead
+                double theirs;
+                if (!board.TryGet(owner, s.Tag, out theirs)) continue;               // their view is not posted yet
+                if (theirs >= -0.05) continue;                                       // they hold nothing against us
+                if (theirs < t.HostileRelationThreshold) continue;                   // at war with us: a convoy would not land
+                if (Diplomacy.ExchangedBlowsWithin(s, owner, world.UtcNow, t.TradeWarmthLossWindowSeconds)) continue; // a gift lifts nothing yet
+                double badBlood = -theirs;                                           // 0.05..0.3
                 if (badBlood > bestBadBlood) { bestBadBlood = badBlood; bestTarget = owner; }
             }
             if (bestTarget == null) return;

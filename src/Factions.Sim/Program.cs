@@ -2024,6 +2024,7 @@ namespace Factions.Sim
             // The host's hoard strain, same rule: computed once for the roster, applied in Drift.
             var hoardStrain = HoardStrain.Evaluate(factions.Select(f => f.st).ToList(), world, tuning, null);
             world.ClearHoldingCostCharges();
+            Diplomacy.PostStandings(factions.Select(f => f.st), world);
             foreach (var f in factions) { Diplomacy.Drift(f.st, f.p, world, tuning, hoardStrain); Diplomacy.AccrueFatigue(f.st, world, tuning); }
             // The incident drain, from Core, so the host and the sim share one rule for who sours
             // and who tires.
@@ -2036,7 +2037,8 @@ namespace Factions.Sim
 
             Diplomacy.ProcessProposals(factions.Select(f => f.st), world, tuning,
                 onTruce: (a, b) => Console.WriteLine("  * TRUCE " + a + " <-> " + b + " (war fatigue -> peace)"),
-                onPact:  (a, b) => Console.WriteLine("  * PACT  " + a + " <-> " + b + " (formal alliance)"));
+                onPact:  (a, b) => Console.WriteLine("  * PACT  " + a + " <-> " + b + " (formal alliance)"),
+                onPactLapsed: (a, b) => Console.WriteLine("  * PACT LAPSED " + a + " -> " + b + " (standing below neutral)"));
         }
 
         private static void ApplyEvents(WorldModel world, int tick)

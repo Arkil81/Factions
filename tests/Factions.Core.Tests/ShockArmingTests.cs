@@ -187,6 +187,53 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void AStandingShock_WritesItsPeakToTheConductLedgerOnce_AndADryOneWritesNothing()
+        {
+            foreach (bool armed in new[] { true, false })
+            {
+                FactionTuning t = Tuning(100);
+                List<FactionState> states;
+                WorldModel world = World(out states, t);
+                ShockEngine e = NewEngine(t, armed, T0);
+                e.Attach(world);
+                var before = new Dictionary<string, double>();
+                foreach (FactionState s in states)
+                    foreach (string o in Tags) if (o != s.Tag) before[s.Tag + ">" + o] = s.EarnedRelationTo(o);
+
+                ShockActiveDoc a;
+                Assert.Null(e.Force(ShockKind.DiplomaticIncident, "BRAV", 1.0, 48, states, world, t, out a));
+                var lines = new List<string>(e.LastLines);
+                Assert.Equal(!armed, a.Dry);
+                List<ShockProjectedModifierDoc> pairs = a.Projection.Modifiers
+                    .Where(m => m.Channel == ShockChannel.StandingBias && m.Scope.Kind == ShockScopeKind.FactionPair).ToList();
+                Assert.Equal(2, pairs.Count);   // both directions of the incident
+                lines.AddRange(Drive(e, world, states, t, 6));
+
+                foreach (ShockProjectedModifierDoc m in pairs)
+                {
+                    Assert.True(m.Peak < 0);
+                    string key = m.Scope.A + ">" + m.Scope.B;
+                    FactionState holder = S(states, m.Scope.A);
+                    if (armed)
+                    {
+                        Assert.Equal(before[key] + m.Peak, holder.EarnedRelations[m.Scope.B], 9);
+                        Assert.Contains("mark:" + key, a.Acts);
+                        Assert.Single(lines, l => l.StartsWith("SHOCK_MARK id=" + a.Id + " from=" + m.Scope.A + " toward=" + m.Scope.B + " "));
+                    }
+                    else
+                    {
+                        Assert.False(holder.EarnedRelations.ContainsKey(m.Scope.B));
+                    }
+                }
+                if (!armed)
+                {
+                    Assert.Null(a.Acts);
+                    Assert.DoesNotContain(lines, l => l.StartsWith("SHOCK_MARK "));
+                }
+            }
+        }
+
+        [Fact]
         public void Seams_OreYieldMovesTheMintOnlyWhenArmed()
         {
             FactionTuning t = Tuning(100);

@@ -22,6 +22,7 @@ namespace Factions
         private NewsDesk _newsDesk;
         private readonly NewsInputs _newsInputs = new NewsInputs();
         private long _newsSavedRevision;
+        private long _newsSavedDigestRevision;
         private NewsVoiceOverrides _newsVoiceOverrides;
 
         /// <summary>Per-tag outlet and voice overrides from <c>news_voices.json</c>; applied to the desk now
@@ -35,6 +36,10 @@ namespace Factions
         /// <summary>Called once per broadcast, in publication order, after its log line: the host's chat
         /// delivery. Null for none.</summary>
         public Action<NewsItem> NewsPublished { get; set; }
+
+        /// <summary>Called with each digest that has something to tell, at its scheduled time. Null for
+        /// none.</summary>
+        public Action<NewsDigest> NewsDigestReady { get; set; }
 
         /// <summary>The desk; null before the first <see cref="Load"/>.</summary>
         public NewsDesk News { get { return _newsDesk; } }
@@ -82,7 +87,6 @@ namespace Factions
                 FactionsPlugin.Log.Warn(ex, "News desk step failed; skipped.");
                 return;
             }
-            if (published.Count == 0) return;
             Action<NewsItem> sink = NewsPublished;
             foreach (NewsItem item in published)
             {
@@ -91,6 +95,23 @@ namespace Factions
                 try { sink(item); }
                 catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "News delivery for broadcast " + item.Id + " failed."); }
             }
+            StepNewsDigest();
+        }
+
+        /// <summary>Hands out the digest when one is due. The window is saved first, so a restart right
+        /// after it does not send the same digest again.</summary>
+        private void StepNewsDigest()
+        {
+            try
+            {
+                NewsDigest digest = _newsDesk.TakeDigest(_world.UtcNow);
+                if (digest == null) return;
+                SaveNewsIfMoved();
+                _log.Write(NewsReport.DigestLine(digest));
+                Action<NewsDigest> sink = NewsDigestReady;
+                if (sink != null && digest.Lines.Count > 0) sink(digest);
+            }
+            catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "News digest failed; skipped."); }
         }
 
         /// <summary>Hands the desk a candidate for every shock notice that is news
@@ -103,15 +124,17 @@ namespace Factions
             catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "Shock notices could not be submitted to the news desk; skipped."); }
         }
 
-        /// <summary>Writes <c>news.json</c> when the desk's revision moved since the last write. On the
+        /// <summary>Writes <c>news.json</c> when the desk's or the digest's revision moved since the last write. On the
         /// flush cadence, beside <c>central_bank_state.json</c>.</summary>
         private void SaveNewsIfMoved()
         {
-            if (_newsDesk == null || _newsDesk.Revision == _newsSavedRevision) return;
+            if (_newsDesk == null || (_newsDesk.Revision == _newsSavedRevision
+                                      && _newsDesk.Digest.Revision == _newsSavedDigestRevision)) return;
             try
             {
                 _store.SaveNews(_newsDesk.ToDoc());
                 _newsSavedRevision = _newsDesk.Revision;
+                _newsSavedDigestRevision = _newsDesk.Digest.Revision;
             }
             catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "news.json could not be written; retried on the next flush."); }
         }
@@ -121,6 +144,13 @@ namespace Factions
         {
             if (_world == null) return "news: no session loaded.";
             return NewsReport.Describe(_newsDesk, _world.UtcNow, _tuning);
+        }
+
+        /// <summary>Bridge verb <c>factions news digest</c>.</summary>
+        internal string DescribeNewsDigest()
+        {
+            if (_world == null) return "news: no session loaded.";
+            return NewsReport.DescribeDigest(_newsDesk, _world.UtcNow);
         }
     }
 }

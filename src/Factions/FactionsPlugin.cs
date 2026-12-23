@@ -975,9 +975,10 @@ namespace Factions
                 NewsChatManager newsChat = _newsChatManager;
                 _runtime.NewsPublished = item =>
                 {
-                    PostNews(item);
+                    if (item.Major) PostPublicNews(DiscordMessage.Bulletin(item));
                     newsChat.Deliver(item);
                 };
+                _runtime.NewsDigestReady = digest => PostPublicNews(DiscordMessage.Digest(digest));
                 LoadNewsVoices();
                 PlayerMoney.Open(InstanceDir, _fileIo);
                 _playerMoneyManager = new PlayerMoneyManager(_runtime, _uplinkManager);
@@ -2303,12 +2304,12 @@ namespace Factions
             return discord == null ? (Action<string>)null : text => discord.Post(DiscordChannel.Admin, text);
         }
 
-        /// <summary>Every broadcast to the public Discord channel. Runs only where the news desk does, so a
-        /// cluster posts each one once.</summary>
-        private void PostNews(NewsItem item)
+        /// <summary>A special bulletin or a digest to the public Discord channel. Runs only where the news
+        /// desk does, so a cluster posts each one once.</summary>
+        private void PostPublicNews(string text)
         {
             DiscordNotifier discord = _discord;
-            if (discord != null) discord.Post(DiscordChannel.Public, DiscordMessage.News(item), labelled: false);
+            if (discord != null) discord.Post(DiscordChannel.Public, text, labelled: false);
         }
 
         /// <summary><c>factions discord [status|test admin|test public]</c>: the Discord webhooks in the
@@ -4140,7 +4141,7 @@ namespace Factions
             try { _playerNewsManager?.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player news shutdown failed."); }
             _playerNewsManager = null;
-            if (_runtime != null) _runtime.NewsPublished = null;
+            if (_runtime != null) { _runtime.NewsPublished = null; _runtime.NewsDigestReady = null; }
             _newsChatManager = null;
             try { _playerMoneyManager?.Close(); PlayerMoney.Close(); }
             catch (Exception ex) { Log.Warn(ex, "Player money shutdown failed."); }
@@ -7529,6 +7530,8 @@ namespace Factions
                 case "news":
                 {
                     result = _runtime == null ? "news: runtime not started (no session loaded)."
+                                              : t.Length > 2 && string.Equals(t[2], "digest", StringComparison.OrdinalIgnoreCase)
+                                              ? _runtime.DescribeNewsDigest()
                                               : _runtime.DescribeNews()
                                                 + (_newsChatManager != null ? "\n" + _newsChatManager.Describe() : "");
                     return true;

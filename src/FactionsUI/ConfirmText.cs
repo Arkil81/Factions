@@ -141,6 +141,19 @@ internal static class ConfirmText
             irreversible: false);
     }
 
+    internal static string LeaveAllianceBody(string npcTag)
+    {
+        return Body(
+            "Leave your alliance with " + npcTag + "?",
+            null,
+            new[]
+            {
+                npcTag + " stops treating your faction as an ally: it no longer defends your nodes and may attack you again.",
+                "Your stance and their view of you do not change. A new alliance needs them to propose one too.",
+            },
+            irreversible: false);
+    }
+
     // ---- Standing orders (PRD-7) --------------------------------------------------------------
 
     internal static string RemoveOrderBody(string orderId, string what, string where)

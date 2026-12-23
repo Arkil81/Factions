@@ -2549,6 +2549,7 @@ namespace Factions.Core
                         PendingFleetAction raid = states[raidRef.si].PendingFleets[raidRef.fi];
                         long loot = LootCargo(ref fleet, 1.0, raid, world, tuning, prices);
                         world.RecordEvent(FactionEventKind.ConvoyLooted, raid.ActorTag, fleet.ActorTag, node, loot);
+                        RecordGuardCatch(raid, fleet, node, world);
                         log.Add("RAID_LOOTS " + raid.LogId + " " + raid.ActorTag + " intercepted " + fleet.LogId + " " + fleet.ActorTag
                                 + " @" + node + " loot=" + loot + " hull=lost why=" + (fleet.ForcedRatioCause ?? "grid_lost")
                                 + " (window)");
@@ -2671,7 +2672,7 @@ namespace Factions.Core
                     RecordRaidRepelled(world, raid, trade.ActorTag, node, lost, total);
                     RecordFight(states, ref broken, trade.ActorTag, 0, true, world, tuning);
                     states[raidRef.si].PendingFleets[raidRef.fi] = broken;
-                    RecordRepelledAttack(broken, world);
+                    RecordRepelledAttack(broken, world, trade.ActorTag, node);
                     log.Add(prefix + "CONVOY_REPELS " + trade.LogId + " " + trade.ActorTag + " repelled " + raid.LogId + " " + raid.ActorTag
                             + " @" + node + " reason=broke_off hulls_lost=" + lost + "/" + total + dpsNote);
                 }
@@ -2703,6 +2704,16 @@ namespace Factions.Core
                       friendly ? tuning.ConvoyWeakHullLossChanceFriendly : tuning.ConvoyWeakHullLossChance,
                       friendly ? tuning.ConvoyWeakHullLossChanceFriendly : tuning.ConvoyWeakHullLossChance,
                       prefix, rollNote, dpsNote, states, world, tuning, rng, log, prices);
+        }
+
+        /// <summary>Files the incident for a convoy a Guard robbed at its own faction's node
+        /// (<see cref="WorldModel.RecordConvoyCatch"/>), so the convoy's owner sours on the guard's faction
+        /// as it would on a raider. Nothing for any other holder: a hunt files its own after the encounter,
+        /// and a raid's incident is its landing. Nothing for a bench fleet on either side.</summary>
+        private static void RecordGuardCatch(PendingFleetAction holder, PendingFleetAction convoy, string node, WorldModel world)
+        {
+            if (holder.Kind != ActionKind.Guard || holder.IsBench || convoy.IsBench) return;
+            world.RecordConvoyCatch(holder.ActorTag, convoy.ActorTag, node);
         }
 
         /// <summary>The robbery: loot leaves the convoy, then one roll decides the hull. A surviving
@@ -2744,6 +2755,7 @@ namespace Factions.Core
                     states[tradeRef.si].TransitDenial.Add(raid.ActorTag,
                         FactionBrain.CampaignKeyFor(NodeRegion.Of(caughtAt), caughtAt), loot, world.UtcNow);
             }
+            RecordGuardCatch(raid, trade, node, world);
             log.Add(prefix + "RAID_LOOTS " + raid.LogId + " " + raid.ActorTag + " intercepted " + trade.LogId + " " + trade.ActorTag
                     + " @" + node + " loot=" + loot + " hull=" + (hullLost ? "lost" : "survived")
                     + " loss_chance=" + cargoLossChance.ToString("0.00", CultureInfo.InvariantCulture)
@@ -2840,7 +2852,7 @@ namespace Factions.Core
             RecordRaidRepelled(world, raid, victim.ActorTag, node, lost, total);
             RecordFight(states, ref broken, victim.ActorTag, 0, true, world, tuning);
             states[raidRef.si].PendingFleets[raidRef.fi] = broken;
-            RecordRepelledAttack(broken, world);
+            RecordRepelledAttack(broken, world, victim.ActorTag, node);
 
             log.Add(prefix + "CONVOY_REPELS " + victim.LogId + " " + victim.ActorTag + " repelled " + raid.LogId + " " + raid.ActorTag
                     + " @" + node + " reason=" + why + " hulls_lost=" + lost + "/" + total + dpsNote);
@@ -3952,10 +3964,21 @@ namespace Factions.Core
         /// <see cref="PendingFleetAction.TargetNodeId"/> — never the node the fight took place at.
         /// A mid-transit meeting is resolved at a waypoint the attacker was only passing through,
         /// and its owner is a bystander; the faction that was attacked is the one the fleet was
-        /// on its way to hit.</para></summary>
-        private static void RecordRepelledAttack(PendingFleetAction attacker, WorldModel world)
+        /// on its way to hit.</para>
+        ///
+        /// <para>A Guard has no mission target but its own node. The one attack it makes is on a convoy it
+        /// caught there, so its victim is <paramref name="convoyOwnerTag"/>, which the convoy terminals pass
+        /// with the node of the catch; without one a Guard files nothing.</para></summary>
+        private static void RecordRepelledAttack(PendingFleetAction attacker, WorldModel world,
+                                                 string convoyOwnerTag = null, string caughtAtNodeId = null)
         {
             if (attacker.IsBench) return;
+            if (attacker.Kind == ActionKind.Guard)
+            {
+                if (convoyOwnerTag != null)
+                    world.RecordRepelledAttack(attacker.ActorTag, convoyOwnerTag, caughtAtNodeId, ActionKind.Raid);
+                return;
+            }
             // A hunt's victim is the prey's owner; there is no target node.
             if (attacker.IsHunting)
             {
@@ -5589,11 +5612,12 @@ namespace Factions.Core
                         if (states[k].Tag == fleet.TargetTag) { recipient = states[k]; break; }
                     if (recipient != null && fleet.ActorTag != null)
                     {
-                        Diplomacy.GiftRelation(recipient, fleet.ActorTag, tuning);
+                        bool lifted = Diplomacy.GiftRelation(recipient, fleet.ActorTag, tuning, world.UtcNow);
                         world.RecordEvent(FactionEventKind.GiftResolved, fleet.ActorTag, fleet.TargetTag,
                                           fleet.TargetNodeId, fleet.CargoValue);
                         log.Add("GIFT_RESOLVED " + fleet.LogId + " " + fleet.ActorTag + " -> " + fleet.TargetTag
-                                + " rel+" + tuning.GiftRelationBoost.ToString("0.000", CultureInfo.InvariantCulture));
+                                + " rel+" + (lifted ? tuning.GiftRelationBoost : 0.0).ToString("0.000", CultureInfo.InvariantCulture)
+                                + (lifted ? "" : " warmth_held"));
                     }
                     break;
                 }

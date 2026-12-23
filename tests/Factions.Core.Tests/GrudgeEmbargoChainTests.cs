@@ -199,6 +199,10 @@ namespace Factions.Core.Tests
 
             var s = new FactionState { Tag = "A", RngSeed = 1 };
             s.Relations["B"] = -0.2;  // cold-war band, no grudge
+            // A gift is aimed by the recipient's view of the giver: B resents A, short of war.
+            var b = new FactionState { Tag = "B" };
+            b.Relations["A"] = -0.2;
+            w.Standings.Post(b);
 
             var p = new Personality { Temperature = 0.01, Traits = new Traits { Aggression = 0.1 } };
             for (int i = 0; i < DriveVector.Count; i++) p.Weights[(Drive)i] = 1.0;

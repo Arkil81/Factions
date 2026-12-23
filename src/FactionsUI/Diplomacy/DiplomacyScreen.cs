@@ -286,8 +286,10 @@ internal sealed class DiplomacyScreen : FactionsWindow
 
         Set(_nonAggression, leader, notLeader,
             "Propose a non-aggression window. It concludes if " + row.NpcTag + " offers peace too or is war-weary (worn down by recent losses).");
-        Set(_alliance, leader, notLeader,
-            "Propose an alliance. It concludes only if " + row.NpcTag + " proposes one to you too.");
+        _alliance.Text = row.Allied ? "Leave alliance" : "Propose alliance";
+        Set(_alliance, leader, notLeader, row.Allied
+            ? "End your alliance with " + row.NpcTag + ". Your stance and their view of you do not change."
+            : "Propose an alliance. It concludes only if " + row.NpcTag + " proposes one to you too.");
     }
 
     private static void Set(MyGuiControlButton button, bool enabled, string disabledWhy, string tooltip)
@@ -373,7 +375,19 @@ internal sealed class DiplomacyScreen : FactionsWindow
     private void OnPeaceClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Peace); }
     private void OnWithdrawClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Withdraw); }
     private void OnNonAggressionClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.NonAggression); }
-    private void OnAllianceClicked(MyGuiControlButton b) { Send(WireDiplomacyAct.Alliance); }
+    private void OnAllianceClicked(MyGuiControlButton b)
+    {
+        DiplomacyComponent component = DiplomacyComponent.Instance;
+        WireDiplomacyRow row;
+        if (component == null || !component.TryGetRow(_npcTag, out row)) return;
+        if (!row.Allied)
+        {
+            Send(WireDiplomacyAct.Alliance);
+            return;
+        }
+        Confirm.Ask("Leave alliance with " + row.NpcTag, ConfirmText.LeaveAllianceBody(row.NpcTag), "Leave alliance",
+            () => Send(WireDiplomacyAct.LeaveAlliance));
+    }
 
     private void Send(WireDiplomacyAct act)
     {

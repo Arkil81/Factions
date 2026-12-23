@@ -106,13 +106,28 @@ namespace Factions.Core
             return sb.ToString();
         }
 
-        /// <summary>A news broadcast: the outlet in bold, then the headline. An item without an outlet is
-        /// the wire's, as in the Events tab. Null when there is no headline.</summary>
-        public static string News(NewsItem item)
+        /// <summary>A major broadcast, posted at once: <c>Special news bulletin</c>, the outlet when a
+        /// faction speaks, then the headline. Null when there is no headline.</summary>
+        public static string Bulletin(NewsItem item)
         {
             if (item == null || string.IsNullOrEmpty(item.Headline)) return null;
-            string outlet = string.IsNullOrEmpty(item.SourceName) ? "Wire" : item.SourceName;
-            return "**" + Escape(outlet) + ":** " + Escape(item.Headline);
+            string outlet = string.IsNullOrEmpty(item.SourceName) ? "" : ", " + Escape(item.SourceName);
+            return "**Special news bulletin" + outlet + ":** " + Escape(item.Headline);
+        }
+
+        /// <summary>A digest as one message, one bullet a line. Lines past Discord's limit are left out
+        /// whole; they come last, so they are the least important. Null when the digest has no line.</summary>
+        public static string Digest(NewsDigest digest)
+        {
+            if (digest == null || digest.Lines.Count == 0) return null;
+            var sb = new StringBuilder("**System news**");
+            foreach (NewsDigestLine line in digest.Lines)
+            {
+                string text = "\n- " + (string.IsNullOrEmpty(line.Outlet) ? "" : "**" + Escape(line.Outlet) + ":** ") + Escape(line.Text);
+                if (sb.Length + text.Length > MaxContent) break;
+                sb.Append(text);
+            }
+            return sb.ToString();
         }
 
         /// <summary>The POST body: content cut to <see cref="MaxContent"/>, and no mentions parsed,

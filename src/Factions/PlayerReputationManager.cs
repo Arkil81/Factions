@@ -461,7 +461,7 @@ namespace Factions
             DateTime now = _runtime.World != null ? _runtime.World.UtcNow : DateTime.UtcNow;
             if (!Diplomacy.TradeWarmthSuspended(_runtime.FindFaction(npcTag), memberOf, now, _tuning)) return false;
             if (DebugEnabled)
-                Log.Info("REP_TRADE identity=" + identityId + " faction=" + npcTag + " suspended lost_ships_to=" + memberOf);
+                Log.Info("REP_TRADE identity=" + identityId + " faction=" + npcTag + " suspended fighting_with=" + memberOf);
             return true;
         }
 

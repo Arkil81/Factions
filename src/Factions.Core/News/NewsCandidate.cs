@@ -98,6 +98,9 @@ namespace Factions.Core
         public DateTime ExpiresUtc;
         /// <summary>How many same-key occurrences were merged into this one while it queued.</summary>
         public int Merged;
+        /// <summary>The named stations of the occurrences merged into this one, itself included; null
+        /// until a merge.</summary>
+        public List<string> Stations;
         /// <summary>Score as last computed, for queue order and the trace.</summary>
         public double Score;
 

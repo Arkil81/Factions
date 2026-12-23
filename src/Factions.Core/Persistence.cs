@@ -1821,6 +1821,9 @@ namespace Factions.Core
         public Dictionary<string, long> CentralBankTargets { get; set; } // inventory key -> faction-wide stock the bank may not buy below (omitted when empty)
         public Dictionary<string, double> Relations { get; set; }
         public Dictionary<string, double> EarnedRelations { get; set; } // event-driven standing ledger (omitted when none)
+        /// <summary>When the ledger was last faded (<c>FactionState.ConductFadedUtc</c>). Omitted until the first pass.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public DateTime? ConductFadedUtc { get; set; }
         public Dictionary<string, double> Fatigue { get; set; }     // per-enemy war fatigue (omitted when none)
         public Dictionary<string, DateTime> TruceUntil { get; set; }// per-enemy non-aggression expiry (omitted when none)
         public Dictionary<string, DateTime> LastHostileActUtc { get; set; } // per-enemy last blow exchanged (omitted when none)
@@ -3528,6 +3531,7 @@ namespace Factions.Core
                 StandingOrderSeq = s.StandingOrderSeq,
                 Relations = new Dictionary<string, double>(s.Relations),
                 EarnedRelations = s.EarnedRelations.Count > 0 ? new Dictionary<string, double>(s.EarnedRelations) : null,
+                ConductFadedUtc = s.ConductFadedUtc == default(DateTime) ? (DateTime?)null : s.ConductFadedUtc,
                 Fatigue = s.Fatigue.Count > 0 ? new Dictionary<string, double>(s.Fatigue) : null,
                 TruceUntil = s.TruceUntil.Count > 0 ? new Dictionary<string, DateTime>(s.TruceUntil) : null,
                 LastHostileActUtc = s.LastHostileActUtc.Count > 0 ? new Dictionary<string, DateTime>(s.LastHostileActUtc) : null,
@@ -4185,6 +4189,7 @@ namespace Factions.Core
             // it never actually earned.
             if (d.EarnedRelations != null)
                 foreach (var kv in d.EarnedRelations) s.EarnedRelations[kv.Key] = kv.Value;
+            if (d.ConductFadedUtc.HasValue) s.ConductFadedUtc = d.ConductFadedUtc.Value;
 
             if (d.Fatigue != null)
                 foreach (var kv in d.Fatigue) s.Fatigue[kv.Key] = kv.Value;

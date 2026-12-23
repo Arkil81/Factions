@@ -29,6 +29,17 @@ namespace Factions.Core
                     "{A} forces take {count} stations from {B}.",
                 },
             });
+            // The same when every one of them has a name: {stations} lists them.
+            r.Add(new NewsTemplateRow
+            {
+                Archetype = NewsArchetype.StationTaken, Stage = 0, Kind = NewsCandidateKind.Event, Voice = W,
+                Arity = 2, Repeated = true, Named = true,
+                Variants = new[]
+                {
+                    "{A} seizes {count} stations from {B}: {stations}.",
+                    "{A} forces take {count} stations from {B}: {stations}.",
+                },
+            });
 
             // ---- hoard: {A} the hoarder, {shareWord} the stage's word ----
             Add(r, NewsArchetype.Hoard, 1, Stage, W, null, 1,

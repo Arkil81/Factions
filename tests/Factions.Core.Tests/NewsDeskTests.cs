@@ -349,7 +349,7 @@ namespace Factions.Core.Tests
         // ---- templates ----
 
         private static readonly string[] KnownSlots =
-            new[] { "holding", "shareWord", "adverb", "AgeBand", "count", "rank", "policy", ShockStories.CommoditySlot }.Concat(NewsVoices.SlotNames).ToArray();
+            new[] { "holding", "station", "taken", "stations", "shareWord", "adverb", "AgeBand", "count", "rank", "policy", ShockStories.CommoditySlot }.Concat(NewsVoices.SlotNames).ToArray();
 
         [Fact]
         public void Templates_NoIndefiniteArticleStandsBeforeAFactionTag()

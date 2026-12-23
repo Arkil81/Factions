@@ -31,6 +31,19 @@ namespace Factions.Core
             Voiced(r, NewsArchetype.StationTaken, 0, NewsVoice.Populist, 2,
                 "{A} claims {holding} for its settlers, calling it a homecoming.",
                 "{A} hails its settlers' arrival at {holding}.");
+            // The same four when the station has a name; {taken} closes the sentence.
+            NamedVoiced(r, NewsArchetype.StationTaken, 0, NewsVoice.Official, 2,
+                "{A} command confirms the capture of {taken}.",
+                "{A} officials hail the liberation of {taken}.");
+            NamedVoiced(r, NewsArchetype.StationTaken, 0, NewsVoice.Bellicose, 2,
+                "{A} warns others to keep their distance after seizing {taken}.",
+                "{A} promises more to come after storming {taken}.");
+            NamedVoiced(r, NewsArchetype.StationTaken, 0, NewsVoice.Business, 2,
+                "{A} says the trade lanes reopen as it secures {taken}.",
+                "{A} promises business as usual after taking over {taken}.");
+            NamedVoiced(r, NewsArchetype.StationTaken, 0, NewsVoice.Populist, 2,
+                "{A} calls it a homecoming for its settlers as it claims {taken}.",
+                "{A} settlers move in as its forces claim {taken}.");
 
             // faction-fallen: {B} the last to take ground from the fallen {A} speaks.
             Voiced(r, NewsArchetype.FactionFallen, 0, NewsVoice.Official, 2,

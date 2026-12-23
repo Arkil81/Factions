@@ -2427,7 +2427,9 @@ namespace Factions.Core
         /// model for two simulations. Against a <i>person</i> it is wrong: a player who raids for a
         /// week and withdraws had their standing recomputed from present pressure and climbed back on
         /// their own. Nobody forgave them; the function stopped looking (FAC-189). This ledger is what
-        /// keeps looking, so five raids sit five times lower than one indefinitely.</para>
+        /// keeps looking, so five raids sit five times lower than one for as long as the record lasts:
+        /// it fades toward 0 over <see cref="FactionTuning.ConductMemoryDays"/>
+        /// (<see cref="Diplomacy.FadeConduct"/>), so a standing is kept by conduct that continues.</para>
         ///
         /// <para>Maintained for every pair, consulted by <see cref="Diplomacy.Drift"/> only where the
         /// other party has no traits of its own to predict it by. Keeping the writers species-blind is
@@ -2436,6 +2438,9 @@ namespace Factions.Core
         /// <para>Absent entry reads as the current <see cref="Relations"/> value, so a world saved
         /// before this existed carries its standings forward unchanged.</para></summary>
         public readonly Dictionary<string, double> EarnedRelations = new Dictionary<string, double>();
+        /// <summary>When <see cref="Diplomacy.FadeConduct"/> last faded <see cref="EarnedRelations"/>. Unset
+        /// until the first pass, which fades nothing and starts the clock.</summary>
+        public DateTime ConductFadedUtc;
         public readonly Dictionary<string, double> Fatigue = new Dictionary<string, double>();   // war-weariness toward an enemy, 0..1
         public readonly Dictionary<string, DateTime> TruceUntil = new Dictionary<string, DateTime>(); // non-aggression window per enemy
         /// <summary>When this faction last lost ships to each other faction, keyed by the destroyer's
@@ -5261,13 +5266,20 @@ namespace Factions.Core
         /// <c>&lt;= 0</c> disables the rule. New key: survives on this initialiser.</summary>
         public double PactProposalQuietSeconds = 172800.0;
         /// <summary>For this many seconds after a faction last lost ships to another
-        /// (<see cref="FactionState.LastShipLossUtc"/>), completed trades with that faction lift its
+        /// (<see cref="FactionState.LastShipLossUtc"/>) or exchanged blows with it
+        /// (<see cref="FactionState.LastHostileActUtc"/>), a gift from it lifts nothing and completed trades with that faction lift its
         /// standing toward it by nothing — the fleet trade lifts (<see cref="TradeRelationBoost"/>,
         /// <see cref="TradeRelationBoostRecipient"/>) and a member's player-trade reputation grant
         /// alike. Trade itself goes on, and what trade lowers it still lowers; the destroyer's view of
         /// the loser is untouched. <c>&lt;= 0</c> disables the rule. New key: survives on this
         /// initialiser.</summary>
         public double TradeWarmthLossWindowSeconds = 172800.0;
+        /// <summary>How long the conduct ledger (<see cref="FactionState.EarnedRelations"/>) remembers. With
+        /// no further act an entry has faded to a twentieth of its value after this many days, and to half
+        /// in under a quarter of that (<see cref="Diplomacy.FadeConduct"/>). It fades toward 0, so a
+        /// standing is kept by conduct that continues and not by a total reached once.
+        /// <c>&lt;= 0</c> disables the fade. New key: survives on this initialiser.</summary>
+        public double ConductMemoryDays = 7.0;
 
         // ---- player reputation (FAC-184) ---------------------------------------------------------
         // The two-level model in docs/player-progression.md -> Reputation and standing. Every key
@@ -8798,6 +8810,9 @@ namespace Factions.Core
         /// Modifiers). Read-only; <see cref="WorldModifiers.Identity"/> when no engine is attached, and
         /// identity on every channel in dry mode.</summary>
         WorldModifiers Modifiers { get; }
+        /// <summary>What each faction thinks of each other, as <see cref="Diplomacy.Drift"/> last posted it:
+        /// the one place a brain reads a standing that is not its own. Empty until the first pass.</summary>
+        StandingBoard Standings { get; }
         /// <summary>True when the node stands in another NPC faction's domain, closed to this
         /// faction's Claim (<see cref="WorldModel.IsDomainClosedTo(SpatialNode, string)"/>).</summary>
         bool IsDomainClosedTo(SpatialNode node, string claimantTag);

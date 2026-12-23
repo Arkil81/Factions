@@ -3724,6 +3724,16 @@ namespace Factions.Core
             _incidents.Add(new RaidIncident { Attacker = attackerTag, Victim = victimTag, NodeId = null, Kind = ActionKind.Raid });
         }
 
+        /// <summary>Files the incident for a convoy robbed by a Guard that caught it at its own faction's
+        /// node: the victim is the convoy's owner, and the node is where it was caught. Same guards and
+        /// weight as a landed <see cref="Raid"/>; nothing is done to the node.</summary>
+        public void RecordConvoyCatch(string attackerTag, string victimTag, string nodeId)
+        {
+            if (attackerTag == null || victimTag == null
+                || victimTag == attackerTag || victimTag == NeutralFaction.Tag) return;
+            _incidents.Add(new RaidIncident { Attacker = attackerTag, Victim = victimTag, NodeId = nodeId, Kind = ActionKind.Raid });
+        }
+
         /// <summary>Files the incident for a defending force's losses borne by a faction that does not
         /// own the attack's target: its Guard stood on someone else's node, or met the attack on the
         /// way there, and the attack destroyed <paramref name="share"/> of the force. The drain applies

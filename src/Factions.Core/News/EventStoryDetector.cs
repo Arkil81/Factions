@@ -53,7 +53,7 @@ namespace Factions.Core
             else if (remaining <= 2) holding = "one of " + loser + "'s last stations";
             else holding = "a station held by " + loser;
 
-            return new NewsCandidate
+            var taken = new NewsCandidate
             {
                 Archetype = NewsArchetype.StationTaken,
                 Kind = NewsCandidateKind.Event,
@@ -64,6 +64,11 @@ namespace Factions.Core
                 Fact = "NodeConquered " + winner + " took " + (e.NodeId ?? "?") + " from " + loser
                        + "; " + loser + " holds " + remaining.ToString(CultureInfo.InvariantCulture),
             }.WithSlot("holding", holding);
+
+            string station = NewsPlaces.Station(ctx.World, e.NodeId);
+            if (station == null) return taken;
+            return taken.WithSlot("station", station)
+                        .WithSlot("taken", station + (remaining <= 2 ? ", " + holding : " from " + loser));
         }
 
         private static NewsCandidate TruceBroken(NewsContext ctx, FactionEvent e)

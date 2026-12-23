@@ -51,5 +51,23 @@ namespace Factions.Core
                 default: return n < 1 ? null : "several";
             }
         }
+
+        private static readonly string[] Tallies =
+            { "no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve" };
+
+        /// <summary>A digest's count as a word: exact to <c>twelve</c>, then <c>more than a dozen</c>.</summary>
+        public static string Tally(int n)
+        {
+            return n < 0 ? Tallies[0] : n < Tallies.Length ? Tallies[n] : "more than a dozen";
+        }
+
+        /// <summary><c>A</c>, <c>A and B</c>, <c>A, B and C</c>.</summary>
+        public static string List(System.Collections.Generic.IList<string> parts)
+        {
+            if (parts.Count == 0) return "";
+            var sb = new System.Text.StringBuilder(parts[0]);
+            for (int i = 1; i < parts.Count; i++) sb.Append(i == parts.Count - 1 ? " and " : ", ").Append(parts[i]);
+            return sb.ToString();
+        }
     }
 }

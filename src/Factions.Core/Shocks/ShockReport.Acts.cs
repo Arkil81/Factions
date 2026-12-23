@@ -22,6 +22,14 @@ namespace Factions.Core
                    + " offset=" + offset.ToString("0.000", Inv) + " value=" + value.ToString("0.000", Inv);
         }
 
+        /// <summary><c>SHOCK_MARK id= from= toward= delta= ledger=</c>: what a standing shock wrote to
+        /// <c>from</c>'s conduct ledger toward <c>toward</c> at its onset, and the entry after it.</summary>
+        public static string MarkLine(ShockActiveDoc a, string from, string toward, double delta, double ledger)
+        {
+            return "SHOCK_MARK id=" + a.Id.ToString(Inv) + " from=" + from + " toward=" + toward
+                   + " delta=" + delta.ToString("0.000", Inv) + " ledger=" + ledger.ToString("0.000", Inv);
+        }
+
         /// <summary><c> act_nodes= act_to=</c> for a secession, a defector or a mutiny, then
         /// <c> act_hulls= act_dps= act_magazines=</c> for a mutiny that takes hulls along;
         /// <c> settle_value=</c> for a succession; empty otherwise.</summary>

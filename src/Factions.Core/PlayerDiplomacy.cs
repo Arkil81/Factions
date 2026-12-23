@@ -18,6 +18,7 @@ namespace Factions.Core
         NonAggression = 6,
         Alliance = 7,
         Withdraw = 8,
+        LeaveAlliance = 9,
     }
 
     /// <summary>Which side of the two relation thresholds a stance sits on: below
@@ -111,7 +112,7 @@ namespace Factions.Core
         /// parser cannot disagree.</summary>
         public const string Usage =
             "status [npc] | war <npc> | embargo <npc> | lift <npc> | gift <npc> | peace <npc> | "
-          + "propose <npc> nonaggression|alliance | withdraw <npc>";
+          + "propose <npc> nonaggression|alliance | withdraw <npc> | leave <npc>";
 
         /// <summary>Parses a verb (and, for <c>propose</c>, its kind) into an act. Case-insensitive.</summary>
         public static bool TryParse(string verb, string proposeKind, out LeaderAct act, out string error)
@@ -132,6 +133,8 @@ namespace Factions.Core
                 case "peace":
                 case "truce": act = LeaderAct.Peace; return true;
                 case "withdraw": act = LeaderAct.Withdraw; return true;
+                case "leave":
+                case "unally": act = LeaderAct.LeaveAlliance; return true;
                 case "propose":
                 {
                     string k = (proposeKind ?? "").Trim().ToLowerInvariant();
@@ -192,6 +195,7 @@ namespace Factions.Core
                 case LeaderAct.NonAggression: return Propose(player, npc, DiplomacyVerb.NonAggression, t, nowUtc);
                 case LeaderAct.Alliance:      return Propose(player, npc, DiplomacyVerb.Alliance, t, nowUtc);
                 case LeaderAct.Withdraw:      return Withdraw(player, npc);
+                case LeaderAct.LeaveAlliance: return LeaveAlliance(player, npc);
                 default:
                     return new LeaderActResult { Done = false, Response = Describe(player, new[] { npc }, npc != null ? npc.Tag : null, t, nowUtc) };
             }
@@ -199,8 +203,8 @@ namespace Factions.Core
 
         /// <summary>Declares war on <paramref name="npc"/>: the player's own stance goes to
         /// <see cref="WarStance"/>, and the NPC's view of the player takes
-        /// <see cref="Diplomacy.DeclareWar"/> as before. A truce between them ends on both sides,
-        /// and the player's own outstanding offer to them is withdrawn.
+        /// <see cref="Diplomacy.DeclareWar"/> as before. A truce and a pact between them end on both
+        /// sides, and the player's own outstanding offer to them is withdrawn.
         ///
         /// <para>Shared by the chat command, the bridge verb and the vanilla Declare-war button.</para></summary>
         public static LeaderActResult DeclareWar(FactionState player, FactionState npc, FactionTuning t, DateTime nowUtc)
@@ -210,6 +214,7 @@ namespace Factions.Core
             player.Relations[npc.Tag] = WarStance;
             player.TruceUntil.Remove(npc.Tag);
             player.Proposals.Remove(npc.Tag);
+            bool allied = Diplomacy.EndPact(player, npc);
             Diplomacy.DeclareWar(npc, player.Tag, t, nowUtc);
 
             return new LeaderActResult
@@ -218,10 +223,29 @@ namespace Factions.Core
                 Response = "[" + player.Tag + "] is at war with " + npc.Tag + ". Your stance "
                          + F2(before) + " -> " + F2(WarStance) + "; their view of you "
                          + F2(npc.RelationTo(player.Tag)) + ". Trade between you stops both ways. "
+                         + (allied ? "Your alliance with them is over. " : "")
                          + "Peace needs their agreement: !factions diplomacy peace " + npc.Tag,
                 LogLine = "DIPLOMACY_WAR player=" + player.Tag + " target=" + npc.Tag
                         + " standing=" + F3(npc.RelationTo(player.Tag))
-                        + " stance=" + F3(before) + "->" + F3(WarStance),
+                        + " stance=" + F3(before) + "->" + F3(WarStance)
+                        + (allied ? " pact=ended" : ""),
+            };
+        }
+
+        /// <summary>Ends the alliance between the player faction and <paramref name="npc"/> on both
+        /// sides (<see cref="Diplomacy.EndPact"/>). Neither side's standing moves: leaving is not an
+        /// attack. Refused when the two are not allied.</summary>
+        public static LeaderActResult LeaveAlliance(FactionState player, FactionState npc)
+        {
+            if (player == null || npc == null) return LeaderActResult.Refused("Nothing to leave.");
+            if (!Diplomacy.EndPact(player, npc))
+                return new LeaderActResult { Done = false, Response = "[" + player.Tag + "] has no alliance with " + npc.Tag + "." };
+            return new LeaderActResult
+            {
+                Done = true,
+                Response = "[" + player.Tag + "] left its alliance with " + npc.Tag + ". Your stance and their view of you "
+                         + "are unchanged; " + npc.Tag + " no longer treats you as an ally.",
+                LogLine = "DIPLOMACY_ALLIANCE_LEFT player=" + player.Tag + " target=" + npc.Tag,
             };
         }
 
@@ -257,7 +281,8 @@ namespace Factions.Core
         /// own stance is unchanged.
         ///
         /// <para>Refused, before any money moves, when the treasury cannot pay, when the NPC is
-        /// implacable (a gift buys nothing there), or while the same NPC was gifted within
+        /// implacable (a gift buys nothing there), while the NPC lost ships to the player faction or
+        /// exchanged blows with it inside <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/>, or while the same NPC was gifted within
         /// <see cref="FactionTuning.GiftDestCooldown"/>. The cooldown is the NPC gift path's own rule
         /// and lives in the same place, <see cref="FactionState.TradeDestCooldowns"/>, so an NPC's
         /// standing cannot be bought outright in one sitting.</para></summary>
@@ -269,6 +294,11 @@ namespace Factions.Core
 
             if (Diplomacy.IsImplacable(npc))
                 return LeaderActResult.Refused(npc.Tag + " cannot be swayed by gifts. Nothing was paid.");
+
+            // A gift lifts nothing while the fighting is fresh (Diplomacy.GiftRelation), so none is taken.
+            if (Diplomacy.TradeWarmthSuspended(npc, player.Tag, nowUtc, t))
+                return LeaderActResult.Refused(npc.Tag + " will not take a gift from [" + player.Tag
+                    + "] while the fighting between you is this recent. Nothing was paid.");
 
             DateTime next;
             if (player.TradeDestCooldowns.TryGetValue(npc.Tag, out next) && nowUtc < next)
@@ -283,7 +313,7 @@ namespace Factions.Core
 
             double before = npc.RelationTo(player.Tag);
             if (cost > 0) world.Spend(player.Tag, cost, MoneyCause.Gift, null, npc.Tag);
-            Diplomacy.GiftRelation(npc, player.Tag, t);
+            Diplomacy.GiftRelation(npc, player.Tag, t, nowUtc);
             double after = npc.RelationTo(player.Tag);
             if (t.GiftDestCooldown > TimeSpan.Zero)
                 player.TradeDestCooldowns[npc.Tag] = nowUtc + t.GiftDestCooldown;

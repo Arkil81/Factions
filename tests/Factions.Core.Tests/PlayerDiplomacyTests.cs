@@ -121,7 +121,7 @@ namespace Factions.Core.Tests
             foreach (FactionState s in new[] { player, control })
             {
                 for (int i = 0; i < 50; i++) Diplomacy.LiftRelation(s, "A", t);
-                Diplomacy.GiftRelation(s, "A", t);
+                Diplomacy.GiftRelation(s, "A", t, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
                 Diplomacy.LiftRelation(s, "A", t.PactDefenceRelationBoost);
             }
             Assert.Equal(-1.0, player.RelationTo("A"));
@@ -192,6 +192,69 @@ namespace Factions.Core.Tests
             Assert.False(npc.TruceUntil.ContainsKey("EXP"));
             Assert.False(player.Proposals.ContainsKey("A"));
             Assert.True(Diplomacy.TradeBarred(player, npc, t));
+        }
+
+        [Fact]
+        public void War_EndsAPact_OnBothSides_AndSaysSo()
+        {
+            var t = TestSupport.Tuning();
+            var npc = Npc(); var player = Player();
+            player.PactWith.Add("A"); npc.PactWith.Add("EXP");
+            player.Relations["A"] = 0.5; npc.Relations["EXP"] = 0.5;
+            Diplomacy.Propose(npc, "EXP", new[] { new DiplomacyTerm { Verb = DiplomacyVerb.Alliance } }, Now);
+
+            LeaderActResult r = PlayerDiplomacy.DeclareWar(player, npc, t, Now);
+
+            Assert.True(r.Done);
+            Assert.Empty(player.PactWith);
+            Assert.Empty(npc.PactWith);
+            Assert.False(npc.Proposals.ContainsKey("EXP"));
+            Assert.False(Diplomacy.InPactWith(npc, "EXP"));
+            Assert.EndsWith(" pact=ended", r.LogLine);
+            Assert.Contains("Your alliance with them is over.", r.Response);
+
+            // With no pact the line and the reply say nothing about one.
+            var other = Npc("B");
+            LeaderActResult plain = PlayerDiplomacy.DeclareWar(player, other, t, Now);
+            Assert.DoesNotContain("pact=", plain.LogLine);
+            Assert.DoesNotContain("alliance", plain.Response);
+        }
+
+        [Fact]
+        public void LeaveAlliance_EndsThePactBothSides_MovesNoStanding_AndIsRefusedWhenNotAllied()
+        {
+            var t = TestSupport.Tuning();
+            var npc = Npc(); var player = Player();
+            player.PactWith.Add("A"); npc.PactWith.Add("EXP");
+            player.Relations["A"] = 0.3; npc.Relations["EXP"] = 0.6;
+            Diplomacy.Propose(npc, "EXP", new[] { new DiplomacyTerm { Verb = DiplomacyVerb.Alliance } }, Now);
+            Assert.True(PlayerDiplomacy.ReadoutRow(player, npc, t, Now).Allied);
+
+            LeaderActResult r = PlayerDiplomacy.Act(LeaderAct.LeaveAlliance, player, npc, TestSupport.World(), t, Now);
+
+            Assert.True(r.Done);
+            Assert.Equal("DIPLOMACY_ALLIANCE_LEFT player=EXP target=A", r.LogLine);
+            Assert.Empty(player.PactWith);
+            Assert.Empty(npc.PactWith);
+            Assert.False(npc.Proposals.ContainsKey("EXP"));
+            Assert.Equal(0.3, player.RelationTo("A"));
+            Assert.Equal(0.6, npc.RelationTo("EXP"));
+            Assert.False(PlayerDiplomacy.ReadoutRow(player, npc, t, Now).Allied);
+
+            LeaderActResult again = PlayerDiplomacy.Act(LeaderAct.LeaveAlliance, player, npc, TestSupport.World(), t, Now);
+            Assert.False(again.Done);
+            Assert.Null(again.LogLine);
+            Assert.Contains("no alliance with A", again.Response);
+        }
+
+        [Fact]
+        public void LeaveAlliance_EndsAPactHeldOnOneSideOnly()
+        {
+            var npc = Npc(); var player = Player();
+            npc.PactWith.Add("EXP");
+
+            Assert.True(PlayerDiplomacy.LeaveAlliance(player, npc).Done);
+            Assert.Empty(npc.PactWith);
         }
 
         [Fact]
@@ -349,6 +412,8 @@ namespace Factions.Core.Tests
         [InlineData("gift", null, LeaderAct.Gift)]
         [InlineData("peace", null, LeaderAct.Peace)]
         [InlineData("withdraw", null, LeaderAct.Withdraw)]
+        [InlineData("leave", null, LeaderAct.LeaveAlliance)]
+        [InlineData("Unally", null, LeaderAct.LeaveAlliance)]
         [InlineData(null, null, LeaderAct.Status)]
         [InlineData("status", null, LeaderAct.Status)]
         [InlineData("propose", "nonaggression", LeaderAct.NonAggression)]

@@ -299,7 +299,10 @@ namespace Factions.Core.Tests
             Assert.Empty(w.ShipLosses);
             Assert.True(Diplomacy.TradeWarmthSuspended(ally, "RVN", w.UtcNow.AddHours(47), w.Tuning));
             Assert.False(Diplomacy.TradeWarmthSuspended(ally, "RVN", w.UtcNow.AddHours(49), w.Tuning));
-            Assert.False(Diplomacy.TradeWarmthSuspended(rvn, "ALLY", w.UtcNow, w.Tuning));
+            // The attacker has no loss clock, but the pair exchanged blows: its warmth is held by that, for the same window.
+            Assert.True(Diplomacy.TradeWarmthSuspended(rvn, "ALLY", w.UtcNow.AddHours(47), w.Tuning));
+            Assert.False(Diplomacy.TradeWarmthSuspended(rvn, "ALLY", w.UtcNow.AddHours(49), w.Tuning));
+            Assert.False(Diplomacy.TradeWarmthSuspended(frnd, "ALLY", w.UtcNow, w.Tuning));
         }
 
         /// <summary>A direct raid: the owner's own guard dies, and its clock starts too, even though

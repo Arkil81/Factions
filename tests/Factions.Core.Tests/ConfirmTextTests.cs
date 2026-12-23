@@ -46,6 +46,15 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void LeaveAllianceBody_names_the_faction_and_what_ends()
+        {
+            string body = ConfirmText.LeaveAllianceBody("UNGD");
+            Assert.Contains("Leave your alliance with UNGD?", body);
+            Assert.Contains("no longer defends your nodes", body);
+            Assert.DoesNotContain(ConfirmText.CannotBeUndone, body);
+        }
+
+        [Fact]
         public void GiftBody_carries_cost_treasury_and_cooldown()
         {
             string body = ConfirmText.GiftBody("SPRT", 25000, 10000, "2h 5m");

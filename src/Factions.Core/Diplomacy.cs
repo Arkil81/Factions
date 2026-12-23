@@ -114,13 +114,60 @@ namespace Factions.Core
         /// member record). Null applies none.</para>
         ///
         /// <para>A world shock's <see cref="ShockChannel.StandingBias"/> on the ordered pair (this faction
-        /// toward the other) is added in the same place and the same way: outside the border cap, never
-        /// written to the conduct ledger, gone when the shock ends (docs/world-shocks.md, Political). With
-        /// no shock armed and active it reads 0 and the drift is unchanged.</para></summary>
+        /// toward the other) is added in the same place and the same way: outside the border cap and gone
+        /// when the shock ends. What a standing shock leaves on the conduct ledger it writes itself, once, at
+        /// its onset (<see cref="MarkConduct"/>; docs/world-shocks.md, Political). With no shock armed and
+        /// active it reads 0 and the drift is unchanged.</para>
+        ///
+        /// <para>Before the drift the conduct ledger fades (<see cref="FadeConduct"/>); after it this
+        /// faction's standings are posted to <see cref="IWorldView.Standings"/>. Both run for every
+        /// faction, a leader-held stance and a world with no influence field included.</para></summary>
         public static void Drift(FactionState self, Personality p, IWorldView world, FactionTuning t,
                                  IDictionary<string, double> hoardStrain = null)
         {
-            if (world == null || world.Influence == null) return;
+            if (self == null || world == null) return;
+            FadeConduct(self, world.UtcNow, t);
+            if (world.Influence != null) DriftStandings(self, p, world, t, hoardStrain);
+            StandingBoard board = world.Standings;
+            if (board != null) board.Post(self);
+        }
+
+        /// <summary>ln 20: the decay that leaves a twentieth after one <see cref="FactionTuning.ConductMemoryDays"/>.</summary>
+        private const double FadeToTwentieth = 2.995732273553991;
+
+        /// <summary>Below this an entry reads 0, so a faded record does not keep a long tail of digits.</summary>
+        private const double ConductFloor = 1e-6;
+
+        /// <summary>
+        /// Fades every entry of the conduct ledger toward 0 for the time since the last call: with no
+        /// further act an entry is at a twentieth of its value after
+        /// <see cref="FactionTuning.ConductMemoryDays"/>. Exponential, so the result does not depend on how
+        /// often it runs. Entries are never removed: an absent entry means something else to
+        /// <see cref="FactionState.EarnedRelationTo"/>.
+        ///
+        /// <para>The first call for a faction (and the first after a world saved before the clock existed)
+        /// fades nothing and starts the clock. A key of 0 or less keeps the clock running and fades nothing.</para>
+        /// </summary>
+        public static void FadeConduct(FactionState self, DateTime nowUtc, FactionTuning t)
+        {
+            if (self == null || t == null) return;
+            DateTime last = self.ConductFadedUtc;
+            self.ConductFadedUtc = nowUtc;
+            if (last == default(DateTime) || !(t.ConductMemoryDays > 0) || self.EarnedRelations.Count == 0) return;
+            double days = (nowUtc - last).TotalDays;
+            if (!(days > 0)) return;
+            double keep = Math.Exp(-days * FadeToTwentieth / t.ConductMemoryDays);
+            var keys = new List<string>(self.EarnedRelations.Keys);
+            foreach (string k in keys)
+            {
+                double v = self.EarnedRelations[k] * keep;
+                self.EarnedRelations[k] = Math.Abs(v) < ConductFloor ? 0.0 : v;
+            }
+        }
+
+        private static void DriftStandings(FactionState self, Personality p, IWorldView world, FactionTuning t,
+                                           IDictionary<string, double> hoardStrain)
+        {
 
             // A player faction's own stance is its leader's (docs/diplomacy-plan.md, rule 3). It
             // moves only by a leader act (PlayerDiplomacy) or a concluded truce. Existing values are
@@ -178,7 +225,8 @@ namespace Factions.Core
 
                 if (standing.TryGetAggregate(self.Tag, r, out aggregate))
                 {
-                    self.Relations[r] = MathUtil.Clamp(EarnedStanding(self, r, aggregate, p, t) - strain, -1.0, 1.0);
+                    self.Relations[r] = MathUtil.Clamp(
+                        HeldAtWar(self, r, EarnedStanding(self, r, aggregate, p, t) - strain, world, t), -1.0, 1.0);
                     continue;
                 }
 
@@ -200,11 +248,51 @@ namespace Factions.Core
                 // ratchets by `bias` every pass. See its own doc comment.
                 // The hoard strain is its own term, outside the border cap: a rich neighbour's strain does
                 // not compete with geography for one capped slot.
-                double target = MathUtil.Clamp(self.EarnedLedgerTo(r) + bias - strain, -1.0, 1.0);
+                double target = MathUtil.Clamp(
+                    HeldAtWar(self, r, self.EarnedLedgerTo(r) + bias - strain, world, t), -1.0, 1.0);
                 double cur = self.RelationTo(r);
                 self.Relations[r] = MathUtil.Clamp(cur + (target - cur) * t.RelationDriftRate, -1.0, 1.0);
             }
             others.Clear();
+        }
+
+        /// <summary>The standing a war rests at: below <see cref="FactionTuning.HostileRelationThreshold"/> by one
+        /// raid's hit, the value <see cref="DeclareWar"/> sets.</summary>
+        private static double WarStanding(FactionTuning t)
+        {
+            return t.HostileRelationThreshold - Math.Abs(t.RaidRelationHit);
+        }
+
+        /// <summary>
+        /// A war is not forgotten while it is being fought. When <paramref name="self"/> already holds
+        /// <paramref name="otherTag"/> below the war line and the two exchanged blows inside
+        /// <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/>, the standing it is drawn to is no
+        /// higher than <see cref="WarStanding"/>, whatever the fading ledger alone would give. Without it
+        /// a pair raided every few hours sinks under the line on each raid and fades back over it before
+        /// the next, and every reader of the line changes its answer each time. Once the blows stop for
+        /// the window the hold is gone, and by then the ledger has faded well clear of the line.
+        ///
+        /// <para>A war a player faction's leader declared is held the same way for as long as the leader's
+        /// stance says war, fighting or not (<see cref="StandingBoard.LeaderStanceBelow"/>): war is
+        /// unilateral and ends by a truce, which resets the stance, and not by the declaration fading.</para>
+        /// Anything else returns <paramref name="drawnTo"/> unchanged.
+        /// </summary>
+        private static double HeldAtWar(FactionState self, string otherTag, double drawnTo, IWorldView world, FactionTuning t)
+        {
+            StandingBoard board = world.Standings;
+            if (board != null && board.LeaderStanceBelow(otherTag, self.Tag, t.HostileRelationThreshold))
+                return Math.Min(drawnTo, WarStanding(t));
+            if (!(self.RelationTo(otherTag) < t.HostileRelationThreshold)) return drawnTo;
+            if (!ExchangedBlowsWithin(self, otherTag, world.UtcNow, t.TradeWarmthLossWindowSeconds)) return drawnTo;
+            return Math.Min(drawnTo, WarStanding(t));
+        }
+
+        /// <summary>Posts every faction's standings before a drift pass, so the pass reads the same board
+        /// whatever order the factions drift in, the first pass after a load included.</summary>
+        public static void PostStandings(IEnumerable<FactionState> states, IWorldView world)
+        {
+            if (states == null || world == null || world.Standings == null) return;
+            foreach (FactionState s in states) world.Standings.Post(s);
         }
 
         /// <summary>
@@ -416,14 +504,18 @@ namespace Factions.Core
         }
 
         /// <summary>True while <paramref name="self"/> lost ships to <paramref name="partnerTag"/>
-        /// within <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/>
-        /// (<see cref="FactionState.LastShipLossUtc"/>). A window of 0 or less answers false.</summary>
+        /// (<see cref="FactionState.LastShipLossUtc"/>) or exchanged blows with it
+        /// (<see cref="FactionState.LastHostileActUtc"/>: a raid, a robbed or defended convoy, a lost defence)
+        /// within <see cref="FactionTuning.TradeWarmthLossWindowSeconds"/>. While it holds, neither trade nor
+        /// a gift lifts <paramref name="self"/>'s view of that partner, so a faction being attacked is not
+        /// warmed back by the attacker's own commerce. A window of 0 or less answers false.</summary>
         public static bool TradeWarmthSuspended(FactionState self, string partnerTag, DateTime nowUtc, FactionTuning t)
         {
             if (self == null || partnerTag == null || t == null || !(t.TradeWarmthLossWindowSeconds > 0)) return false;
             DateTime last;
-            if (!self.LastShipLossUtc.TryGetValue(partnerTag, out last)) return false;
-            return (nowUtc - last).TotalSeconds <= t.TradeWarmthLossWindowSeconds;
+            if (self.LastShipLossUtc.TryGetValue(partnerTag, out last)
+                && (nowUtc - last).TotalSeconds <= t.TradeWarmthLossWindowSeconds) return true;
+            return ExchangedBlowsWithin(self, partnerTag, nowUtc, t.TradeWarmthLossWindowSeconds);
         }
 
         /// <summary>The standing lift a completed trade gives <paramref name="self"/> toward
@@ -438,9 +530,15 @@ namespace Factions.Core
             {
                 // One line per trade that lands inside the window: the age and the window judge it.
                 if (log != null)
+                {
+                    DateTime lost, blow;
                     log("TRADE_WARMTH_HELD " + self.Tag + " partner=" + partnerTag
-                        + " lost_ago_s=" + ((long)(nowUtc - self.LastShipLossUtc[partnerTag]).TotalSeconds).ToString(CultureInfo.InvariantCulture)
+                        + (self.LastShipLossUtc.TryGetValue(partnerTag, out lost)
+                            ? " lost_ago_s=" + ((long)(nowUtc - lost).TotalSeconds).ToString(CultureInfo.InvariantCulture) : "")
+                        + (self.LastHostileActUtc.TryGetValue(partnerTag, out blow)
+                            ? " blow_ago_s=" + ((long)(nowUtc - blow).TotalSeconds).ToString(CultureInfo.InvariantCulture) : "")
                         + " window_s=" + ((long)t.TradeWarmthLossWindowSeconds).ToString(CultureInfo.InvariantCulture));
+                }
                 return false;
             }
             LiftRelation(self, partnerTag, amount);
@@ -451,10 +549,25 @@ namespace Factions.Core
         /// the normal Trade lift. The sender pays <see cref="FactionTuning.GiftCost"/> with no direct
         /// relation benefit to themselves; the payoff is purely diplomatic (reducing the recipient's
         /// hostility). Only Security/Caution personalities generate Gift actions; high-aggression
-        /// factions never spend on it.</summary>
-        public static void GiftRelation(FactionState recipient, string senderTag, FactionTuning t)
+        /// factions never spend on it.
+        ///
+        /// <para>Lifts nothing, and answers false, while the recipient lost ships to the sender or exchanged
+        /// blows with it inside the window (<see cref="TradeWarmthSuspended"/>): a gift does not buy back a
+        /// standing the sender is still spending.</para></summary>
+        public static bool GiftRelation(FactionState recipient, string senderTag, FactionTuning t, DateTime nowUtc)
         {
+            if (recipient == null || TradeWarmthSuspended(recipient, senderTag, nowUtc, t)) return false;
             LiftRelation(recipient, senderTag, t.GiftRelationBoost);
+            return true;
+        }
+
+        /// <summary>Writes <paramref name="delta"/> to <paramref name="self"/>'s conduct ledger toward
+        /// <paramref name="otherTag"/> as one act: what a standing shock leaves on the record at its onset
+        /// (docs/world-shocks.md, Political). It fades like any other act. An implacable faction is not marked.</summary>
+        public static void MarkConduct(FactionState self, string otherTag, double delta)
+        {
+            if (self == null || delta == 0 || IsImplacable(self)) return;
+            ApplyAct(self, otherTag, delta);
         }
 
         /// <summary>
@@ -476,7 +589,7 @@ namespace Factions.Core
             // Below the threshold, not merely at it: at exactly the threshold the hostile predicates
             // read `< HostileRelationThreshold` and would not fire, leaving a declared war that no
             // brain treats as one.
-            double target = MathUtil.Clamp(t.HostileRelationThreshold - Math.Abs(t.RaidRelationHit), -1.0, 1.0);
+            double target = MathUtil.Clamp(WarStanding(t), -1.0, 1.0);
             double earned = victim.EarnedRelationTo(aggressorTag);
             if (earned > target) ApplyAct(victim, aggressorTag, target - earned);
 
@@ -698,7 +811,8 @@ namespace Factions.Core
         public static void ProcessProposals(IEnumerable<FactionState> roster, IWorldView world, FactionTuning t,
                                             Action<string, string> onTruce = null,
                                             Action<string, string> onPact  = null,
-                                            Action<string> log = null)
+                                            Action<string> log = null,
+                                            Action<string, string> onPactLapsed = null)
         {
             DateTime now = world.UtcNow;
             var byTag = new Dictionary<string, FactionState>();
@@ -764,6 +878,55 @@ namespace Factions.Core
                     }
                 }
             }
+            LapsePacts(byTag, log, onPactLapsed);
+        }
+
+        /// <summary>
+        /// Ends a pact once an NPC faction in it holds its partner below neutral: a pact is made on a
+        /// standing near <see cref="FactionTuning.AllyRelationThreshold"/> and does not outlive the whole
+        /// of it. Both sides drop it, one <c>PACT_LAPSED</c> line names the side whose standing fell, and
+        /// <paramref name="onPactLapsed"/> is told that side and its partner. The partner may be a player
+        /// faction. A player faction's own stance ends nothing here: it is its leader's, and the leader
+        /// ends a pact by <see cref="PlayerDiplomacy.LeaveAlliance"/> or by declaring war.
+        /// </summary>
+        private static void LapsePacts(Dictionary<string, FactionState> byTag, Action<string> log,
+                                       Action<string, string> onPactLapsed)
+        {
+            List<KeyValuePair<FactionState, FactionState>> ended = null;
+            foreach (FactionState a in byTag.Values)
+            {
+                if (a.PactWith.Count == 0 || HoldsLeaderStance(a)) continue;
+                foreach (string bTag in a.PactWith)
+                {
+                    FactionState b;
+                    if (!byTag.TryGetValue(bTag, out b)) continue;
+                    if (a.RelationTo(bTag) >= 0.0) continue;
+                    if (ended == null) ended = new List<KeyValuePair<FactionState, FactionState>>();
+                    ended.Add(new KeyValuePair<FactionState, FactionState>(a, b));
+                }
+            }
+            if (ended == null) return;
+            foreach (KeyValuePair<FactionState, FactionState> kv in ended)
+            {
+                FactionState a = kv.Key, b = kv.Value;
+                if (!EndPact(a, b)) continue;   // the other side ended it earlier in this pass
+                if (log != null)
+                    log("PACT_LAPSED " + a.Tag + " partner=" + b.Tag
+                        + " standing=" + a.RelationTo(b.Tag).ToString("0.000", CultureInfo.InvariantCulture));
+                if (onPactLapsed != null) onPactLapsed(a.Tag, b.Tag);
+            }
+        }
+
+        /// <summary>Ends the pact between <paramref name="a"/> and <paramref name="b"/> on both sides,
+        /// with any offer still open between them. False when neither held one.</summary>
+        public static bool EndPact(FactionState a, FactionState b)
+        {
+            if (a == null || b == null) return false;
+            bool had = a.PactWith.Remove(b.Tag);
+            had |= b.PactWith.Remove(a.Tag);
+            if (!had) return false;
+            a.Proposals.Remove(b.Tag); b.Proposals.Remove(a.Tag);
+            return true;
         }
 
         /// <summary>Legacy alias kept so call sites that haven't been updated yet still compile.</summary>

@@ -1903,6 +1903,7 @@ namespace Factions
                 case GlobalPassPhase.DriftingDiplomacy:
                 {
                     Dictionary<string, double> hoardStrain = EvaluateHoardStrain();
+                    Diplomacy.PostStandings(_states, _world);
                     foreach (FactionState st in _states)
                     {
                         if (FactionLifecycle.IsDormant(st, now)) continue;
@@ -2509,6 +2510,7 @@ namespace Factions
                 LogShipEvacuations();
                 LogHoldingCosts();
                 Dictionary<string, double> hoardStrain = EvaluateHoardStrain();
+                Diplomacy.PostStandings(_states, _world);
                 foreach (FactionState st in _states)
                 {
                     if (FactionLifecycle.IsDormant(st, now)) continue;
@@ -6179,6 +6181,17 @@ namespace Factions
                    + "station is outside it now; the new one appears as you approach.";
         }
 
+        /// <summary>Tells a player faction, in chat, that <paramref name="npcTag"/> ended their
+        /// alliance. Nothing for a pact between two NPC factions: the <c>PACT_LAPSED</c> line is its
+        /// record.</summary>
+        private void TellPlayerFactionItsPactLapsed(string npcTag, string partnerTag)
+        {
+            FactionState partner = FindFaction(partnerTag);
+            if (partner == null || !partner.IsPlayerFaction) return;
+            WhisperFactionMember(partnerTag, npcTag + " has ended its alliance with [" + partnerTag + "]: its view of you "
+                + "fell below neutral. It no longer defends your nodes and may attack you. See !factions diplomacy status " + npcTag);
+        }
+
         /// <summary>Whispers one online member of <paramref name="factionTag"/>, mirroring
         /// <c>ClaimOfferManager</c>'s pattern. Silent when chat is not attached or nobody from that
         /// faction is online — the log line is the durable record either way.</summary>
@@ -6201,7 +6214,7 @@ namespace Factions
             }
             catch (Exception ex)
             {
-                _log.Write("STATION_REFIT_WHISPER_FAILED " + factionTag + " " + ex.Message);
+                _log.Write("FACTION_WHISPER_FAILED " + factionTag + " " + ex.Message);
             }
         }
 
@@ -7007,7 +7020,8 @@ namespace Factions
                              + " (truce settled; SE relation table follows on this pass's projection)");
                 },
                 onPact:  (a, b) => _log.Write("t" + _simTick + " PACT "  + a + " <-> " + b + " (formal alliance)"),
-                log: line => _log.Write("t" + _simTick + " " + line));
+                log: line => _log.Write("t" + _simTick + " " + line),
+                onPactLapsed: TellPlayerFactionItsPactLapsed);
 
             ProjectRelationsToSe("diplomacy");
             ReconcileVanillaRequests();

@@ -28,6 +28,26 @@ namespace Factions.Core
                    + (item.Major ? " major" : "");
         }
 
+        /// <summary><c>NEWS_DIGEST slot=&lt;utc&gt; items=&lt;n&gt; lines=&lt;n&gt;</c>.</summary>
+        public static string DigestLine(NewsDigest d)
+        {
+            return "NEWS_DIGEST slot=" + d.SlotUtc.ToString("yyyy-MM-ddTHH:mm", CultureInfo.InvariantCulture) + "Z"
+                   + " items=" + d.Items.ToString(CultureInfo.InvariantCulture)
+                   + " lines=" + d.Lines.Count.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The <c>factions news digest</c> answer: when the next digest goes out, and how it would
+        /// read now.</summary>
+        public static string DescribeDigest(NewsDesk desk, DateTime now)
+        {
+            if (desk == null) return "news: no desk (this server does not simulate).";
+            NewsDigest d = desk.PreviewDigest(now);
+            return "news digest: next " + d.SlotUtc.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + "Z ("
+                   + TimeZoneInfo.ConvertTimeFromUtc(d.SlotUtc, NewsDigestSchedule.Zone).ToString("HH:mm", CultureInfo.InvariantCulture)
+                   + " German time), " + d.Items.ToString(CultureInfo.InvariantCulture) + " broadcast(s) so far\n"
+                   + (DiscordMessage.Digest(d) ?? "(nothing to tell yet)");
+        }
+
         /// <summary>The bridge answer: the bucket, the queue, the open stories and the last
         /// <see cref="HeadlineCount"/> headlines, newest first. Ages are relative to
         /// <paramref name="now"/>.</summary>

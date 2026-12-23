@@ -19,6 +19,8 @@ namespace Factions.Core
         /// <summary>For a candidate that stands for several merged occurrences
         /// (<see cref="NewsCandidate.Merged"/> above 0); its variants may use <c>{count}</c>.</summary>
         public bool Repeated;
+        /// <summary>For a candidate whose station has a name: its variants use <c>{station}</c>.</summary>
+        public bool Named;
         public string[] Variants;
     }
 
@@ -53,6 +55,12 @@ namespace Factions.Core
                 "{holding} falls to {A}.",
                 "{A} forces take {holding}.",
                 "{A} captures {holding} by force.");
+            // The same cell when the station has a name: {taken} is the name, the region and the loser's
+            // side, and closes the sentence.
+            Named(r, NewsArchetype.StationTaken, 0, 2,
+                "{A} seizes {taken}.",
+                "{A} forces take {taken}.",
+                "{A} storms and captures {taken}.");
 
             // faction-fallen: {A} the fallen faction; {B} the last to take ground from it.
             Event(r, NewsArchetype.FactionFallen, 0, 1,
@@ -94,6 +102,19 @@ namespace Factions.Core
             Event(r, NewsArchetype.StationTurned, 2, 1,
                 "A station crew mutinies and joins {A}.",
                 "Mutineers hand a station to {A}.");
+            // The same four cells when the station has a name.
+            Named(r, NewsArchetype.StationTurned, 1, 2,
+                "{station}, abandoned by {B}, has been taken over by {A}.",
+                "{A} moves into {station}, left behind by {B}.");
+            Named(r, NewsArchetype.StationTurned, 1, 1,
+                "{A} occupies {station}, an abandoned station.",
+                "{station}, an abandoned station, has gone over to {A}.");
+            Named(r, NewsArchetype.StationTurned, 2, 2,
+                "The {B} crew of {station} mutinies and joins {A}.",
+                "Mutiny: {station} goes over from {B} to {A}.");
+            Named(r, NewsArchetype.StationTurned, 2, 1,
+                "The crew of {station} mutinies and joins {A}.",
+                "Mutineers hand {station} to {A}.");
 
             // truce-broken: {A} the breaker, {B} the victim.
             Event(r, NewsArchetype.TruceBroken, 0, 2,
@@ -125,6 +146,17 @@ namespace Factions.Core
             Add(r, a, stage, NewsCandidateKind.Event, NewsVoice.Wire, null, arity, variants);
         }
 
+        private static void Named(List<NewsTemplateRow> r, NewsArchetype a, int stage, int arity, params string[] variants)
+        {
+            NamedVoiced(r, a, stage, NewsVoice.Wire, arity, variants);
+        }
+
+        private static void NamedVoiced(List<NewsTemplateRow> r, NewsArchetype a, int stage, NewsVoice voice, int arity, params string[] variants)
+        {
+            Add(r, a, stage, NewsCandidateKind.Event, voice, null, arity, variants);
+            r[r.Count - 1].Named = true;
+        }
+
         private static void Add(List<NewsTemplateRow> r, NewsArchetype a, int stage, NewsCandidateKind kind,
                                 NewsVoice voice, string momentum, int arity, params string[] variants)
         {
@@ -137,25 +169,27 @@ namespace Factions.Core
 
         /// <summary>The row for a candidate in a voice, or null when the table has none. A candidate
         /// standing for several merged occurrences takes a <see cref="NewsTemplateRow.Repeated"/> row when
-        /// the cell has one, and the plain row otherwise.</summary>
+        /// the cell has one, one with a named station a <see cref="NewsTemplateRow.Named"/> row, and any other
+        /// the plain row.</summary>
         public static NewsTemplateRow Find(NewsCandidate c, NewsVoice voice)
         {
             if (c.Merged > 0)
             {
-                NewsTemplateRow repeated = Find(c, voice, true);
+                NewsTemplateRow repeated = (c.Slot("stations") != null ? Find(c, voice, true, true) : null)
+                                           ?? Find(c, voice, true, false);
                 if (repeated != null) return repeated;
             }
-            return Find(c, voice, false);
+            return (c.Slot("station") != null ? Find(c, voice, false, true) : null) ?? Find(c, voice, false, false);
         }
 
-        private static NewsTemplateRow Find(NewsCandidate c, NewsVoice voice, bool repeated)
+        private static NewsTemplateRow Find(NewsCandidate c, NewsVoice voice, bool repeated, bool named)
         {
             int arity = c.Subjects == null ? 0 : c.Subjects.Length;
             for (int i = 0; i < Rows.Count; i++)
             {
                 NewsTemplateRow row = Rows[i];
                 if (row.Archetype == c.Archetype && row.Stage == c.Stage && row.Kind == c.Kind
-                    && row.Voice == voice && row.Arity == arity && row.Repeated == repeated
+                    && row.Voice == voice && row.Arity == arity && row.Repeated == repeated && row.Named == named
                     && string.Equals(row.MomentumClass, c.MomentumClass, StringComparison.Ordinal))
                     return row;
             }

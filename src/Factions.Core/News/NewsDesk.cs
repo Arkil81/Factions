@@ -62,6 +62,7 @@ namespace Factions.Core
         private readonly NewsTallies _tallies = new NewsTallies();
         private readonly NewsRankings _rankings = new NewsRankings();
         private readonly NewsWatched _watched = new NewsWatched();
+        private readonly NewsDigestLog _digest = new NewsDigestLog();
         private NewsBudget _budget;
         private long _seq;
         private long _revision;
@@ -135,6 +136,16 @@ namespace Factions.Core
             list.Sort(CompareQueued);
             return list;
         }
+
+        /// <summary>The window's collected news, for the digest.</summary>
+        public NewsDigestLog Digest { get { return _digest; } }
+
+        /// <summary>The digest when one is due at <paramref name="now"/>, and starts the next window; null
+        /// otherwise. Call after every <see cref="Step"/>.</summary>
+        public NewsDigest TakeDigest(DateTime now) { return _digest.Take(now, _ring, _seq, _stories); }
+
+        /// <summary>The digest as it would read if its window closed now. Changes nothing.</summary>
+        public NewsDigest PreviewDigest(DateTime now) { return _digest.Compose(_ring, NewsDigestSchedule.NextAfter(now)); }
 
         /// <summary>When the last broadcast went out; <see cref="DateTime.MinValue"/> when never.</summary>
         public DateTime LastPublishedUtc { get { return _ring.Count == 0 ? DateTime.MinValue : _ring[_ring.Count - 1].Utc; } }
@@ -226,6 +237,7 @@ namespace Factions.Core
                 if (Trace != null) Trace(TraceLine("NEWS_BASELINED", c, now));
                 return;
             }
+            _digest.Note(c);
             Stats.Candidates++;
             c.CreatedUtc = now;
             double lifeMinutes = NewsArchetypes.IsEvent(c.Archetype) && c.Kind == NewsCandidateKind.Event
@@ -256,6 +268,7 @@ namespace Factions.Core
                     || !string.Equals(q.StoryKey, c.StoryKey, StringComparison.Ordinal)) continue;
                 // One story: the newer occurrence refreshes the queued one rather than queueing twice.
                 q.Merged++;
+                MergeStations(q, c);
                 q.Magnitude = Math.Max(q.Magnitude, c.Magnitude);
                 q.Major |= c.Major;
                 q.NamesPlayerFaction |= c.NamesPlayerFaction;
@@ -288,6 +301,17 @@ namespace Factions.Core
             _queue.RemoveAt(_queue.Count - 1);
             Stats.Dropped++;
             if (Trace != null) Trace(TraceLine("NEWS_REJECTED", dropped, now) + " reason=queue-full");
+        }
+
+        private static void MergeStations(NewsCandidate queued, NewsCandidate newer)
+        {
+            if (queued.Stations == null)
+            {
+                queued.Stations = new List<string>();
+                if (queued.Slot("station") != null) queued.Stations.Add(queued.Slot("station"));
+            }
+            string station = newer.Slot("station");
+            if (station != null && !queued.Stations.Contains(station)) queued.Stations.Add(station);
         }
 
         private static bool IsStageChange(NewsCandidateKind k)
@@ -418,6 +442,12 @@ namespace Factions.Core
         {
             NewsStoryDoc story = _stories.Get(c.StoryKey);
             long id = _seq + 1;
+            if (c.Merged > 0)
+            {
+                c.WithSlot("count", NewsWords.Count(c.Merged + 1));
+                if (c.Stations != null && c.Stations.Count == c.Merged + 1 && c.Stations.Count <= NewsDigestLog.StationCap)
+                    c.WithSlot("stations", NewsWords.List(c.Stations));
+            }
             NewsSource source = NewsVoiceSelector.Select(c, ctx, story, id, _voices);
             NewsTemplateRow row = NewsTemplates.Find(c, source.Voice);
             if (row == null && !source.IsWire)
@@ -431,7 +461,6 @@ namespace Factions.Core
                 return null;
             }
 
-            if (c.Merged > 0) c.WithSlot("count", NewsWords.Count(c.Merged + 1));
             int last = story != null ? story.LastVariant : -1;
             int variant = NewsTemplates.ChooseVariant(c.StoryKey, c.Stage, id, row.Variants.Length, last);
             string unresolved;
@@ -574,6 +603,7 @@ namespace Factions.Core
                 BucketLevel = _budget != null ? _budget.Level : 0.0,
                 BucketRefillUtc = _budget != null ? _budget.RefillUtc : DateTime.MinValue,
                 LastBorrowUtc = _budget != null ? _budget.LastBorrowUtc : DateTime.MinValue,
+                Digest = _digest.ToDoc(),
             };
         }
 
@@ -587,6 +617,7 @@ namespace Factions.Core
             _stories.Load(null);
             _rankings.Load(null);
             _watched.Load(null, null);
+            _digest.Load(null);
             _budget = null;
             _seq = 0;
             if (doc == null) { _revision = 0; return; }
@@ -604,6 +635,7 @@ namespace Factions.Core
             _stories.Load(doc.Stories);
             _rankings.Load(doc.Rankings);
             _watched.Load(doc.WatchedSince, doc.BaselineSettled);
+            _digest.Load(doc.Digest);
 
             if (doc.BucketRefillUtc != DateTime.MinValue && tuning != null)
             {

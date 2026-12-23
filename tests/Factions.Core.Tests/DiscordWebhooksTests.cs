@@ -76,13 +76,13 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
-        public void News_NamesTheOutletOrTheWire_AndEscapesMarkdown()
+        public void Bulletin_NamesTheOutletWhenAFactionSpeaks_AndEscapesMarkdown()
         {
-            Assert.Equal("**UNGD Public Affairs:** UNGD praises \\*trade\\*.",
-                DiscordMessage.News(new NewsItem { SourceName = "UNGD Public Affairs", Headline = "UNGD praises *trade*." }));
-            Assert.Equal("**Wire:** The trade boom fades.", DiscordMessage.News(new NewsItem { Headline = "The trade boom fades." }));
-            Assert.Null(DiscordMessage.News(new NewsItem { SourceName = "X" }));
-            Assert.Null(DiscordMessage.News(null));
+            Assert.Equal("**Special news bulletin, UNGD Public Affairs:** UNGD claims \\*victory\\*.",
+                DiscordMessage.Bulletin(new NewsItem { SourceName = "UNGD Public Affairs", Headline = "UNGD claims *victory*." }));
+            Assert.Equal("**Special news bulletin:** IMPR has fallen.", DiscordMessage.Bulletin(new NewsItem { Headline = "IMPR has fallen." }));
+            Assert.Null(DiscordMessage.Bulletin(new NewsItem { SourceName = "X" }));
+            Assert.Null(DiscordMessage.Bulletin(null));
         }
 
         [Fact]

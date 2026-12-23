@@ -59,7 +59,7 @@ namespace Factions.Core
                 case ResurgenceEventKind.Mutinied:
                 {
                     bool named = ctx.IsNameable(e.PriorOwnerTag) && e.PriorOwnerTag != e.Tag;
-                    return new NewsCandidate
+                    var turned = new NewsCandidate
                     {
                         Archetype = NewsArchetype.StationTurned,
                         Kind = NewsCandidateKind.Event,
@@ -70,6 +70,9 @@ namespace Factions.Core
                         NamesPlayerFaction = named && ctx.IsPlayerFaction(e.PriorOwnerTag),
                         Fact = e.Line,
                     };
+                    // The host renames the station when it turns, before the desk steps: this is its new name.
+                    string station = NewsPlaces.Station(ctx.World, e.NodeId);
+                    return station == null ? turned : turned.WithSlot("station", station);
                 }
                 default:
                     return null;

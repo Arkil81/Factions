@@ -15,5 +15,11 @@ namespace Factions.Core
             get { return _modifiers; }
             set { _modifiers = value ?? WorldModifiers.Identity; }
         }
+
+        private readonly StandingBoard _standings = new StandingBoard();
+
+        /// <summary>What each faction thinks of each other, as <see cref="Diplomacy.Drift"/> last posted it.
+        /// Never persisted: it refills on the first pass.</summary>
+        public StandingBoard Standings { get { return _standings; } }
     }
 }

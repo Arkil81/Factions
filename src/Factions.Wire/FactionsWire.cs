@@ -790,6 +790,7 @@ namespace Factions.Wire
         NonAggression = 6,
         Alliance = 7,
         Withdraw = 8,
+        LeaveAlliance = 9,
     }
 
     /// <summary>One NPC faction as the viewer's faction sees it. Mirrors Core's
@@ -10329,7 +10330,7 @@ namespace Factions.Wire
                     WireMessageKind kind;
                     if (!ReadHeader(r, out kind) || kind != WireMessageKind.DiplomacyCommandRequest) return false;
                     byte a = r.ReadByte();
-                    if (a > (byte)WireDiplomacyAct.Withdraw) return false;
+                    if (a > (byte)WireDiplomacyAct.LeaveAlliance) return false;
                     string tag = r.ReadString();
                     act = (WireDiplomacyAct)a;
                     npcTag = tag;

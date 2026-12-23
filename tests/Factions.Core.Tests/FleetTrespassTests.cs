@@ -193,6 +193,56 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void AGuardThatRobsAConvoy_FilesAnIncident_AndTheConvoysOwnerSoursOnIt()
+        {
+            FactionState def, enm; List<FactionState> states;
+            WorldModel w = World(out def, out enm, out states);
+            enm.PendingFleets.Add(Convoy(w, InDefSpace));
+            def.PendingFleets.Add(Guard(w));
+            Assert.Empty(w.Incidents);
+
+            List<string> log = Run(w, states, 900, until: "RAID_LOOTS ");
+            Assert.Contains(log, l => l.StartsWith("RAID_LOOTS "));
+
+            RaidIncident inc = Assert.Single(w.Incidents);
+            Assert.Equal("DEF", inc.Attacker);
+            Assert.Equal("ENM", inc.Victim);
+            Assert.Equal("N002", inc.NodeId);
+            Assert.False(inc.Repelled);
+
+            double before = enm.RelationTo("DEF"), defBefore = def.RelationTo("ENM");
+            var lines = new List<string>();
+            Diplomacy.ApplyIncidents(states, w, w.Tuning, lines.Add);
+            Assert.Equal("RAID DEF -> ENM @ N002", Assert.Single(lines));
+            Assert.Equal(before - w.Tuning.RaidRelationHit, enm.RelationTo("DEF"), 9);
+            Assert.Equal(defBefore, def.RelationTo("ENM"));
+            Assert.True(Diplomacy.TradeWarmthSuspended(enm, "DEF", w.UtcNow, w.Tuning));
+        }
+
+        [Fact]
+        public void AGuardRepelledByAConvoy_FilesTheAttemptAgainstTheConvoysOwner()
+        {
+            FactionState def, enm; List<FactionState> states;
+            WorldModel w = World(out def, out enm, out states);
+            PendingFleetAction convoy = Convoy(w, InDefSpace);
+            convoy.WeaponBands = new List<WeaponBand> { new WeaponBand { Dps = 50000f, RangeM = 800 } };
+            enm.PendingFleets.Add(convoy);
+            def.PendingFleets.Add(Guard(w));
+
+            List<string> log = Run(w, states, 900, until: "CONVOY_REPELS ");
+            Assert.Contains(log, l => l.StartsWith("CONVOY_REPELS "));
+            Assert.DoesNotContain(log, l => l.StartsWith("RAID_LOOTS "));
+
+            RaidIncident inc = Assert.Single(w.Incidents);
+            Assert.Equal("DEF", inc.Attacker);
+            Assert.Equal("ENM", inc.Victim);
+            Assert.True(inc.Repelled);
+            var lines = new List<string>();
+            Diplomacy.ApplyIncidents(states, w, w.Tuning, lines.Add);
+            Assert.Equal("ATTACK_REPELLED DEF -> ENM @ N002", Assert.Single(lines));
+        }
+
+        [Fact]
         public void ARobbedConvoyThatStays_IsNotCaughtAgainByTheSameGuard()
         {
             FactionState def, enm; List<FactionState> states;

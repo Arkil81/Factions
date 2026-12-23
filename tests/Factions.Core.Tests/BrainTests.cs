@@ -12,6 +12,7 @@ namespace Factions.Core.Tests
         public DateTime UtcNow { get; set; } = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
         public SpatialGraph Graph { get; } = new SpatialGraph();
         public WorldModifiers Modifiers { get; set; } = WorldModifiers.Identity;
+        public StandingBoard Standings { get; } = new StandingBoard();
         public bool IsDomainClosedTo(SpatialNode node, string claimantTag) { return false; }
         public long Treasury;
         public long? Ledger;
@@ -1518,6 +1519,52 @@ namespace Factions.Core.Tests
             Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, merc: 1.0, aggr: 0.1), w, new SeededRandom(1), t);
 
             Assert.Empty(CampaignNomination.AllRaids(d));
+        }
+
+        // A faction below the predation floor has one way into a quarrel it was not raided into: an owner
+        // it resents short of war. The control is the same faction with nothing against the owner.
+        [Fact]
+        public void Raid_GrievanceCandidate_ForAFactionBelowThePredationFloor_ThatResentsTheOwner()
+        {
+            var brain = new FactionBrain();
+            FactionTuning t = PredationTuning();
+            Personality ordinary = Persona(0.5, aggr: 0.4);
+            Assert.True(ordinary.Traits.Aggression < t.RaidPredationAggressionFloor);
+
+            FakeWorld w = PreyWorld("G");
+            var resentful = new FactionState { Tag = "F", RngSeed = 1 };
+            resentful.Relations["G"] = -0.2;
+            Assert.True(resentful.RelationTo("G") > t.HostileRelationThreshold, "short of the war line");
+            Decision d = brain.Think(TestSupport.KnowingAll(resentful, w), ordinary, w, new SeededRandom(1), t);
+            Candidate raid = CampaignNomination.Raid(d, w, "T0");
+            Assert.NotNull(raid);
+            Assert.True(raid.Utility > 0);
+
+            FakeWorld calmWorld = PreyWorld("G");
+            var calm = new FactionState { Tag = "F", RngSeed = 1 };
+            Decision none = brain.Think(TestSupport.KnowingAll(calm, calmWorld), ordinary, calmWorld, new SeededRandom(1), t);
+            Assert.Empty(CampaignNomination.AllRaids(none));
+        }
+
+        // ...and it is a weaker reason than open war: of two equal owners, the hated one ranks above the resented one.
+        [Fact]
+        public void Raid_AResentedOwnerRanksBelowAHostileOne()
+        {
+            var brain = new FactionBrain();
+            FactionTuning t = PredationTuning();
+            FakeWorld w = PreyWorld("G", "E");   // T0 = resented G, T1 = hostile E
+
+            var s = new FactionState { Tag = "F", RngSeed = 1 };
+            s.Relations["G"] = -0.2;
+            s.Relations["E"] = -0.5;
+
+            Decision d = brain.Think(TestSupport.KnowingAll(s, w), Persona(0.5, aggr: 0.4), w, new SeededRandom(1), t);
+            Candidate resented = CampaignNomination.Raid(d, w, "T0");
+            Candidate hostile = CampaignNomination.Raid(d, w, "T1");
+
+            Assert.NotNull(hostile);
+            Assert.NotNull(resented);   // the loser competes
+            Assert.True(hostile.Quality > resented.Quality);
         }
 
         // Standing modulates, it does not gate: with predation < 1 off the hostile path, an owner we

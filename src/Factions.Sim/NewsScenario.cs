@@ -114,6 +114,8 @@ namespace Factions.Sim
                     published.Add(now[i]);
                     Console.WriteLine(Line(now[i], start));
                 }
+                NewsDigest digest = desk.TakeDigest(world.UtcNow);
+                if (digest != null) Console.WriteLine("--- digest: " + digest.Items + " broadcast(s) ---\n" + DiscordMessage.Digest(digest));
             }
 
             Summary(desk, published, start, world.UtcNow, ticks);

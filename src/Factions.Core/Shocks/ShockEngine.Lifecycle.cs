@@ -200,9 +200,39 @@ namespace Factions.Core
             else
             {
                 _lastLines.Add(ShockReport.BeganLine(a));
+                MarkStandings(a, facts);
                 if (grantLine != null) _lastLines.Add(grantLine);
                 if (actLines != null) _lastLines.AddRange(actLines);
                 Notice(a, ShockPhase.Ramp, null, now);
+            }
+        }
+
+        /// <summary>The act a standing shock records for each ordered pair it marks:
+        /// <c>mark:&lt;from&gt;&gt;&lt;toward&gt;</c>.</summary>
+        public const string MarkAct = "mark";
+
+        /// <summary>
+        /// What a live standing shock leaves on the record (docs/world-shocks.md, Political): at onset each
+        /// <see cref="ShockChannel.StandingBias"/> pair it lays gets its peak written to the conduct ledger
+        /// as one act (<see cref="Diplomacy.MarkConduct"/>), which fades as any act does and so outlasts
+        /// the bias. Once per pair per shock: the mark is recorded on the shock before it is written, so a
+        /// restart or a second onset pass does not repeat it. A dry shock marks nothing, and nothing a
+        /// mark wrote is undone by a disarm or a cancel.
+        /// </summary>
+        private void MarkStandings(ShockActiveDoc a, ShockFacts f)
+        {
+            if (a.Dry || a.Projection == null || a.Projection.Modifiers == null) return;
+            foreach (ShockProjectedModifierDoc m in a.Projection.Modifiers)
+            {
+                if (m == null || m.Scope == null || m.Channel != ShockChannel.StandingBias
+                    || m.Scope.Kind != ShockScopeKind.FactionPair || m.Peak == 0) continue;
+                string id = MarkAct + ":" + m.Scope.A + ">" + m.Scope.B;
+                if (a.Acts != null && a.Acts.Contains(id)) continue;
+                FactionState st = f.State(m.Scope.A);
+                if (st == null || Diplomacy.IsImplacable(st)) continue;
+                RecordAct(a, id);
+                Diplomacy.MarkConduct(st, m.Scope.B, m.Peak);
+                _lastLines.Add(ShockReport.MarkLine(a, m.Scope.A, m.Scope.B, m.Peak, st.EarnedLedgerTo(m.Scope.B)));
             }
         }
 
