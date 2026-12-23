@@ -34,10 +34,12 @@ internal sealed class ShipShowroom : IDisposable
 
     private ShipShowroom() { }
 
-    /// <summary>Builds <paramref name="source"/> with its first grid at <paramref name="at"/>. The
-    /// source builders are not modified. Null, with <paramref name="error"/> set, when nothing could
-    /// be built; anything already built is closed again first.</summary>
-    internal static ShipShowroom Build(MyObjectBuilder_CubeGrid[] source, Vector3D at, out string error)
+    /// <summary>Builds <paramref name="source"/> with its first grid on <paramref name="target"/> and
+    /// every other grid at its saved transform relative to the first, so wheels and other subgrids stay
+    /// on their mounts. The attitude saved in the blueprint is world axes from wherever it was saved and
+    /// is not used. The source builders are not modified. Null, with <paramref name="error"/> set, when
+    /// nothing could be built; anything already built is closed again first.</summary>
+    internal static ShipShowroom Build(MyObjectBuilder_CubeGrid[] source, MatrixD target, out string error)
     {
         error = null;
         if (source == null || source.Length == 0 || source[0] == null)
@@ -54,11 +56,11 @@ internal sealed class ShipShowroom : IDisposable
         }
         MyEntities.RemapObjectBuilderCollection(copies);
 
-        // Every grid keeps its place relative to the first, as the clipboard keeps them, so rotor
-        // and piston subgrids sit where their heads are.
-        Vector3D origin = copies[0].PositionAndOrientation.HasValue
-            ? (Vector3D)copies[0].PositionAndOrientation.Value.Position
-            : Vector3D.Zero;
+        // Maps every saved transform into the first grid's frame and from there onto the target.
+        MatrixD savedRoot = copies[0].PositionAndOrientation.HasValue
+            ? copies[0].PositionAndOrientation.Value.GetMatrix()
+            : MatrixD.Identity;
+        MatrixD toTarget = MatrixD.Invert(savedRoot) * target;
 
         var room = new ShipShowroom();
         try
@@ -72,10 +74,10 @@ internal sealed class ShipShowroom : IDisposable
                     block.SetupForGridPaste();
                 }
 
-                MyPositionAndOrientation placed = ob.PositionAndOrientation
-                    ?? new MyPositionAndOrientation(Vector3D.Zero, Vector3.Forward, Vector3.Up);
-                placed.Position = (Vector3D)placed.Position - origin + at;
-                ob.PositionAndOrientation = placed;
+                MatrixD world = ob.PositionAndOrientation.HasValue
+                    ? ob.PositionAndOrientation.Value.GetMatrix() * toTarget
+                    : target;
+                ob.PositionAndOrientation = new MyPositionAndOrientation(world);
 
                 MyEntity entity = MyEntities.CreateFromObjectBuilderNoinit(ob);
                 var grid = entity as MyCubeGrid;

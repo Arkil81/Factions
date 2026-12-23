@@ -194,7 +194,8 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
     }
 
     /// <summary>Puts <paramref name="blueprint"/> in the showroom in place of whatever was there.
-    /// The camera keeps its angle and is reframed on the new hull's size.</summary>
+    /// The hull stands upright in the camera's own basis, nose to the opening view. The camera keeps
+    /// its angle and is reframed on the new hull's size.</summary>
     private void Stage(MyObjectBuilder_CubeGrid[] blueprint, string title)
     {
         _staged = blueprint;
@@ -203,7 +204,8 @@ internal sealed class StoreShipsScreen : MyGuiScreenBase
         try
         {
             string error;
-            _room = ShipShowroom.Build(blueprint, _showroomAt, out error);
+            _room = ShipShowroom.Build(blueprint,
+                MatrixD.CreateWorld(_showroomAt, _camera.Forward, _camera.Up), out error);
             if (_room == null)
             {
                 SetPreviewStatus("Could not build the preview: " + error);
