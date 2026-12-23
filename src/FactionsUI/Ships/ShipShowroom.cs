@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Sandbox;
+using Sandbox.Common.ObjectBuilders;
+using Sandbox.Definitions;
 using VRage;
 using Sandbox.Game.Entities;
 using VRage.Game;
@@ -34,7 +36,8 @@ internal sealed class ShipShowroom : IDisposable
 
     private ShipShowroom() { }
 
-    /// <summary>Builds <paramref name="source"/> with its first grid on <paramref name="target"/> and
+    /// <summary>Builds <paramref name="source"/> with its first grid at <paramref name="target"/>, turned so
+    /// that the hull's own nose and up (<see cref="HullFacing"/>) lie on the target's forward and up, and
     /// every other grid at its saved transform relative to the first, so wheels and other subgrids stay
     /// on their mounts. The attitude saved in the blueprint is world axes from wherever it was saved and
     /// is not used. The source builders are not modified. Null, with <paramref name="error"/> set, when
@@ -56,11 +59,11 @@ internal sealed class ShipShowroom : IDisposable
         }
         MyEntities.RemapObjectBuilderCollection(copies);
 
-        // Maps every saved transform into the first grid's frame and from there onto the target.
+        // Maps every saved transform into the hull's frame and from there onto the target.
         MatrixD savedRoot = copies[0].PositionAndOrientation.HasValue
             ? copies[0].PositionAndOrientation.Value.GetMatrix()
             : MatrixD.Identity;
-        MatrixD toTarget = MatrixD.Invert(savedRoot) * target;
+        MatrixD toTarget = MatrixD.Invert(HullInGrid(copies[0]) * savedRoot) * target;
 
         var room = new ShipShowroom();
         try
@@ -115,6 +118,38 @@ internal sealed class ShipShowroom : IDisposable
             room.Dispose();
             return null;
         }
+    }
+
+    /// <summary>The hull's nose and up as a rotation in the grid's own axes.</summary>
+    private static MatrixD HullInGrid(MyObjectBuilder_CubeGrid grid)
+    {
+        var seats = new List<FacingSeat>();
+        foreach (MyObjectBuilder_CubeBlock block in grid.CubeBlocks)
+        {
+            MyCubeBlockDefinition def;
+            if (!MyDefinitionManager.Static.TryGetCubeBlockDefinition(block.GetId(), out def)) continue;
+
+            FacingEvidence kind;
+            if (def is MyRemoteControlDefinition) kind = FacingEvidence.RemoteControl;
+            else if (block is MyObjectBuilder_FlightMovementBlock) kind = FacingEvidence.FlightBlock;
+            else if (!(def is MyCockpitDefinition cockpit)) continue;
+            else if (def is MyCryoChamberDefinition || !cockpit.EnableShipControl) kind = FacingEvidence.Furniture;
+            else if (block is MyObjectBuilder_Cockpit seat && seat.IsMainCockpit) kind = FacingEvidence.MainCockpit;
+            else kind = FacingEvidence.ControlSeat;
+
+            seats.Add(new FacingSeat
+            {
+                Forward = (int)block.BlockOrientation.Forward,
+                Up = (int)block.BlockOrientation.Up,
+                Kind = kind,
+            });
+        }
+
+        int forward, up;
+        HullFacing.Pick(seats, out forward, out up);
+        return MatrixD.CreateWorld(Vector3D.Zero,
+            Base6Directions.GetVector((Base6Directions.Direction)forward),
+            Base6Directions.GetVector((Base6Directions.Direction)up));
     }
 
     public void Dispose()
