@@ -6181,15 +6181,38 @@ namespace Factions
                    + "station is outside it now; the new one appears as you approach.";
         }
 
-        /// <summary>Tells a player faction, in chat, that <paramref name="npcTag"/> ended their
-        /// alliance. Nothing for a pact between two NPC factions: the <c>PACT_LAPSED</c> line is its
+        /// <summary>Tells a player faction, in chat, that its alliance with <paramref name="npcTag"/>
+        /// ended and why. Nothing for a pact between two NPC factions: the <c>PACT_LAPSED</c> line is its
         /// record.</summary>
-        private void TellPlayerFactionItsPactLapsed(string npcTag, string partnerTag)
+        private void TellPlayerFactionItsPactLapsed(string npcTag, string partnerTag, PactEndCause cause)
         {
             FactionState partner = FindFaction(partnerTag);
             if (partner == null || !partner.IsPlayerFaction) return;
-            WhisperFactionMember(partnerTag, npcTag + " has ended its alliance with [" + partnerTag + "]: its view of you "
-                + "fell below neutral. It no longer defends your nodes and may attack you. See !factions diplomacy status " + npcTag);
+            string over = "[" + partnerTag + "]'s alliance with " + npcTag + " is over: ";
+            switch (cause)
+            {
+                case PactEndCause.Dormant:
+                    WhisperFactionMember(partnerTag, over + npcTag + " has lost all its ground and gone quiet.");
+                    return;
+                case PactEndCause.Removed:
+                    WhisperFactionMember(partnerTag, over + npcTag + " is no longer a faction here.");
+                    return;
+                default:
+                    WhisperFactionMember(partnerTag, npcTag + " has ended its alliance with [" + partnerTag + "]: its view of you "
+                        + "fell below neutral. It no longer defends your nodes and may attack you. See !factions diplomacy status " + npcTag);
+                    return;
+            }
+        }
+
+        /// <summary>Ends every pact of a faction about to leave the registry, and tells an allied player
+        /// faction. Call before the flush that persists the other factions, while <paramref name="tag"/>
+        /// still has a state. Returns how many pacts ended.</summary>
+        public int EndPactsOfRemovedFaction(string tag)
+        {
+            FactionState gone = _states == null ? null : FindFaction(tag);
+            if (gone == null) return 0;
+            return Diplomacy.EndPactsOf(gone, _states, line => _log.Write("t" + _simTick + " " + line),
+                                        TellPlayerFactionItsPactLapsed);
         }
 
         /// <summary>Whispers one online member of <paramref name="factionTag"/>, mirroring

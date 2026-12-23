@@ -146,6 +146,16 @@ namespace Factions.Core.Tests
             Assert.Equal(server, ConfirmText.WithdrawLandedText(server, retrievalStarted: false));
         }
 
+        /// <summary>FAC-733: the server's own sentence, through the client that rewrites it.</summary>
+        [Fact]
+        public void WithdrawLandedText_keeps_the_empty_holds_and_drops_the_pull_instruction()
+        {
+            string server = ShipAssetRules.WithdrawnMessage("Laevateinn", "Kor Mine");
+            string started = ConfirmText.WithdrawLandedText(server, retrievalStarted: true);
+            Assert.StartsWith("Laevateinn is in storage at Kor Mine. Its holds, reactors and guns are empty. ", started);
+            Assert.DoesNotContain("Pull it", started);
+        }
+
         [Fact]
         public void WithdrawLandedText_promises_no_countdown_for_a_hull_held_here()
         {

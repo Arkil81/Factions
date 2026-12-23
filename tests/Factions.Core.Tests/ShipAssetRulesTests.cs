@@ -140,6 +140,35 @@ namespace Factions.Core.Tests
             Assert.Contains("HydrogenBottle", refused);
         }
 
+        /// <summary>FAC-732: cores fitted in a battery frame, or spare in the hold, go to the node.</summary>
+        [Fact]
+        public void FilterCargo_CreditsPowerCores_AndStillRefusesABottleBesideThem()
+        {
+            var accepted = new Dictionary<string, long>();
+            var refused = new List<string>();
+            // The host's key for the item: the bare subtype, as for any gas container.
+            string core = InventoryKeyMapper.FromTypeIdAndSubtype(
+                "MyObjectBuilder_OxygenContainerObject", "PowerCoreModule");
+
+            Assert.True(ShipAssetRules.FilterCargo(Census(core, 4, core, 1, "Ore:Iron", 10), accepted, refused));
+            Assert.Empty(refused);
+            Assert.Equal(5L, accepted["PowerCoreModule"]);
+            Assert.Equal(10L, accepted["Ore:Iron"]);
+
+            Assert.False(ShipAssetRules.FilterCargo(
+                Census(core, 4, "HydrogenBottle", 1), new Dictionary<string, long>(), refused));
+            Assert.Equal(new[] { "HydrogenBottle" }, refused);
+        }
+
+        [Fact]
+        public void IsPowerCoreKey_NamesTheCoreOnly()
+        {
+            Assert.True(ShipAssetRules.IsPowerCoreKey("PowerCoreModule"));
+            Assert.False(ShipAssetRules.IsPowerCoreKey("Comp:PowerCell"));
+            Assert.False(ShipAssetRules.IsPowerCoreKey("OxygenBottle"));
+            Assert.False(ShipAssetRules.IsPowerCoreKey(null));
+        }
+
         [Fact]
         public void FilterCargo_RefusedKeysAreDeduplicatedAndOrdered()
         {

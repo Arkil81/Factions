@@ -169,6 +169,7 @@ namespace Factions
 
         private PlayerIndexWriter     _playerIndexWriter;
         private PlayerReputationManager _reputationManager;
+        private readonly OwnFactionReputationHold _ownFactionReputation = new OwnFactionReputationHold();
         private PlayerScannerManager  _playerScannerManager;
         private TrespassHailer        _trespassHailer;
         /// <summary>Displacement speed for the trespass pass: physics velocity reads ~0 in FSD
@@ -3937,6 +3938,9 @@ namespace Factions
                 try { SendPlayerPositions(); SendAgentReport(); }
                 catch (Exception ex) { Log.Warn(ex, "Player position report failed."); }
             }
+            StallWatchdog.Enter("agent.ownReputation");
+            try { _ownFactionReputation.Tick(DateTime.UtcNow); }
+            catch (Exception ex) { Log.Warn(ex, "Own-faction reputation tick failed."); }
             if (_relayTick % AgentPruneTicks == 0)
             {
                 StallWatchdog.Enter("agent.pruneUplinks");
@@ -6635,6 +6639,8 @@ namespace Factions
                         StallWatchdog.Enter("reputation");
                         try { _reputationManager?.Tick(DateTime.UtcNow); }
                         catch (Exception ex) { Log.Warn(ex, "Reputation ledger tick failed."); }
+                        try { _ownFactionReputation.Tick(DateTime.UtcNow); }
+                        catch (Exception ex) { Log.Warn(ex, "Own-faction reputation tick failed."); }
                         AllocProbe.End("reputation", tail); tail = AllocProbe.Begin();
                         StallWatchdog.Enter("playerIndex");
                         try { _playerIndexWriter?.Tick(DateTime.UtcNow); }
@@ -8323,6 +8329,7 @@ namespace Factions
                     if (!cfg.IgnoredTags.Any(x => string.Equals(x, tag, StringComparison.OrdinalIgnoreCase)))
                         cfg.IgnoredTags.Add(tag);
                     Store.SaveConfig(cfg);
+                    if (_runtime != null) _runtime.EndPactsOfRemovedFaction(tag);
                     if (_runtime != null) _runtime.Flush();   // persist live state BEFORE editing the registry...
                     List<IndexEntry> idx = Store.LoadIndex();
                     int removed = idx.RemoveAll(e => string.Equals(e.Tag, tag, StringComparison.OrdinalIgnoreCase));
@@ -10190,6 +10197,7 @@ namespace Factions
         /// </summary>
         public string ForgetFaction(string tag)
         {
+            if (_runtime != null) _runtime.EndPactsOfRemovedFaction(tag);
             if (_runtime != null) _runtime.Flush();   // persist OTHER factions' live state before editing the registry
             List<IndexEntry> idx = Store.LoadIndex();
             bool registered = idx.Exists(e => string.Equals(e.Tag, tag, StringComparison.OrdinalIgnoreCase));

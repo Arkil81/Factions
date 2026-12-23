@@ -476,6 +476,7 @@ internal static class ConfirmText
             new[]
             {
                 "It leaves your faction's stock at once and goes into storage here, then this terminal's retrieval brings it out.",
+                "Its holds, reactors and guns come out empty.",
                 retrieval,
                 "To put it back you would send it to the node again.",
             },

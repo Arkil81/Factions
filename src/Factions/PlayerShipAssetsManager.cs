@@ -501,6 +501,8 @@ namespace Factions
             foreach (MyCubeGrid grid in spawned)
                 if (grid != null) grid.Save = false;
 
+            long emptied = EmptyInventories(spawned);
+
             int remaining = held != null ? held.Remaining : stock - 1;
             if (held == null)
             {
@@ -521,6 +523,7 @@ namespace Factions
                 Spawned = spawned,
                 Remaining = remaining,
                 Hold = held != null ? held.Hold : 0,
+                Emptied = emptied,
             });
 
             return true;
@@ -544,6 +547,8 @@ namespace Factions
             public int Remaining;
             /// <summary>The authority's hold, on a Nexus agent; zero elsewhere.</summary>
             public long Hold;
+            /// <summary>Units the design carried in its inventories and the clone was emptied of.</summary>
+            public long Emptied;
             public int FramesWaited;
             public int LastGroupSize;
             public int StableFrames;
@@ -692,12 +697,38 @@ namespace Factions
                    + " player=" + pending.IdentityId + " prefab=" + pending.PrefabId
                    + " guid=" + storedId.Value + " remaining=" + pending.Remaining
                    + " grids=" + attached + "/" + pending.TemplateGrids
-                   + " frames=" + pending.FramesWaited);
+                   + " frames=" + pending.FramesWaited + " emptied=" + pending.Emptied);
 
             _uplink.Send(pending.SteamId, FactionsWire.WriteShipWithdrawResult(
                 true, storedId.Value,
-                pending.PrefabId + " is in storage at " + pending.HolderLabel + ". Pull it to bring it here."));
+                ShipAssetRules.WithdrawnMessage(pending.PrefabId, pending.HolderLabel)));
             return true;
+        }
+
+        /// <summary>Empties every inventory on a withdrawal's clone — holds, reactors, guns, battery
+        /// frames — and returns how many units there were. A design keeps the inventories it was
+        /// scanned with, while a sent hull's cargo is credited to the node, so with them left in each
+        /// send and withdrawal of one ship would add a load. Provenance: FAC-733.</summary>
+        private static long EmptyInventories(List<MyCubeGrid> grids)
+        {
+            long units = 0;
+            foreach (MyCubeGrid grid in grids)
+            {
+                if (grid == null) continue;
+                foreach (MySlimBlock block in grid.CubeBlocks)
+                {
+                    MyCubeBlock fat = block != null ? block.FatBlock : null;
+                    if (fat == null || !fat.HasInventory) continue;
+                    for (int i = 0; i < fat.InventoryCount; i++)
+                    {
+                        MyInventory inv = fat.GetInventory(i);
+                        if (inv == null) continue;
+                        foreach (MyPhysicalInventoryItem item in inv.GetItems()) units += item.Amount.ToIntSafe();
+                        inv.Clear();
+                    }
+                }
+            }
+            return units;
         }
 
         /// <summary>Closes every grid the clone became. The spawn list is not enough on its own now
@@ -997,6 +1028,9 @@ namespace Factions
 
             message = prefabId + " is now stock at " + NodeLabel(ctx.Node)
                     + (cargoUnits > 0 ? ", with " + cargoUnits + " unit(s) of cargo." : ".");
+            long cores;
+            if (accepted.TryGetValue(ShipAssetRules.PowerCoreKey, out cores) && cores > 0)
+                message += " That includes " + cores + " power core(s), stored without their charge.";
             return true;
         }
 

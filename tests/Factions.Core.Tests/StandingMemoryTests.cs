@@ -362,18 +362,141 @@ namespace Factions.Core.Tests
             var told = new List<string>();
 
             // The player's own stance is its leader's: below neutral, it ends nothing here.
-            Diplomacy.ProcessProposals(new[] { npc, player }, w, t, log: lines.Add, onPactLapsed: (a, b) => told.Add(a + ">" + b));
+            Diplomacy.ProcessProposals(new[] { npc, player }, w, t, log: lines.Add, onPactLapsed: (a, b, why) => told.Add(a + ">" + b + ":" + why));
             Assert.Contains("EXP", npc.PactWith);
             Assert.Contains("A", player.PactWith);
             Assert.Empty(lines);
             Assert.Empty(told);
 
             npc.Relations["EXP"] = -0.01;
-            Diplomacy.ProcessProposals(new[] { npc, player }, w, t, log: lines.Add, onPactLapsed: (a, b) => told.Add(a + ">" + b));
+            Diplomacy.ProcessProposals(new[] { npc, player }, w, t, log: lines.Add, onPactLapsed: (a, b, why) => told.Add(a + ">" + b + ":" + why));
             Assert.Empty(npc.PactWith);
             Assert.Empty(player.PactWith);
             Assert.Equal("PACT_LAPSED A partner=EXP standing=-0.010", Assert.Single(lines));
-            Assert.Equal("A>EXP", Assert.Single(told));
+            Assert.Equal("A>EXP:Standing", Assert.Single(told));
+        }
+
+        [Fact]
+        public void APact_EndsWhenEitherSideIsDormant_NamingTheDormantSide_WhateverTheStanding()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            WorldModel w = TestSupport.World();
+            foreach (bool dormantFirst in new[] { true, false })
+            {
+                var a = new FactionState { Tag = "A", DormantUntilUtc = DateTime.MaxValue };
+                var b = new FactionState { Tag = "B" };
+                Pact(a, b);
+                a.Relations["B"] = 0.8;
+                b.Relations["A"] = 0.8;
+                var lines = new List<string>();
+                var told = new List<string>();
+
+                Diplomacy.ProcessProposals(dormantFirst ? new[] { a, b } : new[] { b, a }, w, t,
+                    log: lines.Add, onPactLapsed: (x, y, why) => told.Add(x + ">" + y + ":" + why));
+
+                Assert.Empty(a.PactWith);
+                Assert.Empty(b.PactWith);
+                Assert.Equal("PACT_LAPSED A partner=B cause=dormant", Assert.Single(lines));
+                Assert.Equal("A>B:Dormant", Assert.Single(told));
+            }
+        }
+
+        [Fact]
+        public void APact_EndsInAQuietPeriod_AndHoldsOnceItIsOver()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            WorldModel w = TestSupport.World();
+            var a = new FactionState { Tag = "A", DormantUntilUtc = w.UtcNow.AddHours(-1) };
+            var b = new FactionState { Tag = "B" };
+            Pact(a, b);
+            a.Relations["B"] = 0.8;
+            b.Relations["A"] = 0.8;
+            var lines = new List<string>();
+
+            Diplomacy.ProcessProposals(new[] { a, b }, w, t, log: lines.Add);
+            Assert.Contains("B", a.PactWith);
+            Assert.Contains("A", b.PactWith);
+            Assert.Empty(lines);
+
+            a.DormantUntilUtc = w.UtcNow.AddHours(1);
+            Diplomacy.ProcessProposals(new[] { a, b }, w, t, log: lines.Add);
+            Assert.Empty(a.PactWith);
+            Assert.Empty(b.PactWith);
+            Assert.Equal("PACT_LAPSED A partner=B cause=dormant", Assert.Single(lines));
+        }
+
+        [Fact]
+        public void APlayerFactionsPactWithADormantNpc_Ends_EvenHeldOnThePlayersSideOnly()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            WorldModel w = TestSupport.World();
+            var npc = new FactionState { Tag = "A", DormantUntilUtc = DateTime.MaxValue };
+            var player = new FactionState { Tag = "EXP", IsPlayerFaction = true };
+            player.PactWith.Add("A");
+            npc.Relations["EXP"] = 0.8;
+            var lines = new List<string>();
+            var told = new List<string>();
+
+            Diplomacy.ProcessProposals(new[] { npc, player }, w, t, log: lines.Add, onPactLapsed: (a, b, why) => told.Add(a + ">" + b + ":" + why));
+
+            Assert.Empty(player.PactWith);
+            Assert.Equal("PACT_LAPSED A partner=EXP cause=dormant", Assert.Single(lines));
+            Assert.Equal("A>EXP:Dormant", Assert.Single(told));
+        }
+
+        [Fact]
+        public void APartnerWithNoStateInTheRoster_KeepsThePact()
+        {
+            FactionTuning t = TestSupport.Tuning();
+            WorldModel w = TestSupport.World();
+            var a = new FactionState { Tag = "A" };
+            a.PactWith.Add("B");
+            a.Relations["B"] = -0.5;
+            var lines = new List<string>();
+
+            Diplomacy.ProcessProposals(new[] { a }, w, t, log: lines.Add);
+
+            Assert.Contains("B", a.PactWith);
+            Assert.Empty(lines);
+        }
+
+        [Fact]
+        public void EndPactsOf_EndsEveryPactTheFactionIsIn_OnBothSides_AndLeavesTheOthers()
+        {
+            DateTime now = TestSupport.World().UtcNow;
+            var gone = new FactionState { Tag = "G" };
+            var a = new FactionState { Tag = "A" };
+            var heldOneSided = new FactionState { Tag = "B" };
+            var c = new FactionState { Tag = "C" };
+            var player = new FactionState { Tag = "EXP", IsPlayerFaction = true };
+            Pact(gone, a);
+            heldOneSided.PactWith.Add("G");
+            Pact(gone, player);
+            Pact(a, c);
+            Diplomacy.Propose(a, "G", new[] { new DiplomacyTerm { Verb = DiplomacyVerb.Truce } }, now);
+            var lines = new List<string>();
+            var told = new List<string>();
+
+            int ended = Diplomacy.EndPactsOf(gone, new[] { gone, a, heldOneSided, c, player }, lines.Add,
+                                             (x, y, why) => told.Add(x + ">" + y + ":" + why));
+
+            Assert.Equal(3, ended);
+            Assert.Empty(gone.PactWith);
+            Assert.Empty(heldOneSided.PactWith);
+            Assert.Empty(player.PactWith);
+            Assert.Equal(new[] { "C" }, a.PactWith);
+            Assert.Equal(new[] { "A" }, c.PactWith);
+            Assert.False(a.Proposals.ContainsKey("G"));
+            Assert.Equal(new[]
+            {
+                "PACT_LAPSED G partner=A cause=removed",
+                "PACT_LAPSED G partner=B cause=removed",
+                "PACT_LAPSED G partner=EXP cause=removed",
+            }, lines);
+            Assert.Equal(new[] { "G>A:Removed", "G>B:Removed", "G>EXP:Removed" }, told);
+
+            Assert.Equal(0, Diplomacy.EndPactsOf(gone, new[] { gone, a, c }, lines.Add));
+            Assert.Equal(3, lines.Count);
         }
 
         // ---- grievance --------------------------------------------------------------------------

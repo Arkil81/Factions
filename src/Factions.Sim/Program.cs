@@ -2038,7 +2038,8 @@ namespace Factions.Sim
             Diplomacy.ProcessProposals(factions.Select(f => f.st), world, tuning,
                 onTruce: (a, b) => Console.WriteLine("  * TRUCE " + a + " <-> " + b + " (war fatigue -> peace)"),
                 onPact:  (a, b) => Console.WriteLine("  * PACT  " + a + " <-> " + b + " (formal alliance)"),
-                onPactLapsed: (a, b) => Console.WriteLine("  * PACT LAPSED " + a + " -> " + b + " (standing below neutral)"));
+                onPactLapsed: (a, b, cause) => Console.WriteLine("  * PACT LAPSED " + a + " -> " + b
+                    + (cause == PactEndCause.Standing ? " (standing below neutral)" : " (" + a + " dormant)")));
         }
 
         private static void ApplyEvents(WorldModel world, int tick)

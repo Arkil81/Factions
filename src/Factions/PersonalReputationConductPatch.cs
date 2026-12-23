@@ -77,7 +77,7 @@ namespace Factions
         private static void Postfix(bool __result, long playerIdentityId, long factionId, int delta,
                                     ReputationChangeReason reason, bool propagate)
         {
-            if (!__result) return;
+            if (!__result || OwnFactionReputationHold.Writing) return;
             if (SimulationGate.Deferred)
             {
                 try { FactionsPlugin.Instance?.RecordAgentConduct(playerIdentityId, factionId, delta, reason, propagate); }

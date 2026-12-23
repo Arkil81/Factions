@@ -702,6 +702,14 @@ namespace Factions
                   .Append(" registered=").Append(st != null ? (st.IsPlayerFaction ? "player" : "npc") : "no")
                   .AppendLine();
 
+                if (f.FactionType == MyFactionTypes.PlayerMade)
+                    foreach (KeyValuePair<long, MyFactionMember> kv in f.Members)
+                    {
+                        int own;
+                        if (!MySession.Static.Players.IdentityIsNpc(kv.Key) && _field.TryRead(kv.Key, f.Tag, out own))
+                            sb.Append("      member ").Append(kv.Key).Append(" own=").Append(own).AppendLine();
+                    }
+
                 foreach (MyPlayer p in players)
                 {
                     long id = p.Identity.IdentityId;

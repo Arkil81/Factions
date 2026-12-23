@@ -29,6 +29,25 @@ namespace Factions.Core
         /// down, so it refuses the send instead of quietly becoming stock that never moves.</summary>
         public static readonly string[] AcceptedCargoPrefixes = { "Ore:", "Ingot:", "Comp:", InventoryKeyMapper.SeedPrefix };
 
+        /// <summary>The swappable core of Modular Powercore Batteries (Workshop 3622757513). Its key is a
+        /// bare subtype: SE types it as a gas container. Provenance: FAC-732.</summary>
+        public const string PowerCoreKey = "PowerCoreModule";
+
+        /// <summary>Whether a key is a battery frame's power core.</summary>
+        public static bool IsPowerCoreKey(string invKey)
+        {
+            return string.Equals(invKey, PowerCoreKey, StringComparison.Ordinal);
+        }
+
+        /// <summary>What the player is told once a withdrawn hull is in storage. The client starts the
+        /// retrieval itself and replaces the pull instruction, which it finds at the end of the
+        /// message (<c>ConfirmText.WithdrawLandedText</c>), so nothing may follow it.</summary>
+        public static string WithdrawnMessage(string prefabId, string holder)
+        {
+            return prefabId + " is in storage at " + holder
+                 + ". Its holds, reactors and guns are empty. Pull it to bring it here.";
+        }
+
         /// <summary>Hulls of one prefab a node may hand over: stock less the copies a store listing
         /// has already claimed, floored at zero. Never negative even though the invariant on
         /// <see cref="SpatialNode.ListedForSale"/> says it cannot exceed stock — a floor here is one
@@ -138,6 +157,7 @@ namespace Factions.Core
         public static bool IsAcceptedCargoKey(string invKey)
         {
             if (string.IsNullOrEmpty(invKey)) return false;
+            if (IsPowerCoreKey(invKey)) return true;
             for (int i = 0; i < AcceptedCargoPrefixes.Length; i++)
                 if (invKey.StartsWith(AcceptedCargoPrefixes[i], StringComparison.Ordinal)) return true;
             return false;
@@ -147,8 +167,8 @@ namespace Factions.Core
         /// Sorts a hull's cargo census into what the node will take and what refuses the send.
         ///
         /// <para>Gas is skipped silently rather than refused: a gas key names a tank's contents, not
-        /// an item, and no player can unload one to get past a refusal. Everything else that is not
-        /// ore, an ingot or a component is named back to the player, who can empty it and retry —
+        /// an item, and no player can unload one to get past a refusal. Everything else that
+        /// <see cref="IsAcceptedCargoKey"/> turns down is named back to the player, who can empty it and retry —
         /// which is why the refusal carries keys rather than a count.</para>
         /// </summary>
         /// <param name="census">Inventory key -> units, unsummed and unordered.</param>

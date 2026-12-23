@@ -5,6 +5,14 @@ using System.Linq;
 
 namespace Factions.Core
 {
+    /// <summary>Why a pact ended without either side's leader ending it.</summary>
+    public enum PactEndCause
+    {
+        Standing = 0,   // an NPC side holds its partner below neutral
+        Dormant  = 1,   // a side is dormant
+        Removed  = 2,   // a side left the registry
+    }
+
     /// <summary>
     /// Inter-faction relations dynamics (SE-free). Each economy quantum a faction's standing toward every other
     /// faction eases toward a target set by BORDER PRESSURE, read through traits: a rival pressing on our
@@ -812,7 +820,7 @@ namespace Factions.Core
                                             Action<string, string> onTruce = null,
                                             Action<string, string> onPact  = null,
                                             Action<string> log = null,
-                                            Action<string, string> onPactLapsed = null)
+                                            Action<string, string, PactEndCause> onPactLapsed = null)
         {
             DateTime now = world.UtcNow;
             var byTag = new Dictionary<string, FactionState>();
@@ -878,42 +886,95 @@ namespace Factions.Core
                     }
                 }
             }
-            LapsePacts(byTag, log, onPactLapsed);
+            LapsePacts(byTag, now, log, onPactLapsed);
         }
 
         /// <summary>
-        /// Ends a pact once an NPC faction in it holds its partner below neutral: a pact is made on a
-        /// standing near <see cref="FactionTuning.AllyRelationThreshold"/> and does not outlive the whole
-        /// of it. Both sides drop it, one <c>PACT_LAPSED</c> line names the side whose standing fell, and
-        /// <paramref name="onPactLapsed"/> is told that side and its partner. The partner may be a player
-        /// faction. A player faction's own stance ends nothing here: it is its leader's, and the leader
-        /// ends a pact by <see cref="PlayerDiplomacy.LeaveAlliance"/> or by declaring war.
+        /// Ends a pact that has lost its footing. Both sides drop it, one <c>PACT_LAPSED</c> line names the
+        /// side it ended on, and <paramref name="onPactLapsed"/> is told that side, its partner and why.
+        /// <list type="bullet">
+        /// <item><see cref="PactEndCause.Dormant"/>: either side is dormant
+        /// (<see cref="FactionLifecycle.IsDormant"/>), for good or for a resurgent faction's quiet period.
+        /// A faction that returns holds no pact and makes its alliances again.</item>
+        /// <item><see cref="PactEndCause.Standing"/>: an NPC faction in it holds its partner below neutral.
+        /// A pact is made on a standing near <see cref="FactionTuning.AllyRelationThreshold"/> and does not
+        /// outlive the whole of it. The partner may be a player faction. A player faction's own stance ends
+        /// nothing here: it is its leader's, and the leader ends a pact by
+        /// <see cref="PlayerDiplomacy.LeaveAlliance"/> or by declaring war.</item>
+        /// </list>
+        /// A partner with no state in the roster is left alone: a faction whose brain did not load is
+        /// absent from it too. A faction removed from the registry is handled by <see cref="EndPactsOf"/>.
         /// </summary>
-        private static void LapsePacts(Dictionary<string, FactionState> byTag, Action<string> log,
-                                       Action<string, string> onPactLapsed)
+        private static void LapsePacts(Dictionary<string, FactionState> byTag, DateTime now, Action<string> log,
+                                       Action<string, string, PactEndCause> onPactLapsed)
         {
-            List<KeyValuePair<FactionState, FactionState>> ended = null;
+            List<PactEnding> ended = null;
             foreach (FactionState a in byTag.Values)
             {
-                if (a.PactWith.Count == 0 || HoldsLeaderStance(a)) continue;
+                if (a.PactWith.Count == 0) continue;
+                bool aDormant = FactionLifecycle.IsDormant(a, now);
+                bool aLeads = HoldsLeaderStance(a);
                 foreach (string bTag in a.PactWith)
                 {
                     FactionState b;
                     if (!byTag.TryGetValue(bTag, out b)) continue;
-                    if (a.RelationTo(bTag) >= 0.0) continue;
-                    if (ended == null) ended = new List<KeyValuePair<FactionState, FactionState>>();
-                    ended.Add(new KeyValuePair<FactionState, FactionState>(a, b));
+                    PactEnding e;
+                    if (aDormant) e = new PactEnding(a, b, PactEndCause.Dormant);
+                    else if (FactionLifecycle.IsDormant(b, now)) e = new PactEnding(b, a, PactEndCause.Dormant);
+                    else if (!aLeads && a.RelationTo(bTag) < 0.0) e = new PactEnding(a, b, PactEndCause.Standing);
+                    else continue;
+                    if (ended == null) ended = new List<PactEnding>();
+                    ended.Add(e);
                 }
             }
             if (ended == null) return;
-            foreach (KeyValuePair<FactionState, FactionState> kv in ended)
+            foreach (PactEnding e in ended)
             {
-                FactionState a = kv.Key, b = kv.Value;
-                if (!EndPact(a, b)) continue;   // the other side ended it earlier in this pass
-                if (log != null)
-                    log("PACT_LAPSED " + a.Tag + " partner=" + b.Tag
-                        + " standing=" + a.RelationTo(b.Tag).ToString("0.000", CultureInfo.InvariantCulture));
-                if (onPactLapsed != null) onPactLapsed(a.Tag, b.Tag);
+                if (!EndPact(e.Side, e.Partner)) continue;   // the other side ended it earlier in this pass
+                ReportPactEnd(e.Side, e.Partner, e.Cause, log, onPactLapsed);
+            }
+        }
+
+        /// <summary>
+        /// Ends every pact <paramref name="gone"/> holds, or is held in, across <paramref name="roster"/>:
+        /// for a faction about to leave the registry, called while its state still exists. One
+        /// <c>PACT_LAPSED &lt;gone&gt; partner=&lt;tag&gt; cause=removed</c> line and one
+        /// <paramref name="onPactLapsed"/> call per pact. Returns how many ended.
+        /// </summary>
+        public static int EndPactsOf(FactionState gone, IEnumerable<FactionState> roster, Action<string> log = null,
+                                     Action<string, string, PactEndCause> onPactLapsed = null)
+        {
+            if (gone == null || roster == null) return 0;
+            int n = 0;
+            foreach (FactionState s in roster)
+            {
+                if (s == null || ReferenceEquals(s, gone) || !EndPact(gone, s)) continue;
+                n++;
+                ReportPactEnd(gone, s, PactEndCause.Removed, log, onPactLapsed);
+            }
+            return n;
+        }
+
+        private static void ReportPactEnd(FactionState side, FactionState partner, PactEndCause cause,
+                                          Action<string> log, Action<string, string, PactEndCause> onPactLapsed)
+        {
+            if (log != null)
+            {
+                string why = cause == PactEndCause.Standing
+                    ? "standing=" + side.RelationTo(partner.Tag).ToString("0.000", CultureInfo.InvariantCulture)
+                    : cause == PactEndCause.Dormant ? "cause=dormant" : "cause=removed";
+                log("PACT_LAPSED " + side.Tag + " partner=" + partner.Tag + " " + why);
+            }
+            if (onPactLapsed != null) onPactLapsed(side.Tag, partner.Tag, cause);
+        }
+
+        private struct PactEnding
+        {
+            public readonly FactionState Side, Partner;
+            public readonly PactEndCause Cause;
+            public PactEnding(FactionState side, FactionState partner, PactEndCause cause)
+            {
+                Side = side; Partner = partner; Cause = cause;
             }
         }
 
