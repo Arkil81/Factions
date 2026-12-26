@@ -191,13 +191,11 @@ The details are in [Fleets and combat](fleets-and-combat.md#attacking-a-station-
    You can deposit ore, ingots, components and seeds the same way. Transfers are free.
 
 3. **Found a station** when you are ready to pay upkeep. Open the node window and press
-   **Found…**, or have a leader type `!factions station found`. It costs 100,000 credits, and you
-   choose a style, which cannot be changed later:
-
-   | Style | What you get |
-   |---|---|
-   | **Standard** | A civilian station: store, contracts, medical bay. |
-   | **Fortified** | An armed station. |
+   **Found…**, or have a leader type `!factions station found`. It costs 100,000 credits. The
+   station's look follows your faction's naming theme, which the leader sets under **Naming…** in the
+   station window: Pirate builds an armed, pirate-cut station, every other theme a civilian station
+   with a store, contracts and a medical bay. Set the theme first: only a Refit changes the look of a
+   station already built. See [Naming your stations](owning-stations.md#naming-your-stations).
 
    You are told *N123 is now a real station (100000 credits spent). It'll appear once someone gets
    close.* The station appears whenever a player is within about 15 km of it, with a 500 m safe zone.

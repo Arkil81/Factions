@@ -91,6 +91,31 @@ internal static class ConfirmText
         return sb.ToString();
     }
 
+    // ---- Box size -------------------------------------------------------------------------------
+
+    /// <summary>The tallest a confirm gets, in GUI units (the screen is 1).</summary>
+    internal const float BoxMaxHeight = 0.95f;
+
+    /// <summary>How far SE's box moves its text up from the middle, and its buttons up from the frame.</summary>
+    private const float BoxTextLift = 0.013f;
+
+    /// <summary>Clear space between the last line and the buttons.</summary>
+    private const float BoxGap = 0.012f;
+
+    /// <summary>Height kept free of text at each end of the box: the frame, the buttons and a gap. The
+    /// text is centred, so the caption end gets the same.</summary>
+    internal static float BoxReserved(float framePadding, float buttonHeight)
+    {
+        return framePadding + buttonHeight + BoxTextLift + BoxGap;
+    }
+
+    /// <summary>The box height that shows <paramref name="textHeight"/> clear of the buttons: never
+    /// below SE's own <paramref name="minHeight"/>, never above <see cref="BoxMaxHeight"/>.</summary>
+    internal static float BoxHeight(float textHeight, float reserved, float minHeight)
+    {
+        return Math.Min(BoxMaxHeight, Math.Max(minHeight, textHeight + 2f * reserved));
+    }
+
     // ---- Nodes ----------------------------------------------------------------------------------
 
     /// <summary>Giving up a node: the chat preview's own sentences (<see cref="Factions.Wire.NodeAbandonText"/>),

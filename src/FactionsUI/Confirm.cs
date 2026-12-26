@@ -6,6 +6,7 @@ using Sandbox.ModAPI;
 using VRage.Game;
 using VRage.Game.ModAPI;
 using VRage.Utils;
+using VRageMath;
 
 namespace FactionsUI;
 
@@ -39,6 +40,8 @@ internal static class Confirm
         try
         {
             _open = true;
+            float textArea;
+            Vector2 size = BoxSize(caption, body, out textArea);
             MyGuiScreenBase box = MyGuiSandbox.CreateMessageBox(
                 MyMessageBoxStyleEnum.Info,
                 buttonType: MyMessageBoxButtonsType.YES_NO,
@@ -54,7 +57,9 @@ internal static class Confirm
                     catch (Exception ex) { Plugin.Log("confirmed action failed (" + caption + "): " + ex); }
                 },
                 canHideOthers: false,
+                size: size,
                 useOpacity: false);
+            FitText(box, size.Y, textArea);
             box.Closed += (source, isUnloading) => _open = false;
             MyGuiSandbox.AddScreen(box);
         }
@@ -62,6 +67,39 @@ internal static class Confirm
         {
             _open = false;
             Plugin.Log("confirmation box failed (" + caption + "): " + ex);
+        }
+    }
+
+    /// <summary>The box's size: SE's own width, and tall enough for the wrapped body. SE's box has one
+    /// fixed height and scrolls a longer body behind its buttons. <paramref name="textArea"/> is the
+    /// height left for the body between the caption line and the buttons.</summary>
+    private static Vector2 BoxSize(string caption, string body, out float textArea)
+    {
+        MyGuiPaddedTexture frame = MyGuiConstants.TEXTURE_MESSAGEBOX_BACKGROUND_INFO;
+        float width = frame.SizeGui.X - 2f * frame.PaddingSizeGui.X;
+        // The control SE's box builds, with the same font, scale and scrollbars, so it wraps alike.
+        var probe = new MyGuiControlMultilineText(
+            size: new Vector2(width, frame.SizeGui.Y), font: "InfoMessageBoxText", textScale: 0.8f,
+            textAlign: MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_CENTER,
+            contents: new StringBuilder(body ?? ""));
+        float button = MyGuiControlButton.GetVisualStyle(MyGuiControlButtonStyleEnum.Default).NormalTexture.MinSizeGui.Y;
+        float reserved = ConfirmText.BoxReserved(frame.PaddingSizeGui.Y, button);
+        float height = ConfirmText.BoxHeight(probe.TextSize.Y, reserved, frame.SizeGui.Y);
+        textArea = height - 2f * reserved;
+        return new Vector2(frame.SizeGui.X, height);
+    }
+
+    /// <summary>Keeps the body inside its own area, so one too long for the screen scrolls above the
+    /// buttons instead of behind them.</summary>
+    private static void FitText(MyGuiScreenBase box, float height, float textArea)
+    {
+        if (height < ConfirmText.BoxMaxHeight) return;
+        foreach (MyGuiControlBase control in box.Controls)
+        {
+            var text = control as MyGuiControlMultilineText;
+            if (text == null) continue;
+            text.Size = new Vector2(text.Size.X, textArea);
+            return;
         }
     }
 

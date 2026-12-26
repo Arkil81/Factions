@@ -201,6 +201,25 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void BoxHeight_keeps_the_last_line_above_the_buttons()
+        {
+            const float padding = 0.021f, button = 0.045f, seHeight = 0.2675f, text = 0.5f;
+            float height = ConfirmText.BoxHeight(text, ConfirmText.BoxReserved(padding, button), seHeight);
+            // SE centres the text 0.013 above the middle and stands the buttons 0.013 above the frame padding.
+            float textBottom = height / 2f - 0.013f + text / 2f;
+            float buttonTop = height - padding - 0.013f - button;
+            Assert.True(textBottom < buttonTop, textBottom + " is under the buttons at " + buttonTop);
+        }
+
+        [Fact]
+        public void BoxHeight_stays_between_the_vanilla_box_and_the_screen()
+        {
+            float reserved = ConfirmText.BoxReserved(0.021f, 0.045f);
+            Assert.Equal(0.2675f, ConfirmText.BoxHeight(0.03f, reserved, 0.2675f));
+            Assert.Equal(ConfirmText.BoxMaxHeight, ConfirmText.BoxHeight(3f, reserved, 0.2675f));
+        }
+
+        [Fact]
         public void InstallBody_has_cost_payer_and_components_note()
         {
             string body = ConfirmText.InstallBody("Refinery", 0, 3, 5000, 900, CapabilityText.Describe("Refinery"));
