@@ -425,12 +425,12 @@ internal sealed class NodeDetailScreen : FactionsWindow
             VisibleRowsCount = StockRowsVisible,
         });
         _stock.SetColumnName(StockItem, new StringBuilder("Item"));
-        _stock.SetColumnName(StockHave, new StringBuilder("Have"));
+        _stock.SetColumnName(StockHave, new StringBuilder("Node has"));
         _stock.SetColumnName(StockWanted, new StringBuilder("Wanted"));
         _stock.SetColumnName(StockShort, new StringBuilder("Short"));
         _stock.SetColumnName(StockKept, new StringBuilder("Kept"));
         _stock.SetColumnName(StockForSale, new StringBuilder("For sale"));
-        _stock.SetColumnName(StockToHand, new StringBuilder("To hand"));
+        _stock.SetColumnName(StockToHand, new StringBuilder("You have"));
         for (int c = StockHave; c <= StockToHand; c++) if (c != StockKept) RightAlign(_stock, c);
         for (int c = 0; c < StockColumns - 1; c++) _stock.SetColumnComparison(c, CompareCells);
         _stock.ItemSelected += OnStockSelected;
@@ -1597,12 +1597,12 @@ internal sealed class NodeDetailScreen : FactionsWindow
             bool everyStation = item.WantedScope == (byte)WireWantedScope.EveryStation;
             string name = ItemNames.Describe(item.Key);
             string reserved = item.Reserved > 0
-                ? "\nAlso moved aside for a capability install: " + Exact(item.Key, item.Reserved) + ". Not part of Have, and never sold."
+                ? "\nAlso moved aside for a capability install: " + Exact(item.Key, item.Reserved) + ". Not part of Node has, and never sold."
                 : "";
 
             var row = new MyGuiControlTable.Row(r);
             row.AddCell(new MyGuiControlTable.Cell(name, name,
-                metal ? name + ": a metal in any form. Have counts the ingot and every ore here that refines to it, in ingot units."
+                metal ? name + ": a metal in any form. Node has counts the ingot and every ore here that refines to it, in ingot units."
                       : name + (item.Target > 0 ? "\nKept back for this station's own needs: up to " + Exact(item.Key, item.Target) + "." : "")));
             row.AddCell(new MyGuiControlTable.Cell(Amount(item.Key, item.Quantity), (double)item.Quantity,
                 "Held: " + Exact(item.Key, item.Quantity) + reserved));
@@ -1784,16 +1784,18 @@ internal sealed class NodeDetailScreen : FactionsWindow
         }
     }
 
-    /// <summary>Where Take and Put act, and where that is chosen: this window reads it and cannot change it.</summary>
+    /// <summary>The inventory the You have column counts and Take and Put act on, and where that is
+    /// chosen: this window reads it and cannot change it.</summary>
     private string TargetLine(WireNodeDetail detail, NodeStockComponent stock)
     {
         if (!detail.Owned) return "";
-        if (!_transferLive) return "Take and Put: " + OutOfRange.Substring(0, 1).ToLowerInvariant() + OutOfRange.Substring(1);
+        if (!_transferLive) return "\"You have\", Take and Put work only within "
+            + NodeStockComponent.TransferRangeKm.ToString("0", CultureInfo.InvariantCulture) + " km of the station.";
         if (_resolved == null) return stock != null && stock.HasSnapshot && !stock.MayTransfer && !string.IsNullOrEmpty(stock.Message)
             ? "Take and Put: " + stock.Message : "";
         bool none = string.IsNullOrEmpty(_resolved.Label);
         string where = none ? "none - fly a ship here or select an inventory" : _resolved.Label;
-        return "Take and Put act on: " + where + (string.IsNullOrEmpty(_resolved.Hint) ? "" : "   (" + _resolved.Hint + ")");
+        return "\"You have\", Take and Put use: " + where + (string.IsNullOrEmpty(_resolved.Hint) ? "" : "   (" + _resolved.Hint + ")");
     }
 
     /// <summary>Sends one transfer and reports what could not even be attempted. The amount is clamped
