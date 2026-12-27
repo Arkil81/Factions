@@ -73,6 +73,17 @@ namespace Factions
             }
         }
 
+        /// <summary>True when <paramref name="shapeSeed"/> is registered with this very plan, so any storage read
+        /// since then was generated under it.</summary>
+        public static bool IsRegistered(int shapeSeed, RockPlan plan)
+        {
+            RockPlan known;
+            lock (_seedLock) { if (!_bySeed.TryGetValue(shapeSeed, out known)) return false; }
+            return string.Equals(known.Ore, plan.Ore, StringComparison.Ordinal)
+                && known.HasCount == plan.HasCount && known.Count == plan.Count
+                && known.HasSize == plan.HasSize && known.Size == plan.Size;
+        }
+
         public static int RegisteredSeeds { get { lock (_seedLock) { return _bySeed.Count; } } }
 
         /// <summary>The seed scope a generator entry opened, restored on exit.</summary>

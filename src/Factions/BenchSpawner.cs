@@ -85,6 +85,7 @@ namespace Factions
             + " | 'factions bench restore-plan <gridEntityId|looking> [prefab=<id>]' | 'factions bench register-design <gridEntityId|looking> [force=1]'"
             + " | 'factions bench restore <gridEntityId|looking> [confirm]'"
             + " | 'factions bench phantom add|clear|list ...' (stand-in players; 'factions bench phantom help' for its usage)"
+            + " | 'factions bench dock add <node>|lock|status|clear' (a small ship locked to a standing station)"
             + " | 'factions bench gc' (blocking full collection; heap before/after with entity and voxel counts)"
             + " | 'factions bench freeze <1..45 seconds> [spin]' (holds the game thread asleep or busy; a known stall for the stall watchdog)"
             + " | 'factions bench roots [depth=N] [all=1]' (static-field paths that still reach closed voxel maps and grids; seconds on the game thread)"
@@ -110,6 +111,7 @@ namespace Factions
                 case "spawn": return Spawn(t);
                 case "phantom": return BenchPhantoms.Handle(t);
                 case "rock": return BenchRocks.Handle(t);
+                case "dock": return BenchDock.Handle(t);
                 case "gc": return BenchGc.Run();
                 case "freeze": return BenchFreeze.Run(t);
                 case "radar": return ResourceRadarPatch.Bench(t);

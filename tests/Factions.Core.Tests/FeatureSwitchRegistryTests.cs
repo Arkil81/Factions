@@ -16,7 +16,8 @@ namespace Factions.Core.Tests
                                  FeatureSwitch.FleetTrespass, FeatureSwitch.LearnedCeiling, FeatureSwitch.NexusLeftoverPilot,
                                  FeatureSwitch.ForeignMining, FeatureSwitch.PlayerThreat, FeatureSwitch.SiteRaids,
                                  FeatureSwitch.MinePreemption, FeatureSwitch.FleetHunts,
-                                 FeatureSwitch.PlayerHunts, FeatureSwitch.HoldingCost, FeatureSwitch.HoardStrain },
+                                 FeatureSwitch.PlayerHunts, FeatureSwitch.HoldingCost, FeatureSwitch.HoardStrain,
+                                 FeatureSwitch.HoldDocked },
                          FeatureSwitch.Known);
             Assert.False(FeatureSwitch.IsOn(FeatureSwitch.PhysicsPerWorld));
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.StationVoxels));
@@ -32,6 +33,7 @@ namespace Factions.Core.Tests
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.PlayerHunts));
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.HoldingCost));
             Assert.True(FeatureSwitch.IsOn(FeatureSwitch.HoardStrain));
+            Assert.True(FeatureSwitch.IsOn(FeatureSwitch.HoldDocked));
             Assert.False(FeatureSwitch.Set("rock-shell", true));
             Assert.False(FeatureSwitch.Set("zone-fire", true));
         }

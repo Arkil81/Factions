@@ -764,6 +764,13 @@ namespace Factions.Wire
         /// <summary>Server -> client. One <see cref="WireSuitGearReply"/>: the list, or what a sale
         /// did.</summary>
         SuitGearReply = 289,
+
+        // ---- Drilled feature rock. Only meaningful once WireFeatures.FeatureRockPlans is granted. ----
+
+        /// <summary>Server -> client. The plans of drilled feature rock near the client: a kind of its own
+        /// because <see cref="FeatureRockObjects"/> means "build this", and a drilled rock is replicated by SE.
+        /// The client only takes the ore from it (FAC-739).</summary>
+        FeatureRockPlans = 290,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1314,6 +1321,9 @@ namespace Factions.Wire
         /// Local to the server that owns the terminal, like <see cref="DockSupply"/>: the buyer's
         /// character is in the caller's own sector.</summary>
         SuitGear = 1L << 39,
+        /// <summary>The plans of drilled feature rock, so a client shows the ore the server mines from it
+        /// (FAC-739). Local to the server that materialises the rock, like <see cref="FeatureRock"/>.</summary>
+        FeatureRockPlans = 1L << 40,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:
@@ -9865,6 +9875,81 @@ namespace Factions.Wire
             catch { prefabId = null; scopeNodeId = null; return false; }
         }
 
+        private static void WriteRockObject(BinaryWriter w, WireRockObject o)
+        {
+            int frame = WireFrame.Begin(w);
+            w.Write(o.StorageName ?? "");
+            w.Write(o.EntityId);
+            w.Write(o.XKm);
+            w.Write(o.YKm);
+            w.Write(o.ZKm);
+            w.Write(o.SizeM);
+            w.Write(o.MaterialSubTypeId ?? "");
+            w.Write(o.ShapeSeed);
+            w.Write(o.HasDepositCount);
+            w.Write(o.DepositCountCoefficient);
+            w.Write(o.HasDepositSize);
+            w.Write(o.DepositSizeDenominator);
+            WireFrame.End(w, frame);
+        }
+
+        private static WireRockObject ReadRockObject(WireReader r)
+        {
+            r.Enter();
+            var o = new WireRockObject();
+            o.StorageName = r.ReadString();
+            o.EntityId = r.ReadInt64();
+            o.XKm = r.ReadDouble();
+            o.YKm = r.ReadDouble();
+            o.ZKm = r.ReadDouble();
+            o.SizeM = r.ReadDouble();
+            o.MaterialSubTypeId = r.ReadString();
+            o.ShapeSeed = r.ReadInt32();
+            o.HasDepositCount = r.ReadBoolean();
+            o.DepositCountCoefficient = r.ReadDouble();
+            o.HasDepositSize = r.ReadBoolean();
+            o.DepositSizeDenominator = r.ReadDouble();
+            r.Leave();
+            return o;
+        }
+
+        public static byte[] WriteFeatureRockPlans(IList<WireRockObject> plans, int generatorVersion)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.FeatureRockPlans);
+                w.Write(generatorVersion);
+                int count = plans == null ? 0 : plans.Count;
+                w.Write(count);
+                for (int i = 0; i < count; i++) WriteRockObject(w, plans[i]);
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadFeatureRockPlans(byte[] data, out List<WireRockObject> plans, out int generatorVersion)
+        {
+            plans = null;
+            generatorVersion = 0;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.FeatureRockPlans) return false;
+                    generatorVersion = r.ReadInt32();
+                    int count = r.ReadInt32();
+                    if (count < 0 || count > MaxRockObjectsPerMessage) return false;
+                    var read = new List<WireRockObject>(count);
+                    for (int i = 0; i < count; i++) read.Add(ReadRockObject(r));
+                    plans = read;
+                    return true;
+                }
+            }
+            catch { plans = null; return false; }
+        }
+
         public static byte[] WriteFeatureRockObjects(
             IList<WireRockObject> present, IList<string> removed, bool reset, int generatorVersion)
         {
@@ -9878,21 +9963,7 @@ namespace Factions.Wire
                 w.Write(presentCount);
                 for (int i = 0; i < presentCount; i++)
                 {
-                    int frame0 = WireFrame.Begin(w);
-                    WireRockObject o = present[i];
-                    w.Write(o.StorageName ?? "");
-                    w.Write(o.EntityId);
-                    w.Write(o.XKm);
-                    w.Write(o.YKm);
-                    w.Write(o.ZKm);
-                    w.Write(o.SizeM);
-                    w.Write(o.MaterialSubTypeId ?? "");
-                    w.Write(o.ShapeSeed);
-                    w.Write(o.HasDepositCount);
-                    w.Write(o.DepositCountCoefficient);
-                    w.Write(o.HasDepositSize);
-                    w.Write(o.DepositSizeDenominator);
-                    WireFrame.End(w, frame0);
+                    WriteRockObject(w, present[i]);
                 }
                 int removedCount = removed == null ? 0 : removed.Count;
                 w.Write(removedCount);
@@ -9929,22 +10000,7 @@ namespace Factions.Wire
                     var readPresent = new List<WireRockObject>(presentCount);
                     for (int i = 0; i < presentCount; i++)
                     {
-                        r.Enter();
-                        var o = new WireRockObject();
-                        o.StorageName = r.ReadString();
-                        o.EntityId = r.ReadInt64();
-                        o.XKm = r.ReadDouble();
-                        o.YKm = r.ReadDouble();
-                        o.ZKm = r.ReadDouble();
-                        o.SizeM = r.ReadDouble();
-                        o.MaterialSubTypeId = r.ReadString();
-                        o.ShapeSeed = r.ReadInt32();
-                        o.HasDepositCount = r.ReadBoolean();
-                        o.DepositCountCoefficient = r.ReadDouble();
-                        o.HasDepositSize = r.ReadBoolean();
-                        o.DepositSizeDenominator = r.ReadDouble();
-                        readPresent.Add(o);
-                        r.Leave();
+                        readPresent.Add(ReadRockObject(r));
                     }
 
                     int removedCount = r.ReadInt32();

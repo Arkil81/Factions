@@ -58,6 +58,9 @@ namespace Factions
         /// delta baseline and nothing more; it is not authority over anything.</summary>
         private readonly Dictionary<ulong, HashSet<string>> _held = new Dictionary<ulong, HashSet<string>>();
 
+        /// <summary>Drilled rock whose plan each client has been sent, restated with the periodic reset.</summary>
+        private readonly Dictionary<ulong, HashSet<string>> _drilled = new Dictionary<ulong, HashSet<string>>();
+
         /// <summary>Live-set revision each client's set was computed against, so an unchanged world
         /// costs one integer comparison per player per tick.</summary>
         private readonly Dictionary<ulong, int> _seenRevision = new Dictionary<ulong, int>();
@@ -188,6 +191,7 @@ namespace Factions
             if (_uplink != null) _uplink.ClientLinked -= OnClientLinked;
             _derives.Clear();
             _held.Clear();
+            _drilled.Clear();
             _seenRevision.Clear();
             _lastPosKm.Clear();
         }
@@ -195,6 +199,7 @@ namespace Factions
         private void Forget(ulong steamId)
         {
             _held.Remove(steamId);
+            _drilled.Remove(steamId);
             _seenRevision.Remove(steamId);
             _lastPosKm.Remove(steamId);
         }
@@ -253,6 +258,12 @@ namespace Factions
                 _held[steamId] = held;
             }
 
+            HashSet<string> drilledHeld = null;
+            if ((_uplink.GrantedFeatures(steamId) & WireFeatures.FeatureRockPlans) != 0
+                && (reset || !_drilled.TryGetValue(steamId, out drilledHeld)))
+                _drilled[steamId] = drilledHeld = new HashSet<string>(StringComparer.Ordinal);
+            List<WireRockObject> drilled = null;
+
             double keep2 = keepKm * keepKm;
             List<WireRockObject> present = null;
             var stillNear = new HashSet<string>(StringComparer.Ordinal);
@@ -267,40 +278,24 @@ namespace Factions
                 // server is already replicating a corrected version of.
                 if (live.Spawned)
                 {
-                    if (!rock.OwnsPristine(live.EntityId)) continue;
+                    if (!rock.OwnsPristine(live.EntityId)) { AddDrilled(live, drilledHeld, ref drilled); continue; }
                 }
                 // With rock shells off, only rock the server has spawned is named, so collision exists before
                 // geometry. With them on, the server spawns rock only inside the shell around each player's own
                 // body and names the rest of the plan, which the client builds as scenery; an entity already
                 // standing under the id is edited rock SE replicates itself.
-                else if (FeatureRockMaterializer.HasForeignEntity(live.EntityId)) continue;
+                else if (FeatureRockMaterializer.HasForeignEntity(live.EntityId)) { AddDrilled(live, drilledHeld, ref drilled); continue; }
 
                 string name = plan.StorageName ?? "";
                 stillNear.Add(name);
                 if (!reset && held.Contains(name)) continue;   // already built client-side
 
                 if (present == null) present = new List<WireRockObject>();
-                present.Add(new WireRockObject
-                {
-                    StorageName = name,
-                    EntityId = live.EntityId,
-                    XKm = plan.PositionKm.X,
-                    YKm = plan.PositionKm.Y,
-                    ZKm = plan.PositionKm.Z,
-                    SizeM = plan.SizeM,
-                    MaterialSubTypeId = plan.MaterialSubTypeId,
-                    ShapeSeed = plan.ShapeSeed,
-                    // Sent per rock because they are authored per material. Without them the client
-                    // generates against the world's own DepositsCountCoefficient/SizeDenominator and
-                    // builds the same seed into a rock with a different amount of ore -- identity
-                    // agreeing while volume diverges, which is FAC-092's failure in a new dimension
-                    // and just as silent.
-                    HasDepositCount = plan.DepositCountCoefficient.HasValue,
-                    DepositCountCoefficient = plan.DepositCountCoefficient ?? 0.0,
-                    HasDepositSize = plan.DepositSizeDenominator.HasValue,
-                    DepositSizeDenominator = plan.DepositSizeDenominator ?? 0.0,
-                });
+                present.Add(ToWire(live, name));
             }
+
+            if (drilled != null)
+                _uplink.Send(steamId, FactionsWire.WriteFeatureRockPlans(drilled, FeatureRockMaterializer.GeneratorVersion));
 
             List<string> removed = null;
             if (!reset)
@@ -327,6 +322,42 @@ namespace Factions
                     + " removed=" + (removed == null ? 0 : removed.Count)
                     + " held=" + stillNear.Count
                     + (reset ? " reset" : ""));
+        }
+
+        /// <summary>Adds a drilled rock's plan for a client that has not been sent it. SE replicates the rock, and
+        /// what crosses is its drilled part and its seed: without the plan the client regenerates the rest with
+        /// SE's own ore mix (FAC-739). <paramref name="held"/> is null for a client without the feature.</summary>
+        private static void AddDrilled(FeatureRockMaterializer.LiveRock live, HashSet<string> held, ref List<WireRockObject> drilled)
+        {
+            string name = live.Plan.StorageName ?? "";
+            if (held == null || name.Length == 0 || !held.Add(name)) return;
+            if (drilled == null) drilled = new List<WireRockObject>();
+            drilled.Add(ToWire(live, name));
+        }
+
+        private static WireRockObject ToWire(FeatureRockMaterializer.LiveRock live, string name)
+        {
+            FeatureRockObject plan = live.Plan;
+            return new WireRockObject
+            {
+                StorageName = name,
+                EntityId = live.EntityId,
+                XKm = plan.PositionKm.X,
+                YKm = plan.PositionKm.Y,
+                ZKm = plan.PositionKm.Z,
+                SizeM = plan.SizeM,
+                MaterialSubTypeId = plan.MaterialSubTypeId,
+                ShapeSeed = plan.ShapeSeed,
+                // Sent per rock because they are authored per material. Without them the client
+                // generates against the world's own DepositsCountCoefficient/SizeDenominator and
+                // builds the same seed into a rock with a different amount of ore -- identity
+                // agreeing while volume diverges, which is FAC-092's failure in a new dimension
+                // and just as silent.
+                HasDepositCount = plan.DepositCountCoefficient.HasValue,
+                DepositCountCoefficient = plan.DepositCountCoefficient ?? 0.0,
+                HasDepositSize = plan.DepositSizeDenominator.HasValue,
+                DepositSizeDenominator = plan.DepositSizeDenominator ?? 0.0,
+            };
         }
 
         private static bool TryPlayerPositionKm(MyPlayer player, out Vec3 posKm)

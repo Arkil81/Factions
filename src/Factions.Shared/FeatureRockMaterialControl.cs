@@ -79,6 +79,12 @@ namespace Factions
             RockPlanScope.Register(shapeSeed, RockPlan.Of(minedOre, depositCount, depositSize));
         }
 
+        /// <summary>True when a storage of this seed read from now on is already generated under this plan.</summary>
+        public static bool IsRegistered(int shapeSeed, string minedOre, double? depositCount, double? depositSize)
+        {
+            return RockPlanScope.IsRegistered(shapeSeed, RockPlan.Of(minedOre, depositCount, depositSize));
+        }
+
         /// <summary>Live entry count, so a diagnostic can tell "no plan registered for this seed"
         /// apart from "the registry was never populated at all".</summary>
         public static int RegisteredSeeds { get { return RockPlanScope.RegisteredSeeds; } }

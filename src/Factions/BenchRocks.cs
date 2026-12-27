@@ -18,11 +18,13 @@ namespace Factions
     /// (FAC-445: ~630 KB per map at 64 and 128 m). Placed in a lattice 6 km above a node, inside the physics
     /// cluster of a phantom parked there, so each gets its collision grid at once and
     /// <c>HAVOK_VOXEL_GRIDS</c> reports it under its size. <c>Save = false</c>: never written to the world.
+    /// <c>factions bench rock cut &lt;storageName&gt;</c> empties 16 m at the centre of a feature rock, as a drill
+    /// would, so that it is saved as edited (FAC-739).
     /// <c>factions bench rock spawn &lt;count&gt; &lt;sizeM&gt; &lt;node&gt;</c>, <c>factions bench rock clear</c>.
     /// </summary>
     internal static class BenchRocks
     {
-        private const string Usage = "bench rock spawn <count> <sizeM> <node> | bench rock clear";
+        private const string Usage = "bench rock spawn <count> <sizeM> <node> | bench rock clear | bench rock cut <storageName>";
         private static readonly List<long> Spawned = new List<long>();
 
         private static readonly MethodInfo CreateAsteroidShapeM =
@@ -33,6 +35,7 @@ namespace Factions
         {
             string sub = t.Length > 3 ? t[3].ToLowerInvariant() : "";
             if (sub == "clear") return Clear();
+            if (sub == "cut" && t.Length > 4) return Cut(t[4]);
             if (sub != "spawn" || t.Length < 7) return Usage;
             int count, size;
             if (!int.TryParse(t[4], out count) || count < 1 || count > 200) return "bench rock: count 1-200.";
@@ -65,6 +68,25 @@ namespace Factions
             FactionsPlugin.Log.Info("Bench: rocks spawned " + made + " size=" + size + "m node=" + node.Id);
             return "bench rock: spawned " + made + " of " + count + " at " + size + " m, 6 km above " + node.Id
                    + ". HAVOK_VOXEL_GRIDS reports them once a cluster covers them (park a phantom at " + node.Id + ").";
+        }
+
+        private static string Cut(string name)
+        {
+            if (MySession.Static == null) return "bench rock: no session loaded.";
+            foreach (MyVoxelBase v in MySession.Static.VoxelMaps.Instances)
+            {
+                if (v == null || v is MyPlanet || v.StorageName != name) continue;
+                var storage = v.Storage as MyStorageBase;
+                if (storage == null) return "bench rock: " + name + " has no storage.";
+                Vector3I a = storage.Size / 2 - new Vector3I(8), b = a + new Vector3I(15);
+                var data = new MyStorageData();
+                data.Resize(a, b);
+                storage.ReadRange(data, MyStorageDataTypeFlags.ContentAndMaterial, 0, a, b);
+                data.ClearContent(0);
+                storage.WriteRange(data, MyStorageDataTypeFlags.ContentAndMaterial, a, b);
+                return "bench rock: emptied 16 m at the centre of " + name + ".";
+            }
+            return "bench rock: no voxel map named " + name + ".";
         }
 
         private static string Clear()

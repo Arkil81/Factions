@@ -48,6 +48,18 @@ namespace Factions.Core.Tests
             Assert.Null(RockPlanScope.WantedOre());
         }
 
+        /// <summary>FAC-739: a rock read before its plan was registered is told from one read after.</summary>
+        [Fact]
+        public void Only_the_same_plan_counts_as_registered()
+        {
+            int seed = UniqueSeed();
+            Assert.False(RockPlanScope.IsRegistered(seed, RockPlan.Of("Cobalt", 20.0, 8.0)));
+            RockPlanScope.Register(seed, RockPlan.Of("Cobalt", 20.0, 8.0));
+            Assert.True(RockPlanScope.IsRegistered(seed, RockPlan.Of("Cobalt", 20.0, 8.0)));
+            Assert.False(RockPlanScope.IsRegistered(seed, RockPlan.Of("Nickel", 20.0, 8.0)));
+            Assert.False(RockPlanScope.IsRegistered(seed, RockPlan.Of("Cobalt", null, 8.0)));
+        }
+
         [Fact]
         public void An_unregistered_seed_keeps_the_world_settings()
         {

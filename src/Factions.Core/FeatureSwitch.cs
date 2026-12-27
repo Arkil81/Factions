@@ -97,7 +97,13 @@ namespace Factions.Core
         /// when FAC-631 closes.</summary>
         public const string HoardStrain = "hoard-strain";
 
-        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption, FleetHunts, PlayerHunts, HoldingCost, HoardStrain };
+        /// <summary>A player ship docked at a station is made static while the station is not standing, and released
+        /// to it when it stands again (<see cref="DockedShipBook"/>). It converts players' ships, so it is switched
+        /// (AGENTS.md rule 8): off on its first deploy (v0.784.0), on at boot from v0.784.1. Off, no ship is held;
+        /// one already held is still released.</summary>
+        public const string HoldDocked = "hold-docked";
+
+        public static readonly string[] Known = { PhysicsPerWorld, StationVoxels, StationLoot, FleetTrespass, LearnedCeiling, NexusLeftoverPilot, ForeignMining, PlayerThreat, SiteRaids, MinePreemption, FleetHunts, PlayerHunts, HoldingCost, HoardStrain, HoldDocked };
 
         private static readonly Dictionary<string, bool> State =
             new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)
@@ -115,6 +121,7 @@ namespace Factions.Core
                 { PlayerHunts, true },
                 { HoldingCost, true },
                 { HoardStrain, true },
+                { HoldDocked, true },
             };
 
         public static bool IsOn(string name)

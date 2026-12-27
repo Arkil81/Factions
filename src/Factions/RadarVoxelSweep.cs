@@ -57,6 +57,10 @@ namespace Factions
 
         private const int ChunkCells = 16;
 
+        /// <summary>The live scan's 16 m cells, which on a planet are read in 4 m steps through
+        /// <see cref="RadarOreCache"/>; the 360 ping keeps one read per 32 m cell.</summary>
+        private const int LiveLodShift = 4;
+
         /// <summary>The largest coarse grid swept here. A 3 km ping at 32 m is 189 cells a side (6.8 M);
         /// anything larger is not a shape the mod produces, and the caller falls back to the mod's code.</summary>
         private const long MaxGridCells = 16L * 1024 * 1024;
@@ -91,8 +95,17 @@ namespace Factions
             minVoxel += shift;
             maxVoxel += shift;
             Vector3I maxValid = size - Vector3I.One;
+            var planet = map as MyPlanet;
             if (maxVoxel.X < 0 || maxVoxel.Y < 0 || maxVoxel.Z < 0) return true;
             if (minVoxel.X > maxValid.X || minVoxel.Y > maxValid.Y || minVoxel.Z > maxValid.Z) return true;
+
+            int rockLod = planet != null ? -1 : RadarDeposits.RockLod(Math.Max(size.X, Math.Max(size.Y, size.Z)));
+            if (rockLod >= 0)
+            {
+                SweepRock(storage, bottom, shift, center, range, rockLod, keep, hits, ref totals);
+                return true;
+            }
+            bool cells4M = planet != null && lodShift == LiveLodShift;
 
             int pad = Math.Max(depthCells, 0);
             Vector3I lodMaxValid = maxValid >> lodShift;
@@ -179,6 +192,18 @@ namespace Factions
                     MyVoxelCoordSystems.VoxelCoordToWorldPosition(bottom, ref local, out world);
                     if (Vector3D.DistanceSquared(world, center) > rangeSq) continue;
                     if (keep != null && !keep(world)) continue;
+                    if (cells4M)
+                    {
+                        foreach (RadarSample s in RadarOreCache.Cell(storage, new Vector3I(lo.X + x, lo.Y + y, lo.Z + z), lodShift, ref totals))
+                        {
+                            Vector3I at = new Vector3I(s.X, s.Y, s.Z) - shift;
+                            MyVoxelCoordSystems.VoxelCoordToWorldPosition(bottom, ref at, out world);
+                            hits.Add(new Hit { World = world, Material = s.Material });
+                            totals.Hits++;
+                        }
+                        if (map.MarkedForClose || map.Storage == null) break;
+                        continue;
+                    }
                     storage.ReadRange(t_voxel, MyStorageDataTypeFlags.ContentAndMaterial, 0, voxel, voxel);
                     totals.Reads++;
                     if ((totals.Reads & 4095) == 0 && (map.MarkedForClose || map.Storage == null)) break;
@@ -190,6 +215,31 @@ namespace Factions
                 }
             }
             return true;
+        }
+
+        /// <summary>An asteroid of up to 512 m: its deposits come from <see cref="RadarOreCache"/>, sampled on a
+        /// grid sized to the rock (FAC-738).</summary>
+        private static void SweepRock(VRage.Game.Voxels.IMyStorage storage, Vector3D bottom, Vector3I shift, Vector3D center,
+            double range, int lod, Func<Vector3D, bool> keep, List<Hit> hits, ref Totals totals)
+        {
+            List<RadarSample> deposits;
+            using (StoragePin pin = storage.Pin())
+            {
+                if (!pin.Valid) return;
+                deposits = RadarOreCache.Deposits(storage, lod, ref totals);
+            }
+            double rangeSq = range * range;
+            foreach (RadarSample s in deposits)
+            {
+                Vector3I local = new Vector3I(s.X, s.Y, s.Z) - shift;
+                Vector3D world;
+                MyVoxelCoordSystems.VoxelCoordToWorldPosition(bottom, ref local, out world);
+                totals.Candidates++;
+                if (Vector3D.DistanceSquared(world, center) > rangeSq) continue;
+                if (keep != null && !keep(world)) continue;
+                hits.Add(new Hit { World = world, Material = s.Material });
+                totals.Hits++;
+            }
         }
 
         private static double DistanceSq(Vector3D bottom, Vector3I shift, Vector3I lod0Min, Vector3I lod0Max, Vector3D p)

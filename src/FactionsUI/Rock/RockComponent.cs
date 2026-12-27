@@ -163,6 +163,7 @@ public class RockComponent : MySessionComponentBase
     {
         Instance = this;
         UplinkComponent.RegisterHandler(WireMessageKind.FeatureRockObjects, OnRockObjects);
+        UplinkComponent.RegisterHandler(WireMessageKind.FeatureRockPlans, OnRockPlans);
         if (CreateAsteroidShapeM == null)
             Plugin.Log("ROCK: MyCompositeShapeProvider.CreateAsteroidShape not found -- no rock will "
                        + "be derived locally. The server keeps replicating it, so this degrades to "
@@ -631,6 +632,54 @@ public class RockComponent : MySessionComponentBase
     /// so it lands on the same point rather than merely nearby.</summary>
     private const double TwinCentreToleranceM = 5.0;
 
+    /// <summary>Plans of drilled rock (FAC-739). SE replicates such a rock, and regenerates its undrilled part
+    /// from the seed. Registering covers a storage that has yet to arrive; a rock already here was read
+    /// without its plan and is given its ore now. Nothing is built from these.</summary>
+    private void OnRockPlans(byte[] data)
+    {
+        if (!FactionsWire.TryReadFeatureRockPlans(data, out List<WireRockObject> plans, out int generatorVersion))
+        {
+            Plugin.Log("ROCK: unreadable FeatureRockPlans payload.");
+            return;
+        }
+        foreach (WireRockObject o in plans)
+        {
+            double? count = o.HasDepositCount ? o.DepositCountCoefficient : (double?)null;
+            double? size = o.HasDepositSize ? o.DepositSizeDenominator : (double?)null;
+            if (Factions.FeatureRockMaterialControl.IsRegistered(o.ShapeSeed, o.MaterialSubTypeId, count, size)) continue;
+            Factions.FeatureRockMaterialControl.Register(o.ShapeSeed, o.MaterialSubTypeId, count, size);
+            if (!MyEntities.TryGetEntityById(o.EntityId, out MyEntity entity) || entity is not MyVoxelBase voxel) continue;
+            try
+            {
+                bool restored = Factions.RockOreRestore.TryApply(voxel, CreateShape(o, generatorVersion), out string refusal);
+                if (Config.Current.DebugLogging)
+                    Plugin.Log("ROCK_ORE_RESTORED " + o.StorageName + (restored ? " ok" : " refused: " + refusal));
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("ROCK: restoring the ore of '" + o.StorageName + "' failed: " + ex);
+            }
+        }
+    }
+
+    /// <summary>The rock's shape, generated under its plan; null when SE's factory did not resolve. The plan is
+    /// cleared in a finally: a leaked value repaints the next rock.</summary>
+    private static object CreateShape(WireRockObject o, int generatorVersion)
+    {
+        if (CreateAsteroidShapeM == null) return null;
+        Factions.FeatureRockMaterialControl.Want(o.MaterialSubTypeId,
+            o.HasDepositCount ? o.DepositCountCoefficient : (double?)null,
+            o.HasDepositSize ? o.DepositSizeDenominator : (double?)null);
+        try
+        {
+            return CreateAsteroidShapeM.Invoke(null, new object[] { o.ShapeSeed, (float)o.SizeM, 0, (int?)generatorVersion });
+        }
+        finally
+        {
+            Factions.FeatureRockMaterialControl.Clear();
+        }
+    }
+
     private void Build(WireRockObject o)
     {
         string name = o.StorageName ?? "";
@@ -656,21 +705,7 @@ public class RockComponent : MySessionComponentBase
             // The authored ore VOLUME rides in the same scope, exactly as on the server: SE's reads of
             // DepositsCountCoefficient/DepositSizeDenominator go through the plan in force, so the
             // same seed builds the same amount of ore on both ends and no session setting is written.
-            object shape;
-            Factions.FeatureRockMaterialControl.Want(o.MaterialSubTypeId,
-                o.HasDepositCount ? o.DepositCountCoefficient : (double?)null,
-                o.HasDepositSize ? o.DepositSizeDenominator : (double?)null);
-            try
-            {
-                shape = CreateAsteroidShapeM.Invoke(
-                    null, new object[] { o.ShapeSeed, (float)o.SizeM, 0, (int?)_generatorVersion });
-            }
-            finally
-            {
-                Factions.FeatureRockMaterialControl.Clear();
-            }
-
-            var provider = shape as IMyStorageDataProvider;
+            var provider = CreateShape(o, _generatorVersion) as IMyStorageDataProvider;
             if (provider == null) return;
 
             var voxelSize = new Vector3I(Math.Max(64, (int)Math.Ceiling(o.SizeM)));

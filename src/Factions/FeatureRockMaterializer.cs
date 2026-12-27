@@ -641,7 +641,9 @@ namespace Factions
             if (material == null) return 0;
 
             FeatureRockObject obj = rock.Plan;
-            if (OverlapsABody(obj)) return 0;   // queued again on a later pass, once the space is clear
+            // Queued again on a later pass, once the space is clear. A rock already standing is adopted whatever
+            // rests on it: a ship parked on a drilled rock would otherwise keep its ore from being restored.
+            if (!HasForeignEntity(rock.EntityId) && OverlapsABody(obj)) return 0;
             long id = SpawnObject(obj, material);
             if (id == 0) return 0;
 
@@ -1121,6 +1123,8 @@ namespace Factions
             // covers every LATER regeneration of the same rock -- SE rebuilding it from its own
             // storage after an edit or a reload, where nothing of ours is on the stack. Without it
             // the ore silently reverts to vanilla's mix on first drill (measured live 2026-08-25).
+            bool planKnown = FeatureRockMaterialControl.IsRegistered(obj.ShapeSeed, obj.MaterialSubTypeId,
+                                                obj.DepositCountCoefficient, obj.DepositSizeDenominator);
             FeatureRockMaterialControl.Register(obj.ShapeSeed, obj.MaterialSubTypeId,
                                                 obj.DepositCountCoefficient, obj.DepositSizeDenominator);
 
@@ -1173,6 +1177,17 @@ namespace Factions
                 // Measured live 2026-08-25: 21 rocks "kept" against a single real edit.
                 var live = existing as MyVoxelBase;
                 if (live == null || existing.Closed) return 0;   // let the next pass retry cleanly
+
+                // Read from the save before its plan was known, so everything but the drilled part holds SE's own
+                // ore mix (FAC-739).
+                if (!planKnown)
+                {
+                    string refusal;
+                    bool restored = RockOreRestore.TryApply(live, shapeProvider, out refusal);
+                    if (DebugEnabled)
+                        FactionsPlugin.Log.Info("ROCK_ORE_RESTORED " + obj.StorageName + " mat=" + obj.MaterialSubTypeId
+                            + (restored ? " ok" : " refused: " + refusal));
+                }
 
                 // A genuine adoption -- rock that survived in the save, or a cell rebuilt while its
                 // entity was still alive. Re-assert ownership unless a player has already edited it.

@@ -29,7 +29,8 @@ namespace Factions
                                              | WireFeatures.Restoration    // the welded ship and the terminal are this server's
                                              | WireFeatures.WingCommand    // the antenna, the target and the locks are this server's
                                              | WireFeatures.StoreShips     // the store block and its offers are this server's
-                                             | WireFeatures.FeatureRock;   // the rock is materialised by this server
+                                             | WireFeatures.FeatureRock    // the rock is materialised by this server
+                                             | WireFeatures.FeatureRockPlans; // and so are the plans of its drilled rock
 
         /// <summary>Features the authority does not grant a remote client: exactly the agent-local
         /// ones, which the client's own server grants instead.

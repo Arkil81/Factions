@@ -730,6 +730,14 @@ namespace Factions
                     continue;
                 }
                 NoteFootprint(ms.GridEntityId, now);
+                if (DockedShipHold.SampleDue(nodeId, now))
+                {
+                    var standing = new List<MyCubeGrid>();
+                    CollectStation(ms.GridEntityId, standing);
+                    Vector3D? stoodAt;
+                    string design = DesignStanding(nodeId, out stoodAt);
+                    DockedShipHold.Sample(nodeId, DockedTo(standing), design, stoodAt);
+                }
 
                 if (_nearScratch.Contains(nodeId)) continue;   // pass 1 already cleared its timer
 
@@ -936,6 +944,19 @@ namespace Factions
         // the obstruction probe, which would read a ship docked to it as an obstruction.
         private readonly Dictionary<string, KeyValuePair<Vector3D, DateTime>> _stoodAt =
             new Dictionary<string, KeyValuePair<Vector3D, DateTime>>(StringComparer.Ordinal);
+
+        // The design and place of each node's station as last spawned by this process: what a ship docked at it
+        // is recorded against (DockedShipHold).
+        private readonly Dictionary<string, KeyValuePair<string, Vector3D>> _stoodAs =
+            new Dictionary<string, KeyValuePair<string, Vector3D>>(StringComparer.Ordinal);
+
+        private string DesignStanding(string nodeId, out Vector3D? at)
+        {
+            KeyValuePair<string, Vector3D> stood = default(KeyValuePair<string, Vector3D>);
+            bool known = nodeId != null && _stoodAs.TryGetValue(nodeId, out stood);
+            at = known ? stood.Value : (Vector3D?)null;
+            return known ? stood.Key : null;
+        }
 
         // Grids that were in the physical group of a node's station when it closed -- docked by
         // connector, landing gear or merge -- by node. Read and dropped by the node's next spawn, whose
@@ -1303,6 +1324,7 @@ namespace Factions
                 HashSet<long> docked;
                 _dockedAt.TryGetValue(nodeId, out docked);
                 _dockedAt.Remove(nodeId);
+                string standAs = customGrids != null ? "scanned:" + node.StationPrefabId : prefabName;
                 if (!surfaceSnapped && putBack) stPos = stood.Key;
                 else if (!surfaceSnapped)
                 {
@@ -1310,7 +1332,8 @@ namespace Factions
                     string obstruction;
                     List<ClearanceGrid> footprint = StationFootprint(customGrids, prefabName, spawnMatrix);
                     bool blocked = footprint != null
-                        ? FootprintBlocked(footprint, prefabBox, spawnMatrix, stableId, nodeId, factionTag, docked, out obstruction)
+                        ? FootprintBlocked(footprint, prefabBox, spawnMatrix, stableId, nodeId, factionTag, docked,
+                                           DockedShipHold.FittingAsBefore(nodeId, standAs, stPos), out obstruction)
                         : StationFootprintObstructed(prefabBox, spawnMatrix, stableId, out obstruction);
                     if (blocked)
                     {
@@ -1339,6 +1362,7 @@ namespace Factions
                 MyFaction mFaction  = faction;
                 IMyFaction iFaction = faction;
 
+                _stoodAs[nodeId] = new KeyValuePair<string, Vector3D>(standAs, stPos);
                 _managedIds.Add(stableId);
                 _materialized[nodeId] = new MaterializedStation
                 {
@@ -1651,6 +1675,7 @@ namespace Factions
                   LeaveTime        = DateTime.MinValue,
                   SpawnedAt        = stPos
               };
+              DockedShipHold.StationStood(nodeId);
 
               // The zone's granted actions are appended because there is nowhere else to read
               // them: the zone is Save=false, so it never reaches disk and no persisted file
@@ -2487,11 +2512,13 @@ namespace Factions
         /// The block-level clearance probe: true when something really stands where the station's blocks
         /// will be, naming it in <paramref name="obstruction"/>. A grid obstructs only on a block
         /// collision (<see cref="SpawnClearance"/>); a grid docked to this node's previous station never
-        /// does, and one whose blocks do overlap is moved straight out of the footprint first. Asteroids
+        /// does, and one whose blocks do overlap is moved straight out of the footprint first. A grid in
+        /// <paramref name="fitting"/> was held where it was docked to this same station and is ignored. Asteroids
         /// keep the oriented-box test of <see cref="StationFootprintObstructed"/>.
         /// </summary>
         private static bool FootprintBlocked(List<ClearanceGrid> footprint, BoundingBox? prefabBox, MatrixD spawnMatrix,
-            long stationId, string nodeId, string factionTag, HashSet<long> docked, out string obstruction)
+            long stationId, string nodeId, string factionTag, HashSet<long> docked, HashSet<long> fitting,
+            out string obstruction)
         {
             obstruction = null;
 
@@ -2531,6 +2558,7 @@ namespace Factions
                     // A projection or a block preview has no physics and is no obstacle.
                     if (grid.Physics == null || gridsById.ContainsKey(grid.EntityId)) continue;
                     gridsById[grid.EntityId] = grid;
+                    if (fitting != null && fitting.Contains(grid.EntityId)) continue;
                     var candidate = new ClearanceCandidate
                     {
                         Id = grid.EntityId,
@@ -3065,6 +3093,9 @@ namespace Factions
             var grids = new List<MyCubeGrid>();
             CollectStation(gridEntityId, grids);
             HashSet<long> dockedNow = DockedTo(grids);
+            Vector3D? stoodAt;
+            string standingDesign = DesignStanding(nodeId, out stoodAt);
+            List<DockedShip> dockedShips = DockedShipHold.Ships(nodeId, dockedNow, standingDesign, stoodAt);
             bool stockFed = StockFedGrids.Contains(gridEntityId);
             Dictionary<string, long> observed = stockFed && StationClosed != null
                 ? new Dictionary<string, long>(StringComparer.Ordinal) : null;
@@ -3085,6 +3116,8 @@ namespace Factions
             {
                 if (dockedNow != null) _dockedAt[nodeId] = dockedNow;
                 else _dockedAt.Remove(nodeId);
+                try { DockedShipHold.StationClosed(nodeId, dockedShips); }
+                catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "StationMaterializer: holding docked ships threw node=" + nodeId); }
             }
 
             foreach (long id in gridIds)

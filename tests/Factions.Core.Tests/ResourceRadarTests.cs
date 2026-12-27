@@ -6,6 +6,46 @@ using Xunit;
 
 namespace Factions.Core.Tests
 {
+    public class RadarDepositTests
+    {
+        [Theory]
+        [InlineData(64, 2)]
+        [InlineData(128, 2)]
+        [InlineData(256, 3)]
+        [InlineData(512, 4)]
+        [InlineData(1024, -1)]
+        public void ARockIsSampledOnAGridSizedToItself(int sizeM, int lod)
+        {
+            Assert.Equal(lod, RadarDeposits.RockLod(sizeM));
+            if (lod >= 0) Assert.InRange(sizeM >> lod, 1, 32);
+        }
+
+        [Fact] public void OneOreInOneBlockIsOneDepositThatLiesOnTheOre()
+        {
+            var samples = new List<RadarSample>();
+            for (int x = 0; x < 40; x += 4) samples.Add(new RadarSample(x, 8, 8, 5));
+            RadarSample only = Assert.Single(RadarDeposits.Fold(samples, 64));
+            Assert.Contains(only, samples);
+            Assert.InRange(only.X, 16, 20);
+        }
+
+        [Fact] public void DifferentOresAndDifferentBlocksStayApart()
+        {
+            var samples = new List<RadarSample>
+            {
+                new RadarSample(0, 0, 0, 5), new RadarSample(4, 0, 0, 5), new RadarSample(0, 0, 0, 6),
+                new RadarSample(64, 0, 0, 5), new RadarSample(0, 64, 0, 5), new RadarSample(0, 0, 64, 5),
+            };
+            Assert.Equal(5, RadarDeposits.Fold(samples, 64).Count);
+        }
+
+        [Fact] public void NoSamplesMakeNoDeposits()
+        {
+            Assert.Empty(RadarDeposits.Fold(new List<RadarSample>(), 64));
+            Assert.Empty(RadarDeposits.Fold(null, 64));
+        }
+    }
+
     public class RadarSweepTests
     {
         [Fact] public void DepthCellsCoverTheDeepestOreWithOneCellOfMargin()

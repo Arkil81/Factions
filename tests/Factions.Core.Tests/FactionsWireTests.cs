@@ -2255,6 +2255,29 @@ namespace Factions.Core.Tests
             Assert.False(FactionsWire.TryReadFeatureRockRequest(objects, out canDerive, out materialControl));
         }
 
+        /// <summary>FAC-739: a drilled rock's plan, and never readable as an instruction to build it.</summary>
+        [Fact]
+        public void FeatureRockPlans_RoundTrip_AndAreNotFeatureRockObjects()
+        {
+            var plans = new List<WireRockObject>
+            {
+                new WireRockObject { StorageName = "fr1", EntityId = 7, ShapeSeed = 42, SizeM = 64, MaterialSubTypeId = "Cobalt",
+                                     HasDepositCount = true, DepositCountCoefficient = 20.0 },
+                new WireRockObject { StorageName = "fr2", ShapeSeed = -3, MaterialSubTypeId = "Nickel" },
+            };
+            byte[] data = FactionsWire.WriteFeatureRockPlans(plans, 4);
+
+            List<WireRockObject> read;
+            int generatorVersion;
+            Assert.True(FactionsWire.TryReadFeatureRockPlans(data, out read, out generatorVersion));
+            Assert.Equal(4, generatorVersion);
+            Assert.Equal(plans, read);
+
+            List<string> removed;
+            bool reset;
+            Assert.False(FactionsWire.TryReadFeatureRockObjects(data, out read, out removed, out reset, out generatorVersion));
+        }
+
         /// <summary>The generator version selects WHICH of SE's asteroid generators builds the shape,
         /// so a client that read a different value from the one sent would build the same seed into
         /// an entirely different rock. It is operator-tunable server-side, so the client has no safe

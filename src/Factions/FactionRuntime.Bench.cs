@@ -35,6 +35,8 @@ namespace Factions
         internal FactionTuning BenchTuning { get { return _tuning; } }
         internal WorldModel BenchWorld { get { return _world; } }
 
+        internal long BenchStationGridId(string nodeId) { return _stationMaterializer.StationGridEntityIdFor(nodeId); }
+
         internal FactionState BenchState(string tag)
         {
             if (string.IsNullOrEmpty(tag)) return null;

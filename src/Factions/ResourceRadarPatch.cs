@@ -402,7 +402,7 @@ namespace Factions
 
         // ---------------------------------------------------------------- bench
 
-        internal const string Usage = "bench: usage 'factions bench radar [status|on|off]' | 'factions bench radar ping <xKm> <yKm> <zKm> [altitudeM] [space]' | 'factions bench radar ping near <storageName> [space]'"
+        internal const string Usage = "bench: usage 'factions bench radar [status|on|off]' | 'factions bench radar ping <xKm> <yKm> <zKm> [altitudeM] [space]' | 'factions bench radar ping near <storageName> [space]' | 'factions bench radar live <xKm> <yKm> <zKm> [rangeM]'"
                                       + " (the mod's planet or space 360 ping and this one at the surface below that point, on a worker thread; result in the Torch log)";
 
         internal static string Bench(string[] t)
@@ -414,6 +414,7 @@ namespace Factions
                 case "on": Enabled = true; ResourceRadarRouting.Enabled = true; return "radar: the mod's voxel scans run through Factions' sweep, and its packets go only to the players they are for.";
                 case "off": Enabled = false; ResourceRadarRouting.Enabled = false; return "radar: the mod's own voxel scans run and its packets go to every player (until 'factions bench radar on' or a restart).";
                 case "ping": return BenchPing(t);
+                case "live": return BenchLive(t);
                 default: return Usage;
             }
         }
@@ -497,6 +498,81 @@ namespace Factions
             Task.Run(() => RunBenchPing(b, input, range, planet, pos, orientation, where));
             return "radar: benchmarking the " + (space ? "space" : "planet") + " ping on " + where + " at "
                    + Km(pos) + " km; the result goes to the Torch log as 'Radar ping bench'.";
+        }
+
+        /// <summary>The planet live scan, both wedges, 2 m above the surface below the point: the mod's own
+        /// sampling, then this one's first and repeated run.</summary>
+        private static string BenchLive(string[] t)
+        {
+            Binding b = _planetLive;
+            if (b == null) return "radar: the planet live scan is not patched" + (InactiveReason != null ? " (" + InactiveReason + ")" : "") + ".";
+            double x, y, z;
+            float range = 500f;
+            if (t.Length < 7 || !double.TryParse(t[4], NumberStyles.Float, CultureInfo.InvariantCulture, out x)
+                || !double.TryParse(t[5], NumberStyles.Float, CultureInfo.InvariantCulture, out y)
+                || !double.TryParse(t[6], NumberStyles.Float, CultureInfo.InvariantCulture, out z)
+                || (t.Length > 7 && (!float.TryParse(t[7], NumberStyles.Float, CultureInfo.InvariantCulture, out range) || range < 50f || range > 1000f)))
+                return Usage;
+            var at = new Vector3D(x * 1000, y * 1000, z * 1000);
+            MyPlanet planet = null;
+            double best = double.MaxValue;
+            foreach (MyPlanet p in MyPlanets.GetPlanets())
+            {
+                double d = Vector3D.DistanceSquared(p.PositionComp.GetPosition(), at);
+                if (d < best) { best = d; planet = p; }
+            }
+            if (planet == null) return "radar: no planet in this world.";
+            Vector3D surface = planet.GetClosestSurfacePointGlobal(ref at);
+            Vector3D up = Vector3D.Normalize(surface - planet.PositionComp.GetPosition());
+            Vector3D pos = surface + up * 2;
+            MatrixD orientation = MatrixD.CreateWorld(pos, Vector3D.CalculatePerpendicularVector(up), up);
+            string where = planet.Generator != null ? planet.Generator.Id.SubtypeName : planet.StorageName;
+            Task.Run(() =>
+            {
+                try
+                {
+                    string line = "Radar live bench on " + where + " at " + Km(pos) + " km, range " + range.ToString("0", CultureInfo.InvariantCulture)
+                                  + " m: mod " + RunLive(b, planet, range, pos, orientation, true)
+                                  + " | Factions first " + RunLive(b, planet, range, pos, orientation, false)
+                                  + " | again " + RunLive(b, planet, range, pos, orientation, false);
+                    FactionsPlugin.Log.Info(line);
+                }
+                catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "Radar live bench failed."); }
+            });
+            return "radar: benchmarking the planet live scan on " + where + " at " + Km(pos) + " km; the result goes to the Torch log as 'Radar live bench'.";
+        }
+
+        private static string RunLive(Binding b, MyPlanet planet, float range, Vector3D pos, MatrixD orientation, bool modOwn)
+        {
+            var names = new Dictionary<string, int>(StringComparer.Ordinal);
+            int ice = 0;
+            Stopwatch sw = Stopwatch.StartNew();
+            for (int slice = 0; slice < 2; slice++)
+            {
+                object worker = Activator.CreateInstance(b.Type);
+                b.VoxelMap.SetValue(worker, planet);
+                b.Center.SetValue(worker, pos);
+                b.MaxRange.SetValue(worker, range);
+                b.Orientation.SetValue(worker, orientation);
+                b.MinAngle.SetValue(worker, slice == 0 ? -60f : 0f);
+                b.MaxAngle.SetValue(worker, slice == 0 ? 0f : 60f);
+                t_bypass = modOwn;
+                try { b.DoWork.Invoke(worker, new object[] { null }); }
+                finally { t_bypass = false; }
+                foreach (object o in (IList)b.Patches.GetValue(worker))
+                {
+                    string n = (string)b.PatchLabel.GetValue(o) ?? "?";
+                    int c;
+                    names.TryGetValue(n, out c);
+                    names[n] = c + 1;
+                }
+                ice += ((List<Vector3D>)b.IcePoints.GetValue(worker)).Count;
+            }
+            var sb = new StringBuilder();
+            sb.Append("ms=").Append(sw.Elapsed.TotalMilliseconds.ToString("0", CultureInfo.InvariantCulture)).Append(" ice=").Append(ice).Append(" ores=");
+            bool any = false;
+            foreach (KeyValuePair<string, int> kv in names) { sb.Append(any ? "," : "").Append(kv.Key).Append(':').Append(kv.Value); any = true; }
+            return sb.ToString();
         }
 
         private static string Km(Vector3D p)

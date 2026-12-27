@@ -423,6 +423,11 @@ namespace Factions
                 // stamped AFTER so SE definitions always win over any stale value in the file.
                 bool transitContractMigrated = ConfigStore.LoadTuning(_tuning);
 
+                // Every shard, and first: a ship whose station did not come back with the world falls from the
+                // first simulated frame.
+                try { DockedShipHold.Open(InstanceDir, _fileIo); }
+                catch (Exception ex) { Log.Warn(ex, "Docked ships could not be held at load."); }
+
                 try { BenchPhantoms.SweepStaleIdentities(); }
                 catch (Exception ex) { Log.Warn("Bench: phantom identity sweep failed: " + ex.Message); }
 
@@ -838,6 +843,7 @@ namespace Factions
                           | Factions.Wire.WireFeatures.Campaigns
                           | Factions.Wire.WireFeatures.FactionDemand
                           | Factions.Wire.WireFeatures.FeatureRock
+                          | Factions.Wire.WireFeatures.FeatureRockPlans
                           | Factions.Wire.WireFeatures.GridSpeed
                           | Factions.Wire.WireFeatures.Signature
                           | Factions.Wire.WireFeatures.Market
@@ -1278,6 +1284,7 @@ namespace Factions
                 WeaponFireTelemetry.Save();
                 DeathBlame.Detach();
                 BenchPhantoms.Unload();
+                DockedShipHold.Close();
                 StopRuntime();
             }
         }
@@ -6504,6 +6511,8 @@ namespace Factions
             WalletResync.EnsureHooked();
             StallWatchdog.Enter("relationTrace");
             RelationTrace.Tick(DateTime.UtcNow);
+            StallWatchdog.Enter("dockedShips");
+            DockedShipHold.Tick(DateTime.UtcNow);
             TickFitness();
             if (_simulationDeferred)
             {
