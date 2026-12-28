@@ -14,8 +14,8 @@ silent**. That is a much narrower bar than "both sides happen to need it":
   SE's voxel-material pool to a feature's authored ore. Both ends run it while building the same rock
   from the same seed. If only one end applied it, the same rock would be ice on one side and gold on
   the other, with nothing to signal it (see [client-plugin, Part 8](../../docs/client-plugin.md)).
-- [`RockOreRestore.cs`](RockOreRestore.cs) — gives a drilled feature rock its authored ore back when its storage
-  was read before its plan was known (FAC-739). If one end skipped it, the rock would show one ore and mine as another.
+- [`RockOreRestore.cs`](RockOreRestore.cs) — gives a feature rock its authored ore back when its storage
+  was read before its plan was known (FAC-739, FAC-745). If one end skipped it, the rock would show one ore and mine as another.
 - [`WingAntennaActions.cs`](WingAntennaActions.cs) — the wing actions on every antenna's toolbar
   list. A toolbar slot saves an action id and each end resolves it against its own registration: an
   id only one end registers is a slot that silently does nothing on the other (see

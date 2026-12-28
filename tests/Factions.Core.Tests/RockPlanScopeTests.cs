@@ -60,6 +60,35 @@ namespace Factions.Core.Tests
             Assert.False(RockPlanScope.IsRegistered(seed, RockPlan.Of("Cobalt", null, 8.0)));
         }
 
+        /// <summary>FAC-745: SE sends a rock before the client has its plan. Registering the plan does not repair
+        /// that rock, so it still has to count as generated without one.</summary>
+        [Fact]
+        public void A_rock_generated_before_its_plan_still_needs_its_ore_after_the_plan_is_registered()
+        {
+            int seed = UniqueSeed();
+            RockPlanScope.LeaveSeed(RockPlanScope.EnterSeed(seed));
+            RockPlanScope.Register(seed, RockPlan.Of("Ice", null, null));
+            Assert.True(RockPlanScope.GeneratedWithoutPlan(seed));
+
+            RockPlanScope.ClearGeneratedWithoutPlan(seed);
+            RockPlanScope.LeaveSeed(RockPlanScope.EnterSeed(seed));
+            Assert.False(RockPlanScope.GeneratedWithoutPlan(seed));
+        }
+
+        [Fact]
+        public void A_rock_generated_under_a_plan_needs_nothing()
+        {
+            int registered = UniqueSeed(), scoped = UniqueSeed();
+            RockPlanScope.Register(registered, RockPlan.Of("Ice", null, null));
+            RockPlanScope.LeaveSeed(RockPlanScope.EnterSeed(registered));
+            Assert.False(RockPlanScope.GeneratedWithoutPlan(registered));
+
+            RockPlanScope.Want(RockPlan.Of("Ice", null, null));
+            try { RockPlanScope.LeaveSeed(RockPlanScope.EnterSeed(scoped)); }
+            finally { RockPlanScope.Clear(); }
+            Assert.False(RockPlanScope.GeneratedWithoutPlan(scoped));
+        }
+
         [Fact]
         public void An_unregistered_seed_keeps_the_world_settings()
         {

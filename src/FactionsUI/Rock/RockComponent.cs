@@ -103,6 +103,7 @@ public class RockComponent : MySessionComponentBase
     /// after-the-fact evidence that the feature did anything.</summary>
     private int _totalBuilt;
     private int _totalClosed;
+    private int _totalRestored;
 
     /// <summary>Set once the server has been told what this client can do. Cleared whenever the link
     /// drops, so a re-established link re-announces rather than leaving the server holding a stale
@@ -175,7 +176,8 @@ public class RockComponent : MySessionComponentBase
         // Deliberately does NOT close what it built. Session teardown closes every entity anyway,
         // and reaching into the entity list while SE is doing that is how a shutdown turns into a
         // crash report.
-        Plugin.Log("ROCK: session end -- derived " + _totalBuilt + " rock, closed " + _totalClosed + ".");
+        Plugin.Log("ROCK: session end -- derived " + _totalBuilt + " rock, closed " + _totalClosed
+                   + ", ore restored " + _totalRestored + ".");
         _built.Clear();
         _ownedIds.Clear();
         RockContactPhysics.Reset();
@@ -633,8 +635,8 @@ public class RockComponent : MySessionComponentBase
     private const double TwinCentreToleranceM = 5.0;
 
     /// <summary>Plans of drilled rock (FAC-739). SE replicates such a rock, and regenerates its undrilled part
-    /// from the seed. Registering covers a storage that has yet to arrive; a rock already here was read
-    /// without its plan and is given its ore now. Nothing is built from these.</summary>
+    /// from the seed. Registering covers a storage that has yet to arrive; a rock already here that was read
+    /// without its plan is given its ore now. Nothing is built from these.</summary>
     private void OnRockPlans(byte[] data)
     {
         if (!FactionsWire.TryReadFeatureRockPlans(data, out List<WireRockObject> plans, out int generatorVersion))
@@ -646,20 +648,32 @@ public class RockComponent : MySessionComponentBase
         {
             double? count = o.HasDepositCount ? o.DepositCountCoefficient : (double?)null;
             double? size = o.HasDepositSize ? o.DepositSizeDenominator : (double?)null;
-            if (Factions.FeatureRockMaterialControl.IsRegistered(o.ShapeSeed, o.MaterialSubTypeId, count, size)) continue;
+            // Registered does not mean the rock here was read under the plan: OnRockObjects registers the plans
+            // of rock that SE sent before this client was enrolled.
+            bool known = Factions.FeatureRockMaterialControl.IsRegistered(o.ShapeSeed, o.MaterialSubTypeId, count, size);
             Factions.FeatureRockMaterialControl.Register(o.ShapeSeed, o.MaterialSubTypeId, count, size);
-            if (!MyEntities.TryGetEntityById(o.EntityId, out MyEntity entity) || entity is not MyVoxelBase voxel) continue;
-            try
-            {
-                bool restored = Factions.RockOreRestore.TryApply(voxel, CreateShape(o, generatorVersion), out string refusal);
-                if (Config.Current.DebugLogging)
-                    Plugin.Log("ROCK_ORE_RESTORED " + o.StorageName + (restored ? " ok" : " refused: " + refusal));
-            }
-            catch (Exception ex)
-            {
-                Plugin.Log("ROCK: restoring the ore of '" + o.StorageName + "' failed: " + ex);
-            }
+            if (!known || Factions.RockPlanScope.GeneratedWithoutPlan(o.ShapeSeed)) RestoreOre(o, generatorVersion);
         }
+    }
+
+    /// <summary>Gives a rock already in the world its authored ore. A rock that has not arrived is left for the
+    /// next restatement of the set, or is read under its plan.</summary>
+    private void RestoreOre(WireRockObject o, int generatorVersion)
+    {
+        if (!MyEntities.TryGetEntityById(o.EntityId, out MyEntity entity) || entity is not MyVoxelBase voxel) return;
+        try
+        {
+            bool restored = Factions.RockOreRestore.TryApply(voxel, CreateShape(o, generatorVersion), out string refusal);
+            if (restored) _totalRestored++;
+            if (Config.Current.DebugLogging)
+                Plugin.Log("ROCK_ORE_RESTORED " + o.StorageName + (restored ? " ok" : " refused: " + refusal));
+        }
+        catch (Exception ex)
+        {
+            Plugin.Log("ROCK: restoring the ore of '" + o.StorageName + "' failed: " + ex);
+        }
+        // Cleared on a refusal too: the shape is not going to match on the next restatement either.
+        Factions.RockPlanScope.ClearGeneratedWithoutPlan(o.ShapeSeed);
     }
 
     /// <summary>The rock's shape, generated under its plan; null when SE's factory did not resolve. The plan is
@@ -689,8 +703,13 @@ public class RockComponent : MySessionComponentBase
         {
             // Already in the world: the server replicated it before this client was enrolled, or SE
             // has it from an edit. Adopting rather than adding is what stops a second rock stacking
-            // on the first -- AddVoxelMap with a taken id is an error, not a merge.
-            if (MyEntities.EntityExists(o.EntityId)) return;
+            // on the first -- AddVoxelMap with a taken id is an error, not a merge. SE keeps a rock it has
+            // sent, and one sent before this client had the plan holds SE's own ore mix (FAC-745).
+            if (MyEntities.EntityExists(o.EntityId))
+            {
+                if (Factions.RockPlanScope.GeneratedWithoutPlan(o.ShapeSeed)) RestoreOre(o, _generatorVersion);
+                return;
+            }
 
             // generator 0 explicitly, exactly as the server passes it. Left to its default this
             // resolves to MySession.Static.Settings.VoxelGeneratorVersion, and the two ends agreeing

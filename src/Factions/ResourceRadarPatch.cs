@@ -11,6 +11,7 @@ using HarmonyLib;
 using Sandbox.Game.Entities;
 using Sandbox.Game.Entities.Planet;
 using Sandbox.ModAPI;
+using VRage.Game.Entity;
 using VRage.ModAPI;
 using VRageMath;
 
@@ -105,12 +106,110 @@ namespace Factions
                 Apply(harmony, BindSpacePing(asm, missing), nameof(SpacePingPrefix), ref _spacePing);
                 Apply(harmony, BindLive(asm, "OreScanParallelWorker", false, missing), nameof(PlanetLivePrefix), ref _planetLive);
                 Apply(harmony, BindLive(asm, "SpaceOreScanParallelWorker", true, missing), nameof(SpaceLivePrefix), ref _spaceLive);
+                ApplySector(harmony, asm, missing);
+                ApplySolo(harmony, asm, missing);
             }
             if (!found) return null;
             if (missing.Count > 0) InactiveReason = string.Join("; ", missing);
             string line = "Resource Radar scans replaced: " + Patched + " of 4 workers"
-                          + (InactiveReason != null ? " (NOT patched: " + InactiveReason + ")" : "") + ".";
+                          + (InactiveReason != null ? " (NOT patched: " + InactiveReason + ")" : "") + "."
+                          + (_sectorPatched ? " Sector space scan has its own turn." : "")
+                          + (_soloPatched ? " Live results reach a lone player." : "");
             return line;
+        }
+
+        // ---------------------------------------------------------------- the sector space scan's turn
+
+        private static bool _sectorPatched;
+        private static MethodInfo _clearStale;
+        private static readonly Dictionary<long, long> LastSpaceScan = new Dictionary<long, long>();
+        private static long _planetSkipped, _spaceHeld;
+        private static volatile string _lastSpaceOres;
+
+        /// <summary>The mod keeps one scan slot per cockpit, and any heartbeat starts a planet scan in it before
+        /// the space scan is considered, whatever the distance to the planet. These prefixes keep the planet
+        /// scan out of the slot when no planet is in reach, and space the space scans out.</summary>
+        private static void ApplySector(Harmony harmony, Assembly asm, List<string> missing)
+        {
+            Type engine = asm.GetType(ModNamespace + "UnifiedScanningEngine", false);
+            MethodInfo planet = engine == null ? null : AccessTools.Method(engine, "QueueTargetedOreServerScan");
+            MethodInfo space = engine == null ? null : AccessTools.Method(engine, "QueueTargetedSpaceOreServerScan");
+            MethodInfo clear = engine == null ? null : AccessTools.Method(engine, "ClearStaleOreScanResult", new[] { typeof(long), typeof(bool) });
+            if (planet == null || space == null || clear == null) { missing.Add("sector scan queue"); return; }
+            try
+            {
+                Patches info = Harmony.GetPatchInfo(planet);
+                if (info == null || !info.Owners.Contains(harmony.Id))
+                {
+                    harmony.Patch(space, prefix: new HarmonyMethod(typeof(ResourceRadarPatch).GetMethod(nameof(QueueSpacePrefix), BindingFlags.NonPublic | BindingFlags.Static)));
+                    harmony.Patch(planet, prefix: new HarmonyMethod(typeof(ResourceRadarPatch).GetMethod(nameof(QueuePlanetPrefix), BindingFlags.NonPublic | BindingFlags.Static)));
+                }
+                _clearStale = clear;
+                LastSpaceScan.Clear();
+                _sectorPatched = true;
+            }
+            catch (Exception ex) { missing.Add("sector scan queue: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        // ---------------------------------------------------------------- results for a lone player
+
+        private static bool _soloPatched;
+        private static long _soloSent;
+
+        /// <summary>The mod's <c>TransmitTelemetry</c>, which sends every live scan result, returns before
+        /// sending when <c>Players.Count</c> is 1 or less. On a dedicated server that one player is a client
+        /// and needs the packet, so the postfix sends what the mod did not.</summary>
+        private static void ApplySolo(Harmony harmony, Assembly asm, List<string> missing)
+        {
+            Type net = asm.GetType(ModNamespace + "UnifiedRadarNetworkManager", false);
+            MethodInfo send = net == null ? null : AccessTools.Method(net, "TransmitTelemetry", new[] { typeof(long), typeof(string), typeof(string) });
+            if (send == null) { missing.Add("live result sender"); return; }
+            try
+            {
+                Patches info = Harmony.GetPatchInfo(send);
+                if (info == null || !info.Owners.Contains(harmony.Id))
+                    harmony.Patch(send, postfix: new HarmonyMethod(typeof(ResourceRadarPatch).GetMethod(nameof(TransmitPostfix), BindingFlags.NonPublic | BindingFlags.Static)));
+                _soloPatched = true;
+            }
+            catch (Exception ex) { missing.Add("live result sender: " + ex.GetType().Name + ": " + ex.Message); }
+        }
+
+        private static void TransmitPostfix(long __0, string __1, string __2)
+        {
+            if (!Enabled) return;
+            try
+            {
+                if (MyAPIGateway.Session == null || !MyAPIGateway.Session.IsServer || MyAPIGateway.Utilities == null || !MyAPIGateway.Utilities.IsDedicated) return;
+                if (MyAPIGateway.Multiplayer == null || !RadarSector.ModWithholds(MyAPIGateway.Multiplayer.Players.Count)) return;
+                MyAPIGateway.Multiplayer.SendMessageToOthers(ResourceRadarRouting.ChannelId, Encoding.UTF8.GetBytes(__1 + ":" + __0.ToString(CultureInfo.InvariantCulture) + ":" + __2));
+                _soloSent++;
+            }
+            catch (Exception ex) { Fail("live result sender", ex); }
+        }
+
+        private static bool QueuePlanetPrefix(object __instance, IMyTerminalBlock __0)
+        {
+            if (!Enabled || __0 == null || _clearStale == null) return true;
+            try
+            {
+                Vector3D at = __0.WorldMatrix.Translation;
+                foreach (MyPlanet p in MyPlanets.GetPlanets())
+                    if (p != null && RadarSector.PlanetInReach(Vector3D.Distance(p.PositionComp.GetPosition(), at), p.MaximumRadius)) return true;
+                _clearStale.Invoke(__instance, new object[] { __0.EntityId, false });
+                _planetSkipped++;
+                return false;
+            }
+            catch (Exception ex) { Fail("sector scan queue", ex); return true; }
+        }
+
+        private static bool QueueSpacePrefix(IMyTerminalBlock __0)
+        {
+            if (!Enabled || __0 == null) return true;
+            long now = Stopwatch.GetTimestamp(), last;
+            if (LastSpaceScan.TryGetValue(__0.EntityId, out last) && now - last < RadarSector.SpaceScanSeconds * Stopwatch.Frequency) { _spaceHeld++; return false; }
+            if (LastSpaceScan.Count > 512) LastSpaceScan.Clear();
+            LastSpaceScan[__0.EntityId] = now;
+            return true;
         }
 
         private static void Apply(Harmony harmony, Binding b, string prefixName, ref Binding slot)
@@ -324,6 +423,24 @@ namespace Factions
                 }
                 patches.Clear();
                 ice.Clear();
+                if (space)
+                {
+                    // Ice goes in as any other ore: the mod turns ice points more than 100 m apart into one
+                    // "Ice Lake" at their mean, which in an asteroid field is empty space.
+                    var points = new List<RadarPoint>(hits.Count);
+                    foreach (RadarVoxelSweep.Hit h in hits) points.Add(new RadarPoint(h.World.X, h.World.Y, h.World.Z, RadarOre.Name(h.Material)));
+                    foreach (RadarPoint p in RadarSector.Nearest(points, center.X, center.Y, center.Z, RadarSector.MaxDots))
+                    {
+                        object dot = Activator.CreateInstance(b.PatchType);
+                        b.PatchCentroid.SetValue(dot, new Vector3D(p.X, p.Y, p.Z));
+                        b.PatchLabel.SetValue(dot, p.Ore);
+                        patches.Add(dot);
+                    }
+                    b.IceFlag.SetValue(worker, false);
+                    Record(b.Kind, sw, totals, hits.Count, patches.Count, fallback: false);
+                    _lastSpaceOres = RadarSector.Tally(points);
+                    return false;
+                }
                 bool iceLake = false;
                 foreach (RadarVoxelSweep.Hit h in hits)
                 {
@@ -332,7 +449,7 @@ namespace Factions
                     {
                         if (iceLake) continue;
                         ice.Add(h.World);
-                        if (!space && ice.Count >= LiveIceLakeCells) iceLake = true;
+                        if (ice.Count >= LiveIceLakeCells) iceLake = true;
                         continue;
                     }
                     object o = Activator.CreateInstance(b.PatchType);
@@ -402,7 +519,7 @@ namespace Factions
 
         // ---------------------------------------------------------------- bench
 
-        internal const string Usage = "bench: usage 'factions bench radar [status|on|off]' | 'factions bench radar ping <xKm> <yKm> <zKm> [altitudeM] [space]' | 'factions bench radar ping near <storageName> [space]' | 'factions bench radar live <xKm> <yKm> <zKm> [rangeM]'"
+        internal const string Usage = "bench: usage 'factions bench radar [status|on|off]' | 'factions bench radar ping <xKm> <yKm> <zKm> [altitudeM] [space]' | 'factions bench radar ping near <storageName> [space]' | 'factions bench radar live <xKm> <yKm> <zKm> [rangeM]' | 'factions bench radar sector [gridName]'"
                                       + " (the mod's planet or space 360 ping and this one at the surface below that point, on a worker thread; result in the Torch log)";
 
         internal static string Bench(string[] t)
@@ -415,6 +532,7 @@ namespace Factions
                 case "off": Enabled = false; ResourceRadarRouting.Enabled = false; return "radar: the mod's own voxel scans run and its packets go to every player (until 'factions bench radar on' or a restart).";
                 case "ping": return BenchPing(t);
                 case "live": return BenchLive(t);
+                case "sector": return BenchSector(t);
                 default: return Usage;
             }
         }
@@ -438,8 +556,50 @@ namespace Factions
                     if (s.LastError != null) sb.Append(" error=\"").Append(s.LastError).Append('"');
                 }
             }
+            sb.Append(" | sector: patched=").Append(_sectorPatched ? "yes" : "no").Append(" planetScansSkipped=").Append(_planetSkipped)
+              .Append(" spaceScansHeld=").Append(_spaceHeld);
+            string ores = _lastSpaceOres;
+            if (ores != null) sb.Append(" lastOres=").Append(ores.Length > 0 ? ores : "none");
+            sb.Append(" | lone player: patched=").Append(_soloPatched ? "yes" : "no").Append(" sent=").Append(_soloSent);
             sb.Append(" | ").Append(ResourceRadarRouting.Status());
             return sb.ToString();
+        }
+
+        /// <summary>What a client's sector space screen makes the server hold: both leases, for the first cockpit
+        /// whose grid has the antenna and ore detector the mod asks for. The mod's own queue does the rest;
+        /// the result shows in <c>status</c>.</summary>
+        private static string BenchSector(string[] t)
+        {
+            if (_clearStale == null) return "radar: the sector scan queue is not patched.";
+            string want = t.Length > 4 ? string.Join(" ", t, 4, t.Length - 4) : null;
+            Type engineType = _clearStale.DeclaringType;
+            Type validator = engineType.Assembly.GetType(ModNamespace + "RadarHardwareValidator", false);
+            MethodInfo antenna = validator == null ? null : AccessTools.Method(validator, "HasWorkingAntenna");
+            MethodInfo detector = validator == null ? null : AccessTools.Method(validator, "HasWorkingOreDetector");
+            FieldInfo instance = AccessTools.Field(engineType, "Instance");
+            object engine = instance != null ? instance.GetValue(null) : AccessTools.Property(engineType, "Instance")?.GetValue(null, null);
+            var scanner = AccessTools.Field(engineType, "ActiveScannerLeases")?.GetValue(engine) as Dictionary<long, int>;
+            var space = AccessTools.Field(engineType, "ActiveSpaceOreLeases")?.GetValue(engine) as Dictionary<long, int>;
+            if (engine == null || antenna == null || detector == null || scanner == null || space == null) return "radar: the mod's scan engine is not reachable.";
+            int cockpits = 0;
+            foreach (MyEntity e in MyEntities.GetEntities())
+            {
+                var grid = e as MyCubeGrid;
+                if (grid == null || grid.Physics == null) continue;
+                if (want != null && (grid.DisplayName ?? "").IndexOf(want, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                foreach (MyCubeBlock block in grid.GetFatBlocks())
+                {
+                    var cockpit = block as Sandbox.ModAPI.IMyCockpit;
+                    if (cockpit == null || !cockpit.IsFunctional) continue;
+                    cockpits++;
+                    var arg = new object[] { cockpit };
+                    if (!(bool)antenna.Invoke(null, arg) || !(bool)detector.Invoke(null, arg)) continue;
+                    scanner[cockpit.EntityId] = 300;
+                    space[cockpit.EntityId] = 300;
+                    return "radar: sector scan leased for 5 s for a cockpit on '" + grid.DisplayName + "' at " + Km(cockpit.WorldMatrix.Translation) + " km; read 'factions bench radar status'.";
+                }
+            }
+            return "radar: no cockpit with a broadcasting antenna and an ore detector (" + cockpits + " cockpits looked at).";
         }
 
         private static string BenchPing(string[] t)

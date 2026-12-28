@@ -38,6 +38,7 @@ namespace Factions
         private static bool _registered, _patched;
         private static string _inactive;
         private static long _observed, _routed, _deliveries, _dropped, _passed;
+        private static long _spaceRouted, _spaceDelivered;
 
         internal static bool TryPatch(Harmony harmony)
         {
@@ -117,6 +118,7 @@ namespace Factions
                     }
                     _deliveries += sent;
                     if (sent == 0) _dropped++;
+                    if (header == "SPACE_ORE_TELEMETRY") { _spaceRouted++; _spaceDelivered += sent; }
                 }
                 if (RadarRecipients.IsPingResult(header))
                 {
@@ -142,6 +144,7 @@ namespace Factions
                        + " enabled=" + (Enabled ? "yes" : "no") + (_inactive != null ? " inactive=\"" + _inactive + "\"" : "")
                        + " observed=" + _observed + " routed=" + _routed + " deliveries=" + _deliveries
                        + " dropped=" + _dropped + " passedThrough=" + _passed
+                       + " forwardSpace=" + _spaceRouted + " forwardSpaceDelivered=" + _spaceDelivered
                        + " viewedCockpits=" + Recipients.ViewedBlocks + " pendingPings=" + Recipients.PendingRequests;
             }
         }

@@ -50,6 +50,7 @@ namespace Factions
         [ThreadStatic] private static bool _seedInFlightSet;
 
         private static readonly Dictionary<int, RockPlan> _bySeed = new Dictionary<int, RockPlan>();
+        private static readonly HashSet<int> _unplanned = new HashSet<int>();
         private static readonly object _seedLock = new object();
 
         /// <summary>Bound on the seed map. Oldest-cleared: losing an entry costs one rock its plan
@@ -98,7 +99,30 @@ namespace Factions
             var prior = new SeedState { Seed = _seedInFlight, Set = _seedInFlightSet };
             _seedInFlight = seed;
             _seedInFlightSet = true;
+            if (!_explicitSet)
+                lock (_seedLock)
+                {
+                    if (!_bySeed.ContainsKey(seed))
+                    {
+                        if (_unplanned.Count >= MaxSeedEntries) _unplanned.Clear();
+                        _unplanned.Add(seed);
+                    }
+                }
             return prior;
+        }
+
+        /// <summary>True when a shape of <paramref name="shapeSeed"/> was generated with no plan in force and has
+        /// not been given its ore since. A registration does not change that: it reaches later generations
+        /// only, so a rock already standing still holds SE's own ore mix (FAC-745).</summary>
+        public static bool GeneratedWithoutPlan(int shapeSeed)
+        {
+            lock (_seedLock) { return _unplanned.Contains(shapeSeed); }
+        }
+
+        /// <summary>Records that the standing rock of <paramref name="shapeSeed"/> has been dealt with.</summary>
+        public static void ClearGeneratedWithoutPlan(int shapeSeed)
+        {
+            lock (_seedLock) { _unplanned.Remove(shapeSeed); }
         }
 
         public static void LeaveSeed(SeedState prior)

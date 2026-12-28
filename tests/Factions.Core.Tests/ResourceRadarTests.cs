@@ -46,6 +46,61 @@ namespace Factions.Core.Tests
         }
     }
 
+    public class RadarSectorTests
+    {
+        [Fact] public void APlanetOutOfReachLeavesTheScanSlotFree()
+        {
+            Assert.True(RadarSector.PlanetInReach(60000, 60000));
+            Assert.True(RadarSector.PlanetInReach(61000, 60000));
+            Assert.False(RadarSector.PlanetInReach(61001, 60000));
+        }
+
+        [Fact] public void DotsAreNearestFirstAndBounded()
+        {
+            var points = new List<RadarPoint>();
+            for (int i = 500; i > 0; i--) points.Add(new RadarPoint(i * 64 + 1, 0, 0, "Iron"));
+            List<RadarPoint> dots = RadarSector.Nearest(points, 0, 0, 0, RadarSector.MaxDots);
+            Assert.Equal(RadarSector.MaxDots, dots.Count);
+            Assert.Equal(65, dots[0].X);
+            Assert.Equal(RadarSector.MaxDots * 64 + 1, dots[dots.Count - 1].X);
+        }
+
+        [Fact] public void OneBlockGivesOneDotPerOreAndIceRocksStayApart()
+        {
+            var points = new List<RadarPoint>
+            {
+                new RadarPoint(10, 0, 0, "Ice"), new RadarPoint(20, 0, 0, "Ice"), new RadarPoint(10, 0, 0, "Iron"),
+                new RadarPoint(1000, 0, 0, "Ice"), new RadarPoint(-10, 0, 0, "Ice"),
+            };
+            List<RadarPoint> dots = RadarSector.Nearest(points, 0, 0, 0, 10);
+            Assert.Equal(4, dots.Count);
+            Assert.Equal(3, dots.FindAll(p => p.Ore == "Ice").Count);
+        }
+
+        [Fact] public void OnlyALonePlayersResultIsWithheldByTheMod()
+        {
+            Assert.True(RadarSector.ModWithholds(0));
+            Assert.True(RadarSector.ModWithholds(1));
+            Assert.False(RadarSector.ModWithholds(2));
+        }
+
+        [Fact] public void TheTallyNamesTheOresMostFirst()
+        {
+            var points = new List<RadarPoint>
+            {
+                new RadarPoint(0, 0, 0, "Iron"), new RadarPoint(0, 0, 0, "Ice"), new RadarPoint(1, 0, 0, "Ice"), new RadarPoint(0, 0, 0, "Cobalt"),
+            };
+            Assert.Equal("Ice:2,Cobalt:1,Iron:1", RadarSector.Tally(points));
+            Assert.Equal("", RadarSector.Tally(new List<RadarPoint>()));
+        }
+
+        [Fact] public void NothingFoundIsNoDots()
+        {
+            Assert.Empty(RadarSector.Nearest(null, 0, 0, 0, 10));
+            Assert.Empty(RadarSector.Nearest(new List<RadarPoint>(), 0, 0, 0, 10));
+        }
+    }
+
     public class RadarSweepTests
     {
         [Fact] public void DepthCellsCoverTheDeepestOreWithOneCellOfMargin()
