@@ -125,6 +125,41 @@ namespace FactionsInstaller.Tests
             Assert.Single(s.RemotePluginSources, p => p.Repo == "Arkil81/Factions");
 
         [Fact]
+        public void Raising_the_timeouts_keeps_the_rest_of_config_xml()
+        {
+            var before = new CoreConfig { DataHandlingConsent = true, DataHandlingConsentDate = "2026-11-20", CompilerTimeout = 45000, GameVersionString = "1.211.0" };
+            ConfigEdit e = PulsarConfig.RaiseTimeouts(PulsarXml.Write(before));
+            CoreConfig c = PulsarXml.Read<CoreConfig>(e.Text);
+            Assert.Equal(PulsarConfig.NetworkTimeoutMs, c.NetworkTimeout);
+            Assert.Equal(PulsarConfig.DownloadTimeoutMs, c.DownloadTimeout);
+            Assert.True(c.DataHandlingConsent);
+            Assert.Equal("2026-11-20", c.DataHandlingConsentDate);
+            Assert.Equal(45000, c.CompilerTimeout);
+            Assert.Equal("Pulsar", c.UserAgent);
+            Assert.Equal("1.211.0", c.GameVersionString);
+            Assert.False(PulsarConfig.RaiseTimeouts(e.Text).Changed);
+        }
+
+        [Fact]
+        public void A_new_config_xml_leaves_Pulsars_other_defaults()
+        {
+            CoreConfig c = PulsarXml.Read<CoreConfig>(PulsarConfig.RaiseTimeouts(null).Text);
+            Assert.Equal(PulsarConfig.DownloadTimeoutMs, c.DownloadTimeout);
+            Assert.Equal(30000, c.CompilerTimeout);
+            Assert.Equal("Pulsar", c.UserAgent);
+            Assert.False(c.DataHandlingConsent);
+        }
+
+        [Theory]
+        [InlineData(600000)]
+        [InlineData(-1)]
+        public void A_longer_timeout_is_left_alone(int ms)
+        {
+            var before = new CoreConfig { NetworkTimeout = ms, DownloadTimeout = ms };
+            Assert.False(PulsarConfig.RaiseTimeouts(PulsarXml.Write(before)).Changed);
+        }
+
+        [Fact]
         public void A_new_sources_file_keeps_the_official_hub()
         {
             ConfigEdit e = PulsarConfig.AddSource(null);

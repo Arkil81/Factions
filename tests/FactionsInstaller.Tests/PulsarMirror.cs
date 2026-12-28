@@ -61,6 +61,18 @@ namespace FactionsInstaller.Tests.Pulsar
         private readonly HashSet<ModConfig> modSources = new HashSet<ModConfig>();
     }
 
+    public class CoreConfig
+    {
+        public bool DataHandlingConsent { get; set; }
+        public string DataHandlingConsentDate { get; set; }
+        public int CompilerTimeout { get; set; } = 30000;
+        public int NetworkTimeout { get; set; } = 5000;
+        public int DownloadTimeout { get; set; } = 30000;
+        public string UserAgent { get; set; } = "Pulsar";
+        [XmlElement("GameVersion")]
+        public string GameVersionString { get; set; }
+    }
+
     public class LocalHubConfig
     {
         public string Name { get; set; }

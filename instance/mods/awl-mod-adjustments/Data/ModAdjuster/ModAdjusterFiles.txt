@@ -1,3 +1,4 @@
 CauldronOres.xml
 LifeTechPowers.xml
 NiteOwlBatteries.xml
+WeaponDamage.xml

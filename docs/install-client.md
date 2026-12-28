@@ -19,7 +19,8 @@ repository's source and keeps it up to date.
 
 The installer installs Pulsar into `%AppData%\Pulsar` if you do not have it, sets Space Engineers'
 Steam launch options to start the game with Pulsar's `Legacy.exe`, and adds and enables Factions UI
-in Pulsar. If you already use Pulsar, it keeps your other plugins, mods and launch options, and
+in Pulsar. It also gives Pulsar more time to download plugins, which a slow connection needs. If you
+already use Pulsar, it keeps your other plugins, mods and launch options, and
 backs up each file it changes beside the original (`.bak`). Running it again changes nothing.
 **Remove Factions UI** in the same window takes Factions UI out of Pulsar again.
 
@@ -199,6 +200,12 @@ it for `FactionsUI:`.
 
 ## Troubleshooting
 
+- **Factions UI shows `Network!` in the plugin list, with version N/A.** Pulsar could not download it, so it
+  is not running. Restart the game to try again. If it stays that way, your connection may be too slow for
+  Pulsar's 30-second limit. Close the game and run
+  [FactionsUI-Setup.exe](https://github.com/Arkil81/Factions/releases/latest/download/FactionsUI-Setup.exe)
+  again, which raises the limit. To do it by hand, open `Legacy\config.xml` in your Pulsar folder with the
+  game closed, set `<DownloadTimeout>` to `300000` and `<NetworkTimeout>` to `15000`, and save.
 - **Factions UI is not offered in the Add plugin window, and the source is right.** Check that the launch options
   name `Legacy.exe`. Under `Interim.exe`, Pulsar leaves Factions UI out.
 - **No Sources button.** The game was started without `-sources`; check the launch options and

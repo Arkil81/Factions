@@ -58,13 +58,14 @@ namespace FactionsInstaller.Logic
         public string PulsarExe;
         public Version PulsarVersion;
         public FileChange LaunchOptions;
+        public FileChange Core;
         public FileChange Sources;
         public FileChange Profile;
         public readonly List<string> Notes = new List<string>();
 
         public IEnumerable<FileChange> Files
         {
-            get { return new[] { Sources, Profile, LaunchOptions }.Where(f => f != null); }
+            get { return new[] { Core, Sources, Profile, LaunchOptions }.Where(f => f != null); }
         }
 
         public bool NothingToDo
@@ -167,6 +168,7 @@ namespace FactionsInstaller.Logic
             string dataDir = DataDir(host, options, plan.PulsarDir);
             try
             {
+                plan.Core = Change(host, Paths.Join(dataDir, "config.xml"), PulsarConfig.RaiseTimeouts);
                 plan.Sources = Change(host, Paths.Join(dataDir, "Sources", "sources.xml"), PulsarConfig.AddSource);
                 plan.Profile = Change(host, Paths.Join(dataDir, "Profiles", "Current.xml"), PulsarConfig.EnablePlugin);
             }

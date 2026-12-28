@@ -38,6 +38,9 @@ dotnet test  tests/Factions.Core.Tests/
 The server and client plugins need a local Space Engineers / Torch install to compile against.
 `build.ps1` packages the Torch plugin.
 
+Clone the repository to build it. The source archives on the releases page hold only the client plugin,
+because Pulsar downloads one for every update.
+
 ## License
 
 The code is GPL-3.0; see [LICENSE](LICENSE). The traffic-control voice clips are not covered by

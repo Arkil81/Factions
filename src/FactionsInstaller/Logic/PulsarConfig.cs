@@ -27,8 +27,8 @@ namespace FactionsInstaller.Logic
     }
 
     /// <summary>
-    /// Edits Pulsar's XmlSerializer files: <c>Sources\sources.xml</c> (SourcesConfig) and
-    /// <c>Profiles\Current.xml</c> (Profile). Elements are written in the classes' declaration
+    /// Edits Pulsar's XmlSerializer files: <c>config.xml</c> (CoreConfig), <c>Sources\sources.xml</c>
+    /// (SourcesConfig) and <c>Profiles\Current.xml</c> (Profile). Elements are written in the classes' declaration
     /// order, and anything this does not own is carried over unchanged.
     /// A Current.xml Pulsar cannot read is moved aside by Pulsar with every enabled plugin reset,
     /// so an unreadable input is refused here rather than rewritten.
@@ -41,6 +41,42 @@ namespace FactionsInstaller.Logic
         private static readonly string[] SourcesOrder =
             { "ShowWarning", "MaxSourceAge", "LocalHubSources", "RemoteHubSources", "RemotePluginSources", "LocalPluginSources", "ModSources" };
         private static readonly string[] ProfileOrder = { "Name", "GitHub", "DevFolder", "Local", "Mods" };
+
+        private static readonly string[] CoreOrder =
+            { "DataHandlingConsent", "DataHandlingConsentDate", "CompilerTimeout", "NetworkTimeout", "DownloadTimeout", "UserAgent", "GameVersion" };
+
+        /// <summary>Time for GitHub to start answering, in milliseconds. Pulsar's default is 5 000.</summary>
+        public const int NetworkTimeoutMs = 15000;
+        /// <summary>Time for one whole download, in milliseconds. Pulsar 2.4 defaults to 30 000 and does
+        /// not extend it while data arrives, so a slow connection loses the plugin.</summary>
+        public const int DownloadTimeoutMs = 300000;
+
+        // ---- config.xml -----------------------------------------------------------------
+
+        /// <summary>
+        /// Raises Pulsar's download limits to at least the values above. A higher limit, and -1 (none),
+        /// stay. <paramref name="existing"/> null: Pulsar has not written the file yet, and fills in
+        /// its defaults for the elements left out here.
+        /// </summary>
+        public static ConfigEdit RaiseTimeouts(string existing)
+        {
+            var edit = new ConfigEdit();
+            XDocument doc = existing == null ? NewDocument("CoreConfig") : Load(existing, "CoreConfig", "config.xml");
+            bool raised = RaiseTo(doc.Root, "NetworkTimeout", NetworkTimeoutMs);
+            raised |= RaiseTo(doc.Root, "DownloadTimeout", DownloadTimeoutMs);
+            if (raised)
+                edit.Changes.Add("give Pulsar more time to download plugins on a slow connection (up to " + DownloadTimeoutMs / 60000 + " minutes)");
+            return Finish(doc, existing, edit);
+        }
+
+        private static bool RaiseTo(XElement root, string name, int atLeast)
+        {
+            XElement e = root.Element(name);
+            int current;
+            if (e != null && int.TryParse(e.Value.Trim(), out current) && (current < 0 || current >= atLeast)) return false;
+            EnsureChild(root, name, CoreOrder).Value = atLeast.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return true;
+        }
 
         // ---- sources.xml ----------------------------------------------------------------
 

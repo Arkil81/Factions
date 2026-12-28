@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AWL Mod Adjustments: damage of vanilla and Assault Weapons Pack (2111400196) ship weapons, raised towards Consolidation Rearmament
+     (3282527918). Figures and reasons: docs/weapon-balance.md. Applied by ModAdjusterV2 at LoadData, on the server and every client.
+     Set on the ammunition, since SE applies a weapon's DamageMultiplier to bullets only. Damage of bullets to characters is unchanged. -->
+<Definitions xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <Ammos>
+    <!-- Vanilla -->
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- Interior turret; the block multiplies by 0.12: ProjectileMassDamage was 250 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>AntiPersonnelTurretMunition</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>750</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- Gatling guns and turrets: ProjectileMassDamage was 90 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>LargeCaliber</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>270</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- Autocannons: ProjectileMassDamage was 500 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>AutocannonShell</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>1250</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Rocket launchers and turrets, and the basic hand launcher: MissileExplosionDamage was 500 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Missile</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>2500</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Homing rocket, and the advanced hand launcher: MissileExplosionDamage was 300 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>MissileHoming</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>1500</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Assault cannons: MissileExplosionDamage was 200, MissileHealthPool was 4000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>MediumCalibreShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>600</MissileExplosionDamage>
+        <MissileHealthPool>12000</MissileHealthPool>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Artillery: MissileExplosionDamage was 500, MissileHealthPool was 17000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>LargeCalibreShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>800</MissileExplosionDamage>
+        <MissileHealthPool>27200</MissileHealthPool>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Small railgun and AWP railgun turrets: MissileHealthPool was 8000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>SmallRailgunSlug</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileHealthPool>12000</MissileHealthPool>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Torpedo: MissileExplosionDamage was 3000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Torpedo</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>6000</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Heavy torpedo: MissileExplosionDamage was 8000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Torpedo_Heavy</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>12000</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- Seeking torpedo: MissileExplosionDamage was 500 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Torpedo_Seeking</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>1500</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <!-- Assault Weapons Pack -->
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- 20 mm: ProjectileMassDamage was 80 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_20x110mmAmmoBox</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>200</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- 30 mm: ProjectileMassDamage was 120 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_30x145mmAmmoBox</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>300</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- 43 mm: ProjectileMassDamage was 160 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_43x307mmAmmoBox</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>400</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- 60 mm: ProjectileMassDamage was 250 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_60x470mmAmmoBox</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>550</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- Breakshot, 13 pellets a shell: ProjectileMassDamage was 210 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_BreakshotShell</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>357</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 100 mm rocket: MissileExplosionDamage was 100 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_Ammunition_100mmRocket</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>500</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 100 mm missile: MissileExplosionDamage was 200 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_100mmRocket</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>1000</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 150 mm HE: MissileExplosionDamage was 530 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_150mmShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>1590</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 220 mm rocket: MissileExplosionDamage was 300 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_Ammunition_220mmRocketUnguided</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>1500</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 220 mm homing missile: MissileExplosionDamage was 340 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_Ammunition_220mmMissileHoming</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>1700</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 220 mm burst missile: MissileExplosionDamage was 470 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_220mmBurstMissile</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>2350</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 300 mm HE: MissileExplosionDamage was 2100 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_300mmShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>6300</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 300 mm flak, the burst itself: MissileExplosionDamage was 400 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_Ammunition_300mmShell_Flak</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>680</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_ProjectileAmmoDefinition">
+      <!-- 300 mm flak, each of 50 to 75 fragments: ProjectileMassDamage was 50 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_Ammunition_300mmShell_Flak_Shrapnel</SubtypeId>
+      </Id>
+      <ProjectileProperties>
+        <ProjectileMassDamage>85</ProjectileMassDamage>
+      </ProjectileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 330 mm heavy torpedo: MissileExplosionDamage was 3000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_330mmTorpedo</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>6000</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 330 mm interceptor torpedo: MissileExplosionDamage was 1200 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_Ammunition_330mmTorpedoInterceptor</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>2400</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 400 mm: MissileExplosionDamage was 4400 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_400mmShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>11000</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 640 mm: MissileExplosionDamage was 8600 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_640mmShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>17200</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 800 mm strike torpedo: MissileExplosionDamage was 10700 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_800mmTorpedoStrike</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>16050</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 1000 mm: MissileExplosionDamage was 11500 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_1000mmShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>28750</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+    <Ammo xsi:type="MyObjectBuilder_MissileAmmoDefinition">
+      <!-- 1500 mm: MissileExplosionDamage was 21000 -->
+      <Id>
+        <TypeId>AmmoDefinition</TypeId>
+        <SubtypeId>Ace_1500mmShell</SubtypeId>
+      </Id>
+      <MissileProperties>
+        <MissileExplosionDamage>31500</MissileExplosionDamage>
+      </MissileProperties>
+    </Ammo>
+  </Ammos>
+</Definitions>
