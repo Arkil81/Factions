@@ -60,6 +60,8 @@ namespace Factions
             public long GrindGrid;
             public int GrindSecondsLeft;
             public float GrindPerSecond;
+            /// <summary>It shoots the grid instead of grinding it.</summary>
+            public bool GrindAsWeapon;
             public int GrindBlocks;
             public float GrindIntegrity;
             public long GrindFactionId;
@@ -84,7 +86,7 @@ namespace Factions
         internal const string Usage =
             "bench phantom: usage 'factions bench phantom add <label> park <nodeId|here|spread> [n=N] [hull=<prefabId>] [character=0] [standoff=km] [seed=S] [faction=TAG]'"
             + " | 'factions bench phantom add <label> patrol <speedMs> [n=N] [hops=K] [near=<nodeId> [within=km]] [hull=<prefabId>] [character=0] [standoff=km] [seed=S] [faction=TAG]'"
-            + " | 'factions bench phantom grind <label> <gridEntityId|nearest> [seconds=N] [rate=integrityPerSecond]'"
+            + " | 'factions bench phantom grind <label> <gridEntityId|nearest> [seconds=N] [rate=integrityPerSecond] [weapon=1]'"
             + " | 'factions bench phantom kill <label> [food=share]'"
             + " | 'factions bench phantom hurt <label> <damageType> <amount>' | 'factions bench phantom pay <label> <credits>'"
             + " | 'factions bench phantom clear [label]' | 'factions bench phantom list'";
@@ -736,7 +738,8 @@ namespace Factions
         /// <summary><c>factions bench phantom grind &lt;label&gt; &lt;gridEntityId|nearest&gt;</c>: the phantom's
         /// character grinds the grid the way a hand grinder does, once a second: SE's before- and
         /// after-damage events with the character as attacker, the block's mount level, the owner
-        /// faction's reputation penalty, and the block razed when it is dismounted.</summary>
+        /// faction's reputation penalty, and the block razed when it is dismounted. With <c>weapon=1</c> it
+        /// shoots the block instead, through SE's own bullet damage.</summary>
         private static string Grind(string[] t)
         {
             if (t.Length < 6) return Usage;
@@ -744,6 +747,7 @@ namespace Factions
             if (p == null) return "bench phantom: nothing out under '" + t[4] + "'.";
             if (!CharacterAlive(p)) return "bench phantom: '" + p.Label + "' has no live character.";
             int seconds = DefaultGrindSeconds;
+            bool weapon = false;
             float rate = DefaultGrindPerSecond;
             for (int i = 6; i < t.Length; i++)
             {
@@ -755,6 +759,7 @@ namespace Factions
                     return "bench phantom: seconds must be 1..600.";
                 if (key == "rate" && (!TryDouble(v, out d) || d <= 0 || d > 100000)) return "bench phantom: rate must be above 0.";
                 if (key == "rate") rate = (float)d;
+                if (key == "weapon") weapon = v == "1";
             }
             Vector3D me = p.Character.PositionComp.GetPosition();
             MyCubeGrid target = null;
@@ -782,6 +787,7 @@ namespace Factions
             p.GrindGrid = target.EntityId;
             p.GrindSecondsLeft = seconds;
             p.GrindPerSecond = rate;
+            p.GrindAsWeapon = weapon;
             p.GrindBlocks = 0;
             p.GrindIntegrity = 0;
             long owner = target.BigOwners.Count > 0 ? target.BigOwners[0] : 0;
@@ -814,7 +820,13 @@ namespace Factions
                 dir = dir.LengthSquared() > 1e-6 ? Vector3D.Normalize(dir) : Vector3D.Up;
                 TeleportCharacter(c, at + dir * (grid.GridSize + 1.5));
             }
-            if (!grid.Immune && grid.Editable)
+            if (p.GrindAsWeapon)
+            {
+                float integrity = block.Integrity;
+                ((VRage.Game.ModAPI.Interfaces.IMyDestroyableObject)block).DoDamage(p.GrindPerSecond, MyDamageType.Bullet, true, null, c.EntityId);
+                p.GrindIntegrity += integrity - block.Integrity;
+            }
+            else if (!grid.Immune && grid.Editable)
             {
                 var info = new MyDamageInformation(false, p.GrindPerSecond, MyDamageType.Grind, c.EntityId);
                 if (block.UseDamageSystem) MyDamageSystem.Static.RaiseBeforeDamageApplied(block, ref info);

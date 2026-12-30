@@ -79,11 +79,13 @@ namespace Factions
                            ? " author=" + source.AuthorSteamId.ToString(CultureInfo.InvariantCulture)
                              + (source.AuthorVerified ? "" : " author_verified=false")
                            : "")
+                       + (checkedBlueprint.ScriptsKept > 0 ? " scripts_kept=" + checkedBlueprint.ScriptsKept : "")
                        + (checkedBlueprint.ScriptsRemoved > 0 ? " scripts_removed=" + checkedBlueprint.ScriptsRemoved : "")
                        + (checkedBlueprint.ProjectionsRemoved > 0 ? " projections_removed=" + checkedBlueprint.ProjectionsRemoved : ""));
 
             if (checkedBlueprint.ScriptsRemoved > 0)
-                reply += "\n" + checkedBlueprint.ScriptsRemoved + " programmable block script(s) were left out of the design.";
+                reply += "\n" + checkedBlueprint.ScriptsRemoved + " programmable block script(s) were left out of the design. "
+                         + "Keeping them takes the Scripter role on this server.";
             if (source != null && source.AuthorSteamId != 0)
                 reply += "\nCredited to the workshop author" + (string.IsNullOrEmpty(source.AuthorName) ? "" : " " + source.AuthorName) + ".";
             return reply;

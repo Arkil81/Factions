@@ -51,6 +51,9 @@ namespace Factions.Core
             return true;
         }
 
+        /// <summary>The player factions that have posted: those whose stance is their leader's.</summary>
+        public IEnumerable<string> LeaderHeld { get { return _leaderHeld; } }
+
         public void Clear() { _rows.Clear(); _leaderHeld.Clear(); }
     }
 }

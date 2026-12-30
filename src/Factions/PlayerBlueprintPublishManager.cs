@@ -88,6 +88,7 @@ namespace Factions
             _inbox.MarkChecking(steamId);
             int maxShip = _runtime.CaptureMaxBlocks(false);
             int maxStation = _runtime.CaptureMaxBlocks(true);
+            bool keepScripts = BlueprintCheck.MayKeepScripts(steamId);
             ulong claimedAuthor = b.AuthorSteamId;
             Task.Run(() =>
             {
@@ -95,7 +96,7 @@ namespace Factions
                 DesignSource source = null;
                 try
                 {
-                    result = BlueprintCheck.Run(compressed, maxShip, maxStation);
+                    result = BlueprintCheck.Run(compressed, maxShip, maxStation, keepScripts);
                     if (result.Refusal == null && b.WorkshopId != 0)
                         source = LookUpSource(b.WorkshopId, claimedAuthor, steamId);
                 }

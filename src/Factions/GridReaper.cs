@@ -162,6 +162,10 @@ namespace Factions
         private readonly List<MyCubeGrid> _group      = new List<MyCubeGrid>();
         private readonly HashSet<long>    _handled    = new HashSet<long>();
 
+        /// <summary>Handed each group a surviving fleet still holds, the first time this process meets
+        /// it: a hull that came back from the save.</summary>
+        public Action<List<MyCubeGrid>> OnHullResumed;
+
         private readonly DateTime _bootUtc = DateTime.UtcNow;
 
         private DateTime _nextDueUtc    = DateTime.MinValue;
@@ -239,6 +243,7 @@ namespace Factions
                 if (_handled.Contains(grid.EntityId)) continue;
 
                 CollectMechanicalGroup(grid, _group);
+                int readoptedBefore = report.Readopted;
                 for (int g = 0; g < _group.Count; g++)
                 {
                     MyCubeGrid member = _group[g];
@@ -251,6 +256,8 @@ namespace Factions
                 ReapVerdict verdict = GridReaping.Judge(candidate, grace);
 
                 if (verdict != ReapVerdict.NotSimBorn) report.SimBornGroups++;
+                if (verdict == ReapVerdict.Held && report.Readopted > readoptedBefore && OnHullResumed != null)
+                    OnHullResumed(_group);
 
                 switch (verdict)
                 {

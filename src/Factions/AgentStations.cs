@@ -51,6 +51,7 @@ namespace Factions
             stations.StationClosed = OnClosed;
             stations.LootStood = OnLootStood;
             stations.LootClosed = OnLootClosed;
+            SpawnedMachines.Tuning = tuning;
         }
 
         public int Count { get { return _byStand.Count; } }
@@ -71,8 +72,11 @@ namespace Factions
             Entry e = Open(nodeId);
             long stripped = FleetMunitionLoader.Strip(grids);
             e.State.AmmoCap = FleetMunitionLoader.WeaponCapacity(grids);
+            SpawnedMachines.Strip(grids);
+            e.State.Supplies = SpawnedMachines.LoadOf(grids);
             var seen = new Dictionary<string, long>(StringComparer.Ordinal);
             FleetMunitionLoader.Read(grids, seen);
+            SpawnedMachines.Read(grids, seen);
             e.State.AmmoSeen = seen;
             e.ReadUtc = DateTime.UtcNow;
             return "ammo=from-authority stripped=" + stripped;
@@ -170,14 +174,23 @@ namespace Factions
             CollectGrids(e.State.Node);
             var pool = g.Ammo != null ? new Dictionary<string, long>(g.Ammo, StringComparer.Ordinal)
                                       : new Dictionary<string, long>(StringComparer.Ordinal);
-            if (_grids.Count > 0 && pool.Count > 0) FleetMunitionLoader.Load(_grids, pool);
+            if (_grids.Count > 0)
+            {
+                string machines = SpawnedMachines.Supplied(_grids, SpawnedMachines.Fill(_grids, pool));
+                if (machines != null) FactionsPlugin.Log.Info("Station " + e.State.Node + " " + machines);
+                if (pool.Count > 0) FleetMunitionLoader.Load(_grids, pool);
+            }
             var unplaced = new Dictionary<string, long>(StringComparer.Ordinal);
             foreach (KeyValuePair<string, long> kv in pool) if (kv.Value > 0) unplaced[kv.Key] = kv.Value;
             e.State.AmmoThrough = g.AmmoGrant;
             e.State.AmmoUnplaced = unplaced.Count > 0 ? unplaced : null;
             // Read after the load, so the authority never reads this grant as fired.
             var seen = new Dictionary<string, long>(StringComparer.Ordinal);
-            if (_grids.Count > 0) FleetMunitionLoader.Read(_grids, seen);
+            if (_grids.Count > 0)
+            {
+                FleetMunitionLoader.Read(_grids, seen);
+                SpawnedMachines.Read(_grids, seen);
+            }
             e.State.AmmoSeen = seen;
             e.ReadUtc = DateTime.UtcNow;
             _grids.Clear();
@@ -211,6 +224,7 @@ namespace Factions
                 if (_grids.Count == 0) continue;
                 var seen = new Dictionary<string, long>(StringComparer.Ordinal);
                 FleetMunitionLoader.Read(_grids, seen);
+                SpawnedMachines.Read(_grids, seen);
                 e.State.AmmoSeen = seen;
                 _grids.Clear();
             }

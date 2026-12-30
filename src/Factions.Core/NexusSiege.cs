@@ -13,6 +13,10 @@ namespace Factions.Core
         public long Attacker;
         /// <summary>The attacker's faction tag as the agent read it; the authority prefers its own.</summary>
         public string AttackerTag;
+        /// <summary>The hull that fired the last of it and the ammunition it fired, for the log; 0 and
+        /// null for block damage.</summary>
+        public long Hull;
+        public string Ammo;
         /// <summary>Damage the station's safe zone absorbed.</summary>
         public double Zone;
         /// <summary>Damage that reached the station's blocks (its zone already down).</summary>

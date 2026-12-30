@@ -175,7 +175,7 @@ internal sealed class BlueprintPublishScreen : FactionsWindow
               .Append(string.IsNullOrEmpty(_blueprint.WorkshopTitle) ? "" : " '" + _blueprint.WorkshopTitle + "'")
               .Append(mine ? ", yours." : ", by another author: the design is credited to them. Your faction can still use it.");
         }
-        sb.Append("\n\nScripts in programmable blocks are left out. ").Append(NameRule);
+        sb.Append("\n\nScripts in programmable blocks stay in the design if you have the Scripter role or higher on this server, and are left out otherwise. ").Append(NameRule);
         return sb.ToString();
     }
 

@@ -436,6 +436,46 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void AMemberHeldForAnAttack_ShowsEnemies_AndTheStandingAgainAfterwards()
+        {
+            var field = new FakeField();
+            List<PlayerFactionMember> roster;
+            MemberReputationSync sync = Settled(field, out roster);
+            Dictionary<string, double> friendly = Standing(0.8, 0.5);
+            Pass(sync, roster, friendly);
+            int standing = field.Get(Arkil, "IMPR"), record, after;
+            Assert.True(sync.Book.TryGet(Arkil, "IMPR", out record));
+
+            Assert.True(sync.ShowHostile(Arkil, "IMPR", ReputationScale.Vanilla));
+            Assert.Equal(ReputationScale.Vanilla.HostileMid, field.Get(Arkil, "IMPR"));
+
+            Func<long, string, bool> held = (id, npc) => id == Arkil && npc == "IMPR";
+            sync.RunPass(roster, Npcs, (npc, player) => friendly[npc], ReputationScale.Vanilla, Hostile, Ally, 1, 0, held);
+            Assert.Equal(ReputationScale.Vanilla.HostileMid, field.Get(Arkil, "IMPR"));
+            Assert.Equal(standing, field.Get(Joiner, "IMPR"));                 // a faction mate is not held
+
+            Pass(sync, roster, friendly);
+            Assert.Equal(standing, field.Get(Arkil, "IMPR"));
+            Assert.True(sync.Book.TryGet(Arkil, "IMPR", out after));
+            Assert.Equal(record, after);                                       // the hold is not conduct
+        }
+
+        [Fact]
+        public void HoldingAMember_NeverRaisesALowerStanding()
+        {
+            var field = new FakeField();
+            List<PlayerFactionMember> roster;
+            MemberReputationSync sync = Settled(field, out roster);
+            Dictionary<string, double> war = Standing(-1.0, 0.5);
+            Pass(sync, roster, war);
+            int standing = field.Get(Arkil, "IMPR");
+            Assert.True(standing < ReputationScale.Vanilla.HostileMid);
+            Assert.False(sync.ShowHostile(Arkil, "IMPR", ReputationScale.Vanilla));
+            sync.RunPass(roster, Npcs, (npc, player) => war[npc], ReputationScale.Vanilla, Hostile, Ally, 1, 0, (id, npc) => true);
+            Assert.Equal(standing, field.Get(Arkil, "IMPR"));
+        }
+
+        [Fact]
         public void WithoutAMark_ASettledFieldIsNeverResent()
         {
             var field = new FakeField();

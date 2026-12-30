@@ -33,8 +33,9 @@ namespace Factions
         /// <summary>Set by <see cref="PlayerSiegeManager"/>. Null means nothing is listening, which
         /// is the state before a session loads and after it unloads.
         /// <para>Arguments: the safe zone's entity id, the attacker's identity id, the launching
-        /// block's entity id (0 when unknown), and the damage the round would have done.</para></summary>
-        internal static Action<long, long, long, double> Sink;
+        /// block's entity id (0 when unknown), the damage the round would have done, and its ammunition's
+        /// subtype.</para></summary>
+        internal static Action<long, long, long, double, string> Sink;
 
         /// <summary>True once the prefix has actually observed a missile, so "the patch bound" and
         /// "the patch runs" are separable when reading a log.</summary>
@@ -93,7 +94,7 @@ namespace Factions
                 if (missile.Owner == 0 && missile.LauncherId == 0) return;
 
                 Observed = true;
-                Sink(__instance.EntityId, missile.Owner, missile.LauncherId, damage);
+                Sink(__instance.EntityId, missile.Owner, missile.LauncherId, damage, ammo.Id.SubtypeName);
             }
             catch
             {

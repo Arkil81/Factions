@@ -920,6 +920,19 @@ namespace Factions
             return true;
         }
 
+        /// <summary>Hands the machines on a hull that came back from the save to their mod, as at its
+        /// spawn: what the mod and <see cref="SpawnedMachines"/> hold about a grid is per-process.</summary>
+        internal void ResumeMachines(List<MyCubeGrid> grids)
+        {
+            var hull = new List<MyCubeGrid>(grids);
+            var ids = new List<long>();
+            foreach (MyCubeGrid g in hull) if (g != null) ids.Add(g.EntityId);
+            if (ids.Count == 0) return;
+            string name = "eid:" + ids[0];
+            if (!SpawnedMachines.Complete(name, hull, false, () => ids.Exists(id => _flight.IsFighting(id)))) return;
+            Log.Info("Resumed machines on " + name + " grids=" + ids.Count + " " + SpawnedMachines.SupplyFree(hull));
+        }
+
         /// <summary>Prefab this grid was spawned from, or null when it was not materialised by this
         /// spawner (a previous process spawned it) or has already been despawned.</summary>
         public string GridPrefabId(long entityId)
@@ -1074,6 +1087,7 @@ namespace Factions
             if (wreck) ReleaseWithheld(victims);
             else if (_withheld.Count > 0) victims.RemoveAll(g => g != null && _withheld.Contains(g.EntityId));
             NoteClosedByUs(entityId, victims);
+            SpawnedMachines.Leaving(victims);
 
             // A written-off hull brings nothing back into the abstract, munitions included.
             if (wreck)
@@ -2153,6 +2167,8 @@ namespace Factions
                     NpcGridNaming.FleetBroadcastText(capturedKind.ToString(), fleetId));
                 if (costTrace) StepMs(steps, "label", ref tStep);
                 LoadStagedMunitions(BaseSpawnKey(capturedKey), capturedKey);
+                string machines = SpawnedMachines.Complete(capturedKey, resultList, false, () => _flight.IsFighting(eid))
+                    ? SpawnedMachines.SupplyFree(resultList) : null;
                 if (costTrace)
                 {
                     StepMs(steps, "ammo", ref tStep);
@@ -2172,6 +2188,7 @@ namespace Factions
                              + (hostileOnlyAi > 0 ? " hostileOnlyAi=" + hostileOnlyAi : "")
                              + (combatAiOff > 0 ? " combatAiOff=" + combatAiOff : "")
                              + (aiTaskOff > 0 ? " aiTaskOff=" + aiTaskOff : "")
+                             + (machines != null ? " " + machines : "")
                              + (pacedWait >= 0.05 ? " waited=" + pacedWait.ToString("F1") + "s" : "");
                 Log.Info(msg);
                 bool kindDebug = (capturedKind == ActionKind.Trade   && DebugTrade)
@@ -2333,6 +2350,7 @@ namespace Factions
                     var ids = new List<string>();
                     int stillStatic = 0;
                     foreach (MyCubeGrid g in done) { ids.Add(g.EntityId.ToString()); if (g.IsStatic) stillStatic++; }
+                    string machines = SpawnedMachines.Complete("test:" + prefabName, done, false) ? SpawnedMachines.SupplyFree(done) : null;
                     int liveHostileOnlyAi;
                     int liveHostileOnly = NpcTurretTargeting.HostileOnly(done, out liveHostileOnlyAi);
                     string combatLocks;
@@ -2345,6 +2363,7 @@ namespace Factions
                              + " nonHostileCombatBlocks=" + nonHostileCombat + " combatLocks=" + combatLocks
                              + " combatAiOff=" + builderCombatAiOff + "+" + liveCombatAiOff
                              + " combatAiOn=" + NpcTurretTargeting.CombatAiOn(done)
+                             + (machines != null ? " " + machines : "")
                              + " eids=" + string.Join(",", ids));
                     foreach (MyCubeGrid g in done) ScheduleHullProbes(g.EntityId, "assembled " + prefabName, 0, 1, 3, 10);
                 },

@@ -58,6 +58,20 @@ namespace Factions.Core.Tests
         }
 
         [Fact]
+        public void AnAttackEventSurvivesTheReport()
+        {
+            var report = new NexusAgentReport { Session = "s", StoreEvents = new List<NexusStoreEvent> {
+                new NexusStoreEvent { Kind = NexusStoreEventKind.Attack, Key = "IMPR", Buyer = 7, Steam = 70UL } } };
+            NexusAgentReport back;
+            Assert.True(NexusAgentReport.TryDecode(report.Encode(), out back));
+            NexusStoreEvent e = Assert.Single(back.StoreEvents);
+            Assert.Equal(NexusStoreEventKind.Attack, e.Kind);
+            Assert.Equal("IMPR", e.Key);
+            Assert.Equal(7, e.Buyer);
+            Assert.Equal(70UL, e.Steam);
+        }
+
+        [Fact]
         public void AConductRowSurvivesTheReport()
         {
             var t = new NexusConductTally();

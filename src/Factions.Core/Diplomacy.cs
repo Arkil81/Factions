@@ -195,6 +195,14 @@ namespace Factions.Core
             foreach (SpatialNode n in world.Graph.Nodes.Values)
                 if (n.OwnerFactionTag != null && n.OwnerFactionTag != self.Tag && n.OwnerFactionTag != NeutralFaction.Tag)
                     others.Add(n.OwnerFactionTag);
+            // A player faction that owns no node is judged by its record all the same.
+            if (world.Standings != null)
+                foreach (string tag in world.Standings.LeaderHeld)
+                {
+                    double known;
+                    if (tag != self.Tag && !others.Contains(tag) && standing.TryGetAggregate(self.Tag, tag, out known))
+                        others.Add(tag);
+                }
 
             // A faction with no territory has nothing to have border relations ABOUT. Pressure() loops
             // over nodes owned by self, so with none it returns 0 for every rival, and the target
@@ -323,6 +331,9 @@ namespace Factions.Core
                                              Personality p, FactionTuning t)
         {
             double w = MathUtil.Clamp01(t.MemberStandingDriftWeight);
+            // A pair with no ledger entry starts one at its current standing, once. Reading the standing
+            // itself on every pass would add the members' part to its own last result until the clamp.
+            if (!self.EarnedRelations.ContainsKey(otherTag)) self.EarnedRelations[otherTag] = self.RelationTo(otherTag);
             double earned = self.EarnedRelationTo(otherTag)
                           + MathUtil.Clamp(aggregate, -1.0, 1.0) * w;
 

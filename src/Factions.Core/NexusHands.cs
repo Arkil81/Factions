@@ -72,6 +72,8 @@ namespace Factions.Core
         /// <summary>The registered factions whose members this one refuses at its stations, as
         /// <see cref="StoreAccess.Decide"/> judges them on the authority; null when none.</summary>
         public List<NexusTradeBar> Bars;
+        /// <summary>The factions this one holds a pact with; null when none.</summary>
+        public List<string> Pacts;
     }
 
     /// <summary>One customer faction a station owner refuses, with what the customer is told.</summary>
@@ -156,7 +158,11 @@ namespace Factions.Core
                 foreach (FactionState f in factions)
                 {
                     if (f == null || f.Tag == null) continue;
-                    s.Factions.Add(new NexusSnapshotFaction { Tag = f.Tag, Player = f.IsPlayerFaction, Personality = f.PersonalityId });
+                    s.Factions.Add(new NexusSnapshotFaction
+                    {
+                        Tag = f.Tag, Player = f.IsPlayerFaction, Personality = f.PersonalityId,
+                        Pacts = f.PactWith.Count > 0 ? new List<string>(f.PactWith) : null,
+                    });
                 }
             return s;
         }
@@ -220,13 +226,17 @@ namespace Factions.Core
             return g;
         }
 
-        /// <summary>Faction stand-ins carrying only what materialisation reads.</summary>
+        /// <summary>Faction stand-ins carrying only what materialisation and the siege capture read.</summary>
         public List<FactionState> ToFactions()
         {
             var list = new List<FactionState>(Factions.Count);
             foreach (NexusSnapshotFaction f in Factions)
                 if (f != null && f.Tag != null)
-                    list.Add(new FactionState { Tag = f.Tag, IsPlayerFaction = f.Player, PersonalityId = f.Personality });
+                {
+                    var state = new FactionState { Tag = f.Tag, IsPlayerFaction = f.Player, PersonalityId = f.Personality };
+                    if (f.Pacts != null) foreach (string partner in f.Pacts) state.PactWith.Add(partner);
+                    list.Add(state);
+                }
             return list;
         }
 

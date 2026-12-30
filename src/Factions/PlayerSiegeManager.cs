@@ -98,6 +98,10 @@ namespace Factions
         // Nodes the materialised pass maintained this tick, so the unobserved sweep skips them.
         private readonly HashSet<string> _maintained = new HashSet<string>(StringComparer.Ordinal);
         private readonly ViewerRelations _relations = new ViewerRelations("siege");
+        // nodeId -> what fired the last counted round at its zone, for SIEGE_BEGAN.
+        private readonly Dictionary<string, (long hull, string ammo)> _lastShot =
+            new Dictionary<string, (long hull, string ammo)>(StringComparer.Ordinal);
+        private readonly SelfDefenceWatch _defence;
 
         private HitInterceptor _interceptor;
         private bool _registered;
@@ -165,7 +169,11 @@ namespace Factions
         {
             if (e == null || e.Node == null || e.Attacker == 0) return;
             if (e.AttackerTag != null) _remoteTags[e.Attacker] = e.AttackerTag;
-            if (e.Zone > 0) AccumulateZone(e.Node, e.Attacker, e.Zone);
+            if (e.Zone > 0)
+            {
+                AccumulateZone(e.Node, e.Attacker, e.Zone);
+                _lastShot[e.Node] = (e.Hull, e.Ammo);
+            }
             if (e.Block > 0)
             {
                 double current;
@@ -205,6 +213,26 @@ namespace Factions
             _world = world;
             _tuning = tuning;
             _stations = stations;
+            _defence = new SelfDefenceWatch(tag => FactionByTag != null ? FactionByTag(tag) : null,
+                (shooter, text) => Tell(shooter, text, "Red"), Note);
+        }
+
+        /// <summary>Set by the runtime: the pilots a hunt has hailed or is fighting
+        /// (<see cref="PlayerHunts.Engaged"/>), whose fire is judged as self-defence.</summary>
+        public Func<List<KeyValuePair<long, string>>> Hunted { set { _defence.Hunted = value; } }
+
+        /// <summary>(pilot, NPC tag): a player attacked that faction (<see cref="SelfDefenceWatch.Attacked"/>).</summary>
+        public Action<long, string> Attacked { set { _defence.Attacked = value; } }
+
+        /// <summary>A player's round absorbed at a node: counted, unless it is let off (<see cref="SelfDefenceWatch"/>).</summary>
+        private void AbsorbPlayer(string nodeId, long attacker, long firingEntity, double damage, string ammo)
+        {
+            SpatialNode n;
+            if (!_world.Graph.Nodes.TryGetValue(nodeId, out n)) return;
+            if (_defence.Excuses(attacker, FactionTagOf(attacker), firingEntity, n, ammo)) return;
+            SpawnedMachines.UnderFire(nodeId);
+            AccumulateZone(nodeId, attacker, damage);
+            _lastShot[nodeId] = (WingWorld.AttackerGridOf(firingEntity), ammo);
         }
 
         /// <summary>Subscribes to SE's projectile hit stream. Called after the session loads, for the
@@ -235,6 +263,7 @@ namespace Factions
             try { MyProjectiles.Static.RemoveOnHitInterceptor(_interceptor); }
             catch (Exception ex) { Log.Warn(ex, "PlayerSiegeManager: interceptor removal threw."); }
             SafeZoneMissilePatches.Sink = null;
+            _defence.Close();
             _registered = false;
         }
 
@@ -294,18 +323,19 @@ namespace Factions
                 // absorption signal, and it identifies its node directly rather than through a grid
                 // lookup. `Damage` is deliberately not consulted on this path: a hit on the zone is
                 // absorbed by definition, whatever figure the hit carries.
+                long gun = projectile.OwnerEntity != null ? projectile.OwnerEntity.EntityId : 0;
                 MySafeZone zone = hit as MySafeZone;
                 if (zone != null)
                 {
                     string zoneNode = NodeIdForSafeZone(zone.EntityId);
-                    if (zoneNode != null) AccumulateZone(zoneNode, attacker, ammo.ProjectileMassDamage);
+                    if (zoneNode != null) AbsorbPlayer(zoneNode, attacker, gun, ammo.ProjectileMassDamage, ammo.Id.SubtypeName);
                     return;
                 }
 
                 // Hull hit with the damage zeroed -- the other absorption shape, kept because a
                 // round that starts inside the bubble has no zone surface to stop at.
                 if (info.Damage > 0) return;                  // it landed; not absorbed
-                Absorb(hit, attacker, ammo.ProjectileMassDamage);
+                Absorb(hit, attacker, gun, ammo.ProjectileMassDamage, ammo.Id.SubtypeName);
             }
             catch (Exception ex)
             {
@@ -315,7 +345,7 @@ namespace Factions
 
         /// <summary>A missile destroyed on entering a safe zone, from the Harmony prefix. Unlike a
         /// projectile it never reaches a grid, so the zone entity is what identifies the target.</summary>
-        private void OnMissileAbsorbed(long safeZoneEntityId, long attackerIdentityId, long launcherEntityId, double damage)
+        private void OnMissileAbsorbed(long safeZoneEntityId, long attackerIdentityId, long launcherEntityId, double damage, string ammo)
         {
             try
             {
@@ -330,7 +360,7 @@ namespace Factions
                     AccumulateRaidZone(WingWorld.AttackerGridOf(launcherEntityId), nodeId, damage);
                     return;
                 }
-                AccumulateZone(nodeId, attackerIdentityId, damage);
+                AbsorbPlayer(nodeId, attackerIdentityId, launcherEntityId, damage, ammo);
             }
             catch (Exception ex)
             {
@@ -338,7 +368,7 @@ namespace Factions
             }
         }
 
-        private void Absorb(MyEntity hitEntity, long attackerIdentityId, double damage)
+        private void Absorb(MyEntity hitEntity, long attackerIdentityId, long firingEntity, double damage, string ammo)
         {
             // A projectile hit reports the GRID, not a block -- MySlimBlock is not an entity at all,
             // so there is nothing to unwrap here.
@@ -346,7 +376,7 @@ namespace Factions
             if (grid == null) return;
             string nodeId = _stations.NodeIdForStationGrid(grid.EntityId);
             if (nodeId == null) return;
-            AccumulateZone(nodeId, attackerIdentityId, damage);
+            AbsorbPlayer(nodeId, attackerIdentityId, firingEntity, damage, ammo);
         }
 
         /// <summary>A round with no player behind it, absorbed at <paramref name="hitEntity"/>: on a
@@ -368,7 +398,9 @@ namespace Factions
 
         private void AccumulateRaidZone(long firingGrid, string nodeId, double damage)
         {
-            if (firingGrid == 0 || nodeId == null || damage <= 0 || CreditRaidZoneHit == null) return;
+            if (firingGrid == 0 || nodeId == null || damage <= 0) return;
+            SpawnedMachines.UnderFire(nodeId);
+            if (CreditRaidZoneHit == null) return;
             var key = (firingGrid, nodeId);
             double current;
             _pendingRaidZoneDamage.TryGetValue(key, out current);
@@ -422,6 +454,7 @@ namespace Factions
                 Func<IList<RemotePlayer>> silent = SilentPlayers;
                 _silentPlayers = silent != null ? silent() : null;
                 _heldThisTick.Clear();
+                _defence.Tick(DateTime.UtcNow);
                 FlushZoneDamage();
                 FlushRaidZoneDamage();
                 FlushBlockDamage();
@@ -463,8 +496,11 @@ namespace Factions
 
                 if (step.SiegeStarted)
                 {
+                    (long hull, string ammo) shot;
+                    _lastShot.TryGetValue(kv.Key, out shot);
                     Note("SIEGE_BEGAN node=" + kv.Key + " owner=" + (n.OwnerFactionTag ?? "?")
-                             + " attacker=" + attacker + " pool=" + step.Integrity.ToString("0"));
+                             + " attacker=" + attacker + " pool=" + step.Integrity.ToString("0")
+                             + " hull=" + shot.hull + " ammo=" + (shot.ammo ?? "?"));
                     Tell(attacker, PlayerSiegeNotice.Began(n, _tuning), "White");
                     _nextStatusUtc.Remove(kv.Key);
                 }
@@ -477,6 +513,7 @@ namespace Factions
                 }
             }
             _pendingZoneDamage.Clear();
+            _lastShot.Clear();
         }
 
         /// <summary>Absorbed raid fire: credited to the raid that fired it, then charged to the zone
@@ -1162,8 +1199,13 @@ namespace Factions
                 if (!MyEntities.TryGetEntityById(gridId, out grid, false) || grid == null) return;
                 if (grid.BigOwners == null || grid.BigOwners.Count == 0) return;
 
-                MySession.Static.Factions.DamageFactionPlayerReputation(
-                    attackerIdentityId, grid.BigOwners[0], MyReputationDamageType.Damaging, (float)damage);
+                SelfDefenceWatch.Charging = true;
+                try
+                {
+                    MySession.Static.Factions.DamageFactionPlayerReputation(
+                        attackerIdentityId, grid.BigOwners[0], MyReputationDamageType.Damaging, (float)damage);
+                }
+                finally { SelfDefenceWatch.Charging = false; }
             }
             catch (Exception ex)
             {

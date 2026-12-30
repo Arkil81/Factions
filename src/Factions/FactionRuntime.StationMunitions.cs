@@ -50,6 +50,7 @@ namespace Factions
             _stationMaterializer.TurretsFromStock = () => StationMunitions.Enabled(_tuning);
             _stationMaterializer.StationStood = OnStationStood;
             _stationMaterializer.StationClosed = OnStationClosed;
+            SpawnedMachines.Tuning = _tuning;
         }
 
         /// <summary>Hands back the magazines every station grid held when the server last stopped —
@@ -76,11 +77,15 @@ namespace Factions
             _stationAmmoTarget[nodeId] = target;
             _stationAmmoReadUtc[nodeId] = DateTime.UtcNow;
 
+            SpawnedMachines.Strip(grids);
             long spent, drawn, placed;
-            TopUpStation(node, grids, target, out spent, out drawn, out placed);
+            Dictionary<string, long> supplied;
+            TopUpStation(node, grids, target, false, out spent, out drawn, out placed, out supplied);
+            string machines = SpawnedMachines.Supplied(grids, supplied);
             return "ammo=" + StationMunitions.Aboard(node).ToString(CultureInfo.InvariantCulture)
                  + "/" + Sum(target).ToString(CultureInfo.InvariantCulture)
-                 + " stripped=" + stripped.ToString(CultureInfo.InvariantCulture);
+                 + " stripped=" + stripped.ToString(CultureInfo.InvariantCulture)
+                 + (machines != null ? " " + machines : "");
         }
 
         private string OnStationClosed(string nodeId, Dictionary<string, long> observed)
@@ -125,7 +130,8 @@ namespace Factions
                 }
 
                 long spent, drawn, placed;
-                TopUpStation(node, _stationAmmoGrids, target, out spent, out drawn, out placed);
+                Dictionary<string, long> supplied;
+                TopUpStation(node, _stationAmmoGrids, target, true, out spent, out drawn, out placed, out supplied);
                 if (DebugTraces.Munitions && (spent > 0 || drawn > 0))
                     _log.Write("STATION_MUNITIONS " + (node.OwnerFactionTag ?? "?") + " node=" + nodeId
                                + " spent=" + spent.ToString(CultureInfo.InvariantCulture)
@@ -139,17 +145,27 @@ namespace Factions
         }
 
         /// <summary>One read-and-refill: books what the grids no longer hold as spent, draws the gap
-        /// to <paramref name="target"/> from node stock, places it, and returns what found no room.</summary>
-        private void TopUpStation(SpatialNode node, List<MyCubeGrid> grids, Dictionary<string, long> target,
-                                  out long spent, out long drawn, out long placed)
+        /// to <paramref name="target"/> and to the load of its machines
+        /// (<see cref="SpawnedMachines"/>) from node stock, places it, and returns what found no room.
+        /// The counts are magazines; <paramref name="supplied"/> is what the machines got.</summary>
+        private void TopUpStation(SpatialNode node, List<MyCubeGrid> grids, Dictionary<string, long> target, bool again,
+                                  out long spent, out long drawn, out long placed, out Dictionary<string, long> supplied)
         {
             var observed = new Dictionary<string, long>(StringComparer.Ordinal);
             FleetMunitionLoader.Read(grids, observed);
+            Dictionary<string, long> machines = SpawnedMachines.LoadOf(grids);
+            if (machines != null)
+            {
+                SpawnedMachines.Read(grids, observed);
+                target = MachineSupplies.With(target, machines, again);
+            }
             spent = StationMunitions.ApplyObserved(_world, node, observed);
             Dictionary<string, long> pool = StationMunitions.Draw(_world, node, target, observed);
-            drawn = Sum(pool);
+            drawn = MachineSupplies.Magazines(pool);
+            if (machines != null) MachineSupplies.PostShortfall(_world, node, target, observed, pool);
+            supplied = SpawnedMachines.Fill(grids, pool);
             placed = drawn > 0 ? FleetMunitionLoader.Load(grids, pool) : 0;
-            if (placed < drawn) StationMunitions.ReturnUnplaced(_world, node, pool);
+            StationMunitions.ReturnUnplaced(_world, node, pool);
         }
 
         private static long Sum(Dictionary<string, long> load)

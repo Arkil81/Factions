@@ -2,6 +2,8 @@ using System;
 using System.Reflection;
 using HarmonyLib;
 using Sandbox.Game.Multiplayer;
+using Sandbox.Game.World;
+using VRage.Game;
 using VRage.Game.ModAPI;
 
 namespace Factions
@@ -33,6 +35,8 @@ namespace Factions
         internal static bool Bound { get { return HarmonyPatcher.IsLive(typeof(PersonalReputationConductPatch)); } }
 
         [ThreadStatic] private static int _depth;
+        [ThreadStatic] private static bool _restoring;
+        private static readonly SePersonalReputationField Field = new SePersonalReputationField();
 
         /// <summary>True while an <c>AddFactionPlayerReputation</c> call is on this thread's stack.</summary>
         internal static bool InAddCall { get { return _depth > 0; } }
@@ -68,25 +72,57 @@ namespace Factions
         }
 
         [HarmonyPrefix]
-        private static void Prefix()
+        private static void Prefix(long playerIdentityId, long factionId, ReputationChangeReason reason, out int? __state)
         {
             _depth++;
+            __state = null;
+            if (_restoring || reason == ReputationChangeReason.Decay || OwnFactionReputationHold.Writing) return;
+            try
+            {
+                MyFactionCollection factions = MySession.Static != null ? MySession.Static.Factions : null;
+                Tuple<MyRelationsBetweenFactions, int> rel = factions != null
+                    ? factions.GetRelationBetweenPlayerAndFaction(playerIdentityId, factionId) : null;
+                if (rel != null) __state = rel.Item2;
+            }
+            catch (Exception ex) { Log.Warn(ex, "Member reputation: reading the field before conduct failed."); }
+        }
+
+        /// <summary>Puts a member's field back to what it showed before their own conduct moved it: it is
+        /// their faction's standing, which turrets, patrols and stores act on, and the conduct is in
+        /// their record.</summary>
+        private static void Restore(long identityId, long factionId, int? before)
+        {
+            if (!before.HasValue) return;
+            MyFaction npc = MySession.Static.Factions.TryGetFactionById(factionId) as MyFaction;
+            if (npc == null) return;
+            _restoring = true;
+            try { Field.Write(identityId, npc.Tag, before.Value); }
+            finally { _restoring = false; }
         }
 
         [HarmonyPostfix]
         private static void Postfix(bool __result, long playerIdentityId, long factionId, int delta,
-                                    ReputationChangeReason reason, bool propagate)
+                                    ReputationChangeReason reason, bool propagate, int? __state)
         {
-            if (!__result || OwnFactionReputationHold.Writing) return;
+            if (!__result || _restoring || OwnFactionReputationHold.Writing) return;
             if (SimulationGate.Deferred)
             {
-                try { FactionsPlugin.Instance?.RecordAgentConduct(playerIdentityId, factionId, delta, reason, propagate); }
+                try
+                {
+                    if (FactionsPlugin.Instance != null
+                        && FactionsPlugin.Instance.RecordAgentConduct(playerIdentityId, factionId, delta, reason, propagate))
+                        Restore(playerIdentityId, factionId, __state);
+                }
                 catch (Exception ex) { Log.Warn(ex, "Member reputation: queuing conduct for the authority failed."); }
                 return;
             }
             PlayerReputationManager manager = PlayerReputationManager.Current;
             if (manager == null) return;
-            try { manager.OnConductAdded(playerIdentityId, factionId, delta, reason, propagate); }
+            try
+            {
+                if (manager.OnConductAdded(playerIdentityId, factionId, delta, reason, propagate))
+                    Restore(playerIdentityId, factionId, __state);
+            }
             catch (Exception ex) { Log.Warn(ex, "Member reputation: capturing conduct failed."); }
         }
 

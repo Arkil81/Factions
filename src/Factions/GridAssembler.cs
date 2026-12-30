@@ -366,6 +366,9 @@ namespace Factions
                     job.Started = true;
                     try
                     {
+                        var ids = new List<long>(job.Parts.Count);
+                        foreach (Part p in job.Parts) ids.Add(p.GridId);
+                        SpawnedMachines.Building(ids);
                         if (!AddCore(job, job.Parts[0])) { Abort(j, job, job.Key + ": the first grid could not be created"); continue; }
                     }
                     catch (Exception ex) { Abort(j, job, job.Key + ": " + ex.Message); }

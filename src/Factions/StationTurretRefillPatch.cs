@@ -18,8 +18,8 @@ namespace Factions
     /// every <c>MyLargeTurretBase</c> a full inventory of ammunition. This postfix removes the turrets
     /// from that cache for a grid in <see cref="StationMaterializer.StockFedGrids"/>, and the cargo
     /// containers and cryo chambers vanilla fills with loot for a grid in
-    /// <see cref="StationMaterializer.LootFedGrids"/> (<see cref="Factions.Core.StationLoot"/>); everything else stays
-    /// vanilla's.</para>
+    /// <see cref="StationMaterializer.LootFedGrids"/> (<see cref="Factions.Core.StationLoot"/>); the blocks a mod fuels from
+    /// node stock (<see cref="SpawnedMachines"/>) go with the turrets; everything else stays vanilla's.</para>
     ///
     /// <para>The cache is per station, not per grid, and vanilla clears it only when handed a closed
     /// grid. <see cref="ClearResourceCache"/> is the despawn half: without it, every later spawn of the
@@ -67,7 +67,7 @@ namespace Factions
         {
             if (grid == null || ___m_blocksCache == null) return;
             if (StationMaterializer.StockFedGrids.Contains(grid.EntityId))
-                ___m_blocksCache.RemoveAll(b => b is MyLargeTurretBase);
+                ___m_blocksCache.RemoveAll(b => b is MyLargeTurretBase || SpawnedMachines.Fuels(b));
             // The generator fills every empty cargo container and cryo chamber with the station's
             // container type, at spawn and again on every economy tick: credits and tools from nowhere.
             if (StationMaterializer.LootFedGrids.Contains(grid.EntityId))

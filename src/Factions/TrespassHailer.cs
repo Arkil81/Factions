@@ -149,11 +149,14 @@ namespace Factions
                 {
                     standing = ReadStanding(owner, p.IdentityId);
                     read = true;
-                    MarkIfIntruder(owner, p, standing, field, now);
                 }
 
-                if (!_book.Observe(p.IdentityId, space, now, RepeatGuardSeconds)) continue;
-                Hail(owner, p, read ? standing : ReadStanding(owner, p.IdentityId));
+                bool entered = _book.Observe(p.IdentityId, space, now, RepeatGuardSeconds);
+                if (!read) continue;
+                // Hailed before the intruder's clock is read, so nobody is told they were warned first.
+                bool turned = _book.TurnedHostile(p.IdentityId, space, TrespassPolicy.ToneFor(standing.Band, standing.Member));
+                if (entered || turned) Hail(owner, p, standing, turned && !entered);
+                MarkIfIntruder(owner, p, standing, field, now);
             }
             _book.Prune(online, now, RepeatGuardSeconds);
             _dwell.Prune(now);
@@ -311,15 +314,17 @@ namespace Factions
                              + ServerSuffix(p));
         }
 
-        private void Hail(FactionState owner, Pilot p, Standing standing)
+        /// <param name="turned">The pilot was already inside when their standing fell to Enemies.</param>
+        private void Hail(FactionState owner, Pilot p, Standing standing, bool turned)
         {
             string band = standing.Band;
             int rep = standing.Rep;
             string factionName = standing.FactionName;
 
             HailTone tone = TrespassPolicy.ToneFor(band, standing.Member);
+            _book.Heard(p.IdentityId, owner.Tag, tone);
             if (tone == HailTone.None) return;
-            string text = TrespassPolicy.HailText(tone, factionName);
+            string text = TrespassPolicy.HailText(tone, factionName, turned);
 
             SpatialNode station = TrespassPolicy.NearestOwnedNode(_runtime.World.Graph, owner.Tag, p.PositionKm);
             string author = TrespassPolicy.HailAuthor(station, factionName);
@@ -341,6 +346,7 @@ namespace Factions
                                  ? station.Position.DistanceTo(p.PositionKm).ToString("0.#", CultureInfo.InvariantCulture)
                                  : "-")
                              + " sig=" + p.Signature.ToString("0.###", CultureInfo.InvariantCulture)
+                             + (turned ? " why=turned" : "")
                              + " sent=" + (sent ? "1" : "0")
                              + " voice=" + (voiced ? "1" : "0")
                              + ServerSuffix(p));

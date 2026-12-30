@@ -311,6 +311,27 @@ namespace Factions.Core
             return false;
         }
 
+        /// <summary>Every pilot a live hunt has hailed or is fighting, with the hunter's tag; null when
+        /// there is none. A hunt still on its way has not touched its prey and is not listed.</summary>
+        public static List<KeyValuePair<long, string>> Engaged(IList<FactionState> states)
+        {
+            List<KeyValuePair<long, string>> list = null;
+            if (states == null) return null;
+            for (int si = 0; si < states.Count; si++)
+            {
+                FactionState s = states[si];
+                if (s == null) continue;
+                for (int fi = 0; fi < s.PendingFleets.Count; fi++)
+                {
+                    PendingFleetAction f = s.PendingFleets[fi];
+                    if (!IsPlayerHunt(f) || !HuntPolicy.IsLiveHunt(f) || !(OfferOpen(f) || f.HuntFighting)) continue;
+                    if (list == null) list = new List<KeyValuePair<long, string>>();
+                    list.Add(new KeyValuePair<long, string>(f.HuntPreyIdentityId, s.Tag));
+                }
+            }
+            return list;
+        }
+
         /// <summary>The live hunt holding an open offer to <paramref name="pilot"/>; false when none.
         /// One hail per pilot at a time, whichever faction.</summary>
         public static bool FindOpenOffer(IList<FactionState> states, long pilot, out int si, out int fi)

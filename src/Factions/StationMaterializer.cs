@@ -901,6 +901,7 @@ namespace Factions
             }
             _assemblies.Remove(oldId);
             RecordAssembly(grid.EntityId, standing);
+            SpawnedMachines.Moved(oldId, standing);
             for (int i = 0; i < standing.Count; i++)
             {
                 MyCubeGrid part = standing[i];
@@ -1645,6 +1646,8 @@ namespace Factions
               if (lootFed)
                   for (int gi = 0; gi < spawned.Count; gi++)
                       if (spawned[gi] != null) LootFedGrids.Add(spawned[gi].EntityId);
+              // Also before the refill: the mod names the blocks vanilla must not refuel.
+              SpawnedMachines.Complete(nodeId, spawned, true);
               if (StationResourcesUpdate != null)
                   StationResourcesUpdate.Invoke(concrete, new object[] { mFaction });
 
@@ -1705,12 +1708,16 @@ namespace Factions
                   catch (Exception ex) { FactionsPlugin.Log.Warn(ex, "StationMaterializer: station munitions load threw node=" + nodeId); }
               }
 
+              // A stock-fed station's machines are supplied with its magazines, above or on the grant.
+              string machines = stockFed ? null : SpawnedMachines.SupplyFree(spawned);
+
               string spawnMsg = "Spawned " + factionTag + " " + stType + " #" + stableId
                   + " (gridId=" + grid.EntityId + ")"
                   + " allow=" + (zone != null ? zone.AllowedActions.ToString() : "no-safezone")
                   + (hostileOnly >= 0 ? " hostileOnly=" + hostileOnly : "")
                   + (hostileOnlyAi > 0 ? " hostileOnlyAi=" + hostileOnlyAi : "")
                   + (ammo != null ? " " + ammo : "")
+                  + (machines != null ? " " + machines : "")
                   + (loot != null ? " " + loot : "")
                   + (rock != null ? " " + rock : "");
               FactionsPlugin.Log.Info(spawnMsg);
@@ -3099,7 +3106,11 @@ namespace Factions
             bool stockFed = StockFedGrids.Contains(gridEntityId);
             Dictionary<string, long> observed = stockFed && StationClosed != null
                 ? new Dictionary<string, long>(StringComparer.Ordinal) : null;
-            if (observed != null) FleetMunitionLoader.Read(grids, observed);
+            if (observed != null)
+            {
+                FleetMunitionLoader.Read(grids, observed);
+                SpawnedMachines.Read(grids, observed);
+            }
             bool lootFed = LootFedGrids.Contains(gridEntityId);
             Dictionary<string, long> lootSeen = lootFed && LootClosed != null
                 ? new Dictionary<string, long>(StringComparer.Ordinal) : null;
@@ -3111,6 +3122,7 @@ namespace Factions
             int closed = GridAssembly.CloseCollected(grids, paced);
             if (grids.Count > 0 && closed == 0) return result;
             result.Closed = closed > 0;
+            SpawnedMachines.Leaving(grids);
             _assemblies.Remove(gridEntityId);
             if (nodeId != null)
             {

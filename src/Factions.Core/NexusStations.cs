@@ -18,6 +18,9 @@ namespace Factions.Core
         /// <summary>What the station's guns hold when full, read on the grid. The authority sizes the
         /// load from the design's munition data and falls back to this.</summary>
         public Dictionary<string, long> AmmoCap;
+        /// <summary>What the station's machines are to be loaded with (<see cref="MachineSupplies.Load"/>),
+        /// drawn and granted with the magazines. Null when it has none.</summary>
+        public Dictionary<string, long> Supplies;
         /// <summary>The newest ammunition grant the agent has loaded (0: none).</summary>
         public long AmmoThrough;
         /// <summary>What of grant <see cref="AmmoThrough"/> found no room aboard.</summary>
@@ -49,6 +52,13 @@ namespace Factions.Core
         public List<Dictionary<string, long>> Loot;
     }
 
+    /// <summary>A pilot under a faction's hunt, by Steam id, which every server shares.</summary>
+    public sealed class NexusHunted
+    {
+        public ulong Steam;
+        public string By;
+    }
+
     /// <summary>Authority to agent, relay kind 7: answers to the stations in one report.</summary>
     public sealed class NexusStationReply
     {
@@ -68,6 +78,9 @@ namespace Factions.Core
         /// <summary>Every standing station off the default zone state; the rest are on and untouched.</summary>
         public List<NexusZoneState> Zones;
         public List<NexusNotice> Notices;
+        /// <summary>Pilots a hunt has hailed or is fighting: their fire into a station here is judged as
+        /// self-defence (<see cref="SelfDefenceFire"/>). Taken whole; null for none.</summary>
+        public List<NexusHunted> Hunted;
         /// <summary>Fleet orders not yet acked, oldest first.</summary>
         public List<NexusFleetOrder> Orders;
         /// <summary>Launch and approach asks made of this agent's grids over the last few seconds.</summary>
@@ -110,6 +123,7 @@ namespace Factions.Core
                     && LogThrough == 0
                     && (Shelves == null || Shelves.Count == 0)
                     && (Zones == null || Zones.Count == 0) && (Notices == null || Notices.Count == 0)
+                    && (Hunted == null || Hunted.Count == 0)
                     && (Orders == null || Orders.Count == 0) && (Held == null || Held.Count == 0)
                     && (Traffic == null || Traffic.Count == 0)
                     && (Combat == null || Combat.Count == 0)
@@ -257,11 +271,14 @@ namespace Factions.Core
                     && (r.AmmoIssued == 0 || (s.AmmoSeen != null && nowUtc - r.AmmoDrawnUtc >= topUpInterval)))
                 {
                     if (s.AmmoSeen != null) tally.AmmoSpent += StationMunitions.ApplyObserved(world, node, s.AmmoSeen);
-                    Dictionary<string, long> pool = StationMunitions.Draw(world, node, r.Target, s.AmmoSeen);
+                    Dictionary<string, long> target = s.Supplies == null || s.Supplies.Count == 0
+                        ? r.Target : MachineSupplies.With(r.Target, s.Supplies, r.AmmoIssued != 0);
+                    Dictionary<string, long> pool = StationMunitions.Draw(world, node, target, s.AmmoSeen);
+                    MachineSupplies.PostShortfall(world, node, target, s.AmmoSeen, pool);
                     r.AmmoIssued = NextGrant();
                     r.AmmoPool = pool;
                     r.AmmoDrawnUtc = nowUtc;
-                    tally.AmmoDrawn += Sum(pool);
+                    tally.AmmoDrawn += MachineSupplies.Magazines(pool);
                 }
                 SettleLoot(world, node, r, s, ref tally);
 

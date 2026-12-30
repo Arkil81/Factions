@@ -503,6 +503,54 @@ namespace Factions.Core.Tests
             Assert.Equal(-0.60, s.RelationTo("B"), 9);
         }
 
+        // A player faction that owns no node is still judged by its members' conduct.
+        [Fact]
+        public void APlayerFactionWithoutANode_IsJudgedByItsMembers()
+        {
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "A" };
+            s.Relations["PLY"] = 0.41;
+            s.EarnedRelations["PLY"] = 0.0;
+            WorldModel w = TwoFactionWorld("B");
+            Diplomacy.PostStandings(new[] { s, new FactionState { Tag = "PLY", IsPlayerFaction = true } }, w);
+            w.MemberStanding = new FixedStanding("PLY", -1.0);
+
+            Diplomacy.Drift(s, Persona(), w, t);
+
+            Assert.True(s.RelationTo("PLY") < 0, "standing " + s.RelationTo("PLY"));
+        }
+
+        [Fact]
+        public void APlayerFactionWithoutANode_AndNoKnownMembers_HoldsItsStanding()
+        {
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "A" };
+            s.Relations["PLY"] = 0.41;
+            WorldModel w = TwoFactionWorld("B");
+            Diplomacy.PostStandings(new[] { s, new FactionState { Tag = "PLY", IsPlayerFaction = true } }, w);
+
+            Diplomacy.Drift(s, Persona(), w, t);
+
+            Assert.Equal(0.41, s.RelationTo("PLY"), 9);
+        }
+
+        // With no ledger entry the standing must not feed on its own last result.
+        [Theory]
+        [InlineData(0.1)]
+        [InlineData(-0.1)]
+        public void AStandingWithNoLedgerEntry_DoesNotClimbPassByPass(double conduct)
+        {
+            var t = TestSupport.Tuning();
+            var s = new FactionState { Tag = "A" };
+            WorldModel w = TwoFactionWorld("EXP");
+            w.MemberStanding = new FixedStanding("EXP", conduct);
+            Diplomacy.Drift(s, Persona(), w, t);
+            double first = s.RelationTo("EXP");
+            Assert.NotEqual(0.0, first);
+            for (int i = 0; i < 50; i++) Diplomacy.Drift(s, Persona(), w, t);
+            Assert.Equal(first, s.RelationTo("EXP"), 9);
+        }
+
         // ---- FAC-185: war is unilateral ---------------------------------------------------------
 
         // A declaration lands at once and lands hard enough that the hostile predicates actually

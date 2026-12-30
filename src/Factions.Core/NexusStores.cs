@@ -55,6 +55,10 @@ namespace Factions.Core
         /// <see cref="NexusStoreEvent.Seller"/> the other party's tag, <see cref="NexusStoreEvent.Node"/>
         /// where, if anywhere.</summary>
         Money = 13,
+        /// <summary>A player attacked an NPC faction's station or ship here, for the authority to hold
+        /// them as its enemy (<see cref="PilotHostility"/>): <see cref="NexusStoreEvent.Key"/> the NPC's
+        /// tag, <see cref="NexusStoreEvent.Buyer"/> the player's identity here. No node.</summary>
+        Attack = 14,
     }
 
     /// <summary>

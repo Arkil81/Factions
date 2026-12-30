@@ -104,6 +104,10 @@ namespace Factions
         private readonly WorldFeaturePlacement _featurePlacement;
         internal string CrewPrefab(long gridId) => (_spawner as VanillaFleetSpawner)?.GridPrefabId(gridId);
 
+        /// <summary>A fleet's hull that came back from the save: its machines are handed to their mod
+        /// again (<see cref="SpawnedMachines"/>).</summary>
+        internal void ResumeMachines(System.Collections.Generic.List<Sandbox.Game.Entities.MyCubeGrid> grids) => (_spawner as VanillaFleetSpawner)?.ResumeMachines(grids);
+
         private readonly IFleetSpawner _spawner;   // null = no MES, abstract-only; but host always passes NullFleetSpawner for GridExists
         private readonly IItemCatalogue _catalogue;  // null = WorldModel defaults to TuningItemCatalogue
         private readonly IItemRegistry _registry;   // null = WorldModel defaults to NullItemRegistry
@@ -584,6 +588,9 @@ namespace Factions
         /// projected — the economy-quantum seat for host work that reads the standings the phase just
         /// settled. Game thread; a throw is logged and swallowed.</summary>
         public Action AfterDiplomacyPass { get; set; }
+
+        /// <summary>(pilot, NPC tag): a player attacked that faction's station or ship on this server.</summary>
+        public Action<long, string> PlayerAttackedNpc { get; set; }
         public DateTime ActiveUtc { get { return _activeUtc; } }
 
         // Expose internals needed by host-side managers (presence, store, price updater).
@@ -1011,6 +1018,12 @@ namespace Factions
                 _playerSiege.DecisionLine = WriteDecisionLine;
                 _playerSiege.RaidDwellingAt = RaidDwellingAt;
                 _playerSiege.FactionByTag = FindState;
+                _playerSiege.Hunted = HuntedPilots;
+                _playerSiege.Attacked = (identityId, npcTag) =>
+                {
+                    Action<long, string> attacked = PlayerAttackedNpc;
+                    if (attacked != null) attacked(identityId, npcTag);
+                };
                 _playerSiege.Panel = _statusPanel;
                 _playerSiege.Occupied = _occupationSink;
                 _playerSiege.RemoteNotice = _remoteSiegeNotice;
@@ -7902,6 +7915,7 @@ namespace Factions
             SpawnPacing.TickFrame();
             AllocProbe.End("ff.pacing", a); a = AllocProbe.Begin();
             GridAssembler.Instance.Tick();
+            SpawnedMachines.Tick();
             AllocProbe.End("ff.assembler", a); a = AllocProbe.Begin();
             EconomyTickSlicer.Tick();
             AllocProbe.End("ff.econSlicer", a); a = AllocProbe.Begin();

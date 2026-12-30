@@ -172,6 +172,60 @@ namespace Factions.Core.Tests
             Assert.True(book.Observe(1, "ALFA", logout.AddSeconds(61 + Guard), Guard));
         }
 
+        // ---- a standing that falls inside -------------------------------------------------------------
+
+        [Theory]
+        [InlineData(HailTone.Welcome)]
+        [InlineData(HailTone.Notice)]
+        public void Book_APilotLetInWhoBecomesAnEnemy_IsOwedOneWarning(HailTone letInAs)
+        {
+            var book = new TrespassHailBook();
+            Assert.True(book.Observe(1, "ALFA", T0, Guard));
+            book.Heard(1, "ALFA", letInAs);
+            Assert.False(book.TurnedHostile(1, "ALFA", letInAs));
+
+            // Inside the repetition guard, which must not hold the warning back.
+            Assert.False(book.Observe(1, "ALFA", T0.AddSeconds(5), Guard));
+            Assert.True(book.TurnedHostile(1, "ALFA", HailTone.Warning));
+            book.Heard(1, "ALFA", HailTone.Warning);
+            Assert.False(book.TurnedHostile(1, "ALFA", HailTone.Warning));
+        }
+
+        [Fact]
+        public void Book_APilotWarnedOnEntry_IsNotWarnedAgain_UnlessTheyWereAFriendInBetween()
+        {
+            var book = new TrespassHailBook();
+            book.Observe(1, "ALFA", T0, Guard);
+            book.Heard(1, "ALFA", HailTone.Warning);
+            Assert.False(book.TurnedHostile(1, "ALFA", HailTone.Warning));
+            // A standing wobbling over the Enemies line is not a new fall.
+            Assert.False(book.TurnedHostile(1, "ALFA", HailTone.Notice));
+            Assert.False(book.TurnedHostile(1, "ALFA", HailTone.Warning));
+
+            Assert.False(book.TurnedHostile(1, "ALFA", HailTone.Welcome));
+            Assert.True(book.TurnedHostile(1, "ALFA", HailTone.Warning));
+        }
+
+        [Fact]
+        public void Book_TheWarningIsTheSpaceThePilotIsIn_AndSurvivesALongStay()
+        {
+            var book = new TrespassHailBook();
+            book.Observe(1, "ALFA", T0, Guard);
+            book.Heard(1, "ALFA", HailTone.Welcome);
+            book.Prune(new List<long> { 1 }, T0.AddSeconds(Guard * 10), Guard);
+            Assert.False(book.TurnedHostile(1, "BETA", HailTone.Warning));
+            Assert.True(book.TurnedHostile(1, "ALFA", HailTone.Warning));
+        }
+
+        [Fact]
+        public void HailText_ForAPilotWhoseStandingFell_SaysSo()
+        {
+            Assert.Equal("You are no longer welcome in Imperial space. Leave now.",
+                TrespassPolicy.HailText(HailTone.Warning, "Imperial", true));
+            Assert.Equal(TrespassPolicy.HailText(HailTone.Welcome, "Imperial"),
+                TrespassPolicy.HailText(HailTone.Welcome, "Imperial", true));
+        }
+
         // ---- who speaks -----------------------------------------------------------------------------
 
         [Fact]

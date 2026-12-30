@@ -106,7 +106,18 @@ namespace Factions
                 VRage.Game.MyObjectBuilder_CubeGrid[] grids;
                 return _customPrefabs != null && _customPrefabs.TryGetGrids(prefabId, out grids) ? grids : null;
             };
-            _siege = new AgentSiege(_stations);
+            _siege = new AgentSiege(_stations,
+                nodeId =>
+                {
+                    SpatialNode n;
+                    return _graph != null && nodeId != null && _graph.Nodes.TryGetValue(nodeId, out n) ? n : null;
+                },
+                FindFaction);
+            _siege.Attacked = (identityId, npcTag) => RecordStoreEvent(new NexusStoreEvent
+            {
+                Kind = NexusStoreEventKind.Attack, Key = npcTag, Buyer = identityId,
+                Steam = Sandbox.Game.World.MySession.Static.Players.TryGetSteamId(identityId),
+            });
             _economy = new AgentStations(tuning, _stations);
             _economy.NodeLookup = nodeId =>
             {
@@ -120,6 +131,9 @@ namespace Factions
         {
             set { _economy.TellObservers = value; _stations.TellObservers = value; }
         }
+
+        /// <summary>Where the siege half's DecisionLog lines go.</summary>
+        public Action<string> SiegeDecision { set { _siege.DecisionLine = value; } }
 
         /// <summary>The authority's answer to this server's stations.</summary>
         public void ApplyStationReply(NexusStationReply reply)
@@ -179,6 +193,11 @@ namespace Factions
                 if (UplinkManager.DebugTraffic)
                     Log.Info("NEXUS_STORE_EVENT kind=Money cause=" + e.Cause + " amount=" + e.Amount + " node=" + (e.Node ?? "-")
                              + " player=" + e.Buyer + " pending=" + _storeEvents.Count);
+                return;
+            }
+            if (e.Kind == NexusStoreEventKind.Attack)
+            {
+                Log.Info("NEXUS_STORE_EVENT kind=Attack npc=" + e.Key + " identity=" + e.Buyer + " pending=" + _storeEvents.Count);
                 return;
             }
             if (e.Kind == NexusStoreEventKind.Diplomacy)

@@ -351,13 +351,17 @@ namespace Factions
                     foreach (FactionState st in _runtime.States)
                         if (st != null && !string.IsNullOrEmpty(st.Tag)) byTag[st.Tag] = st;
 
+                    DateTime now = DateTime.UtcNow;
+                    _hostility.Prune(now);
+                    _guardHostility.Prune(now);
                     result = _sync.RunPass(CollectMembers(), ManagedNpcTags(), (npc, player) =>
                         {
                             FactionState st;
                             return byTag.TryGetValue(npc, out st) ? st.RelationTo(player) : 0.0;
                         },
                         scale, _tuning.HostileRelationThreshold, _tuning.AllyRelationThreshold,
-                        _tuning.MemberReputationSyncMinDelta, _tuning.MemberReputationSyncMaxWritesPerPass);
+                        _tuning.MemberReputationSyncMinDelta, _tuning.MemberReputationSyncMaxWritesPerPass,
+                        (identityId, npc) => _hostility.Holds(identityId, npc, now) || _guardHostility.Holds(identityId, npc, now));
                 }
                 _lastPass = result;
                 _lastPassUtc = DateTime.UtcNow;
@@ -559,23 +563,28 @@ namespace Factions
         /// <c>GenerateChanges</c> does, so a delta the projected field's bound swallowed still reaches
         /// the record: the target faction by the owner multiplier, and — for a positive, propagating
         /// change — every other recorded NPC by the multiplier for its relation to the target.</summary>
-        internal void OnConductAdded(long identityId, long factionId, int delta, ReputationChangeReason reason, bool propagate)
+        /// <returns>True when it was a tracked member's conduct: their field shows their faction's
+        /// standing, so the caller puts it back.</returns>
+        internal bool OnConductAdded(long identityId, long factionId, int delta, ReputationChangeReason reason, bool propagate)
         {
-            if (SimulationGate.Deferred || delta == 0) return;
+            if (SimulationGate.Deferred || delta == 0) return false;
             lock (_gate)
             {
-                if (_sync.IsWriting || !_sync.Book.IsTracked(identityId)) return;
+                if (_sync.IsWriting || !_sync.Book.IsTracked(identityId)) return false;
                 MyFactionCollection factions = MySession.Static != null ? MySession.Static.Factions : null;
-                if (factions == null) return;
+                if (factions == null) return false;
                 MyFaction target = factions.TryGetFactionById(factionId) as MyFaction;
-                if (target == null) return;
+                if (target == null) return false;
+                int recorded;
+                bool shown = MemberReputationSync.IsConductOnAddPath(KindOf(reason))
+                    && _sync.Book.TryGet(identityId, target.Tag, out recorded);
 
                 ArmTrace();
                 ReputationChangeKind kind = KindOf(reason);
                 _sync.CaptureAdd(identityId, target.Tag,
                     MemberReputationSync.ScaleDelta(_field.OwnerMultiplier(), delta), kind);
 
-                if (!propagate || delta <= 0) return;
+                if (!propagate || delta <= 0) return shown;
                 foreach (KeyValuePair<string, int> r in _sync.Book.RecordsOf(identityId))
                 {
                     if (string.Equals(r.Key, target.Tag, StringComparison.OrdinalIgnoreCase)) continue;
@@ -586,7 +595,61 @@ namespace Factions
                     if (!_field.TryPropagationMultiplier(target.FactionId, other.FactionId, out multiplier)) continue;
                     _sync.CaptureAdd(identityId, other.Tag, MemberReputationSync.ScaleDelta(multiplier, delta), kind);
                 }
+                return shown;
             }
+        }
+
+        private readonly PilotHostility _hostility = new PilotHostility();
+        // Held for a pact partner's sake. Apart from the attacked factions' own holds, so it reaches no further partner.
+        private readonly PilotHostility _guardHostility = new PilotHostility();
+
+        /// <summary>A player attacked an NPC faction's station or ship, here or on an agent. A member of a
+        /// player faction is its enemy until <see cref="PilotHostility.Hold"/> after the last attack,
+        /// whatever their faction's standing; anyone else is judged by their own reputation as it is.</summary>
+        internal void MarkAttacker(long identityId, string npcTag)
+        {
+            if (SimulationGate.Deferred || _runtime == null || !_tuning.MemberReputationSyncEnabled) return;
+            bool fresh;
+            lock (_gate)
+            {
+                int record;
+                if (!_sync.Book.TryGet(identityId, npcTag, out record)) return;
+                ReputationScale scale = _runtime.CurrentReputationScale();
+                if (scale == null) return;
+                fresh = _hostility.Mark(identityId, npcTag, DateTime.UtcNow);
+                _sync.ShowHostile(identityId, npcTag, scale);
+            }
+            if (fresh)
+                _runtime.WriteDecisionLine("PILOT_HOSTILE npc=" + npcTag + " identity=" + identityId
+                    + " min=" + PilotHostility.Hold.TotalMinutes.ToString("0", CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>Every pact partner whose Guards defend a faction holds that faction's attackers as enemies until
+        /// the faction itself lets them go. Costs nothing while no pilot is held.</summary>
+        private void HoldForGuards(DateTime nowUtc)
+        {
+            if (_hostility.Count == 0 || SimulationGate.Deferred || _runtime == null || _runtime.World == null
+                || _tuning == null || !_tuning.MemberReputationSyncEnabled) return;
+            List<string> lines = null;
+            lock (_gate)
+            {
+                ReputationScale scale = _runtime.CurrentReputationScale();
+                if (scale == null) return;
+                IList<FactionState> states = _runtime.States;
+                foreach (PilotHostility.Held h in _hostility.Running(nowUtc))
+                    foreach (string partner in PilotHostility.GuardSenders(_runtime.FindFaction(h.NpcTag), states, _runtime.World.Graph))
+                    {
+                        int record;
+                        if (!_sync.Book.TryGet(h.IdentityId, partner, out record)) continue;
+                        if (!_guardHostility.MarkUntil(h.IdentityId, partner, h.Until, nowUtc)) continue;
+                        _sync.ShowHostile(h.IdentityId, partner, scale);
+                        if (lines == null) lines = new List<string>();
+                        lines.Add("PILOT_HOSTILE npc=" + partner + " identity=" + h.IdentityId + " min="
+                            + (h.Until - nowUtc).TotalMinutes.ToString("0", CultureInfo.InvariantCulture) + " ally=" + h.NpcTag);
+                    }
+            }
+            if (lines != null)
+                foreach (string line in lines) _runtime.WriteDecisionLine(line);
         }
 
         private static ReputationChangeKind KindOf(ReputationChangeReason reason)
@@ -616,6 +679,7 @@ namespace Factions
         /// <summary>Persist and bound the ledger. Called on a slow tick.</summary>
         public void Tick(DateTime nowUtc)
         {
+            HoldForGuards(nowUtc);
             if (_tuning != null && _tuning.TradeReputationRetentionDays > 0.0)
                 _ledger.Compact(nowUtc, TimeSpan.FromDays(_tuning.TradeReputationRetentionDays));
             _ledger.SaveIfDirty();
@@ -631,6 +695,40 @@ namespace Factions
                 try { _sync.Book.SaveIfDirty(); }
                 catch (Exception ex) { Log.Warn(ex, "Member reputation: saving " + MemberReputationBook.FileName + " failed."); }
             }
+        }
+
+        /// <summary>Sets one player's own reputation with one NPC faction, for an admin: the stored
+        /// record of a player-faction member, SE's field for anyone else. The member's field keeps
+        /// showing their faction's standing.</summary>
+        public string SetPersonal(long identityId, string npcTag, int reputation)
+        {
+            if (_bookUnreadable) return "repset: " + MemberReputationBook.FileName + " could not be read; nothing set.";
+            if (SimulationGate.Deferred) return "repset: this server does not run the simulation; use the one that does.";
+            int before, after;
+            string where;
+            lock (_gate)
+            {
+                ArmTrace();
+                if (_sync.Book.TryGet(identityId, npcTag, out before))
+                {
+                    where = "record";
+                    _sync.CaptureSet(identityId, npcTag, reputation, ReputationChangeKind.Admin);
+                    _sync.Book.TryGet(identityId, npcTag, out after);
+                }
+                else
+                {
+                    where = "se";
+                    if (MySession.Static == null || MySession.Static.Players.TryGetIdentity(identityId) == null)
+                        return "repset: no player with identity " + identityId + ".";
+                    if (!_field.TryRead(identityId, npcTag, out before)) return "repset: no faction '" + npcTag + "'.";
+                    if (!_field.Write(identityId, npcTag, reputation)) return "repset: SE refused the change for [" + npcTag + "].";
+                    _field.TryRead(identityId, npcTag, out after);
+                }
+            }
+            SaveBook();
+            Log.Info("REP_SET identity=" + identityId + " faction=" + npcTag + " " + before + " -> " + after + " in=" + where);
+            return "repset: " + identityId + " with [" + npcTag + "] " + before + " -> " + after
+                 + (where == "record" ? " (own record; their field shows their faction's standing)" : "");
         }
 
         // ---- diagnosis --------------------------------------------------------------------------

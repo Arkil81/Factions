@@ -54,7 +54,16 @@ namespace Factions.Core
         /// <summary>What the hail says. Null for <see cref="HailTone.None"/>.</summary>
         public static string HailText(HailTone tone, string factionName)
         {
+            return HailText(tone, factionName, false);
+        }
+
+        /// <summary><see cref="HailText(HailTone, string)"/>; <paramref name="turned"/> words the warning for
+        /// a pilot who was let in and has since become an enemy.</summary>
+        public static string HailText(HailTone tone, string factionName, bool turned)
+        {
             string name = string.IsNullOrEmpty(factionName) ? "this faction's" : factionName;
+            if (turned && tone == HailTone.Warning)
+                return "You are no longer welcome in " + name + " space. Leave now.";
             switch (tone)
             {
                 case HailTone.Welcome:
@@ -156,6 +165,32 @@ namespace Factions.Core
         private readonly Dictionary<string, DateTime> _lastHail =
             new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
+        /// <summary>Per (pilot, faction): the tone the pilot last heard, for as long as they are inside or
+        /// the guard remembers them.</summary>
+        private readonly Dictionary<string, HailTone> _heard =
+            new Dictionary<string, HailTone>(StringComparer.Ordinal);
+
+        /// <summary>Whether a pilot inside <paramref name="spaceTag"/>'s space is owed a hail because their
+        /// standing has fallen to Enemies since the last one: they were let in as a friend or a neutral
+        /// and have not been told to leave. Call after
+        /// <see cref="Observe"/>, with the tone their standing calls for now. True once per fall; a
+        /// pilot who becomes a friend again is owed a new warning if they fall again.</summary>
+        public bool TurnedHostile(long identityId, string spaceTag, HailTone tone)
+        {
+            if (spaceTag == null || !string.Equals(InsideOf(identityId), spaceTag, StringComparison.Ordinal)) return false;
+            string key = Key(identityId, spaceTag);
+            HailTone heard;
+            if (!_heard.TryGetValue(key, out heard)) return false;
+            if (tone == HailTone.Welcome && heard == HailTone.Warning) _heard[key] = tone;
+            return tone == HailTone.Warning && heard != HailTone.Warning;
+        }
+
+        /// <summary>Records the tone a pilot was hailed in.</summary>
+        public void Heard(long identityId, string spaceTag, HailTone tone)
+        {
+            if (spaceTag != null) _heard[Key(identityId, spaceTag)] = tone;
+        }
+
         /// <summary>Records that <paramref name="identityId"/> is now in <paramref name="spaceTag"/>'s
         /// space and seen by it (null: in nobody's, or unseen). True when this is an entry that
         /// should be hailed: a change of space, into a faction this pilot has neither been hailed by
@@ -209,6 +244,20 @@ namespace Factions.Core
                     if ((nowUtc - kv.Value).TotalSeconds >= guardSeconds) stale.Add(kv.Key);
                 for (int i = 0; i < stale.Count; i++) _lastHail.Remove(stale[i]);
             }
+            if (_heard.Count > 0)
+            {
+                var forgotten = new List<string>();
+                foreach (string key in _heard.Keys)
+                    if (!_lastHail.ContainsKey(key) && !IsInside(key)) forgotten.Add(key);
+                for (int i = 0; i < forgotten.Count; i++) _heard.Remove(forgotten[i]);
+            }
+        }
+
+        private bool IsInside(string key)
+        {
+            foreach (KeyValuePair<long, string> kv in _inside)
+                if (string.Equals(Key(kv.Key, kv.Value), key, StringComparison.Ordinal)) return true;
+            return false;
         }
 
         public int StampCount { get { return _lastHail.Count; } }

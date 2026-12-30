@@ -1168,6 +1168,7 @@ namespace Factions
                     entityId => _runtime.HoldsMaterialisedGrid(entityId),
                     entityId => _runtime.IsStationGrid(entityId),
                     AnyPlayerWithinKm);
+                _gridReaper.OnHullResumed = grids => _runtime.ResumeMachines(grids);
                 _gridReaper.RequestBootPass();
 
                 // After the store manager, because it borrows the invKey -> definition map the store
@@ -1212,6 +1213,7 @@ namespace Factions
                 // and the projection pass on the economy quantum, right after the relation table is.
                 _reputationManager.Attach();
                 _runtime.AfterDiplomacyPass = _reputationManager.OnEconomyQuantum;
+                _runtime.PlayerAttackedNpc = _reputationManager.MarkAttacker;
                 // A station refit replaces the MyFactionStation its store items hang off, so the
                 // list is empty until something repopulates it. The periodic refresh would get there
                 // on its own cadence; this makes the new station tradable in the same frame it stands.
@@ -2972,6 +2974,7 @@ namespace Factions
                 _uplinkManager.SnapshotReceived = OnNodeSnapshot;
                 _uplinkManager.StationReplyReceived = OnStationReply;
                 _agentHands.TellObservers = TellPlayersNear;
+                _agentHands.SiegeDecision = line => { if (_decisionLog != null) _decisionLog.Write(line); };
                 _agentChat = Torch.CurrentSession?.Managers?.GetManager<ChatManagerServer>();
                 if (_agentChat != null) _agentChat.MessageProcessing += OnAgentChat;
                 SimulationGate.HandsPending = true;
@@ -3446,6 +3449,7 @@ namespace Factions
             reply.Notices = _noticeOutbox.Pending(homeServerId, report.Session, report.NoticesThrough,
                                                   DateTime.UtcNow, RemoteNoticeHold);
             reply.StockMoves = PendingStockMoves(homeServerId, report);
+            reply.Hunted = HuntedPilots();
             DateTime fleetNow = DateTime.UtcNow;
             List<string> answered = _fleetRegistry.Apply(homeServerId, report, fleetNow);
             foreach (long eid in _fleetRegistry.TakeRehomed())
@@ -3893,6 +3897,7 @@ namespace Factions
                     SpawnPacing.TickFrame();
                     StallWatchdog.Enter("agent.assembler");
                     GridAssembler.Instance.Tick();
+                    SpawnedMachines.Tick();
                     StallWatchdog.Enter("agent.gridAssembly");
                     GridAssembly.Tick();
                     StallWatchdog.Enter("agent.rockContact");
@@ -5762,6 +5767,11 @@ namespace Factions
                         BookAgentConduct(home, e, buyer);
                         continue;
                     }
+                    if (e.Kind == NexusStoreEventKind.Attack)
+                    {
+                        if (_reputationManager != null) _reputationManager.MarkAttacker(buyer, e.Key);
+                        continue;
+                    }
                     if (e.Kind == NexusStoreEventKind.Money)
                     {
                         PlayerMoney.Record(buyer, e.Cause, e.Amount, e.Node, e.Seller);
@@ -6911,19 +6921,22 @@ namespace Factions
         }
 
         /// <summary>Agent: a registered player-faction member's conduct toward an NPC faction, for the
-        /// authority's member reputation book. Conduct by anyone else is not recorded there.</summary>
-        internal void RecordAgentConduct(long identityId, long factionId, int delta, VRage.Game.ModAPI.ReputationChangeReason reason, bool propagate)
+        /// authority's member reputation book. Conduct by anyone else is not recorded there. True when it
+        /// was a member's: the field here then keeps showing the faction's standing.</summary>
+        internal bool RecordAgentConduct(long identityId, long factionId, int delta, VRage.Game.ModAPI.ReputationChangeReason reason, bool propagate)
         {
             AgentHands hands = _agentHands;
             MySession session = MySession.Static;
-            if (hands == null || delta == 0 || session == null || session.Factions == null) return;
+            if (hands == null || delta == 0 || session == null || session.Factions == null) return false;
             MyFaction target = session.Factions.TryGetFactionById(factionId) as MyFaction;
             MyFaction own = session.Factions.GetPlayerFaction(identityId);
-            if (target == null || own == null) return;
+            if (target == null || own == null) return false;
             NexusSnapshotFaction ownRow = hands.FactionRow(own.Tag);
-            if (ownRow == null || !ownRow.Player) return;
+            if (ownRow == null || !ownRow.Player) return false;
             ulong steam = session.Players.TryGetSteamId(identityId);
             hands.RecordConduct(identityId, steam, target.Tag, delta, (int)reason, propagate);
+            return reason != VRage.Game.ModAPI.ReputationChangeReason.Decay && _tuning.MemberReputationSyncEnabled
+                && target.FactionType != MyFactionTypes.PlayerMade;
         }
 
         /// <summary>A whisper to a player connected to this server.</summary>
@@ -7925,6 +7938,18 @@ namespace Factions
                     // faction standing on this server at all. Optional argument filters to one tag.
                     if (_reputationManager == null) { result = "repinspect: runtime not started."; return true; }
                     result = _reputationManager.Report(string.IsNullOrEmpty(arg) ? null : arg);
+                    return true;
+                }
+                case "repset":
+                {
+                    if (_reputationManager == null) { result = "repset: runtime not started."; return true; }
+                    long repIdentity;
+                    int repValue;
+                    result = t.Length == 5
+                             && long.TryParse(t[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out repIdentity)
+                             && int.TryParse(t[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out repValue)
+                        ? _reputationManager.SetPersonal(repIdentity, t[3], repValue)
+                        : "Usage: factions repset <identityId> <npcTag> <reputation>";
                     return true;
                 }
                 default:

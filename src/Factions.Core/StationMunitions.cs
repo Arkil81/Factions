@@ -81,7 +81,7 @@ namespace Factions.Core
                 if (back <= 0) continue;
                 world.AddNodeInventory(node.Id, left.Key, back);
                 AddToRecord(node, left.Key, -back);
-                returned += back;
+                if (!MachineSupplies.IsSupply(left.Key)) returned += back;
             }
             TrimRecord(node);
             return returned;
@@ -104,7 +104,7 @@ namespace Factions.Core
                 long now = seen < 0 ? 0 : Math.Min(had, seen);
                 if (now == had) continue;
                 node.StationMunitions[keys[i]] = now;
-                spent += had - now;
+                if (!MachineSupplies.IsSupply(keys[i])) spent += had - now;
                 CreditSpent(world, node, keys[i], had - now);
             }
             TrimRecord(node);
@@ -145,14 +145,10 @@ namespace Factions.Core
             return world == null || node == null ? 0 : CreditRecord(world, node);
         }
 
-        /// <summary>Magazines on the record, summed over keys.</summary>
+        /// <summary>Magazines on the record, summed over keys; machine supplies are not counted.</summary>
         public static long Aboard(SpatialNode node)
         {
-            long total = 0;
-            if (node != null && node.StationMunitions != null)
-                foreach (KeyValuePair<string, long> held in node.StationMunitions)
-                    if (held.Value > 0) total += held.Value;
-            return total;
+            return node != null ? MachineSupplies.Magazines(node.StationMunitions) : 0;
         }
 
         private static long CreditRecord(WorldModel world, SpatialNode node)
@@ -163,7 +159,7 @@ namespace Factions.Core
             {
                 if (held.Value <= 0) continue;
                 world.AddNodeInventory(node.Id, held.Key, held.Value);
-                credited += held.Value;
+                if (!MachineSupplies.IsSupply(held.Key)) credited += held.Value;
             }
             node.StationMunitions = null;
             return credited;

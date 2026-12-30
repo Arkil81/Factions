@@ -157,6 +157,22 @@ namespace Factions
             return 0UL;
         }
 
+        /// <summary>The pilots a hunt has hailed or is fighting, by Steam id, for the agents; null for none.</summary>
+        private List<NexusHunted> HuntedPilots()
+        {
+            List<KeyValuePair<long, string>> engaged = _runtime != null ? _runtime.HuntedPilots() : null;
+            if (engaged == null) return null;
+            List<NexusHunted> list = null;
+            for (int i = 0; i < engaged.Count; i++)
+            {
+                ulong steam = SteamOfIdentity(engaged[i].Key);
+                if (steam == 0UL) continue;
+                if (list == null) list = new List<NexusHunted>();
+                list.Add(new NexusHunted { Steam = steam, By = engaged[i].Value });
+            }
+            return list;
+        }
+
         /// <summary>The hunter's lead hails the pilot: the toll and how to answer it, as an offer so an
         /// agent the pilot is on captures their next yes or no.</summary>
         private void SendTollHail(FactionState hunter, PendingFleetAction fleet)

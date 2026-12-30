@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using Factions.Wire;
 using Sandbox.Common.ObjectBuilders;
 using Sandbox.Definitions;
+using Sandbox.Game.World;
 using VRage.Game;
+using VRage.Game.ModAPI;
 using VRage.ObjectBuilders.Private;
 
 namespace Factions
@@ -18,6 +20,7 @@ namespace Factions
         /// <summary>The root grid is static: the design is a station.</summary>
         public bool Station;
         public int ScriptsRemoved;
+        public int ScriptsKept;
         public int ProjectionsRemoved;
         public int CharactersRemoved;
     }
@@ -30,8 +33,8 @@ namespace Factions
     /// <para><b>The grids are untrusted.</b> They were built by no one the server watched, so the
     /// grid count is bounded before any block is walked, every block must name a definition this
     /// server loads, and what a blueprint can carry that a scanned grid would not bring into a node
-    /// is removed: programmable-block scripts (FAC-320), projector blueprints, seated
-    /// characters.</para>
+    /// is removed: projector blueprints, seated characters, and programmable-block scripts unless
+    /// the publisher may write scripts here (<see cref="MayKeepScripts"/>).</para>
     ///
     /// <para><b>Kind follows the root grid</b>, the one with the most blocks, which is the grid a
     /// station is built around. The static rules after that are the live scans' own: a station's
@@ -44,7 +47,15 @@ namespace Factions
 
         private const int MissingNamed = 5;
 
-        public static BlueprintCheckResult Run(byte[] compressed, int maxShipBlocks, int maxStationBlocks)
+        /// <summary>Whether a blueprint from this player keeps its programmable-block scripts: they
+        /// hold the Scripter role or a higher one on this server. Game thread.</summary>
+        public static bool MayKeepScripts(ulong steamId)
+        {
+            return steamId != 0UL && MySession.Static != null
+                && MySession.Static.GetUserPromoteLevel(steamId) >= MyPromoteLevel.Scripter;
+        }
+
+        public static BlueprintCheckResult Run(byte[] compressed, int maxShipBlocks, int maxStationBlocks, bool keepScripts)
         {
             var result = new BlueprintCheckResult();
 
@@ -146,6 +157,11 @@ namespace Factions
                 {
                     var pb = b as MyObjectBuilder_MyProgrammableBlock;
                     if (pb == null) continue;
+                    if (keepScripts)
+                    {
+                        if (!string.IsNullOrEmpty(pb.Program)) result.ScriptsKept++;
+                        continue;
+                    }
                     if (!string.IsNullOrEmpty(pb.Program)) result.ScriptsRemoved++;
                     pb.Program = null;
                     pb.Storage = "";

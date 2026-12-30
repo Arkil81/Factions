@@ -27,6 +27,34 @@ namespace Factions.Core
                  + Owner(n) + " will send defenders.";
         }
 
+        /// <summary>A player in a fight with <paramref name="foeTag"/> hit the station's shield
+        /// (<see cref="SelfDefenceFire"/>): it is not held against them, and until when.</summary>
+        public static string FireExcused(SpatialNode n, string foeTag)
+        {
+            if (n == null) return null;
+            return "Your fire is hitting the shield of " + Where(n) + ". It is not counted as an attack while you are fighting "
+                 + (string.IsNullOrEmpty(foeTag) ? "someone else" : foeTag)
+                 + ". Once that fight is over, it is.";
+        }
+
+        /// <summary>A player with no fight to explain it hit the station's shield
+        /// (<see cref="SelfDefenceFire.WarningGrace"/>): nothing is counted yet, and what makes it count.</summary>
+        public static string FireWarned(SpatialNode n)
+        {
+            if (n == null) return null;
+            return "Your fire is hitting the shield of " + Where(n) + ". Cease fire. If you are still hitting it in "
+                 + Seconds(SelfDefenceFire.WarningGrace.TotalSeconds) + ", it counts as an attack on " + Owner(n) + ".";
+        }
+
+        /// <summary>A player hit an NPC faction's ship or station (<see cref="SelfDefenceFire.JudgeHit"/>): nothing
+        /// is counted yet, and what makes it count.</summary>
+        /// <param name="what">"ship" or "station"; null when that is not known.</param>
+        public static string HitWarned(string ownerTag, string what)
+        {
+            return "Your fire is hitting a " + (what ?? "ship or station") + " of " + ownerTag + ". Cease fire. If you are still hitting it in "
+                 + Seconds(SelfDefenceFire.WarningGrace.TotalSeconds) + ", it counts as an attack on " + ownerTag + ".";
+        }
+
         /// <summary>The flush that took the shield down: phase 2, and what wins it.</summary>
         public static string Breached(SpatialNode n, FactionTuning t)
         {

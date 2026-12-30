@@ -37,6 +37,12 @@ namespace Factions
         private const string NoticeAuthor = "Factions";
 
         private readonly StationMaterializer _stations;
+        private readonly Func<string, SpatialNode> _nodeOf;
+        private readonly SelfDefenceWatch _defence;
+        // The authority's hunted pilots, by this server's identity; null when there are none.
+        private List<KeyValuePair<long, string>> _hunted;
+        // What fired the last counted round of each attacker at each zone.
+        private readonly Dictionary<Key, KeyValuePair<long, string>> _lastShot = new Dictionary<Key, KeyValuePair<long, string>>();
         private HitInterceptor _interceptor;
         private bool _registered;
         private bool _damageHooked;
@@ -64,9 +70,40 @@ namespace Factions
         /// <summary>An offer unanswered this long stops claiming the player's yes and no.</summary>
         private static readonly TimeSpan AnswerWindow = TimeSpan.FromMinutes(30);
 
-        public AgentSiege(StationMaterializer stations)
+        /// <param name="nodeOf">The snapshot's node of an id, or null.</param>
+        /// <param name="factionByTag">The snapshot's faction of a tag, or null.</param>
+        public AgentSiege(StationMaterializer stations, Func<string, SpatialNode> nodeOf, Func<string, FactionState> factionByTag)
         {
             _stations = stations;
+            _nodeOf = nodeOf;
+            _defence = new SelfDefenceWatch(factionByTag, TellShooter, line =>
+            {
+                Log.Info(line);
+                Action<string> d = DecisionLine;
+                if (d != null) d(line);
+            });
+            _defence.Hunted = () => _hunted;
+        }
+
+        /// <summary>The cluster's DecisionLog, where <c>SIEGE_EXCUSED</c> and <c>SIEGE_WARNED</c> also go. Null: this server's log only.</summary>
+        public Action<string> DecisionLine;
+
+        /// <summary>(pilot, NPC tag): a player attacked that faction here (<see cref="SelfDefenceWatch.Attacked"/>).</summary>
+        public Action<long, string> Attacked { set { _defence.Attacked = value; } }
+
+        private static void TellShooter(long shooter, string text)
+        {
+            Show(new NexusNotice { Identity = shooter, Text = text, Font = "Red", HudMs = 10000, Chat = true });
+        }
+
+        /// <summary>A player's round absorbed at a node: counted, unless it is let off (<see cref="SelfDefenceWatch"/>).</summary>
+        private void AbsorbPlayer(string node, long attacker, long firingEntity, double damage, string ammo)
+        {
+            if (_defence.Excuses(attacker, TagOf(attacker), firingEntity, _nodeOf(node), ammo)) return;
+            SpawnedMachines.UnderFire(node);
+            Add(_zone, node, attacker, damage);
+            _lastShot[new Key { Node = node, Attacker = attacker }] =
+                new KeyValuePair<long, string>(WingWorld.AttackerGridOf(firingEntity), ammo);
         }
 
         public int Unacked { get { return _unacked.Count; } }
@@ -98,6 +135,7 @@ namespace Factions
                 Sandbox.Game.GameSystems.MyDamageSystem.Static.RegisterAfterDamageHandler(1000, OnAfterDamage);
                 _damageHooked = true;
             }
+            _defence.Tick(DateTime.UtcNow);
         }
 
         /// <summary>SE keeps no way to remove an after-damage handler; this one is inert once unregistered.</summary>
@@ -111,6 +149,7 @@ namespace Factions
             }
             _registered = false;
             _closed = true;
+            _defence.Close();
         }
 
         /// <summary>Whether the authority holds <paramref name="nodeId"/>'s zone down; null when it
@@ -140,16 +179,18 @@ namespace Factions
                     MyCubeGrid grid = hit as MyCubeGrid;
                     if (grid != null) node = _stations.NodeIdForStationGrid(grid.EntityId);
                 }
-                if (node != null) Add(_zone, node, attacker, ammo.ProjectileMassDamage);
+                if (node != null)
+                    AbsorbPlayer(node, attacker, projectile.OwnerEntity != null ? projectile.OwnerEntity.EntityId : 0,
+                                 ammo.ProjectileMassDamage, ammo.Id.SubtypeName);
             }
             catch (Exception ex) { Log.Warn(ex, "AgentSiege: projectile interceptor threw."); }
         }
 
-        private void OnMissileAbsorbed(long safeZoneEntityId, long attackerIdentityId, long launcherEntityId, double damage)
+        private void OnMissileAbsorbed(long safeZoneEntityId, long attackerIdentityId, long launcherEntityId, double damage, string ammo)
         {
             if (damage <= 0 || !FactionsPlugin.IsHumanIdentity(attackerIdentityId)) return;
             string node = NodeForZone(safeZoneEntityId);
-            if (node != null) Add(_zone, node, attackerIdentityId, damage);
+            if (node != null) AbsorbPlayer(node, attackerIdentityId, launcherEntityId, damage, ammo);
         }
 
         private void OnAfterDamage(object target, MyDamageInformation info)
@@ -198,15 +239,19 @@ namespace Factions
                     _block.TryGetValue(k, out blockDamage);
                     long gridId = _stations.StationGridEntityIdFor(k.Node);
                     if (zone > 0) ChargeReputation(k.Attacker, gridId, zone);
+                    KeyValuePair<long, string> shot;
+                    _lastShot.TryGetValue(k, out shot);
                     _unacked.Add(new NexusSiegeEvent
                     {
                         Seq = ++_seq, Node = k.Node, Attacker = k.Attacker, AttackerTag = TagOf(k.Attacker),
+                        Hull = shot.Key, Ammo = shot.Value,
                         Zone = zone, Block = blockDamage,
                         PoweredDown = blockDamage > 0 && PlayerSiegeManager.IsPoweredDown(gridId),
                     });
                 }
                 _zone.Clear();
                 _block.Clear();
+                _lastShot.Clear();
             }
             return _unacked.Count > 0 ? new List<NexusSiegeEvent>(_unacked) : null;
         }
@@ -222,6 +267,15 @@ namespace Factions
                 foreach (NexusZoneState z in reply.Zones)
                     if (z != null && z.Node != null) zones[z.Node] = z;
             _zones = zones;
+            _hunted = null;
+            if (reply.Hunted != null)
+                foreach (NexusHunted h in reply.Hunted)
+                {
+                    long identity = h != null ? PlayerSiegeManager.IdentityOfSteamId(h.Steam) : 0;
+                    if (identity == 0) continue;
+                    if (_hunted == null) _hunted = new List<KeyValuePair<long, string>>();
+                    _hunted.Add(new KeyValuePair<long, string>(identity, h.By));
+                }
             if (reply.Notices != null)
                 foreach (NexusNotice n in reply.Notices)
                 {
@@ -306,8 +360,13 @@ namespace Factions
                 MyCubeGrid grid;
                 if (gridId == 0 || !MyEntities.TryGetEntityById(gridId, out grid, false) || grid == null) return;
                 if (grid.BigOwners == null || grid.BigOwners.Count == 0) return;
-                MySession.Static.Factions.DamageFactionPlayerReputation(
-                    attacker, grid.BigOwners[0], MyReputationDamageType.Damaging, (float)damage);
+                SelfDefenceWatch.Charging = true;
+                try
+                {
+                    MySession.Static.Factions.DamageFactionPlayerReputation(
+                        attacker, grid.BigOwners[0], MyReputationDamageType.Damaging, (float)damage);
+                }
+                finally { SelfDefenceWatch.Charging = false; }
             }
             catch (Exception ex) { Log.Warn(ex, "AgentSiege: reputation charge threw."); }
         }

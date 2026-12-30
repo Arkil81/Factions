@@ -28,6 +28,9 @@ namespace Factions
 
         private readonly List<string> _playerHuntLog = new List<string>();
 
+        /// <summary>See <see cref="PlayerHunts.Engaged"/>.</summary>
+        internal List<KeyValuePair<long, string>> HuntedPilots() { return PlayerHunts.Engaged(_states); }
+
         /// <summary>One tracking pass over every live player hunt. Call on the 5 s pilot pass; a no-op
         /// with <c>fleet-hunts</c> off.</summary>
         internal void TickPlayerHunts()

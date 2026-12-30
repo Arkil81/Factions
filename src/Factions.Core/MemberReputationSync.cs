@@ -333,6 +333,22 @@ namespace Factions.Core
             return _field.Clamp(scale.ReputationFor(standing, hostileRelationThreshold, allyRelationThreshold));
         }
 
+        /// <summary>The field value of a member held as an enemy: the middle of the Enemies band.</summary>
+        public int HostileReputation(ReputationScale scale)
+        {
+            return _field.Clamp((scale ?? ReputationScale.Vanilla).HostileMid);
+        }
+
+        /// <summary>Puts a recorded member's field at Enemies now, unless it is already as low. True when
+        /// it was written.</summary>
+        public bool ShowHostile(long identityId, string npcTag, ReputationScale scale)
+        {
+            int record, field;
+            if (!_book.TryGet(identityId, npcTag, out record) || !_field.TryRead(identityId, npcTag, out field)) return false;
+            int target = HostileReputation(scale);
+            return field > target && WriteGuarded(identityId, npcTag, target);
+        }
+
         // ---- forced re-send ---------------------------------------------------------------------
 
         /// <summary>
@@ -482,10 +498,13 @@ namespace Factions.Core
         /// <param name="minDelta">Smallest move worth a write; below 1 reads as 1.</param>
         /// <param name="maxWrites">Field writes allowed this pass; the rest wait for the next one.
         /// Non-positive means unbounded.</param>
+        /// <param name="heldHostile">(identity, npc tag) → whether the NPC holds this member as an enemy
+        /// for an attack (<see cref="PilotHostility"/>): their field then shows Enemies, or the standing
+        /// when that is lower.</param>
         public MemberReputationPassResult RunPass(IList<PlayerFactionMember> members, IList<string> npcTags,
                                                   Func<string, string, double> standing, ReputationScale scale,
                                                   double hostileRelationThreshold, double allyRelationThreshold,
-                                                  int minDelta, int maxWrites)
+                                                  int minDelta, int maxWrites, Func<long, string, bool> heldHostile = null)
         {
             var result = new MemberReputationPassResult();
             var current = new HashSet<long>();
@@ -535,6 +554,8 @@ namespace Factions.Core
 
                     double s = standing(npc, m.FactionTag);
                     int target = ProjectedReputation(s, scale, hostileRelationThreshold, allyRelationThreshold);
+                    if (heldHostile != null && heldHostile(m.IdentityId, npc))
+                        target = Math.Min(target, HostileReputation(scale));
                     int field;
                     if (!_field.TryRead(m.IdentityId, npc, out field)) continue;
                     bool forced = _resendMembers.Count > 0 && _resendMembers.Contains(MemberKey(m.IdentityId, npc));
