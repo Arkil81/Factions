@@ -196,7 +196,12 @@ namespace Factions.Core
         public void AddLog(string message) { if (message != null) _log.Add(message); }
         public void AddDemandPostLog(string message) { AddLog(message); }
         public void SetNextScanUtc(StandingOrder order, DateTime value) { if (order != null) order.NextScanUtc = value; }
-        public void SetScanLogSignature(StandingOrder order, string signature) { if (order != null) order.LastScanLogSignature = signature; }
+        public void SetScanLogSignature(StandingOrder order, string signature, MineScanTally scan)
+        {
+            if (order == null) return;
+            order.LastScanLogSignature = signature;
+            order.LastScan = scan;
+        }
 
         /// <summary>Null: every write on this context lands immediately, so a priced leg goes
         /// straight to the world's ledger.</summary>

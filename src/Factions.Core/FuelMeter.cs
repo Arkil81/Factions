@@ -132,6 +132,7 @@ namespace Factions.Core
 
             FuelDrawResult draw = FuelDraw.TryFuel(originNode, burn, fleet.ActorTag, world, tuning);
             if (!draw.Any) return null;
+            RosterLog.Fuel(world, fleet.ActorTag, fleet.LogId, draw);
 
             // Only a departure the node could not supply is an event; one drawn wholly from stock is
             // the normal case at ~1.6 dispatches a second and says nothing a total does not.

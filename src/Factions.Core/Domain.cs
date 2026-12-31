@@ -2289,6 +2289,10 @@ namespace Factions.Core
         /// shifts, which would perpetually invalidate staged cycles.</summary>
         public string LastScanLogSignature;
 
+        /// <summary>What the scan <see cref="LastScanLogSignature"/> summarises found, for a player asking why
+        /// no ship leaves. Null before the first scan and for a hub that was unavailable. Not persisted.</summary>
+        public MineScanTally LastScan;
+
         /// <summary>Set on a Mine roster's derived order (<see cref="RosterMine"/>): a deposit that yields
         /// none of <see cref="OreWeights"/> is mined for its natural mix rather than skipped. Not
         /// persisted.</summary>
@@ -2609,6 +2613,15 @@ namespace Factions.Core
 
         /// <summary>Bumped whenever <see cref="MoneyLedger"/> changes. Derived, never persisted.</summary>
         public int MoneyRevision;
+
+        /// <summary>What each roster's ships have done, in hourly rows, oldest first, by roster id; bounded by
+        /// <see cref="FactionTuning.RosterHistoryRows"/> and <see cref="FactionTuning.RosterHistoryHours"/>.
+        /// Player factions only. Written only by <see cref="Factions.Core.RosterLog"/> and persisted.</summary>
+        public readonly Dictionary<string, List<RosterTrip>> RosterLog = new Dictionary<string, List<RosterTrip>>(StringComparer.Ordinal);
+
+        /// <summary>The running tally of each trip in flight, by <see cref="PendingFleetAction.LogId"/>. Player
+        /// factions only. Persisted, so a restart keeps what a trip had spent.</summary>
+        public readonly Dictionary<string, TripTally> Trips = new Dictionary<string, TripTally>(StringComparer.Ordinal);
         /// <summary>Ranked partner factions by trade desirability, recomputed each brain Think() cycle.
         /// TradeManager reads this list each manager tick to decide whether and where to dispatch.
         /// Brain writes, TradeManager reads ÔÇö never the reverse.</summary>
@@ -3745,6 +3758,8 @@ namespace Factions.Core
         public double PlayerAggressionEventGapSeconds = 600; // quiet seconds after which a player's damage to a station files a new PlayerAggression event rather than continuing the last attack (inline default; purely additive vs the current TuneVersion, so no bump needed)
         public int MoneyLedgerCap = 600; // per-faction FactionState.MoneyLedger row count -- a bound on a persisted collection, not a balance knob; past hours are merged to one row per cause and direction before any row is dropped (MoneyLedger.Trim). Reaches existing servers through the TuneVersion 62 gate
         public int MoneyLedgerHours = 48; // hours of FactionState.MoneyLedger kept; older buckets drop first (inline default; purely additive vs the current TuneVersion, so no bump needed)
+        public int RosterHistoryRows = 240; // rows of FactionState.RosterLog kept per roster -- a bound on a persisted collection, not a balance knob; past hours are merged to one row per work and result before any row is dropped (inline default; purely additive, so no bump needed)
+        public int RosterHistoryHours = 48; // hours of FactionState.RosterLog kept (inline default; purely additive, so no bump needed)
         public int RecentEventCap = 60; // per-faction FactionState.RecentEvents ring size -- what the Events tab can show and what a brain file carries (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         public int StandingOrderCap = 32;  // per-faction FactionState.StandingOrders list size -- a player-authored list, so the cap is a bound on a persisted collection, not a gameplay balance knob (inline default: missing JSON key must not zero it; purely additive vs the current TuneVersion, so no bump needed)
         /// <summary>Squadron rosters an NPC's combat fleet is planned from, by personality id (case

@@ -111,6 +111,7 @@ namespace Factions.Core
                     + " @ " + fleet.TargetNodeId + " from=" + (fleet.TargetTag ?? "?") + " to=" + owner
                     + (dropped > 0 ? " siege_dropped=" + dropped : ""));
             RecordCampaignOutcome(states, fleetRef, CampaignOutcome.Landed, new CombatStrength.DuelBracket(), world);
+            RosterLog.Note(world, fleet, RosterLogText.ChangedHands, fleet.TargetNodeId, owner);
             return true;
         }
     }

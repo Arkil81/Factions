@@ -1023,6 +1023,10 @@ namespace Factions.Core
         {
             DateTime now = world.UtcNow;
 
+            // Set per pass by the host; a pass at load runs before the first of those.
+            if (world.TransitStates == null) world.TransitStates = states;
+            RosterLog.Open(states, world, log as List<string>);
+
             // Before any dock, so a procurement standing at its Pickup finds its own hold counted.
             FuelMarket.RefreshHolds(states, world, tuning);
 
@@ -1237,8 +1241,10 @@ namespace Factions.Core
                         // Conquer fleet passes through this exact removal).
                         onFleetRemoved?.Invoke(f.FleetId);
                         st.PendingFleets.RemoveAt(fi);
+                        RosterLog.Close(st, f, now, tuning);
                     }
                 }
+                RosterLog.Prune(st);
             }
 
             // After the cleanup, so a pickup made, a convoy lost and a fleet retired this pass have
@@ -1758,6 +1764,13 @@ namespace Factions.Core
             AddTag(o.DefenderTags, defenderTag);
             if (targetNode != null) AddTag(o.DefenderTags, targetNode.OwnerFactionTag);
             o.DefenderHullsLost = Math.Min(defLost, defenderBrought);
+
+            bool landed = attack == CombatAttackResult.Landed;
+            RosterLog.Fight(states[raidRef.si], raid, landed, defenderTag, node);
+            if (defence != null)
+                for (int i = 0; i < defence.Count; i++)
+                    RosterLog.Fight(states[defence[i].si], states[defence[i].si].PendingFleets[defence[i].fi], !landed,
+                                    raid.ActorTag, node);
 
             if (log != null) log.Add(o.LogLine());
             world.AddCombatOutcome(o);
@@ -3437,9 +3450,12 @@ namespace Factions.Core
             IItemPriceCatalogue prices = null)
         {
             double fraction = tuning.RaidLootFraction * strengthFraction;
+            RosterLog.Note(world, trade, RosterLogText.Robbed, null, raid.ActorTag);
+            RosterLog.Note(world, raid, null, null, trade.ActorTag);
             if (trade.Cargo != null && trade.Cargo.Count > 0)
             {
                 long lootValue = 0;
+                TripTally raiding = RosterLog.Of(world, raid);
                 // What the raider takes leaves the convoy: a robbed convoy that survives (FAC-306)
                 // carries on with the remainder, so the loot must not be a copy.
                 var keys = new List<string>(trade.Cargo.Keys);
@@ -3450,6 +3466,7 @@ namespace Factions.Core
                     if (taken <= 0) continue;
                     var kv = new KeyValuePair<string, long>(key, held);
                     if (taken >= held) trade.Cargo.Remove(key); else trade.Cargo[key] = held - taken;
+                    if (raiding != null) raiding.AddItem(key, taken);
                     // A hunter leaves from a point in space, so its home is where the loot goes.
                     string lootTo = raid.OriginNodeId ?? (raid.IsHunting ? raid.ReturnNodeId : null);
                     if (lootTo != null)
@@ -3464,6 +3481,7 @@ namespace Factions.Core
                     }
                     lootValue += ItemCredits.For(kv.Key, taken, unitValue);
                 }
+                if (raiding != null) raiding.Value += lootValue;
                 if (lootValue > 0) return lootValue;
                 // All item quantities rounded to zero (tiny cargo) — fall through to credit fallback
             }
@@ -3472,6 +3490,7 @@ namespace Factions.Core
             if (creditLoot > 0)
             {
                 world.Earn(raid.ActorTag, creditLoot, MoneyCause.RaidLoot, null, trade.ActorTag);
+                RosterLog.Gain(world, raid, null, creditLoot);
                 trade.CargoValue -= creditLoot;
             }
             return creditLoot;
@@ -3792,6 +3811,7 @@ namespace Factions.Core
             SpatialNode n;
             if (fleet.TargetNodeId == null || !world.Graph.Nodes.TryGetValue(fleet.TargetNodeId, out n)) return;
             NodeRaidGuard.RecordLanded(FindVictimState(states, n.OwnerFactionTag), fleet.Kind, world.UtcNow);
+            RosterLog.Note(world, fleet, RosterLogText.ShieldHeld, n.Id, n.OwnerFactionTag);
         }
 
         /// <summary>Tells the owners a raid has started its dwell on a station that has a shield
@@ -3896,6 +3916,7 @@ namespace Factions.Core
             int sailed;
             int lost = TakeHullsLost(ref attacker, ratio, intercepted, out sailed);
             if (!BenchScenario.FilesFight(attacker)) return;
+            if (!intercepted) RosterLog.Landed(world, attacker, attacker.TargetNodeId, defenderTag);
             SpatialNode targetNode = null;
             if (attacker.TargetNodeId != null) world.Graph.Nodes.TryGetValue(attacker.TargetNodeId, out targetNode);
             // A player's raid that reached an NPC's ground, landed or repelled, opens the active-war
@@ -4091,6 +4112,7 @@ namespace Factions.Core
                 return 0;
             }
 
+            RosterLog.Note(world, fleet, RosterLogText.Recalled, null, null);
             long units = 0;
             if (fleet.Cargo != null)
                 foreach (var kv in fleet.Cargo)
@@ -4132,6 +4154,8 @@ namespace Factions.Core
                 && fleet.Cargo != null)
                 foreach (var kv in fleet.Cargo)
                     if (kv.Value > 0) world.AddNodeInventory(home.Id, kv.Key, kv.Value);
+            if (fleet.IsProcurement && fleet.TargetNodeId != null && world.Graph.Nodes.ContainsKey(fleet.TargetNodeId))
+                RosterLog.Gain(world, fleet, fleet.Cargo, 0);
 
             bool isSquadron = fleet.Squadron != null && fleet.Squadron.Count > 0;
             int hullsReturned = 0;
@@ -4267,6 +4291,7 @@ namespace Factions.Core
                 }
                 value += ItemCredits.For(kv.Key, kv.Value, unitPrice);
             }
+            RosterLog.Gain(world, fleet, taken, value);
             return value;
         }
 
@@ -4986,6 +5011,8 @@ namespace Factions.Core
                             // a later convoy docking here in the same pass must not find it still held.
                             world.ReleaseProcurementHold(pickupNode.Id, fleet.PickupItemKey, heldHere);
                             string refusal = DockRefusal(owner, sellerState, false, tuning);
+                            RosterLog.Note(world, fleet, emptyReason, pickupNode.Id, fleet.TargetTag);
+                            RosterLog.Paid(world, fleet, paid);
                             int items = fleet.Cargo != null ? fleet.Cargo.Count : 0;
                             // An empty buy names the gate that let nothing aboard; a buy that boarded
                             // something carries no reason.
@@ -5158,6 +5185,7 @@ namespace Factions.Core
                         minedSummary.Append(subTypeId).Append("x").Append(loaded).Append(' ');
                     }
 
+                    RosterLog.Note(world, fleet, refusal, mineNode.Id, foreignDeposit ? mineNode.OwnerFactionTag : null);
                     double dwellSeconds = (fleet.EstimatedArrivalUtc - fleet.DepartedUtc).TotalSeconds;
                     if (refusal != null)
                     {
@@ -5182,6 +5210,7 @@ namespace Factions.Core
                             {
                                 world.Spend(fleet.ActorTag, fee, MoneyCause.MiningFee, mineNode.Id, mineNode.OwnerFactionTag);
                                 world.Earn(mineNode.OwnerFactionTag, fee, MoneyCause.MiningFee, mineNode.Id, fleet.ActorTag);
+                                RosterLog.Paid(world, fleet, fee);
                             }
                             log.Add("MINE_FEE " + fleet.LogId + " " + fleet.ActorTag + " @ " + mineNode.Id
                                     + " owner=" + mineNode.OwnerFactionTag
@@ -5358,6 +5387,7 @@ namespace Factions.Core
                                 + (captured ? CapturedHoldings(world, fleet.TargetNodeId) : ""));
                         if (leaving && conquerShield == ShieldGate.Broken) QueueShieldEnded(fleet, world, tuning, true);
                         RecordFight(states, ref fleet, conquerVictim, ratio, false, world, tuning);
+                        if (captured) RosterLog.Note(world, fleet, RosterLogText.Captured, null, null);
                         RecordCampaignOutcome(states, (si, fi), CampaignOutcome.Landed,
                                               new CombatStrength.DuelBracket(), world);
                     }
@@ -5505,6 +5535,8 @@ namespace Factions.Core
                                         world.AddSubTypeInventory(fleet.TargetTag, it.key, sellQty);
 
                                     long value = ItemCredits.For(it.key, sellQty, it.unitPrice);
+                                    TripTally selling = RosterLog.Of(world, fleet);
+                                    if (selling != null) selling.AddItem(it.key, sellQty);
                                     if (value > 0 && recipientState != null)
                                     {
                                         // The sale term, credited at the SELLER's node: a paying
@@ -5588,6 +5620,11 @@ namespace Factions.Core
                             world.Spend(fleet.TargetTag, settledTotal, MoneyCause.TradeSettlement, fleet.TargetNodeId, fleet.ActorTag);
                         }
 
+                        RosterLog.Gain(world, fleet, null, settledTotal);
+                        RosterLog.Note(world, fleet, settledTotal > 0 ? null
+                                : refusal != null ? RosterLogText.BuyerRefused
+                                : refusedUnits[TradeRefusalFloor] + refusedUnits[TradeRefusalWindow] > 0 ? RosterLogText.BuyerMoney : null,
+                            fleet.TargetNodeId, fleet.TargetTag);
                         if (refusal == null)
                             world.RecordEvent(FactionEventKind.TradeResolved, fleet.ActorTag, fleet.TargetTag,
                                               fleet.TargetNodeId, settledTotal, ratio);
@@ -5779,6 +5816,11 @@ namespace Factions.Core
                             deliveredItems.Add(new KeyValuePair<string, long>(kv.Key, qty));
                         }
                     }
+                    if (deliveredItems != null)
+                    {
+                        TripTally hauled = RosterLog.Of(world, fleet);
+                        if (hauled != null) foreach (KeyValuePair<string, long> it in deliveredItems) hauled.AddItem(it.Key, it.Value);
+                    }
                     if (fleet.RelocationRole != null)
                     {
                         // Resolved here as well as in the ship-lifecycle block below so the pair does
@@ -5841,6 +5883,12 @@ namespace Factions.Core
                             delivered += qty;
                             // The extraction planner's mined term: what arrived, at the hub it reached.
                             ExtractionFlow.CreditMined(mineDest, world.UtcNow, tuning, kv.Key, qty);
+                            TripTally mined = RosterLog.Of(world, fleet);
+                            if (mined != null)
+                            {
+                                mined.AddItem(kv.Key, qty);
+                                mined.Value += ItemCredits.For(kv.Key, qty, OreUnitPrice(kv.Key, world, tuning, prices));
+                            }
                         }
                     }
                     // A run that brought nothing home is not a delivery; a refusal already said why.

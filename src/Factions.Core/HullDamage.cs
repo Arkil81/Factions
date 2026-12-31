@@ -170,6 +170,8 @@ namespace Factions.Core
                                double integrity, string fleetLogId, string actorTag, IList<string> log)
         {
             if (node == null || count <= 0) return 0;
+            TripTally trip = RosterLog.Of(world, actorTag, fleetLogId);
+            if (trip != null) trip.Landed += count;
             if (Clamp01(integrity) >= WholeAt || string.IsNullOrEmpty(prefabId))
             {
                 ShipPool.Return(node, prefabId, count);

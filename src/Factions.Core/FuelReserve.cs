@@ -58,6 +58,18 @@ namespace Factions.Core
             return keys;
         }
 
+        /// <summary>The distinct fuel keys the designs in <paramref name="prefabIds"/> burn.</summary>
+        public static List<string> HullKeys(IPrefabCatalogue catalogue, IEnumerable<string> prefabIds)
+        {
+            var keys = new List<string>();
+            if (catalogue == null || prefabIds == null) return keys;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string prefabId in prefabIds)
+                if (!string.IsNullOrEmpty(prefabId))
+                    AddHullKeys(keys, seen, catalogue, catalogue as IFuelPrefabCatalogue, prefabId);
+            return keys;
+        }
+
         private static void AddHullKeys(List<string> keys, HashSet<string> seen, IPrefabCatalogue catalogue,
                                         IFuelPrefabCatalogue fuelCatalogue, string prefabId)
         {

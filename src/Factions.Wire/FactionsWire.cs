@@ -771,6 +771,17 @@ namespace Factions.Wire
         /// because <see cref="FeatureRockObjects"/> means "build this", and a drilled rock is replicated by SE.
         /// The client only takes the ore from it (FAC-739).</summary>
         FeatureRockPlans = 290,
+
+        // ---- What a roster is doing and has done. Only meaningful once WireFeatures.RosterReport is
+        // granted. ----
+
+        /// <summary>Client -> server. One roster's report: roster id, and whether to include its
+        /// history or only its status.</summary>
+        RosterReportRequest = 291,
+
+        /// <summary>Server -> client. One <see cref="WireRosterReport"/>, the answer to a
+        /// <see cref="RosterReportRequest"/>.</summary>
+        RosterReportResult = 292,
     }
 
     /// <summary>Which side of the server's two relation thresholds a stance sits on. Resolved
@@ -1324,6 +1335,9 @@ namespace Factions.Wire
         /// <summary>The plans of drilled feature rock, so a client shows the ore the server mines from it
         /// (FAC-739). Local to the server that materialises the rock, like <see cref="FeatureRock"/>.</summary>
         FeatureRockPlans = 1L << 40,
+        /// <summary>What a roster is doing now and what its ships have done (FAC-750). Read-only;
+        /// relayable for the reason Rosters is.</summary>
+        RosterReport = 1L << 41,
     }
 
     /// <summary>How a contact's owner stands towards the viewing player. Resolved server-side:

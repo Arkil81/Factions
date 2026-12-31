@@ -93,6 +93,75 @@ namespace Factions.Wire
         public int NextDoneMinutes;
     }
 
+    /// <summary>One line of a roster's status, in the server's words.</summary>
+    public struct WireRosterStatusLine
+    {
+        public string Text;
+        /// <summary>It keeps the roster from its work.</summary>
+        public bool Warning;
+    }
+
+    /// <summary>An amount of one inventory key. In a roster's fuel, <see cref="Units"/> is what the home
+    /// station holds and <see cref="Keep"/> what it keeps back for its own departures; elsewhere
+    /// <see cref="Keep"/> is 0.</summary>
+    public struct WireRosterItem
+    {
+        public string Key;
+        public long Units;
+        public long Keep;
+    }
+
+    /// <summary>Trips of one roster: in the history, those of one hour with the same work, result and
+    /// place; in the totals, all of one kind of work.</summary>
+    public struct WireRosterTrip
+    {
+        /// <summary>UTC ticks of the start of the hour the trips ended in; 0 in the totals.</summary>
+        public long HourUtcTicks;
+        public string Work;
+        /// <summary>How the trips ended; empty in the totals. <see cref="Bad"/> when a ship was lost or
+        /// the trip brought nothing.</summary>
+        public string Result;
+        public bool Bad;
+        /// <summary>Where, and whose place or fleet; empty when the trips are summed over several.</summary>
+        public string NodeId;
+        public string Place;
+        public string OtherTag;
+        public int Trips;
+        /// <summary>Ships sent, and how many of them did not come home.</summary>
+        public int Ships;
+        public int Lost;
+        /// <summary>Goods brought home, delivered or sold, largest amount first.</summary>
+        public WireRosterItem[] Items;
+        /// <summary>Credits: the base value of ore and loot, the income of a sale.</summary>
+        public long Value;
+        /// <summary>Credits paid for goods and mining fees.</summary>
+        public long Cost;
+        public long GasLitres;
+        public long ReactorKg;
+        /// <summary>Magazines used.</summary>
+        public long Rounds;
+        public int Fights;
+        public int Won;
+    }
+
+    /// <summary>What a roster is doing now, and what its ships have done.</summary>
+    public struct WireRosterReport
+    {
+        /// <summary>The question, echoed as it was asked.</summary>
+        public string RosterId;
+        public bool WithHistory;
+        public bool Ok;
+        public string Refusal;
+        /// <summary>What it is doing, the most pressing first.</summary>
+        public WireRosterStatusLine[] Status;
+        public WireRosterItem[] Fuel;
+        /// <summary>How many hours back the history goes.</summary>
+        public int Hours;
+        public WireRosterTrip[] Totals;
+        /// <summary>Newest hour first.</summary>
+        public WireRosterTrip[] Rows;
+    }
+
     /// <summary>One component of a <see cref="WireRosterSwapQuote"/>.</summary>
     public struct WireRosterSwapLine
     {
@@ -570,6 +639,198 @@ namespace Factions.Wire
                 }
             }
             catch { return false; }
+        }
+
+        public static byte[] WriteRosterReportRequest(string rosterId, bool withHistory)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.RosterReportRequest);
+                w.Write(RosterCap(rosterId));
+                w.Write(withHistory);
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadRosterReportRequest(byte[] data, out string rosterId, out bool withHistory)
+        {
+            rosterId = null;
+            withHistory = false;
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.RosterReportRequest) return false;
+                    string id = r.ReadString();
+                    withHistory = r.ReadBoolean();
+                    rosterId = id;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        /// <summary>Bounds on one report's status lines, trips and goods per trip.</summary>
+        public const int MaxRosterStatusLines = 32, MaxRosterTrips = 1024, MaxRosterTripItems = 64;
+
+        public static byte[] WriteRosterReport(WireRosterReport q)
+        {
+            using (var ms = new MemoryStream())
+            using (var w = new BinaryWriter(ms, Encoding.UTF8))
+            {
+                WriteHeader(w, WireMessageKind.RosterReportResult);
+                w.Write(RosterCap(q.RosterId));
+                w.Write(q.WithHistory);
+                w.Write(q.Ok);
+                w.Write(RosterCap(q.Refusal));
+                int n = q.Status == null ? 0 : Math.Min(q.Status.Length, MaxRosterStatusLines);
+                w.Write(n);
+                for (int i = 0; i < n; i++)
+                {
+                    int row = WireFrame.Begin(w);
+                    w.Write(RosterCap(q.Status[i].Text));
+                    w.Write(q.Status[i].Warning);
+                    WireFrame.End(w, row);
+                }
+                WriteRosterItems(w, q.Fuel);
+                w.Write(q.Hours);
+                WriteRosterTrips(w, q.Totals);
+                WriteRosterTrips(w, q.Rows);
+                return ms.ToArray();
+            }
+        }
+
+        public static bool TryReadRosterReport(byte[] data, out WireRosterReport q)
+        {
+            q = new WireRosterReport();
+            try
+            {
+                using (var ms = new MemoryStream(data))
+                using (var r = new WireReader(ms))
+                {
+                    WireMessageKind kind;
+                    if (!ReadHeader(r, out kind) || kind != WireMessageKind.RosterReportResult) return false;
+                    var x = new WireRosterReport();
+                    x.RosterId = r.ReadString();
+                    x.WithHistory = r.ReadBoolean();
+                    x.Ok = r.ReadBoolean();
+                    x.Refusal = r.ReadString();
+                    x.Status = new WireRosterStatusLine[RowCount(r, MaxRosterStatusLines)];
+                    for (int i = 0; i < x.Status.Length; i++)
+                    {
+                        r.Enter();
+                        x.Status[i].Text = r.ReadString();
+                        x.Status[i].Warning = r.ReadBoolean();
+                        r.Leave();
+                    }
+                    x.Fuel = ReadRosterItems(r);
+                    x.Hours = r.ReadInt32();
+                    x.Totals = ReadRosterTrips(r);
+                    x.Rows = ReadRosterTrips(r);
+                    q = x;
+                    return true;
+                }
+            }
+            catch { return false; }
+        }
+
+        private static int RowCount(WireReader r, int max)
+        {
+            int n = r.ReadInt32();
+            if (n < 0 || n > max) throw new InvalidDataException("row count");
+            return n;
+        }
+
+        private static void WriteRosterItems(BinaryWriter w, WireRosterItem[] items)
+        {
+            int n = items == null ? 0 : Math.Min(items.Length, MaxRosterTripItems);
+            w.Write(n);
+            for (int i = 0; i < n; i++)
+            {
+                int row = WireFrame.Begin(w);
+                w.Write(RosterCap(items[i].Key));
+                w.Write(items[i].Units);
+                w.Write(items[i].Keep);
+                WireFrame.End(w, row);
+            }
+        }
+
+        private static WireRosterItem[] ReadRosterItems(WireReader r)
+        {
+            var items = new WireRosterItem[RowCount(r, MaxRosterTripItems)];
+            for (int i = 0; i < items.Length; i++)
+            {
+                r.Enter();
+                items[i].Key = r.ReadString();
+                items[i].Units = r.ReadInt64();
+                items[i].Keep = r.ReadInt64();
+                r.Leave();
+            }
+            return items;
+        }
+
+        private static void WriteRosterTrips(BinaryWriter w, WireRosterTrip[] trips)
+        {
+            int n = trips == null ? 0 : Math.Min(trips.Length, MaxRosterTrips);
+            w.Write(n);
+            for (int i = 0; i < n; i++)
+            {
+                WireRosterTrip t = trips[i];
+                int row = WireFrame.Begin(w);
+                w.Write(t.HourUtcTicks);
+                w.Write(RosterCap(t.Work));
+                w.Write(RosterCap(t.Result));
+                w.Write(t.Bad);
+                w.Write(RosterCap(t.NodeId));
+                w.Write(RosterCap(t.Place));
+                w.Write(RosterCap(t.OtherTag));
+                w.Write(t.Trips);
+                w.Write(t.Ships);
+                w.Write(t.Lost);
+                WriteRosterItems(w, t.Items);
+                w.Write(t.Value);
+                w.Write(t.Cost);
+                w.Write(t.GasLitres);
+                w.Write(t.ReactorKg);
+                w.Write(t.Rounds);
+                w.Write(t.Fights);
+                w.Write(t.Won);
+                WireFrame.End(w, row);
+            }
+        }
+
+        private static WireRosterTrip[] ReadRosterTrips(WireReader r)
+        {
+            var trips = new WireRosterTrip[RowCount(r, MaxRosterTrips)];
+            for (int i = 0; i < trips.Length; i++)
+            {
+                r.Enter();
+                var t = new WireRosterTrip();
+                t.HourUtcTicks = r.ReadInt64();
+                t.Work = r.ReadString();
+                t.Result = r.ReadString();
+                t.Bad = r.ReadBoolean();
+                t.NodeId = r.ReadString();
+                t.Place = r.ReadString();
+                t.OtherTag = r.ReadString();
+                t.Trips = r.ReadInt32();
+                t.Ships = r.ReadInt32();
+                t.Lost = r.ReadInt32();
+                t.Items = ReadRosterItems(r);
+                t.Value = r.ReadInt64();
+                t.Cost = r.ReadInt64();
+                t.GasLitres = r.ReadInt64();
+                t.ReactorKg = r.ReadInt64();
+                t.Rounds = r.ReadInt64();
+                t.Fights = r.ReadInt32();
+                t.Won = r.ReadInt32();
+                r.Leave();
+                trips[i] = t;
+            }
+            return trips;
         }
 
         /// <summary>Bound on one quote's component lines, per side.</summary>

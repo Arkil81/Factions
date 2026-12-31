@@ -68,7 +68,7 @@ namespace Factions.Core
             // Parallel to DemandPosts, filled at commit: whether the row was published.
             public List<bool> DemandPublished;
             public List<KeyValuePair<StandingOrder, DateTime>> ScanTimes;
-            public List<KeyValuePair<StandingOrder, string>> ScanSignatures;
+            public List<KeyValuePair<StandingOrder, KeyValuePair<string, MineScanTally>>> ScanSignatures;
             // The step's Haul outcomes, so a dropped step can be taken back out of the counts.
             public int Dispatched, Direct, Pickup, Teleported;
             public List<InvestmentRequest> Investments;
@@ -170,9 +170,11 @@ namespace Factions.Core
             if (order != null) Append(ref Open().ScanTimes, new KeyValuePair<StandingOrder, DateTime>(order, value));
         }
 
-        public void SetScanLogSignature(StandingOrder order, string signature)
+        public void SetScanLogSignature(StandingOrder order, string signature, MineScanTally scan)
         {
-            if (order != null) Append(ref Open().ScanSignatures, new KeyValuePair<StandingOrder, string>(order, signature));
+            if (order != null)
+                Append(ref Open().ScanSignatures, new KeyValuePair<StandingOrder, KeyValuePair<string, MineScanTally>>(order,
+                    new KeyValuePair<string, MineScanTally>(signature, scan)));
         }
 
         private EffectGroup Open()
@@ -724,7 +726,11 @@ namespace Factions.Core
             if (group.ScanTimes != null)
                 foreach (KeyValuePair<StandingOrder, DateTime> s in group.ScanTimes) s.Key.NextScanUtc = s.Value;
             if (group.ScanSignatures != null)
-                foreach (KeyValuePair<StandingOrder, string> s in group.ScanSignatures) s.Key.LastScanLogSignature = s.Value;
+                foreach (KeyValuePair<StandingOrder, KeyValuePair<string, MineScanTally>> s in group.ScanSignatures)
+                {
+                    s.Key.LastScanLogSignature = s.Value.Key;
+                    s.Key.LastScan = s.Value.Value;
+                }
         }
 
         /// <summary>One committed leg's draw, or null when the mode is below
@@ -747,6 +753,7 @@ namespace Factions.Core
 
             FuelDrawResult draw = FuelDraw.TryFuel(node, leg.Burn, state, world, world.Tuning);
             if (!draw.Any) return null;
+            RosterLog.Fuel(world, state.Tag, leg.LogId, draw);
             if (DebugTraces.Fuel && log != null && FuelMeter.ShouldReport(draw))
                 log.Add(FuelMeter.FormatImport(leg.LogId, state.Tag, node.Id, draw));
             return draw;

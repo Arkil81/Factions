@@ -99,6 +99,7 @@
     <Compile Include="..\..\src\FactionsUI\Fleet\RosterFigures.cs" LinkBase="FactionsUI\Fleet" />
     <Compile Include="..\..\src\FactionsUI\Fleet\RosterText.cs" LinkBase="FactionsUI\Fleet" />
     <Compile Include="..\..\src\FactionsUI\Fleet\SwapText.cs" LinkBase="FactionsUI\Fleet" />
+    <Compile Include="..\..\src\FactionsUI\Fleet\RosterReportText.cs" LinkBase="FactionsUI\Fleet" />
     <!-- The store Ships window's details text. SE-free; the half whose failure - a scanned design
          shown as "origin unknown", or a seller with no name - is what a buyer decides on. -->
     <Compile Include="..\..\src\FactionsUI\Ships\StoreShipText.cs" LinkBase="FactionsUI" />

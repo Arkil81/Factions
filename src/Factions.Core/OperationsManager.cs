@@ -5221,7 +5221,7 @@ namespace Factions.Core
                 || !string.Equals(hub.OwnerFactionTag, st.Tag, StringComparison.OrdinalIgnoreCase))
             {
                 ctx.SetNextScanUtc(order, world.UtcNow.AddSeconds(order.PeriodSeconds > 0 ? order.PeriodSeconds : 60.0));
-                LogStandingMineScan(st, order, ctx, "hub=" + (hubNodeId ?? "(none)") + " hub_unavailable", 0);
+                LogStandingMineScan(st, order, ctx, "hub=" + (hubNodeId ?? "(none)") + " hub_unavailable", 0, null);
                 return;
             }
 
@@ -5259,7 +5259,7 @@ namespace Factions.Core
                 + " open=" + openAtStart
                 + " dispatched=" + dispatched
                 + (tokens.Length > 0 ? " [" + tokens + "]" : "");
-            LogStandingMineScan(st, order, ctx, signature, dispatched);
+            LogStandingMineScan(st, order, ctx, signature, dispatched, walk.Tally(catchment.Count));
 
             ctx.SetNextScanUtc(order, ComputeNextScanUtc(catchment, world.UtcNow, order.PeriodSeconds, ctx));
         }
@@ -5337,6 +5337,30 @@ namespace Factions.Core
             {
                 if (Tokens.Length > 0) Tokens.Append(' ');
                 Tokens.Append(token);
+            }
+
+            /// <summary>Per candidate, the reason code of its last token, or null where a trip left.</summary>
+            public readonly Dictionary<string, string> Outcomes = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            public void CandidateToken(string candidateId, string token)
+            {
+                Token(candidateId + ":" + token);
+                int value = token.IndexOf('=');
+                Outcomes[candidateId] = token == "dispatched" || token == "preempting" ? null
+                    : value > 0 ? token.Substring(0, value) : token;
+            }
+
+            public MineScanTally Tally(int deposits)
+            {
+                var t = new MineScanTally { Deposits = deposits };
+                foreach (string code in Outcomes.Values)
+                {
+                    if (code == null) continue;
+                    int n;
+                    t.Refused.TryGetValue(code, out n);
+                    t.Refused[code] = n + 1;
+                }
+                return t;
             }
         }
 
@@ -5449,7 +5473,7 @@ namespace Factions.Core
                               && context.UnclaimedForeignTripsAt(candidate.Id) > 0;
                     if (!overCap)
                     {
-                        if (firstRound && trips >= cap) walk.Token(candidate.Id + ":full");
+                        if (firstRound && trips >= cap) walk.CandidateToken(candidate.Id, "full");
                         continue;
                     }
                 }
@@ -5463,7 +5487,7 @@ namespace Factions.Core
                     && refused.DispatchedAt == walk.Dispatched)
                 {
                     if (SpendsOpenSlot(refused.Result, refused.Outcome)) walk.OpenSlots--;
-                    walk.Token(candidate.Id + ":" + ScanCandidateToken(refused.Result, refused.Outcome, candidate.Id, ctx));
+                    walk.CandidateToken(candidate.Id, ScanCandidateToken(refused.Result, refused.Outcome, candidate.Id, ctx));
                     continue;
                 }
                 // Checked here, after the free skips and before the trip, so a resumed call re-reads
@@ -5497,7 +5521,7 @@ namespace Factions.Core
                     FactionTickContext.Increment(context.PreemptionsRequested, candidate.Id);
                 }
 
-                walk.Token(candidate.Id + ":" + (dispatched && overCap ? "preempting"
+                walk.CandidateToken(candidate.Id, (dispatched && overCap ? "preempting"
                     : ScanCandidateToken(result, outcome, candidate.Id, ctx)));
                 if (dispatched) walk.Dispatched++;
                 if (noShip)
@@ -5565,11 +5589,11 @@ namespace Factions.Core
         /// summary's content changed since the last scan -- a 120s-period order in a steady state
         /// (all deposits cooling down, or waiting on a ship) stays silent instead of spamming.</summary>
         private static void LogStandingMineScan(FactionState st, StandingOrder order,
-            IOperationsExecutionContext ctx, string signature, int dispatched)
+            IOperationsExecutionContext ctx, string signature, int dispatched, MineScanTally scan)
         {
             if (dispatched == 0 && string.Equals(signature, order.LastScanLogSignature, StringComparison.Ordinal))
                 return;
-            ctx.SetScanLogSignature(order, signature);
+            ctx.SetScanLogSignature(order, signature, scan);
             ctx.AddLog(st.Tag + " MINE_AUTO_SCAN " + signature);
         }
     }

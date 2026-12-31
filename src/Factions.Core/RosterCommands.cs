@@ -12,7 +12,7 @@ namespace Factions.Core
     public static class RosterCommands
     {
         public const string Usage =
-            "roster list | hulls [roster=<id>|free] [design=<text>] | add <duty> <design>:<n>[,<design>:<n>...] [opts]"
+            "roster list | status <rosterId> | hulls [roster=<id>|free] [design=<text>] | add <duty> <design>:<n>[,<design>:<n>...] [opts]"
             + " | set <rosterId> [opts] | remove <rosterId> | assign <rosterId> <hullId>[,...] | unassign <hullId>[,...]"
             + " | auto <hullId>[,...] | name <hullId> <label>"
             + " | swap <rosterId> [<old design> <new design> [cap=<n> confirm]] | swap <rosterId> <old design> cap=<n>|cancel"
@@ -69,7 +69,7 @@ namespace Factions.Core
         public static Result Run(FactionState owner, WorldModel world, FactionTuning tuning,
                                  IList<string> tokens, int start, IList<FactionState> roster = null)
         {
-            Result result = RunVerb(owner, world, tuning, tokens, start);
+            Result result = RunVerb(owner, world, tuning, tokens, start, roster);
             if (result.Ok && result.Changed && result.RosterId != null)
             {
                 string warnings = RosterMineFit.Describe(
@@ -80,7 +80,7 @@ namespace Factions.Core
         }
 
         private static Result RunVerb(FactionState owner, WorldModel world, FactionTuning tuning,
-                                      IList<string> tokens, int start)
+                                      IList<string> tokens, int start, IList<FactionState> states)
         {
             if (owner == null || world == null) return Result.Fail("Factions runtime not ready.");
             if (!owner.IsPlayerFaction) return Result.Fail("Squadron rosters are for player factions.");
@@ -88,6 +88,7 @@ namespace Factions.Core
             switch (verb)
             {
                 case "list": return new Result { Ok = true, Text = List(owner, world) };
+                case "status": return Status(owner, world, tuning ?? world.Tuning, tokens, start + 1, states);
                 case "hulls": return new Result { Ok = true, Text = Hulls(owner, tokens, start + 1) };
                 case "add": return Add(owner, world, tuning, tokens, start + 1);
                 case "set": return Set(owner, world, tokens, start + 1);
@@ -123,6 +124,59 @@ namespace Factions.Core
                 sb.Append(" armable= counts the parked ships its home station can arm now with a full load for one fight, the load an attack on an unscouted target takes (a scouted target takes less); short= names the magazine holding the rest back, held/needed.");
             return sb.ToString();
         }
+
+        /// <summary>Trips the status verb lists before the window's History has to be opened for more.</summary>
+        private const int StatusTrips = 12;
+
+        /// <summary>What a roster is doing (<see cref="RosterStatus"/>), its trips summed per kind of work, and the
+        /// newest of them (<see cref="RosterLog"/>).</summary>
+        private static Result Status(FactionState owner, WorldModel world, FactionTuning tuning, IList<string> tokens, int from,
+                                     IList<FactionState> states)
+        {
+            FleetRoster r = tokens != null && tokens.Count > from ? FindRoster(owner, tokens[from]) : null;
+            if (r == null) return Result.Fail(tokens != null && tokens.Count > from ? "No roster '" + tokens[from] + "'." : "Usage: " + Usage);
+            var sb = new StringBuilder(Describe(owner, r, world));
+            RosterStatusReading now = RosterStatus.Evaluate(owner, r, states, world, tuning);
+            foreach (RosterStatusLine line in now.Lines) sb.Append('\n').Append(line.Warning ? "! " : "").Append(line.Text);
+            foreach (RosterFuelReading f in now.Fuel)
+                sb.Append("\nFuel at home: ").Append(f.Key).Append(' ').Append(Num(f.Held)).Append(" held, ").Append(Num(f.Keep))
+                  .Append(" wanted for the next departures.");
+            List<RosterTrip> rows;
+            if (!owner.RosterLog.TryGetValue(r.Id, out rows) || rows.Count == 0)
+                return new Result { Ok = true, Text = sb.Append("\nNo trip has ended in the last ").Append(tuning.RosterHistoryHours).Append(" hours.").ToString() };
+            sb.Append("\nLast ").Append(tuning.RosterHistoryHours).Append(" hours:");
+            foreach (RosterTrip t in RosterLog.Totals(rows)) sb.Append('\n').Append(RosterLogText.Work(t.Work)).Append(Figures(t));
+            sb.Append("\nNewest trips:");
+            for (int i = rows.Count - 1; i >= 0 && i >= rows.Count - StatusTrips; i--)
+            {
+                RosterTrip t = rows[i];
+                SpatialNode node = null;
+                if (t.NodeId != null) world.Graph.Nodes.TryGetValue(t.NodeId, out node);
+                sb.Append('\n').Append(t.HourUtc.ToString("MM-dd HH':00Z'", CultureInfo.InvariantCulture)).Append(' ')
+                  .Append(RosterLogText.Work(t.Work));
+                if (node != null) sb.Append(" at ").Append(string.IsNullOrEmpty(node.DisplayName) ? node.Id : node.DisplayName);
+                if (t.OtherTag != null) sb.Append(" [").Append(t.OtherTag).Append(']');
+                sb.Append(Figures(t)).Append(". ").Append(RosterLogText.Result(t)).Append('.');
+            }
+            return new Result { Ok = true, Text = sb.ToString() };
+        }
+
+        private static string Figures(RosterTrip t)
+        {
+            var sb = new StringBuilder(": trips ").Append(Num(t.Trips)).Append(", ships ").Append(Num(t.Ships));
+            if (t.Lost > 0) sb.Append(", lost ").Append(Num(t.Lost));
+            if (t.Items != null)
+                foreach (KeyValuePair<string, long> i in t.Items) sb.Append(", ").Append(i.Key).Append(' ').Append(Num(i.Value));
+            if (t.Value != 0) sb.Append(", worth ").Append(Num(t.Value)).Append(" cr");
+            if (t.Cost != 0) sb.Append(", paid ").Append(Num(t.Cost)).Append(" cr");
+            if (t.Gas > 0) sb.Append(", gas ").Append(Num(t.Gas)).Append(" L");
+            if (t.ReactorKg > 0) sb.Append(", reactor fuel ").Append(Num(t.ReactorKg)).Append(" kg");
+            if (t.Rounds > 0) sb.Append(", magazines ").Append(Num(t.Rounds));
+            if (t.Fights > 0) sb.Append(", fights won ").Append(Num(t.Won)).Append(" of ").Append(Num(t.Fights));
+            return sb.ToString();
+        }
+
+        private static string Num(long n) { return n.ToString("#,0", CultureInfo.InvariantCulture); }
 
         /// <summary>One roster on one line: id, name, duty, squadrons, composition with filled counts,
         /// home, target, priority. With <paramref name="world"/>, a design being replaced also says how many ships

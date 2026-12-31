@@ -1853,6 +1853,8 @@ namespace Factions.Core
         public List<FactionEventDoc> Events { get; set; }          // recent per-faction history ring (omitted when empty)
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public List<MoneyEntryDoc> Money { get; set; }             // hourly money ledger, MoneyLedger (omitted when empty)
+        public Dictionary<string, List<RosterTrip>> RosterLog { get; set; } // hourly trip history by roster id (omitted when empty)
+        public Dictionary<string, TripTally> Trips { get; set; }    // tallies of the trips in flight (omitted when empty)
         public List<SourceDoc> Sources { get; set; }
         public List<PendingFleetDoc> PendingFleets { get; set; }    // in-flight fleet events (replaces FleetEntityIds)
         public Dictionary<string, double> DemandPressure { get; set; } // ItemKind name → dynamic surplus threshold
@@ -2845,6 +2847,26 @@ namespace Factions.Core
             return stops.Count == 0 ? null : stops;
         }
 
+        private static Dictionary<string, List<RosterTrip>> RosterLogDoc(Dictionary<string, List<RosterTrip>> log)
+        {
+            Dictionary<string, List<RosterTrip>> doc = null;
+            foreach (KeyValuePair<string, List<RosterTrip>> kv in log)
+            {
+                if (kv.Value.Count == 0) continue;
+                if (doc == null) doc = new Dictionary<string, List<RosterTrip>>();
+                doc[kv.Key] = kv.Value.ConvertAll(r => r.Copy());
+            }
+            return doc;
+        }
+
+        private static Dictionary<string, TripTally> TripsDoc(Dictionary<string, TripTally> trips)
+        {
+            if (trips.Count == 0) return null;
+            var doc = new Dictionary<string, TripTally>();
+            foreach (KeyValuePair<string, TripTally> kv in trips) doc[kv.Key] = kv.Value.Copy();
+            return doc;
+        }
+
         public static BrainDoc ToBrainDoc(FactionState s, IEnumerable<SpatialNode> ownedSources, int logCap)
         {
             var drives = new double[DriveVector.Count];
@@ -3551,6 +3573,8 @@ namespace Factions.Core
                 Log = log,
                 Events = events,
                 Money = MoneyEntryDoc.From(s.MoneyLedger),
+                RosterLog = RosterLogDoc(s.RosterLog),
+                Trips = TripsDoc(s.Trips),
                 Sources = sources,
                 PendingFleets = pendingFleets,
                 DemandPressure = demandPressure,
@@ -4350,6 +4374,18 @@ namespace Factions.Core
                 money.Sort((a, b) => a.HourUtc.CompareTo(b.HourUtc));
                 s.MoneyLedger.AddRange(money);
             }
+            if (d.RosterLog != null)
+                foreach (KeyValuePair<string, List<RosterTrip>> kv in d.RosterLog)
+                    if (kv.Value != null)
+                    {
+                        var rows = new List<RosterTrip>();
+                        foreach (RosterTrip r in kv.Value) if (r != null) rows.Add(r.Copy());
+                        rows.Sort((a, b) => a.HourUtc.CompareTo(b.HourUtc));
+                        s.RosterLog[kv.Key] = rows;
+                    }
+            if (d.Trips != null)
+                foreach (KeyValuePair<string, TripTally> kv in d.Trips)
+                    if (kv.Value != null) s.Trips[kv.Key] = kv.Value.Copy();
 
             if (d.PendingFleets != null)
                 foreach (PendingFleetDoc pfd in d.PendingFleets)

@@ -126,7 +126,7 @@ namespace Factions.Core
         public void AddLog(string message) { _effects.AddLog(message); }
         public void AddDemandPostLog(string message) { _effects.AddDemandPostLog(message); }
         public void SetNextScanUtc(StandingOrder order, DateTime value) { _effects.SetNextScanUtc(order, value); }
-        public void SetScanLogSignature(StandingOrder order, string signature) { _effects.SetScanLogSignature(order, signature); }
+        public void SetScanLogSignature(StandingOrder order, string signature, MineScanTally scan) { _effects.SetScanLogSignature(order, signature, scan); }
 
         /// <summary>The journal, so a leg priced in this cycle reaches the world's ledger only if
         /// the cycle commits.</summary>

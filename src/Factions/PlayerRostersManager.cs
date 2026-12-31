@@ -40,6 +40,7 @@ namespace Factions
             _uplink.RegisterHandler(WireMessageKind.RosterCommandRequest, OnCommandRequest);
             _uplink.RegisterHandler(WireMessageKind.RosterFitRequest, OnFitRequest);
             _uplink.RegisterHandler(WireMessageKind.RosterSwapQuoteRequest, OnSwapQuoteRequest);
+            _uplink.RegisterHandler(WireMessageKind.RosterReportRequest, OnReportRequest);
         }
 
         public int SubscriberCount { get { return _streaming.Count; } }
@@ -274,6 +275,66 @@ namespace Factions
                 }
             }
             _uplink.Send(steamId, FactionsWire.WriteRosterSwapQuote(answer));
+        }
+
+        /// <summary>What a roster is doing and has done. Read-only, and only for the viewer's faction's own
+        /// rosters.</summary>
+        private void OnReportRequest(ulong steamId, byte[] data)
+        {
+            string rosterId;
+            bool withHistory;
+            if (!FactionsWire.TryReadRosterReportRequest(data, out rosterId, out withHistory))
+            {
+                FactionsPlugin.Log.Warn("Roster report request from " + steamId + " was unreadable.");
+                return;
+            }
+            if (_runtime == null || _runtime.World == null || _runtime.Tuning == null) return;
+            FactionState owner = ViewerFaction(LinkedViewers.IdentityFor(steamId));
+            var answer = new WireRosterReport { RosterId = rosterId, WithHistory = withHistory };
+            FleetRoster roster = owner != null ? RosterCommands.FindRoster(owner, rosterId) : null;
+            if (roster == null)
+                answer.Refusal = owner == null ? "Your faction is not registered with Factions yet." : "That roster is gone.";
+            else
+            {
+                answer.Ok = true;
+                RosterStatusReading now = RosterStatus.Evaluate(owner, roster, _runtime.States, _runtime.World, _runtime.Tuning);
+                answer.Status = new WireRosterStatusLine[now.Lines.Count];
+                for (int i = 0; i < now.Lines.Count; i++)
+                    answer.Status[i] = new WireRosterStatusLine { Text = now.Lines[i].Text, Warning = now.Lines[i].Warning };
+                answer.Fuel = new WireRosterItem[now.Fuel.Count];
+                for (int i = 0; i < now.Fuel.Count; i++)
+                    answer.Fuel[i] = new WireRosterItem { Key = now.Fuel[i].Key, Units = now.Fuel[i].Held, Keep = now.Fuel[i].Keep };
+                answer.Hours = _runtime.Tuning.RosterHistoryHours;
+                List<RosterTrip> rows;
+                if (withHistory && owner.RosterLog.TryGetValue(roster.Id, out rows))
+                {
+                    List<RosterTrip> totals = RosterLog.Totals(rows);
+                    answer.Totals = new WireRosterTrip[totals.Count];
+                    for (int i = 0; i < totals.Count; i++) answer.Totals[i] = Trip(totals[i], true);
+                    answer.Rows = new WireRosterTrip[rows.Count];
+                    for (int i = 0; i < rows.Count; i++) answer.Rows[i] = Trip(rows[rows.Count - 1 - i], false);
+                }
+            }
+            _uplink.Send(steamId, FactionsWire.WriteRosterReport(answer));
+        }
+
+        private WireRosterTrip Trip(RosterTrip t, bool total)
+        {
+            var items = new List<WireRosterItem>();
+            if (t.Items != null)
+                foreach (KeyValuePair<string, long> kv in t.Items) items.Add(new WireRosterItem { Key = kv.Key, Units = kv.Value });
+            items.Sort((a, b) => a.Units != b.Units ? b.Units.CompareTo(a.Units) : string.CompareOrdinal(a.Key, b.Key));
+            return new WireRosterTrip
+            {
+                HourUtcTicks = total ? 0 : t.HourUtc.Ticks,
+                Work = RosterLogText.Work(t.Work),
+                Result = total ? "" : RosterLogText.Result(t),
+                Bad = !total && (t.Result != TripResult.Done || t.Lost > 0),
+                NodeId = t.NodeId ?? "", Place = NodeName(t.NodeId), OtherTag = t.OtherTag ?? "",
+                Trips = t.Trips, Ships = t.Ships, Lost = t.Lost, Items = items.ToArray(),
+                Value = t.Value, Cost = t.Cost, GasLitres = t.Gas, ReactorKg = t.ReactorKg, Rounds = t.Rounds,
+                Fights = t.Fights, Won = t.Won,
+            };
         }
 
         private static WireRosterSwapLine[] SwapLines(List<RosterSwapLine> lines)

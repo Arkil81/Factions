@@ -42,6 +42,7 @@ public class RostersComponent : MySessionComponentBase
         UplinkComponent.RegisterHandler(WireMessageKind.RosterCommandResult, OnCommandResult);
         UplinkComponent.RegisterHandler(WireMessageKind.RosterFitResult, OnFitResult);
         UplinkComponent.RegisterHandler(WireMessageKind.RosterSwapQuoteResult, OnSwapQuote);
+        UplinkComponent.RegisterHandler(WireMessageKind.RosterReportResult, OnReport);
     }
 
     protected override void UnloadData()
@@ -194,6 +195,64 @@ public class RostersComponent : MySessionComponentBase
         }
         if (_quotes.Count > 256) { _quotes.Clear(); _quoteAsked.Clear(); }
         _quotes[QuoteKey(q.RosterId, q.From, q.To)] = new KeyValuePair<DateTime, WireRosterSwapQuote>(DateTime.UtcNow, q);
+        Revision++;
+    }
+
+    // ---- What a roster is doing and has done ---------------------------------------------------
+
+    /// <summary>How long a report, or an unanswered request for one, stands before it is asked for again.</summary>
+    internal const double ReportSeconds = 10.0;
+    private readonly Dictionary<string, KeyValuePair<DateTime, WireRosterReport>> _reports =
+        new Dictionary<string, KeyValuePair<DateTime, WireRosterReport>>(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTime> _reportAsked = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+    /// <summary>True when the server says what a roster is doing and has done.</summary>
+    internal static bool ReportAvailable
+    {
+        get
+        {
+            UplinkComponent uplink = UplinkComponent.Instance;
+            return uplink != null && uplink.HasFeature(WireFeatures.RosterReport);
+        }
+    }
+
+    /// <summary>The server's last report on a roster, with its history or only its status. False while none
+    /// has arrived. Asks for one when there is none or it is <see cref="ReportSeconds"/> old, so a screen
+    /// calls it every frame. <see cref="Revision"/> moves when an answer arrives.</summary>
+    internal bool TryGetReport(string rosterId, bool withHistory, out WireRosterReport report)
+    {
+        report = default;
+        if (string.IsNullOrEmpty(rosterId) || !ReportAvailable) return false;
+        string key = (withHistory ? "h|" : "s|") + rosterId;
+        DateTime now = DateTime.UtcNow;
+        bool have = _reports.TryGetValue(key, out KeyValuePair<DateTime, WireRosterReport> known);
+        if (have) report = known.Value;
+        if (have && (now - known.Key).TotalSeconds < ReportSeconds) return true;
+        if (!_reportAsked.TryGetValue(key, out DateTime asked) || (now - asked).TotalSeconds >= ReportSeconds)
+        {
+            _reportAsked[key] = now;
+            try
+            {
+                MyAPIGateway.Multiplayer.SendMessageToServer(FactionsWire.ChannelId,
+                    FactionsWire.WriteRosterReportRequest(rosterId, withHistory), true);
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log("roster report request failed: " + ex);
+            }
+        }
+        return have;
+    }
+
+    private void OnReport(byte[] data)
+    {
+        if (!FactionsWire.TryReadRosterReport(data, out WireRosterReport r))
+        {
+            Plugin.Log("ROSTER_REPORT unreadable");
+            return;
+        }
+        if (_reports.Count > 256) { _reports.Clear(); _reportAsked.Clear(); }
+        _reports[(r.WithHistory ? "h|" : "s|") + r.RosterId] = new KeyValuePair<DateTime, WireRosterReport>(DateTime.UtcNow, r);
         Revision++;
     }
 

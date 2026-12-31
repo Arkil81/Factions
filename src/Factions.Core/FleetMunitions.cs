@@ -508,6 +508,7 @@ namespace Factions.Core
 
             fleet.Munitions = loaded;
             fleet.MunitionsArmed = true;
+            RosterLog.Rounds(world, fleet, drawnTotal);
 
             int demanded = 0;
             if (shortKeys != null && combat && owned)
@@ -662,6 +663,7 @@ namespace Factions.Core
                     if (held.Value > 0) aboard += held.Value;
             }
 
+            RosterLog.Rounds(world, fleet, -credited);
             if (DebugTraces.Munitions && log != null && aboard > 0)
                 log.Add("MUNITIONS_RETURNED " + (fleet.LogId ?? "?") + " " + (fleet.ActorTag ?? "?")
                         + " node=" + (node != null ? node.Id : "none")

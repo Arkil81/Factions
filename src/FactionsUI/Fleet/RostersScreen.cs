@@ -92,10 +92,11 @@ internal sealed class RostersScreen : FactionsWindow
     private readonly List<FieldLabel> _fields = new List<FieldLabel>();
     private FieldLabel _fieldRoster, _fieldTask, _fieldStation, _fieldSquadrons;
     private FieldLabel _fieldShips, _fieldWhere, _fieldShort;
-    private FieldLabel _fieldDamage, _fieldCargo, _fieldAmmunition, _fieldReplacing;
+    private FieldLabel _fieldDamage, _fieldCargo, _fieldAmmunition, _fieldReplacing, _fieldFuel;
     private MyGuiControlMultilineText _notes;
     private MyGuiControlTable _designs;
     private MyGuiControlButton _replace;
+    private MyGuiControlButton _history;
 
     private MyGuiControlLabel _ownedHeading;
     private MyGuiControlTextbox _censusFilter;
@@ -271,6 +272,7 @@ internal sealed class RostersScreen : FactionsWindow
         _fieldShips = Field(1, 0, y, "Ships");
         _fieldWhere = Field(1, 1, y, "Where");
         _fieldShort = Field(1, 2, y, "Short");
+        _fieldFuel = Field(1, 3, y, "Fuel");
         _fieldDamage = Field(2, 0, y, "Damage/s");
         _fieldCargo = Field(2, 1, y, "Cargo");
         _fieldAmmunition = Field(2, 2, y, "Ammunition");
@@ -302,6 +304,10 @@ internal sealed class RostersScreen : FactionsWindow
             + "shipyards a few at a time and the roster keeps working. To change how many of a design the roster "
             + "keeps, use Edit...",
             _ => OpenReplace());
+        _history = Button(_rosterControls, new Vector2(left + ButtonPitch, y + _designs.Size.Y + underTable), ButtonSize, "History...",
+            "What the selected roster's ships are doing and what they have done: trips, goods brought home, "
+            + "money, fuel and magazines used, fights and losses.",
+            _ => RosterHistoryScreen.Open(ShownRoster()));
     }
 
     private void BuildOwnedTab(float top)
@@ -661,8 +667,23 @@ internal sealed class RostersScreen : FactionsWindow
         bool offered = RostersComponent.SwapAvailable;
         _fieldReplacing.Key = offered ? "Replacing" : "";
         _fieldReplacing.Write(offered ? SwapText.Replacing(r, Name) : new FieldText(""));
-        WriteNotes(string.Join("\n", RosterText.Notes(r, f, ItemNames.Describe, Name).ToArray()));
+        bool reports = RostersComponent.ReportAvailable;
+        WireRosterReport? report = Report(r.Id);
+        _fieldFuel.Key = reports ? "Fuel" : "";
+        _fieldFuel.Write(reports
+            ? RosterReportText.Fuel(report, UiText.Place(r.HomeLabel, r.HomeNodeId), ItemNames.Describe, Quantities.Item)
+            : new FieldText(""));
+        List<string> notes = RosterReportText.Status(report);
+        notes.AddRange(RosterText.Notes(r, f, ItemNames.Describe, Name));
+        WriteNotes(string.Join("\n", notes.ToArray()));
         RefreshDesigns(f, Name);
+    }
+
+    /// <summary>The server's last word on what the roster is doing; null before the first.</summary>
+    private static WireRosterReport? Report(string rosterId)
+    {
+        RostersComponent component = RostersComponent.Instance;
+        return component != null && component.TryGetReport(rosterId, false, out WireRosterReport report) ? report : (WireRosterReport?)null;
     }
 
     private void ClearDetail(string note)
@@ -846,6 +867,9 @@ internal sealed class RostersScreen : FactionsWindow
         foreach (MyGuiControlButton b in _rosterButtons) Viewer.Gate(b, roster);
         string noReplace = ReplaceBlocked();
         Viewer.Gate(_replace, noReplace == null, noReplace);
+        // Asked again as the last answer ages, while the roster is the one shown.
+        if (_lastTab == Tab.Rosters && roster) Report(ShownRoster());
+        _history.Enabled = roster && RostersComponent.ReportAvailable;
 
         // Tactics needs no selection and no roster: tactics are learned whatever the fleet is made of.
         _tactics.Enabled = TacticsComponent.Available;

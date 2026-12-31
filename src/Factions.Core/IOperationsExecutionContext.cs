@@ -125,9 +125,9 @@ namespace Factions.Core
         /// if the step that set it is published.</summary>
         void SetNextScanUtc(StandingOrder order, DateTime value);
 
-        /// <summary>Sets the signature of a standing order's last <c>MINE_AUTO_SCAN</c> line, on the
-        /// same terms as <see cref="SetNextScanUtc"/>.</summary>
-        void SetScanLogSignature(StandingOrder order, string signature);
+        /// <summary>Sets the signature of a standing order's last <c>MINE_AUTO_SCAN</c> line and what that
+        /// scan found (<see cref="StandingOrder.LastScan"/>), on the same terms as <see cref="SetNextScanUtc"/>.</summary>
+        void SetScanLogSignature(StandingOrder order, string signature, MineScanTally scan);
 
         /// <summary>Where a leg priced during this cycle is filed. Null on the live context, which
         /// means straight to <see cref="WorldModel.FuelLedger"/>; the staged context returns its
